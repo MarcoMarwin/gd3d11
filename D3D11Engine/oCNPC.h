@@ -98,7 +98,7 @@ public:
         return (this == *reinterpret_cast<oCNPC**>(GothicMemoryLocations::oCGame::Var_Player));
     }
 
-#if defined(BUILD_GOTHIC_2_6_fix) && !defined(BUILD_SPACER)
+#if !defined(BUILD_SPACER)
     int GetBodyState() {
         const auto* bitfields = reinterpret_cast<const unsigned int*>(
             THISPTR_OFFSET( GothicMemoryLocations::oCNPC::Offset_Bitfield ) );

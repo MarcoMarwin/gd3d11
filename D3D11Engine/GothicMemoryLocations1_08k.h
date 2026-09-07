@@ -504,6 +504,9 @@ struct GothicMemoryLocations {
         static const unsigned int IsAPlayer = 0x0069E9D0;
         static const unsigned int GetName = 0x0068D0B0;
         static const unsigned int HasFlag = 0x0068E150;
+        // Start of oCNpc's five-word bitfield block; bodyState occupies
+        // the fifth word in the Gothic 1 oCNpc layout.
+        static const unsigned int Offset_Bitfield = 0x075C;
     };
 
     struct oCGame {

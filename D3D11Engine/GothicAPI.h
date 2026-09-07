@@ -252,9 +252,6 @@ class MyDirectDrawSurface7;
 class zCMorphMesh;
 class zCDecal;
 
-/** Identifies the legacy WaterRing texture for the particle renderer. */
-bool IsLegacyWaterRingTexture( zCTexture* texture );
-
 struct WaterDisplacementWake {
     XMFLOAT3 Position = XMFLOAT3( 0.0f, 0.0f, 0.0f );
     XMFLOAT3 Velocity = XMFLOAT3( 0.0f, 0.0f, 0.0f );

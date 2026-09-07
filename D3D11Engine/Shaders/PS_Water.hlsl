@@ -41,7 +41,7 @@ cbuffer WaterDisplacementInfo : register(b4)
     float4 WD_Wakes[8];
     // x = strength, y = mode (0 swimming, 1 wading), z = speed.
     float4 WD_WakeParams[8];
-    // x = event count, y = normal strength, z = maximum swim wake length.
+    // x = wake count, y = normal strength, z = maximum swim wake length.
     float4 WD_Params;
 };
 
@@ -360,7 +360,10 @@ float2 CalculateWaterActorDisplacement(
         float2 delta = worldXZ - WD_Wakes[i].xy;
         float2 velocity = WD_Wakes[i].zw;
         float2 direction = velocity / max( speed, 0.001f );
-        float moving = smoothstep( 8.0f, 52.0f, speed );
+        // Gothic movement speeds are much lower than the world-space scale
+        // used by modern water shaders. Keep the transition close to zero so
+        // slow swimming still gets a short wake instead of a dead spot.
+        float moving = smoothstep( 2.0f, 18.0f, speed );
         float2 fallbackDirection = float2( 0.0f, 1.0f );
         direction = lerp( fallbackDirection, direction, step( 0.01f, speed ) );
         float2 sideDirection = float2( -direction.y, direction.x );
@@ -394,14 +397,16 @@ float2 CalculateWaterActorDisplacement(
 
         // Stationary swimming gets a compact, animated disturbance instead
         // of a timed expanding ring. It is deliberately low amplitude.
-        float bodyMask = exp2( -dot( delta, delta ) * lerp( 0.020f, 0.012f, mode ) );
+        float bodyMask = exp2( -dot( delta, delta ) * lerp( 0.010f, 0.016f, mode ) );
         float2 localWave = float2(
             sin( dot( delta, float2( 0.19f, 0.11f ) ) + RI_Time * 1.70f ),
             sin( dot( delta, float2( -0.13f, 0.17f ) ) - RI_Time * 1.35f ) );
         float stationary = (1.0f - moving) * strength * bodyMask;
-        distortion += localWave * stationary * 0.10f;
+        distortion += localWave * stationary * 0.34f;
 
-        wakeMask = max( wakeMask, saturate( wake + stationary * 0.45f ) );
+        wakeMask = max(
+            wakeMask,
+            saturate( wake * ( 0.45f + abs( crest ) * 0.55f ) + stationary * 0.70f ) );
     }
 
     const float visibility = saturate( horizontalWaterMask ) * saturate( waterTopSide );
@@ -1265,7 +1270,7 @@ float3 skyReflection =
     // Keep the displacement readable in daylight while retaining the scene's
     // existing night darkening; the actual ring shape remains normal/reflection
     // based instead of adding a second unlit texture layer.
-    finalColor *= 1.0f + actorWakeMask * 0.045f * ( 1.0f - nightAmount );
+    finalColor *= 1.0f + actorWakeMask * 0.11f * ( 1.0f - nightAmount );
     o.color = float4(max(finalColor, 0), 1);
     o.waterMask = maskOut;
     o.fsr3ReactiveMask = .45f;

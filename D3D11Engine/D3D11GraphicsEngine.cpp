@@ -367,9 +367,21 @@ namespace
         return Engine::GAPI->GetSky()->GetAtmosphereCB().AC_SunVisibility > 0.001f;
     }
 
-    float GetSunNightTransitionWeight( float sunHeight, float nightAtmosphereEnabled ) {
+    float GetWorldNightTransitionWeight( float sunHeight, float nightAtmosphereEnabled ) {
         const float temporalNightWeight = std::clamp( -sunHeight * 10.0f, 0.0f, 1.0f );
         return temporalNightWeight * std::clamp( nightAtmosphereEnabled, 0.0f, 1.0f );
+    }
+
+    float GetLegacyAmbientNightWeight( float sunHeight, float nightAtmosphereEnabled ) {
+        const float legacyNightWeight = std::clamp(
+            ( -sunHeight + 0.08f ) * 2.5f, 0.0f, 1.0f );
+        return legacyNightWeight * std::clamp( nightAtmosphereEnabled, 0.0f, 1.0f );
+    }
+
+    float GetAmbientNightTransitionWeight( float sunHeight, float nightAtmosphereEnabled ) {
+        return std::max(
+            GetLegacyAmbientNightWeight( sunHeight, nightAtmosphereEnabled ),
+            GetWorldNightTransitionWeight( sunHeight, nightAtmosphereEnabled ) );
     }
 
     XMFLOAT3 GetWindowGlassTint() {
@@ -507,7 +519,7 @@ namespace
         }
 
         wdcb.WD_Params = XMFLOAT4(
-            static_cast<float>( wakeCount ), 0.65f, 260.0f, 0.0f );
+            static_cast<float>( wakeCount ), 0.85f, 260.0f, 0.0f );
     }
 
     float4 ComputeTransparencyTextureFactor( zCMaterial* material ) {
@@ -10924,7 +10936,7 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
         auto saturateDecal = []( float v ) { return v < 0.0f ? 0.0f : ( v > 1.0f ? 1.0f : v ); };
         if ( auto sky = Engine::GAPI->GetSky() ) {
             const auto& atmo = sky->GetAtmosphereCB();
-            float night = GetSunNightTransitionWeight(
+            float night = GetAmbientNightTransitionWeight(
                 atmo.AC_LightPos.y, atmo.AC_EnableNightAtmosphere );
             float rain = std::max( saturateDecal( atmo.AC_RainFXWeight ), saturateDecal( atmo.AC_SceneWettness ) );
             gacb.GA_LightingScale = ( 1.0f + ( 0.34f - 1.0f ) * night ) * ( 1.0f + ( 0.78f - 1.0f ) * rain );
@@ -11344,12 +11356,6 @@ void D3D11GraphicsEngine::DrawFrameParticleMeshes( std::unordered_map<zCVob*, Me
             // Cache & bind texture
             zCTexture* texture;
             if ( itm.first && (texture = itm.first->GetTexture()) != nullptr ) {
-                // Keep the legacy PFX alive, but never draw its WaterRing texture.
-                // The PFX name is not reliable across renderer paths; the resolved
-                // texture is the authoritative suppression point.
-                if ( IsLegacyWaterRingTexture( texture ) ) {
-                    continue;
-                }
                 if ( texture->CacheIn( 0.6f ) == zRES_CACHED_IN ) {
                     texture->Bind( 0 );
                 } else {
@@ -11458,11 +11464,6 @@ void D3D11GraphicsEngine::DrawFrameParticles(
         zCTexture* textureToBind = renderInfo.TextureOverride
             ? renderInfo.TextureOverride
             : texture;
-        // Suppress the legacy WaterRing at the final texture binding point.
-        // This covers ZWATERRING without disabling or changing the PFX itself.
-        if ( IsLegacyWaterRingTexture( texture ) || IsLegacyWaterRingTexture( textureToBind ) ) {
-            return false;
-        }
         if ( textureToBind && textureToBind->CacheIn( 0.6f ) == zRES_CACHED_IN ) {
             textureToBind->Bind( 0 );
             return true;

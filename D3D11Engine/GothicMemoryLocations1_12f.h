@@ -458,6 +458,8 @@ struct GothicMemoryLocations {
         static const unsigned int IsAPlayer = 0x006D0D70;
         static const unsigned int GetName = 0x006BD8F0;
         static const unsigned int HasFlag = 0x006BEB10;
+        // Same oCNpc bitfield layout as Gothic 1 1.08k.
+        static const unsigned int Offset_Bitfield = 0x075C;
     };
 
     struct oCGame {

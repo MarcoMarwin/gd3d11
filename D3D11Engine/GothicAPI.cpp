@@ -82,6 +82,8 @@ auto CompareGhostDistance = []( const TransparencyVobInfo& a, const Transparency
 
 extern float vobAnimation_WindStrength;
 
+namespace {
+
 bool IsLegacyWaterRingTexture( zCTexture* texture ) {
     if ( !texture ) {
         return false;
@@ -112,7 +114,6 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
     } );
 }
 
-namespace {
     struct ParticleTextureReplacement {
         const char* darkName;
         const char* brightName;
@@ -4291,25 +4292,30 @@ void GothicAPI::DrawParticleFX( zCVob* source, zCParticleFX* fx, ParticleFrameDa
     if ( pfx ) {
         // Get texture
         zCTexture* texture = nullptr;
-        if ( zCParticleEmitter* emitter = fx->GetEmitter() ) {
-            if ( emitter->GetVisShpType() == 5 && ParticleEffectProgMeshes.find(source) == ParticleEffectProgMeshes.end() ) {
-                AddParticleEffect( source );
-            }
-            if ( (texture = emitter->GetVisTexture( pfx )) != nullptr ) {
-                // Check if it's loaded
-                if ( texture->CacheIn( 0.6f ) != zRES_CACHED_IN ) {
-                    return;
-                }
-            } else {
+        zCParticleEmitter* emitter = fx->GetEmitter();
+        if ( !emitter ) {
+            return;
+        }
+        if ( (texture = emitter->GetVisTexture( pfx )) != nullptr ) {
+            // Check if it's loaded
+            if ( texture->CacheIn( 0.6f ) != zRES_CACHED_IN ) {
                 return;
             }
+        } else {
+            return;
+        }
+
+        // Resolve the texture before creating any PFX mesh data. This is the
+        // single authoritative suppression point for the obsolete WaterRing
+        // visual while its particle simulation continues.
+        const bool suppressLegacyWaterRing = IsLegacyWaterRingTexture( texture );
+        if ( emitter->GetVisShpType() == 5 && !suppressLegacyWaterRing
+            && ParticleEffectProgMeshes.find(source) == ParticleEffectProgMeshes.end() ) {
+            AddParticleEffect( source );
         }
 
         // Keep the legacy PFX simulation alive, but do not build render data
-        // for its obsolete WaterRing texture. The renderer also checks the
-        // resolved texture at bind time as a final guard for other paths.
-        const bool suppressLegacyWaterRing = IsLegacyWaterRingTexture( texture );
-
+        // for its obsolete WaterRing texture.
         const bool waterfallParticle =
             IsWaterfallParticleTexture( texture );
         const int sourceBlendMode = static_cast<int>(fx->GetEmitter()->GetVisAlphaFunc());
@@ -7612,14 +7618,16 @@ void GothicAPI::UpdateWaterDisplacement() {
     ++WaterDisplacementUpdateSerial;
     const XMFLOAT3 cameraPosition = GetCameraPosition();
 
-    for ( SkeletalVobInfo* vobInfo : SkeletalMeshVobs ) {
-        if ( !vobInfo || !vobInfo->Vob || vobInfo->Vob->GetVobType() != zVOB_TYPE_NSC ) {
-            continue;
+    oCNPC* player = oCGame::GetPlayer();
+    bool playerInCache = false;
+
+    auto processWaterActor = [&]( oCNPC* npc ) {
+        if ( !npc ) {
+            return;
         }
 
-        oCNPC* npc = static_cast<oCNPC*>( vobInfo->Vob );
         if ( !npc->GetShowVisual() ) {
-            continue;
+            return;
         }
 
         const XMFLOAT3 position = npc->GetPositionWorld();
@@ -7630,7 +7638,7 @@ void GothicAPI::UpdateWaterDisplacement() {
             if ( stateIt != WaterDisplacementActors.end() ) {
                 stateIt->second.LastSeenUpdate = WaterDisplacementUpdateSerial;
             }
-            continue;
+            return;
         }
 
         auto stateIt = WaterDisplacementActors.find( npc );
@@ -7643,7 +7651,7 @@ void GothicAPI::UpdateWaterDisplacement() {
         if ( !state.Initialized ) {
             state.Position = position;
             state.Initialized = true;
-            continue;
+            return;
         }
 
         const float moveDX = position.x - state.Position.x;
@@ -7657,7 +7665,7 @@ void GothicAPI::UpdateWaterDisplacement() {
             state.Velocity = XMFLOAT3( 0.0f, 0.0f, 0.0f );
             state.Speed = 0.0f;
             state.WakeStrength = 0.0f;
-            continue;
+            return;
         }
 
         const float inverseDeltaTime = deltaTime > 0.001f ? 1.0f / deltaTime : 0.0f;
@@ -7671,7 +7679,7 @@ void GothicAPI::UpdateWaterDisplacement() {
         state.Speed += (rawSpeed - state.Speed) * velocityResponse;
 
         int bodyState = -1;
-#if defined(BUILD_GOTHIC_2_6_fix) && !defined(BUILD_SPACER)
+#if !defined(BUILD_SPACER)
         bodyState = npc->GetBodyState() & NPC_BODY_STATE_MASK;
 #endif
 
@@ -7680,8 +7688,11 @@ void GothicAPI::UpdateWaterDisplacement() {
             && model->GetNumActiveAnimations() > 0
             && !model->IdleAnimationRunning();
 
-        const bool swimming = hasLocomotionAnimation
-            && (bodyState == NPC_BODY_SWIM || bodyState == NPC_BODY_DIVE);
+        // The native bodyState is the authoritative swim/dive animation
+        // state. Do not add the model-channel idle heuristic here: a paused
+        // or single-channel swim animation must still disturb the water.
+        const bool swimming = bodyState == NPC_BODY_SWIM
+            || bodyState == NPC_BODY_DIVE;
 
         bool waterGroundContact = false;
         if ( zCPolygon* groundPolygon = npc->GetGroundPoly() ) {
@@ -7700,9 +7711,9 @@ void GothicAPI::UpdateWaterDisplacement() {
 
         const float targetStrength = swimming
             ? std::clamp(
-                0.12f + state.Speed * 0.0032f
+                0.18f + state.Speed * 0.0032f
                     + (bodyState == NPC_BODY_DIVE ? 0.10f : 0.0f),
-                0.12f, 0.95f )
+                0.18f, 0.95f )
             : (wading
                 ? std::clamp( 0.10f + state.Speed * 0.0020f, 0.10f, 0.62f )
                 : 0.0f);
@@ -7722,6 +7733,23 @@ void GothicAPI::UpdateWaterDisplacement() {
         }
 
         state.Position = position;
+    };
+
+    for ( SkeletalVobInfo* vobInfo : SkeletalMeshVobs ) {
+        if ( !vobInfo || !vobInfo->Vob || vobInfo->Vob->GetVobType() != zVOB_TYPE_NSC ) {
+            continue;
+        }
+
+        oCNPC* npc = static_cast<oCNPC*>( vobInfo->Vob );
+        playerInCache |= npc == player;
+        processWaterActor( npc );
+    }
+
+    // The player can be temporarily absent from the skeletal cache while its
+    // model is reloaded. Water interaction must remain independent of that
+    // render-cache lifetime.
+    if ( player && !playerInCache ) {
+        processWaterActor( player );
     }
 
     for ( auto it = WaterDisplacementActors.begin(); it != WaterDisplacementActors.end(); ) {
