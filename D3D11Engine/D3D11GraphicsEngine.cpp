@@ -5342,41 +5342,36 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
         colorResource, normalsResource, specularResource,
         transparencyAndCompositionMaskResource, backBufferHandle, m_FrameLights );
 
-    const bool fsr3UpscalingActive = GetDevice()->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_0
-        && rendererState.RendererSettings.Upscaler == GothicRendererSettings::UPSCALER_FSR_3
-        && rendererState.RendererSettings.ResolutionScalePercent <= 100
-        && rendererState.RendererSettings.AntiAliasingMode == GothicRendererSettings::AA_FSR3
-        && PfxRenderer && PfxRenderer->GetFSR3() && TemporalState;
-
     // XeGTAO is composited before transparent alpha meshes so particles, fire and
     // other translucent effects are not darkened by opaque-world AO.
     if ( rendererState.RendererSettings.AoMode == AOMode::AO_XEGTAO ) {
-        const bool xeGTAOFsr3ReactiveMask = fsr3UpscalingActive;
         graph.AddPass( RG_PASS_NAME("XeGTAO"), [&]( RGBuilder& builder, RenderPass& pass ) {
             builder.Read( normalsResource );
+            builder.Read( specularResource );
             builder.Read( backBufferHandle );
             builder.Write( backBufferHandle );
-            if ( xeGTAOFsr3ReactiveMask ) {
-                builder.Read( reactiveMaskResource );
-                builder.Write( reactiveMaskResource );
-            }
 
-            pass.m_executeCallback = [this, normalsResource, backBufferHandle, xeGTAOFsr3ReactiveMask, reactiveMaskResource]( const RenderGraph& graph ) {
+            pass.m_executeCallback = [this, normalsResource, specularResource, backBufferHandle]( const RenderGraph& graph ) {
                 TracyD3D11ZoneCGX( "D3D11GraphicsEngine::Draw XeGTAO" );
                 auto normalsTexture = graph.GetPhysicalTexture( normalsResource );
+                auto specularTexture = graph.GetPhysicalTexture( specularResource );
                 auto backBuffer = graph.GetPhysicalTexture( backBufferHandle );
-                auto reactiveMask = xeGTAOFsr3ReactiveMask ? graph.GetPhysicalTexture( reactiveMaskResource ) : nullptr;
                 PfxRenderer->RenderXeGTAO(
                     GetDepthBufferCopy()->GetShaderResView().Get(),
                     normalsTexture->GetShaderResView().Get(),
-                    backBuffer->GetRenderTargetView().Get(),
-                    reactiveMask ? reactiveMask->GetRenderTargetView().Get() : nullptr );
+                    specularTexture->GetShaderResView().Get(),
+                    backBuffer->GetRenderTargetView().Get() );
                 GetContext()->PSSetSamplers( 0, 1, DefaultSamplerState.GetAddressOf() );
             };
         } );
     }
 
     // Shared state for the PostFX composition pass
+    const bool fsr3UpscalingActive = GetDevice()->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_0
+        && rendererState.RendererSettings.Upscaler == GothicRendererSettings::UPSCALER_FSR_3
+        && rendererState.RendererSettings.ResolutionScalePercent <= 100
+        && rendererState.RendererSettings.AntiAliasingMode == GothicRendererSettings::AA_FSR3
+        && PfxRenderer && PfxRenderer->GetFSR3() && TemporalState;
     ID3D11ShaderResourceView* compositionGodRaysSRV = nullptr;
     bool isOutdoor = loadedWorldInfo->BspTree->GetBspTreeMode() == zBSP_MODE_OUTDOOR;
     const bool isDragonIsland = NormalizeVisualStemForMarker( loadedWorldInfo->WorldName ) == "DRAGONISLAND";

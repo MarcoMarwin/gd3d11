@@ -1,12 +1,11 @@
 SamplerState SS_PointClamp : register( s0 );
 Texture2D TX_AO : register( t0 );
-Texture2D TX_AOEdges : register( t1 );
+Texture2D TX_GBufferMaterial : register( t1 );
 
 cbuffer AOCompositeConstantBuffer : register( b0 )
 {
     float AO_Strength;
-    float ReactiveMaskEnabled;
-    float2 AO_Padding;
+    float3 AO_Padding;
 }
 
 struct PS_INPUT
@@ -16,37 +15,16 @@ struct PS_INPUT
     float4 vPosition : SV_POSITION;
 };
 
-struct PS_OUTPUT
-{
-    float4 Color : SV_TARGET0;
-    float Reactive : SV_TARGET1;
-};
-
-PS_OUTPUT PSMain( PS_INPUT input )
+float4 PSMain( PS_INPUT input ) : SV_TARGET
 {
     const float rawVisibility = TX_AO.SampleLevel( SS_PointClamp, input.vTexcoord, 0 ).r;
-    float visibility = rawVisibility;
-    visibility = saturate( lerp( 1.0, visibility, AO_Strength ) );
-
-    PS_OUTPUT output;
-    output.Color = float4( visibility.xxx, 1.0 );
-    output.Reactive = 0.0f;
-    [branch]
-    if ( ReactiveMaskEnabled > 0.5f ) {
-        // Only make AO-sensitive depth transitions reactive. Stable flat surfaces
-        // keep their existing FSR3 history and do not become globally reactive.
-        const uint packedEdges = (uint)( TX_AOEdges.SampleLevel( SS_PointClamp, input.vTexcoord, 0 ).r * 255.5f );
-        const float edgeLeft = (float)( ( packedEdges >> 6 ) & 0x3u ) / 3.0f;
-        const float edgeRight = (float)( ( packedEdges >> 4 ) & 0x3u ) / 3.0f;
-        const float edgeTop = (float)( ( packedEdges >> 2 ) & 0x3u ) / 3.0f;
-        const float edgeBottom = (float)( ( packedEdges >> 0 ) & 0x3u ) / 3.0f;
-        const float edgeDiscontinuity = 1.0f - min( min( edgeLeft, edgeRight ), min( edgeTop, edgeBottom ) );
-        const float aoDarkening = saturate( 1.0f - visibility );
-        const float aoGradient = saturate( fwidth( visibility ) * 16.0f );
-        const float aoTransition = max(
-            smoothstep( 0.05f, 0.45f, edgeDiscontinuity ),
-            smoothstep( 0.01f, 0.06f, aoGradient ) );
-        output.Reactive = saturate( aoDarkening * aoTransition );
-    }
-    return output;
+    const float encodedSpecIntensity = TX_GBufferMaterial.SampleLevel( SS_PointClamp, input.vTexcoord, 0 ).x;
+    // PS_Diffuse encodes NPC material class in the existing negative
+    // specular-intensity range (-0.5 .. -2.0). Vegetation uses the lower
+    // range and remains eligible for normal XeGTAO.
+    const bool isNpcPixel = encodedSpecIntensity < -0.5f && encodedSpecIntensity >= -2.0f;
+    float visibility = isNpcPixel
+        ? 1.0f
+        : saturate( lerp( 1.0, rawVisibility, AO_Strength ) );
+    return float4( visibility.xxx, 1.0 );
 }

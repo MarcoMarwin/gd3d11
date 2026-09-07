@@ -1019,3 +1019,4 @@
 - Korrekturpush: Zenith-Schattenstabilisierung korrigiert (Lazy-Updates werden bei fast senkrechtem Sonnenstand nun wieder sicher deaktiviert).
 - Korrekturpush: Zenith-Schattenstabilisierung wiederhergestellt (überarbeitete Vektor-Berechnung); Godrays im Low-Preset aktiviert; F11-Menü-Reihenfolge optimiert.
 - Korrekturpush: Zenith-Schattenstabilisierung vollständig auf den bewährten 226-Stand zurückgerollt (inkl. texel-genauer Richtungsaktualisierung und Kamera-Bewegungserkennung).
+- Korrekturpush: XeGTAO-FSR3-Reactive-Mask entfernt und stattdessen NPCs über Material-ID gezielt von der AO-Verdunkelung ausgenommen; Low-Schattenpreset nutzt nun besseres PCF für die erste Kaskade; weitere Texel-Snap-Verbesserungen am Sonnen-Zenith.

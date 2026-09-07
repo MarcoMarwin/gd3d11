@@ -1118,13 +1118,15 @@ struct GothicRendererSettings {
             break;
         case E_ShadowQuality::SHADOW_QUALITY_LOW:
             EnableShadows = true;
-            CSMShadowKernel = E_ShadowKernelQuality::SHADOW_KERNEL_PCF_LOW;
+            // Keep the low preset inexpensive for pointlights, but use the
+            // stable 8-tap PCF CSM path for the nearest world-shadow cascade.
+            CSMShadowKernel = E_ShadowKernelQuality::SHADOW_KERNEL_PCF_MEDIUM;
             EnablePointlightShadows = EPointLightShadowMode::PLS_UPDATE_DYNAMIC;
             PointlightShadowKernel = E_ShadowKernelQuality::SHADOW_KERNEL_PCF_LOW;
             EnablePointlightDynamicCasters = true;
             WorldShadowRangeScale = 0.75f;
             NumShadowCascades = MAX_SUPPORTED_CSM_CASCADES;
-            ShadowCascadePCFLimit = 0;
+            ShadowCascadePCFLimit = 1;
             ShadowSoftness = DefaultShadowSoftnessForQuality( ShadowQuality );
             ShadowMapSize = 1024;
             PointlightShadowMapSize = 128;
