@@ -253,10 +253,11 @@ namespace
     static_assert( sizeof( WaterMaterialInfoConstantBuffer ) == 48 );
 
     struct WaterDisplacementConstantBuffer {
-        XMFLOAT4 WD_Events[8]; // world X/Z, age in seconds, strength
-        XMFLOAT4 WD_Params;    // event count, lifetime, max radius, normal strength
+        XMFLOAT4 WD_Wakes[8];       // world X/Z, velocity X/Z
+        XMFLOAT4 WD_WakeParams[8];  // strength, mode, speed, padding
+        XMFLOAT4 WD_Params;          // wake count, normal strength, wake length, padding
     };
-    static_assert( sizeof( WaterDisplacementConstantBuffer ) == 144 );
+    static_assert( sizeof( WaterDisplacementConstantBuffer ) == 272 );
 
     struct WaterAnimationTimeConstantBuffer {
         float M_TotalTime;
@@ -364,6 +365,11 @@ namespace
             return false;
         }
         return Engine::GAPI->GetSky()->GetAtmosphereCB().AC_SunVisibility > 0.001f;
+    }
+
+    float GetSunNightTransitionWeight( float sunHeight, float nightAtmosphereEnabled ) {
+        const float temporalNightWeight = std::clamp( -sunHeight * 10.0f, 0.0f, 1.0f );
+        return temporalNightWeight * std::clamp( nightAtmosphereEnabled, 0.0f, 1.0f );
     }
 
     XMFLOAT3 GetWindowGlassTint() {
@@ -486,17 +492,22 @@ namespace
     }
 
     void FillWaterDisplacementInfo( WaterDisplacementConstantBuffer& wdcb ) {
-        const auto& events = Engine::GAPI->GetWaterDisplacementEvents();
-        const size_t eventCount = std::min<size_t>( events.size(), 8 );
-        for ( size_t i = 0; i < eventCount; ++i ) {
-            const WaterDisplacementEvent& event = events[i];
-            wdcb.WD_Events[i] = XMFLOAT4(
-                event.Position.x, event.Position.z, event.Age, event.Strength );
+        const auto& wakes = Engine::GAPI->GetWaterDisplacementWakes();
+        const size_t wakeCount = std::min<size_t>( wakes.size(), 8 );
+        for ( size_t i = 0; i < wakeCount; ++i ) {
+            const WaterDisplacementWake& wake = wakes[i];
+            wdcb.WD_Wakes[i] = XMFLOAT4(
+                wake.Position.x, wake.Position.z,
+                wake.Velocity.x, wake.Velocity.z );
+            const float speed = std::sqrt(
+                wake.Velocity.x * wake.Velocity.x
+                + wake.Velocity.z * wake.Velocity.z );
+            wdcb.WD_WakeParams[i] = XMFLOAT4(
+                wake.Strength, wake.Mode, speed, 0.0f );
         }
 
         wdcb.WD_Params = XMFLOAT4(
-            static_cast<float>( eventCount ),
-            1.35f, 260.0f, 0.65f );
+            static_cast<float>( wakeCount ), 0.65f, 260.0f, 0.0f );
     }
 
     float4 ComputeTransparencyTextureFactor( zCMaterial* material ) {
@@ -4378,7 +4389,7 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
                                         mvi->LastAniUpdateFrame = now;
                                     }
                                 }
-                                Engine::GAPI->DrawMorphMesh( mm, mvi->Meshes );
+                                Engine::GAPI->DrawMorphMesh( mm, mvi->Meshes, materialClassMarker );
                                 continue;
                             }
                         }
@@ -10057,7 +10068,7 @@ XRESULT D3D11GraphicsEngine::DrawPolyStrips( bool noTextures ) {
 
         const std::vector<ExVertexStruct>& vertices = it->second.vertices;
 
-        if ( !vertices.size() ) continue;
+        if ( vertices.empty() ) continue;
 
         // Set the world transform matrix.
         const XMMATRIX identityMatrix = XMMatrixIdentity();
@@ -10755,12 +10766,6 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
         if ( !texture ) {
             continue;
         }
-        if ( IsLegacyWaterRingTexture( texture ) ) {
-            // Water displacement is now generated in the water shader. Do not
-            // let the old animated WaterRing decal add a second, unlit ring.
-            continue;
-        }
-
         int alphaFunc = material->GetAlphaFunc();
         if ( alphaFunc == zMAT_ALPHA_FUNC_MAT_DEFAULT ) {
             alphaFunc = zMAT_ALPHA_FUNC_BLEND;
@@ -10919,8 +10924,8 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
         auto saturateDecal = []( float v ) { return v < 0.0f ? 0.0f : ( v > 1.0f ? 1.0f : v ); };
         if ( auto sky = Engine::GAPI->GetSky() ) {
             const auto& atmo = sky->GetAtmosphereCB();
-            float night = saturateDecal( ( -atmo.AC_LightPos.y + 0.08f ) * 2.5f )
-                * saturateDecal( atmo.AC_EnableNightAtmosphere );
+            float night = GetSunNightTransitionWeight(
+                atmo.AC_LightPos.y, atmo.AC_EnableNightAtmosphere );
             float rain = std::max( saturateDecal( atmo.AC_RainFXWeight ), saturateDecal( atmo.AC_SceneWettness ) );
             gacb.GA_LightingScale = ( 1.0f + ( 0.34f - 1.0f ) * night ) * ( 1.0f + ( 0.78f - 1.0f ) * rain );
             gacb.GA_LightingTint = float3(
@@ -11091,7 +11096,10 @@ void D3D11GraphicsEngine::DrawQuadMarks() {
         int numPolys = mesh->GetNumPolygons();
         zCPolygon** polys = mesh->GetPolygons();
         zCMaterial* mat = (numPolys > 0 ? polys[0]->GetMaterial() : it.first->GetMaterial());
-        if ( mat ) mat->BindTexture( 0 );
+        if ( !mat ) {
+            continue;
+        }
+        mat->BindTexture( 0 );
 
         if ( alphaFunc != mat->GetAlphaFunc() ) {
             // Change alpha-func
@@ -11159,7 +11167,10 @@ void D3D11GraphicsEngine::DrawMQuadMarks() {
         int numPolys = mesh->GetNumPolygons();
         zCPolygon** polys = mesh->GetPolygons();
         zCMaterial* mat = (numPolys > 0 ? polys[0]->GetMaterial() : it.first->GetMaterial());
-        if ( mat ) mat->BindTexture( 0 );
+        if ( !mat ) {
+            continue;
+        }
+        mat->BindTexture( 0 );
 
         if ( alphaFunc != mat->GetAlphaFunc() ) {
             // Change alpha-func
@@ -11333,6 +11344,12 @@ void D3D11GraphicsEngine::DrawFrameParticleMeshes( std::unordered_map<zCVob*, Me
             // Cache & bind texture
             zCTexture* texture;
             if ( itm.first && (texture = itm.first->GetTexture()) != nullptr ) {
+                // Keep the legacy PFX alive, but never draw its WaterRing texture.
+                // The PFX name is not reliable across renderer paths; the resolved
+                // texture is the authoritative suppression point.
+                if ( IsLegacyWaterRingTexture( texture ) ) {
+                    continue;
+                }
                 if ( texture->CacheIn( 0.6f ) == zRES_CACHED_IN ) {
                     texture->Bind( 0 );
                 } else {
@@ -11441,6 +11458,11 @@ void D3D11GraphicsEngine::DrawFrameParticles(
         zCTexture* textureToBind = renderInfo.TextureOverride
             ? renderInfo.TextureOverride
             : texture;
+        // Suppress the legacy WaterRing at the final texture binding point.
+        // This covers ZWATERRING without disabling or changing the PFX itself.
+        if ( IsLegacyWaterRingTexture( texture ) || IsLegacyWaterRingTexture( textureToBind ) ) {
+            return false;
+        }
         if ( textureToBind && textureToBind->CacheIn( 0.6f ) == zRES_CACHED_IN ) {
             textureToBind->Bind( 0 );
             return true;

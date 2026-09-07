@@ -131,13 +131,22 @@ float SmootherStep01(float x)
 	return x * x * x * (x * (x * 6.0f - 15.0f) + 10.0f);
 }
 
+// Shared sun-height transition used by the regular world lighting path.
+// This is intentionally only the temporal night blend. Distance darkening,
+// atmospheric scattering and the individual effect-specific night floors stay
+// in their respective passes.
+float GetSunNightTransitionWeight()
+{
+	return saturate((-AC_LightPos.y) * 10.0f)
+		* saturate(AC_EnableNightAtmosphere);
+}
+
 // Shared lightweight day/night modulation for translucent scene effects.
-// This deliberately does not apply distance fog or atmospheric scattering:
-// particles, decals and wet surfaces already participate in their own passes.
+// Keep particles, decals and wet surfaces on the same sun-height transition as
+// the world so that only their existing night response/floors differ.
 float GetAmbientNightWeight()
 {
-	return saturate((-AC_LightPos.y + 0.08f) * 2.5f)
-		* saturate(AC_EnableNightAtmosphere);
+	return GetSunNightTransitionWeight();
 }
 
 float3 ApplyAmbientNightTint(float3 color, float amount)
@@ -453,7 +462,7 @@ float ComputeWorldLowCloudGlobalShadow(float baseFogHeight, float nightTimeBlend
 
 float GetNightWeight()
 {
-	return saturate((-AC_LightPos.y) * 10.0f) * saturate(AC_EnableNightAtmosphere);
+	return GetSunNightTransitionWeight();
 }
 
 

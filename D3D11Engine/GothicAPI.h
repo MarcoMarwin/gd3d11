@@ -252,13 +252,14 @@ class MyDirectDrawSurface7;
 class zCMorphMesh;
 class zCDecal;
 
-/** Identifies the legacy animated water-ring visual so the renderer can suppress it. */
+/** Identifies the legacy WaterRing texture for the particle renderer. */
 bool IsLegacyWaterRingTexture( zCTexture* texture );
 
-struct WaterDisplacementEvent {
+struct WaterDisplacementWake {
     XMFLOAT3 Position = XMFLOAT3( 0.0f, 0.0f, 0.0f );
-    float Age = 0.0f;
+    XMFLOAT3 Velocity = XMFLOAT3( 0.0f, 0.0f, 0.0f );
     float Strength = 0.0f;
+    float Mode = 0.0f; // 0 = swimming, 1 = wading
 };
 
 class GothicAPI {
@@ -361,7 +362,8 @@ public:
     void DrawInventory( zCWorld* world, zCCamera& camera );
 
     /** Draws a morphmesh */
-    void DrawMorphMesh( zCMorphMesh* msh, std::map<zCMaterial*, std::vector<MeshInfo*>>& meshes );
+    void DrawMorphMesh( zCMorphMesh* msh, std::map<zCMaterial*, std::vector<MeshInfo*>>& meshes,
+        float materialClassMarker = 0.0f );
     void DrawMorphMesh_Layered( zCMorphMesh* msh, std::map<zCMaterial*, std::vector<MeshInfo*>>& meshes );
 
     /** Locks the resource CriticalSection */
@@ -702,11 +704,11 @@ public:
     /** Collects nearby NPC positions for local vegetation interaction. */
     size_t CollectNearbyNpcInteractionPositions( const XMFLOAT3& center, float maxDistanceWorld, size_t maxCount, float4* outPositions );
 
-    /** Advances and collects the small set of active water-displacement events. */
+    /** Updates the small set of active water-displacement wakes. */
     void UpdateWaterDisplacement();
 
-    /** Returns the events prepared for the current frame's water shader. */
-    const std::vector<WaterDisplacementEvent>& GetWaterDisplacementEvents() const { return WaterDisplacementEvents; }
+    /** Returns the wakes prepared for the current frame's water shader. */
+    const std::vector<WaterDisplacementWake>& GetWaterDisplacementWakes() const { return WaterDisplacementWakes; }
 
     /** Returns the map of static mesh visuals */
     const gtl::flat_hash_map<zCProgMeshProto*, MeshVisualInfo*>& GetStaticMeshVisuals() { return StaticMeshVisuals; }
@@ -847,7 +849,8 @@ private:
     void BuildBspVobMapCacheHelper( zCBspBase* base );
     void BuildBspLeafLinearCache();
 
-    void AddWaterDisplacementEvent( const XMFLOAT3& position, float strength );
+    void AddWaterDisplacementWake(
+        const XMFLOAT3& position, const XMFLOAT3& velocity, float strength, float mode );
 
     /** Puts the custom-polygons into the bsp-tree */
     void PutCustomPolygonsIntoBspTree();
@@ -900,13 +903,15 @@ private:
 
     struct WaterDisplacementActorState {
         XMFLOAT3 Position = XMFLOAT3( 0.0f, 0.0f, 0.0f );
-        float EmitTimer = 0.0f;
+        XMFLOAT3 Velocity = XMFLOAT3( 0.0f, 0.0f, 0.0f );
+        float Speed = 0.0f;
+        float WakeStrength = 0.0f;
+        float WakeMode = 0.0f;
         bool Initialized = false;
-        bool FootPhase = false;
         uint64_t LastSeenUpdate = 0;
     };
 
-    std::vector<WaterDisplacementEvent> WaterDisplacementEvents;
+    std::vector<WaterDisplacementWake> WaterDisplacementWakes;
     std::unordered_map<zCVob*, WaterDisplacementActorState> WaterDisplacementActors;
     uint64_t WaterDisplacementUpdateSerial = 0;
     DWORD WaterDisplacementLastFrame = ~DWORD( 0 );

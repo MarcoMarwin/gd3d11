@@ -37,9 +37,11 @@ cbuffer WaterMaterialInfo : register(b3)
 
 cbuffer WaterDisplacementInfo : register(b4)
 {
-    // x/z = world position, y = event age in seconds, w = strength.
-    float4 WD_Events[8];
-    // x = event count, y = lifetime, z = maximum radius, w = normal strength.
+    // x/z = world position, y/z = horizontal velocity.
+    float4 WD_Wakes[8];
+    // x = strength, y = mode (0 swimming, 1 wading), z = speed.
+    float4 WD_WakeParams[8];
+    // x = event count, y = normal strength, z = maximum swim wake length.
     float4 WD_Params;
 };
 
@@ -341,45 +343,70 @@ float2 CalculateWaterActorDisplacement(
     float2 worldXZ,
     float horizontalWaterMask,
     float waterTopSide,
-    out float ringMask)
+    out float wakeMask)
 {
-    ringMask = 0.0f;
+    wakeMask = 0.0f;
     if ( WD_Params.x <= 0.0f )
         return float2( 0.0f, 0.0f );
 
-    float2 ripple = float2( 0.0f, 0.0f );
-    const float life = max( WD_Params.y, 0.01f );
+    float2 distortion = float2( 0.0f, 0.0f );
     [unroll]
     for ( int i = 0; i < 8; ++i )
     {
         float active = step( (float)i + 0.5f, WD_Params.x );
-        float phase = saturate( WD_Events[i].z / life );
-        float easedPhase = smoothstep( 0.0f, 1.0f, phase );
-        float2 delta = worldXZ - WD_Events[i].xy;
-        float distanceToEvent = length( delta );
-        float2 radialDirection = delta / max( distanceToEvent, 0.001f );
+        float strength = saturate( WD_WakeParams[i].x ) * active;
+        float mode = saturate( WD_WakeParams[i].y );
+        float speed = max( WD_WakeParams[i].z, 0.0f );
+        float2 delta = worldXZ - WD_Wakes[i].xy;
+        float2 velocity = WD_Wakes[i].zw;
+        float2 direction = velocity / max( speed, 0.001f );
+        float moving = smoothstep( 8.0f, 52.0f, speed );
+        float2 fallbackDirection = float2( 0.0f, 1.0f );
+        direction = lerp( fallbackDirection, direction, step( 0.01f, speed ) );
+        float2 sideDirection = float2( -direction.y, direction.x );
 
-        // The ring starts tight around the feet/body and expands into the
-        // water. Its fading width avoids a hard, decal-like edge.
-        float radius = lerp( 5.0f, WD_Params.z, easedPhase );
-        float width = lerp( 1.8f, 7.0f, easedPhase );
-        float ringDelta = ( distanceToEvent - radius ) / width;
-        float ring = exp2( -ringDelta * ringDelta * 2.35f );
-        ring *= pow( saturate( 1.0f - phase ), 1.15f );
-        ring *= active * saturate( WD_Events[i].w );
+        // A moving actor produces a soft, elongated wake behind its centre.
+        // Swimming has a longer tail; wading stays tighter to the body.
+        float wakeLength = lerp(
+            lerp( 26.0f, 14.0f, mode ),
+            lerp( WD_Params.z, 112.0f, mode ),
+            moving );
+        float wakeWidth = lerp(
+            lerp( 11.0f, 7.0f, mode ),
+            lerp( 24.0f, 13.0f, mode ),
+            moving );
+        float longitudinal = dot( delta, direction );
+        float lateral = dot( delta, sideDirection );
+        float behind = -longitudinal;
+        float wakeStart = smoothstep( -10.0f, 8.0f, behind );
+        float tail = exp2( -max( behind, 0.0f ) / max( wakeLength, 1.0f ) * 2.2f );
+        float lateralFalloff = exp2( -(lateral / max( wakeWidth, 1.0f ))
+            * (lateral / max( wakeWidth, 1.0f )) * 1.35f );
+        float wake = wakeStart * tail * lateralFalloff * strength * moving;
 
-        // A short central pulse sells the initial contact without leaving a
-        // permanent bright spot under swimming characters.
-        float centerPulse = exp2( -distanceToEvent * distanceToEvent * 0.10f );
-        centerPulse *= exp2( -phase * 20.0f ) * active * saturate( WD_Events[i].w );
+        float crestPhase = behind * lerp( 0.16f, 0.24f, moving )
+            - RI_Time * lerp( 1.15f, 2.0f, moving );
+        float crest = sin( crestPhase ) * 0.55f
+            + sin( crestPhase * 0.47f + 1.7f ) * 0.25f;
+        float lateralGradient = lateral / max( wakeWidth, 1.0f );
+        distortion += direction * ( wake * crest * 0.42f );
+        distortion += sideDirection * ( wake * lateralGradient * 0.26f );
 
-        ripple += radialDirection * ( ring * 0.78f - centerPulse * 0.22f );
-        ringMask = max( ringMask, ring + centerPulse * 0.35f );
+        // Stationary swimming gets a compact, animated disturbance instead
+        // of a timed expanding ring. It is deliberately low amplitude.
+        float bodyMask = exp2( -dot( delta, delta ) * lerp( 0.020f, 0.012f, mode ) );
+        float2 localWave = float2(
+            sin( dot( delta, float2( 0.19f, 0.11f ) ) + RI_Time * 1.70f ),
+            sin( dot( delta, float2( -0.13f, 0.17f ) ) - RI_Time * 1.35f ) );
+        float stationary = (1.0f - moving) * strength * bodyMask;
+        distortion += localWave * stationary * 0.10f;
+
+        wakeMask = max( wakeMask, saturate( wake + stationary * 0.45f ) );
     }
 
     const float visibility = saturate( horizontalWaterMask ) * saturate( waterTopSide );
-    ringMask *= visibility;
-    return ripple * visibility * WD_Params.w;
+    wakeMask *= visibility;
+    return distortion * visibility * WD_Params.y;
 }
 
 struct PS_INPUT
@@ -468,12 +495,12 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         rainAmount,
         horizontalWaterRainMask,
         waterRainTopSide);
-    float actorRingMask = 0.0f;
+    float actorWakeMask = 0.0f;
     waterRainNormalDistortion += CalculateWaterActorDisplacement(
         Input.vWorldPosition.xz,
         horizontalWaterRainMask,
         waterTopSide,
-        actorRingMask);
+        actorWakeMask);
 
     bool ssrActive = ssrStrength > 0.0001f;
 
@@ -1238,7 +1265,7 @@ float3 skyReflection =
     // Keep the displacement readable in daylight while retaining the scene's
     // existing night darkening; the actual ring shape remains normal/reflection
     // based instead of adding a second unlit texture layer.
-    finalColor *= 1.0f + actorRingMask * 0.045f * ( 1.0f - nightAmount );
+    finalColor *= 1.0f + actorWakeMask * 0.045f * ( 1.0f - nightAmount );
     o.color = float4(max(finalColor, 0), 1);
     o.waterMask = maskOut;
     o.fsr3ReactiveMask = .45f;

@@ -211,7 +211,7 @@ XRESULT D3D11PFX_XeGTAO::Render( ID3D11ShaderResourceView* depthSRV,
 
     mainPass->Apply();
     mainPass->GetBuffer( "GTAOConstantBuffer" ).Update( &constants ).Bind();
-    ID3D11ShaderResourceView* mainSRVs[6] = { m_workingDepthSRV.Get(), normalsSRV, nullptr, nullptr, nullptr, m_hilbertLUTSRV.Get() };
+    ID3D11ShaderResourceView* mainSRVs[6] = { m_workingDepthSRV.Get(), normalsSRV, npcMaskSRV, nullptr, nullptr, m_hilbertLUTSRV.Get() };
     context->CSSetShaderResources( 0, 6, mainSRVs );
     ID3D11UnorderedAccessView* mainUAVs[2] = { m_aoTermA.uintUAV.Get(), m_edgesUAV.Get() };
     context->CSSetUnorderedAccessViews( 0, 2, mainUAVs, nullptr );

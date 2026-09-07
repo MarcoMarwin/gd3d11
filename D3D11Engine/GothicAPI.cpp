@@ -950,7 +950,7 @@ GothicAPI::GothicAPI() {
     PointlightAnimatedSkeletalVobs.reserve(300);
     PointlightAnimatedVobCasters.reserve(100);
     DynamicallyAddedVobs.reserve(100);
-    WaterDisplacementEvents.reserve( 8 );
+    WaterDisplacementWakes.reserve( 8 );
     WaterDisplacementActors.reserve( 64 );
 
 }
@@ -1639,7 +1639,7 @@ void GothicAPI::ResetVobs() {
         ~ResetGuard() { flag.store( false, std::memory_order_release ); }
     } resetGuard{ ResettingVobs };
 
-    WaterDisplacementEvents.clear();
+    WaterDisplacementWakes.clear();
     WaterDisplacementActors.clear();
     WaterDisplacementUpdateSerial = 0;
     WaterDisplacementLastFrame = ~DWORD( 0 );
@@ -3858,7 +3858,9 @@ void GothicAPI::DrawSkeletalMeshVob( SkeletalVobInfo* vi, float distance, bool u
                                 mvi->LastAniUpdateFrame = now;
                             }
                         }
-                        DrawMorphMesh( mm, mvi->Meshes );
+                        const float materialClassMarker = vi->Vob->GetVobType() == zVOB_TYPE_NSC
+                            ? -1.0f : 0.0f;
+                        DrawMorphMesh( mm, mvi->Meshes, materialClassMarker );
                         continue;
                     }
                 }
@@ -4303,6 +4305,11 @@ void GothicAPI::DrawParticleFX( zCVob* source, zCParticleFX* fx, ParticleFrameDa
             }
         }
 
+        // Keep the legacy PFX simulation alive, but do not build render data
+        // for its obsolete WaterRing texture. The renderer also checks the
+        // resolved texture at bind time as a final guard for other paths.
+        const bool suppressLegacyWaterRing = IsLegacyWaterRingTexture( texture );
+
         const bool waterfallParticle =
             IsWaterfallParticleTexture( texture );
         const int sourceBlendMode = static_cast<int>(fx->GetEmitter()->GetVisAlphaFunc());
@@ -4321,36 +4328,39 @@ void GothicAPI::DrawParticleFX( zCVob* source, zCParticleFX* fx, ParticleFrameDa
         const float particleRainWeight = std::clamp( GetRainFXWeight(), 0.0f, 1.0f );
         const ParticleBatchKey batchKey = { texture, blendMode };
 
-        // Blend mode is part of the batch key because Gothic reuses particle textures
-        // across effects with incompatible blend states (for example LAVAFOG and smoke).
-        ParticleRenderInfo& inf = FrameParticleInfo[batchKey];
-        const auto& rendererSettings = RendererState.RendererSettings;
-        const bool particleDarkeningActive = rendererSettings.EnableParticleLighting
-            && rendererSettings.ParticleLightingStrength > 0.0f;
-        inf.TextureOverrideRequired = false;
-        inf.TextureOverride = particleDarkeningActive
-            ? GetParticleLightingTextureReplacement(
-                texture, &inf.TextureOverrideRequired )
-            : nullptr;
+        std::vector<ParticleInstanceInfo>* part = nullptr;
+        if ( !suppressLegacyWaterRing ) {
+            // Blend mode is part of the batch key because Gothic reuses particle textures
+            // across effects with incompatible blend states (for example LAVAFOG and smoke).
+            ParticleRenderInfo& inf = FrameParticleInfo[batchKey];
+            const auto& rendererSettings = RendererState.RendererSettings;
+            const bool particleDarkeningActive = rendererSettings.EnableParticleLighting
+                && rendererSettings.ParticleLightingStrength > 0.0f;
+            inf.TextureOverrideRequired = false;
+            inf.TextureOverride = particleDarkeningActive
+                ? GetParticleLightingTextureReplacement(
+                    texture, &inf.TextureOverrideRequired )
+                : nullptr;
 
-        switch ( blendMode ) {
-        case zRND_ALPHA_FUNC_ADD:
-            inf.BlendState.SetAdditiveBlending();
-            inf.BlendMode = zRND_ALPHA_FUNC_ADD;
-            break;
+            switch ( blendMode ) {
+            case zRND_ALPHA_FUNC_ADD:
+                inf.BlendState.SetAdditiveBlending();
+                inf.BlendMode = zRND_ALPHA_FUNC_ADD;
+                break;
 
-        case zRND_ALPHA_FUNC_MUL:
-            inf.BlendState.SetModulateBlending();
-            inf.BlendMode = zRND_ALPHA_FUNC_MUL;
-            break;
+            case zRND_ALPHA_FUNC_MUL:
+                inf.BlendState.SetModulateBlending();
+                inf.BlendMode = zRND_ALPHA_FUNC_MUL;
+                break;
 
-        default:
-            inf.BlendState.SetAlphaBlending();
-            inf.BlendMode = zRND_ALPHA_FUNC_BLEND;
-            break;
+            default:
+                inf.BlendState.SetAlphaBlending();
+                inf.BlendMode = zRND_ALPHA_FUNC_BLEND;
+                break;
+            }
+
+            part = &FrameParticles[batchKey];
         }
-
-        std::vector<ParticleInstanceInfo>& part = FrameParticles[batchKey];
 
         // Check for kill
         zTParticle* kill = nullptr;
@@ -4387,14 +4397,18 @@ void GothicAPI::DrawParticleFX( zCVob* source, zCParticleFX* fx, ParticleFrameDa
                 break;
             }
 
-            if ( p->PolyStrip ) {
+            if ( p->PolyStrip && !suppressLegacyWaterRing ) {
                 PolyStripVisuals.insert( p->PolyStrip );
             };
 
+            if ( suppressLegacyWaterRing ) {
+                fx->UpdateParticle( p );
+                continue;
+            }
 
             // Generate instance info
-            part.emplace_back();
-            ParticleInstanceInfo& ii = part.back();
+            part->emplace_back();
+            ParticleInstanceInfo& ii = part->back();
             ii.scale = float3( p->Size.x, p->Size.y, 0.f );
 
             // Construct world matrix
@@ -7533,43 +7547,50 @@ zCVob* GothicAPI::GetPlayerVob() {
     return oCGame::GetPlayer();
 }
 
-void GothicAPI::AddWaterDisplacementEvent( const XMFLOAT3& position, float strength ) {
+void GothicAPI::AddWaterDisplacementWake(
+    const XMFLOAT3& position, const XMFLOAT3& velocity, float strength, float mode ) {
     strength = std::clamp( strength, 0.0f, 1.0f );
     if ( strength <= 0.0f ) {
         return;
     }
 
-    // Merge same-frame/nearby emissions. This prevents a crowded shoreline
-    // from producing a pile of almost identical shader events.
-    for ( WaterDisplacementEvent& event : WaterDisplacementEvents ) {
-        const float dx = event.Position.x - position.x;
-        const float dz = event.Position.z - position.z;
-        if ( event.Age < 0.10f && dx * dx + dz * dz < 24.0f * 24.0f ) {
-            event.Strength = std::max( event.Strength, strength );
+    mode = std::clamp( mode, 0.0f, 1.0f );
+
+    // Merge nearby actors into one bounded wake contribution. This keeps the
+    // shader cost fixed in crowded water without introducing periodic emitters.
+    for ( WaterDisplacementWake& wake : WaterDisplacementWakes ) {
+        const float dx = wake.Position.x - position.x;
+        const float dz = wake.Position.z - position.z;
+        if ( dx * dx + dz * dz < 42.0f * 42.0f ) {
+            if ( strength > wake.Strength ) {
+                wake.Position = position;
+                wake.Velocity = velocity;
+                wake.Strength = strength;
+                wake.Mode = mode;
+            }
             return;
         }
     }
 
-    WaterDisplacementEvent event;
-    event.Position = position;
-    event.Strength = strength;
+    WaterDisplacementWake wake;
+    wake.Position = position;
+    wake.Velocity = velocity;
+    wake.Strength = strength;
+    wake.Mode = mode;
 
-    constexpr size_t MaxEvents = 8;
-    if ( WaterDisplacementEvents.size() < MaxEvents ) {
-        WaterDisplacementEvents.push_back( event );
+    constexpr size_t MaxWakes = 8;
+    if ( WaterDisplacementWakes.size() < MaxWakes ) {
+        WaterDisplacementWakes.push_back( wake );
         return;
     }
 
     auto weakest = std::min_element(
-        WaterDisplacementEvents.begin(), WaterDisplacementEvents.end(),
-        []( const WaterDisplacementEvent& a, const WaterDisplacementEvent& b ) {
-            const float aScore = a.Strength * std::max( 0.0f, 1.0f - a.Age / 1.35f );
-            const float bScore = b.Strength * std::max( 0.0f, 1.0f - b.Age / 1.35f );
-            return aScore < bScore;
+        WaterDisplacementWakes.begin(), WaterDisplacementWakes.end(),
+        []( const WaterDisplacementWake& a, const WaterDisplacementWake& b ) {
+            return a.Strength < b.Strength;
         } );
-    const float weakestScore = weakest->Strength * std::max( 0.0f, 1.0f - weakest->Age / 1.35f );
-    if ( strength > weakestScore ) {
-        *weakest = event;
+    if ( strength > weakest->Strength ) {
+        *weakest = wake;
     }
 }
 
@@ -7581,17 +7602,12 @@ void GothicAPI::UpdateWaterDisplacement() {
     WaterDisplacementLastFrame = frame;
 
     const float deltaTime = std::clamp( GetDeltaTime(), 0.0f, 0.10f );
-    constexpr float EventLifetime = 1.35f;
     constexpr float MaxActorDistance = 3200.0f;
     constexpr float MaxActorDistanceSq = MaxActorDistance * MaxActorDistance;
 
-    for ( WaterDisplacementEvent& event : WaterDisplacementEvents ) {
-        event.Age += deltaTime;
-    }
-    WaterDisplacementEvents.erase(
-        std::remove_if( WaterDisplacementEvents.begin(), WaterDisplacementEvents.end(),
-            []( const WaterDisplacementEvent& event ) { return event.Age > EventLifetime; } ),
-        WaterDisplacementEvents.end() );
+    // Wakes are continuous, bounded per-actor influences. Rebuild the small
+    // GPU list each frame instead of emitting repeated expanding rings.
+    WaterDisplacementWakes.clear();
 
     ++WaterDisplacementUpdateSerial;
     const XMFLOAT3 cameraPosition = GetCameraPosition();
@@ -7633,16 +7649,26 @@ void GothicAPI::UpdateWaterDisplacement() {
         const float moveDX = position.x - state.Position.x;
         const float moveDZ = position.z - state.Position.z;
         const float moveDistance = std::sqrt( moveDX * moveDX + moveDZ * moveDZ );
-        const float speed = deltaTime > 0.001f ? moveDistance / deltaTime : 0.0f;
 
         // A large jump is a teleport/reset, not a water interaction. Re-anchor
         // the actor so a teleport cannot leave a long streak of ripples.
         if ( moveDistance > 500.0f ) {
             state.Position = position;
-            state.EmitTimer = 0.0f;
-            state.FootPhase = false;
+            state.Velocity = XMFLOAT3( 0.0f, 0.0f, 0.0f );
+            state.Speed = 0.0f;
+            state.WakeStrength = 0.0f;
             continue;
         }
+
+        const float inverseDeltaTime = deltaTime > 0.001f ? 1.0f / deltaTime : 0.0f;
+        const XMFLOAT3 rawVelocity(
+            moveDX * inverseDeltaTime, 0.0f, moveDZ * inverseDeltaTime );
+        const float rawSpeed = std::sqrt(
+            rawVelocity.x * rawVelocity.x + rawVelocity.z * rawVelocity.z );
+        const float velocityResponse = 1.0f - std::exp( -12.0f * deltaTime );
+        state.Velocity.x += (rawVelocity.x - state.Velocity.x) * velocityResponse;
+        state.Velocity.z += (rawVelocity.z - state.Velocity.z) * velocityResponse;
+        state.Speed += (rawSpeed - state.Speed) * velocityResponse;
 
         int bodyState = -1;
 #if defined(BUILD_GOTHIC_2_6_fix) && !defined(BUILD_SPACER)
@@ -7669,40 +7695,30 @@ void GothicAPI::UpdateWaterDisplacement() {
             || bodyState == NPC_BODY_RUN
             || bodyState == NPC_BODY_SPRINT;
         const bool wading = waterGroundContact && hasLocomotionAnimation
-            && walkingBodyState && speed > 3.0f;
+            && walkingBodyState && ( rawSpeed > 3.0f || state.Speed > 2.2f );
         const bool active = swimming || wading;
 
-        if ( !active ) {
-            state.EmitTimer = 0.0f;
-            state.FootPhase = false;
-            state.Position = position;
-            continue;
+        const float targetStrength = swimming
+            ? std::clamp(
+                0.12f + state.Speed * 0.0032f
+                    + (bodyState == NPC_BODY_DIVE ? 0.10f : 0.0f),
+                0.12f, 0.95f )
+            : (wading
+                ? std::clamp( 0.10f + state.Speed * 0.0020f, 0.10f, 0.62f )
+                : 0.0f);
+        const float wakeResponse = 1.0f - std::exp( -(active ? 10.0f : 7.0f) * deltaTime );
+        state.WakeStrength += (targetStrength - state.WakeStrength) * wakeResponse;
+        if ( active ) {
+            state.WakeMode = swimming ? 0.0f : 1.0f;
+        } else {
+            // Let the last wake fade out briefly after leaving the water.
+            state.Velocity.x *= std::exp( -8.0f * deltaTime );
+            state.Velocity.z *= std::exp( -8.0f * deltaTime );
         }
 
-        state.EmitTimer -= deltaTime;
-        if ( state.EmitTimer <= 0.0f ) {
-            XMFLOAT3 eventPosition = position;
-            float strength = swimming ? ( bodyState == NPC_BODY_DIVE ? 1.0f : 0.85f ) : 0.55f;
-
-            if ( wading ) {
-                // Alternate a small lateral offset to read as foot-driven
-                // displacement instead of a ring locked to the pelvis.
-                const float invMoveDistance = moveDistance > 0.001f ? 1.0f / moveDistance : 0.0f;
-                const float dirX = moveDX * invMoveDistance;
-                const float dirZ = moveDZ * invMoveDistance;
-                const float sideX = -dirZ;
-                const float sideZ = dirX;
-                const float side = state.FootPhase ? -18.0f : 18.0f;
-                eventPosition.x += sideX * side;
-                eventPosition.z += sideZ * side;
-                strength = std::clamp( 0.45f + speed * 0.0025f, 0.45f, 0.85f );
-            }
-
-            AddWaterDisplacementEvent( eventPosition, strength );
-            state.EmitTimer = swimming
-                ? ( bodyState == NPC_BODY_DIVE ? 0.28f : 0.40f )
-                : std::clamp( 0.55f - speed * 0.0015f, 0.27f, 0.55f );
-            state.FootPhase = !state.FootPhase;
+        if ( state.WakeStrength > 0.015f ) {
+            AddWaterDisplacementWake(
+                position, state.Velocity, state.WakeStrength, state.WakeMode );
         }
 
         state.Position = position;
@@ -8414,7 +8430,8 @@ void GothicAPI::SetFrameProcessedTexturesReady() {
 }
 
 /** Draws a morphmesh */
-void GothicAPI::DrawMorphMesh( zCMorphMesh* msh, std::map<zCMaterial*, std::vector<MeshInfo*>>& meshes ) {
+void GothicAPI::DrawMorphMesh( zCMorphMesh* msh, std::map<zCMaterial*, std::vector<MeshInfo*>>& meshes,
+    float materialClassMarker ) {
     zCProgMeshProto* morphMesh = msh->GetMorphMesh();
     if ( !morphMesh )
         return;
@@ -8454,7 +8471,7 @@ void GothicAPI::DrawMorphMesh( zCMorphMesh* msh, std::map<zCMaterial*, std::vect
                 if ( isZPrepass ) {
                     texture->GetSurface()->GetEngineTexture()->BindToPixelShader( 0 );
                 } else {
-                    if ( !g->BindTextureNRFX( texture, bindShader ) ) {
+                    if ( !g->BindTextureNRFX( texture, bindShader, true, materialClassMarker ) ) {
                         continue;
                     }
                     bindFixedFunctionState();

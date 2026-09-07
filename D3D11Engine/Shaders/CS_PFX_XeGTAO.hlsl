@@ -1,5 +1,6 @@
-// XeGTAO integration for GD3D11. The algorithm itself is the unmodified MIT
-// licensed Intel/GameTechDev implementation in XeGTAO/XeGTAO.h(lsli).
+// XeGTAO integration for GD3D11. The core algorithm is based on the MIT
+// licensed Intel/GameTechDev implementation; the local receiver-mask hook
+// only bypasses AO evaluation for explicitly marked NPC receiver pixels.
 #include "DS_Defines.h"
 
 #define VA_SATURATE( x ) saturate( x )
@@ -19,6 +20,7 @@ SamplerState g_samplerPointClamp : register( s0 );
 Texture2D<float>     g_srcRawDepth         : register( t0 );
 Texture2D<lpfloat>   g_srcWorkingDepth     : register( t0 );
 Texture2D<float2>    g_srcNormalmap        : register( t1 );
+Texture2D<float>     g_srcNpcMask          : register( t2 );
 Texture2D<uint>      g_srcHilbertLUT       : register( t5 );
 Texture2D<uint>      g_srcWorkingAOTerm    : register( t0 );
 Texture2D<lpfloat>   g_srcWorkingEdges     : register( t1 );
@@ -56,28 +58,32 @@ void CSPrefilterDepths16x16( uint2 dispatchThreadID : SV_DispatchThreadID, uint2
 void CSGTAOLow( uint2 pixCoord : SV_DispatchThreadID )
 {
     XeGTAO_MainPass( pixCoord, 1, 2, SpatioTemporalNoise( pixCoord, g_GTAOConsts.NoiseIndex ), LoadNormal( pixCoord ),
-        g_GTAOConsts, g_srcWorkingDepth, g_samplerPointClamp, g_outWorkingAOTerm, g_outWorkingEdges );
+        g_GTAOConsts, g_srcWorkingDepth, g_samplerPointClamp, g_outWorkingAOTerm, g_outWorkingEdges,
+        g_srcNpcMask.Load( int3( pixCoord, 0 ) ) > 0.5f );
 }
 
 [numthreads( XE_GTAO_NUMTHREADS_X, XE_GTAO_NUMTHREADS_Y, 1 )]
 void CSGTAOMedium( uint2 pixCoord : SV_DispatchThreadID )
 {
     XeGTAO_MainPass( pixCoord, 2, 2, SpatioTemporalNoise( pixCoord, g_GTAOConsts.NoiseIndex ), LoadNormal( pixCoord ),
-        g_GTAOConsts, g_srcWorkingDepth, g_samplerPointClamp, g_outWorkingAOTerm, g_outWorkingEdges );
+        g_GTAOConsts, g_srcWorkingDepth, g_samplerPointClamp, g_outWorkingAOTerm, g_outWorkingEdges,
+        g_srcNpcMask.Load( int3( pixCoord, 0 ) ) > 0.5f );
 }
 
 [numthreads( XE_GTAO_NUMTHREADS_X, XE_GTAO_NUMTHREADS_Y, 1 )]
 void CSGTAOHigh( uint2 pixCoord : SV_DispatchThreadID )
 {
     XeGTAO_MainPass( pixCoord, 3, 3, SpatioTemporalNoise( pixCoord, g_GTAOConsts.NoiseIndex ), LoadNormal( pixCoord ),
-        g_GTAOConsts, g_srcWorkingDepth, g_samplerPointClamp, g_outWorkingAOTerm, g_outWorkingEdges );
+        g_GTAOConsts, g_srcWorkingDepth, g_samplerPointClamp, g_outWorkingAOTerm, g_outWorkingEdges,
+        g_srcNpcMask.Load( int3( pixCoord, 0 ) ) > 0.5f );
 }
 
 [numthreads( XE_GTAO_NUMTHREADS_X, XE_GTAO_NUMTHREADS_Y, 1 )]
 void CSGTAOUltra( uint2 pixCoord : SV_DispatchThreadID )
 {
     XeGTAO_MainPass( pixCoord, 9, 3, SpatioTemporalNoise( pixCoord, g_GTAOConsts.NoiseIndex ), LoadNormal( pixCoord ),
-        g_GTAOConsts, g_srcWorkingDepth, g_samplerPointClamp, g_outWorkingAOTerm, g_outWorkingEdges );
+        g_GTAOConsts, g_srcWorkingDepth, g_samplerPointClamp, g_outWorkingAOTerm, g_outWorkingEdges,
+        g_srcNpcMask.Load( int3( pixCoord, 0 ) ) > 0.5f );
 }
 
 [numthreads( XE_GTAO_NUMTHREADS_X, XE_GTAO_NUMTHREADS_Y, 1 )]
