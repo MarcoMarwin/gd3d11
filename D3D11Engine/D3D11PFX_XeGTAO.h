@@ -11,6 +11,7 @@ public:
     XRESULT Render( RenderToTextureBuffer* fxbuffer ) override { return XR_FAILED; }
     XRESULT Render( ID3D11ShaderResourceView* depthSRV,
                     ID3D11ShaderResourceView* normalsSRV,
+                    ID3D11ShaderResourceView* npcMaskSRV,
                     ID3D11RenderTargetView* outputRTV );
 
 private:

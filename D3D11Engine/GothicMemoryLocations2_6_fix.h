@@ -169,6 +169,9 @@ struct GothicMemoryLocations {
         static const unsigned int IsAPlayer = 0x007425A0;
         static const unsigned int GetName = 0x0072F820;
         static const unsigned int HasFlag = 0x007309E0;
+        // Start of oCNpc's five-word bitfield block. In G2 2.6 the native
+        // bodyState bitfield starts in the fifth word of this block.
+        static const unsigned int Offset_Bitfield = 0x075C;
     };
     
     struct zCViewDraw {

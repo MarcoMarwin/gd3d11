@@ -172,6 +172,7 @@ FORWARD_PLUS_PS_OUTPUT PSMain( PS_INPUT Input )
 	// Match Kirides Nightly temporal masks for opaque world geometry.
 	output.vTransparencyAndCompositionMask = 0.0f;
 	output.vReactiveMask = GetFsr3DialogReactiveMask();
+	output.vNpcMask = 0.0f;
 
 	float2 materialUV = Input.vTexcoord;
 #if NORMALMAPPING == 1
@@ -215,6 +216,7 @@ FORWARD_PLUS_PS_OUTPUT PSMain( PS_INPUT Input )
 	float vertLighting = Input.vDiffuse.y;
 	float twoSidedBacklitMaterial = MI_Color.a < -1.5f ? 1.0f : 0.0f;
 	float npcMaterial = (MI_Color.a < -0.5f && MI_Color.a > -2.0f) ? 1.0f : 0.0f;
+	output.vNpcMask = npcMaterial;
 	// MI_Color.a is also used as a private draw-class marker. Values below
 	// -0.1 identify all VOB/NPC pixels for water shoreline handling without
 	// changing the existing NPC and two-sided vegetation lighting classes.
@@ -330,6 +332,7 @@ DEFERRED_PS_OUTPUT PSMain( PS_INPUT Input ) : SV_TARGET
 	// Match Kirides Nightly temporal masks for opaque world geometry.
 	output.vTransparencyAndCompositionMask = 0.0f;
 	output.vReactiveMask = GetFsr3DialogReactiveMask();
+	output.vNpcMask = 0.0f;
 
 	float3 wsPosition = mul(float4(Input.vViewPosition, 1.0f), WindowCutoutInvView).xyz;
 	ClipWindowCutouts(wsPosition, Input.vPosition.xy);
@@ -380,6 +383,7 @@ DEFERRED_PS_OUTPUT PSMain( PS_INPUT Input ) : SV_TARGET
 	
 	float deferredSpecIntensity = MI_SpecularIntensity * fx.r;
 	float deferredSpecPower = MI_SpecularPower * fx.g;
+	output.vNpcMask = (MI_Color.a < -0.5f && MI_Color.a > -2.0f) ? 1.0f : 0.0f;
 	// Encode two-sided vegetation and NPC draw classes in the otherwise non-negative
 	// specular-intensity channel while preserving the existing vegetation marker.
 	output.vSI_SP.x = MI_Color.a < -1.5f ? -(deferredSpecIntensity + 3.0f)

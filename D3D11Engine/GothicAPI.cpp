@@ -82,6 +82,36 @@ auto CompareGhostDistance = []( const TransparencyVobInfo& a, const Transparency
 
 extern float vobAnimation_WindStrength;
 
+bool IsLegacyWaterRingTexture( zCTexture* texture ) {
+    if ( !texture ) {
+        return false;
+    }
+
+    std::string name = texture->GetNameWithoutExt();
+    const size_t slash = name.find_last_of( "\\/" );
+    if ( slash != std::string::npos ) {
+        name.erase( 0, slash + 1 );
+    }
+
+    for ( char& c : name ) {
+        if ( c >= 'a' && c <= 'z' ) {
+            c = static_cast<char>( c - 'a' + 'A' );
+        }
+    }
+
+    if ( name == "WATERRING" ) {
+        return true;
+    }
+
+    // Gothic's animated variants are named WaterRing_A0 ... WaterRing_A7.
+    if ( name.rfind( "WATERRING_A", 0 ) != 0 || name.size() <= 11 ) {
+        return false;
+    }
+    return std::all_of( name.begin() + 11, name.end(), []( char c ) {
+        return c >= '0' && c <= '9';
+    } );
+}
+
 namespace {
     struct ParticleTextureReplacement {
         const char* darkName;
@@ -920,6 +950,8 @@ GothicAPI::GothicAPI() {
     PointlightAnimatedSkeletalVobs.reserve(300);
     PointlightAnimatedVobCasters.reserve(100);
     DynamicallyAddedVobs.reserve(100);
+    WaterDisplacementEvents.reserve( 8 );
+    WaterDisplacementActors.reserve( 64 );
 
 }
 
@@ -1606,6 +1638,11 @@ void GothicAPI::ResetVobs() {
         std::atomic_bool& flag;
         ~ResetGuard() { flag.store( false, std::memory_order_release ); }
     } resetGuard{ ResettingVobs };
+
+    WaterDisplacementEvents.clear();
+    WaterDisplacementActors.clear();
+    WaterDisplacementUpdateSerial = 0;
+    WaterDisplacementLastFrame = ~DWORD( 0 );
 
     CameraReplacementPtr = nullptr;
     CurrentCamera = nullptr;
@@ -2930,6 +2967,8 @@ void GothicAPI::LeaveResourceCriticalSection() {
 void GothicAPI::OnRemovedVob( zCVob* vob, zCWorld* world ) {
     if ( !vob )
         return;
+
+    WaterDisplacementActors.erase( vob );
 
     if ( Engine::GraphicsEngine ) {
         Engine::GraphicsEngine->OnVobRemovedFromWorld( vob );
@@ -7492,6 +7531,190 @@ void GothicAPI::SetPlayerPosition( const XMFLOAT3& pos ) {
 /** Returns the player-vob */
 zCVob* GothicAPI::GetPlayerVob() {
     return oCGame::GetPlayer();
+}
+
+void GothicAPI::AddWaterDisplacementEvent( const XMFLOAT3& position, float strength ) {
+    strength = std::clamp( strength, 0.0f, 1.0f );
+    if ( strength <= 0.0f ) {
+        return;
+    }
+
+    // Merge same-frame/nearby emissions. This prevents a crowded shoreline
+    // from producing a pile of almost identical shader events.
+    for ( WaterDisplacementEvent& event : WaterDisplacementEvents ) {
+        const float dx = event.Position.x - position.x;
+        const float dz = event.Position.z - position.z;
+        if ( event.Age < 0.10f && dx * dx + dz * dz < 24.0f * 24.0f ) {
+            event.Strength = std::max( event.Strength, strength );
+            return;
+        }
+    }
+
+    WaterDisplacementEvent event;
+    event.Position = position;
+    event.Strength = strength;
+
+    constexpr size_t MaxEvents = 8;
+    if ( WaterDisplacementEvents.size() < MaxEvents ) {
+        WaterDisplacementEvents.push_back( event );
+        return;
+    }
+
+    auto weakest = std::min_element(
+        WaterDisplacementEvents.begin(), WaterDisplacementEvents.end(),
+        []( const WaterDisplacementEvent& a, const WaterDisplacementEvent& b ) {
+            const float aScore = a.Strength * std::max( 0.0f, 1.0f - a.Age / 1.35f );
+            const float bScore = b.Strength * std::max( 0.0f, 1.0f - b.Age / 1.35f );
+            return aScore < bScore;
+        } );
+    const float weakestScore = weakest->Strength * std::max( 0.0f, 1.0f - weakest->Age / 1.35f );
+    if ( strength > weakestScore ) {
+        *weakest = event;
+    }
+}
+
+void GothicAPI::UpdateWaterDisplacement() {
+    const DWORD frame = GetTotalTimeDW();
+    if ( frame == WaterDisplacementLastFrame ) {
+        return;
+    }
+    WaterDisplacementLastFrame = frame;
+
+    const float deltaTime = std::clamp( GetDeltaTime(), 0.0f, 0.10f );
+    constexpr float EventLifetime = 1.35f;
+    constexpr float MaxActorDistance = 3200.0f;
+    constexpr float MaxActorDistanceSq = MaxActorDistance * MaxActorDistance;
+
+    for ( WaterDisplacementEvent& event : WaterDisplacementEvents ) {
+        event.Age += deltaTime;
+    }
+    WaterDisplacementEvents.erase(
+        std::remove_if( WaterDisplacementEvents.begin(), WaterDisplacementEvents.end(),
+            []( const WaterDisplacementEvent& event ) { return event.Age > EventLifetime; } ),
+        WaterDisplacementEvents.end() );
+
+    ++WaterDisplacementUpdateSerial;
+    const XMFLOAT3 cameraPosition = GetCameraPosition();
+
+    for ( SkeletalVobInfo* vobInfo : SkeletalMeshVobs ) {
+        if ( !vobInfo || !vobInfo->Vob || vobInfo->Vob->GetVobType() != zVOB_TYPE_NSC ) {
+            continue;
+        }
+
+        oCNPC* npc = static_cast<oCNPC*>( vobInfo->Vob );
+        if ( !npc->GetShowVisual() ) {
+            continue;
+        }
+
+        const XMFLOAT3 position = npc->GetPositionWorld();
+        const float cameraDX = position.x - cameraPosition.x;
+        const float cameraDZ = position.z - cameraPosition.z;
+        if ( cameraDX * cameraDX + cameraDZ * cameraDZ > MaxActorDistanceSq ) {
+            auto stateIt = WaterDisplacementActors.find( npc );
+            if ( stateIt != WaterDisplacementActors.end() ) {
+                stateIt->second.LastSeenUpdate = WaterDisplacementUpdateSerial;
+            }
+            continue;
+        }
+
+        auto stateIt = WaterDisplacementActors.find( npc );
+        if ( stateIt == WaterDisplacementActors.end() ) {
+            stateIt = WaterDisplacementActors.emplace( npc, WaterDisplacementActorState{} ).first;
+        }
+        WaterDisplacementActorState& state = stateIt->second;
+        state.LastSeenUpdate = WaterDisplacementUpdateSerial;
+
+        if ( !state.Initialized ) {
+            state.Position = position;
+            state.Initialized = true;
+            continue;
+        }
+
+        const float moveDX = position.x - state.Position.x;
+        const float moveDZ = position.z - state.Position.z;
+        const float moveDistance = std::sqrt( moveDX * moveDX + moveDZ * moveDZ );
+        const float speed = deltaTime > 0.001f ? moveDistance / deltaTime : 0.0f;
+
+        // A large jump is a teleport/reset, not a water interaction. Re-anchor
+        // the actor so a teleport cannot leave a long streak of ripples.
+        if ( moveDistance > 500.0f ) {
+            state.Position = position;
+            state.EmitTimer = 0.0f;
+            state.FootPhase = false;
+            continue;
+        }
+
+        int bodyState = -1;
+#if defined(BUILD_GOTHIC_2_6_fix) && !defined(BUILD_SPACER)
+        bodyState = npc->GetBodyState() & NPC_BODY_STATE_MASK;
+#endif
+
+        zCModel* model = static_cast<zCModel*>( npc->GetVisual() );
+        const bool hasLocomotionAnimation = model
+            && model->GetNumActiveAnimations() > 0
+            && !model->IdleAnimationRunning();
+
+        const bool swimming = hasLocomotionAnimation
+            && (bodyState == NPC_BODY_SWIM || bodyState == NPC_BODY_DIVE);
+
+        bool waterGroundContact = false;
+        if ( zCPolygon* groundPolygon = npc->GetGroundPoly() ) {
+            if ( zCMaterial* groundMaterial = groundPolygon->GetMaterial() ) {
+                waterGroundContact = groundMaterial->GetMatGroup() == zMAT_GROUP_WATER;
+            }
+        }
+
+        const bool walkingBodyState = bodyState == NPC_BODY_WALK
+            || bodyState == NPC_BODY_SNEAK
+            || bodyState == NPC_BODY_RUN
+            || bodyState == NPC_BODY_SPRINT;
+        const bool wading = waterGroundContact && hasLocomotionAnimation
+            && walkingBodyState && speed > 3.0f;
+        const bool active = swimming || wading;
+
+        if ( !active ) {
+            state.EmitTimer = 0.0f;
+            state.FootPhase = false;
+            state.Position = position;
+            continue;
+        }
+
+        state.EmitTimer -= deltaTime;
+        if ( state.EmitTimer <= 0.0f ) {
+            XMFLOAT3 eventPosition = position;
+            float strength = swimming ? ( bodyState == NPC_BODY_DIVE ? 1.0f : 0.85f ) : 0.55f;
+
+            if ( wading ) {
+                // Alternate a small lateral offset to read as foot-driven
+                // displacement instead of a ring locked to the pelvis.
+                const float invMoveDistance = moveDistance > 0.001f ? 1.0f / moveDistance : 0.0f;
+                const float dirX = moveDX * invMoveDistance;
+                const float dirZ = moveDZ * invMoveDistance;
+                const float sideX = -dirZ;
+                const float sideZ = dirX;
+                const float side = state.FootPhase ? -18.0f : 18.0f;
+                eventPosition.x += sideX * side;
+                eventPosition.z += sideZ * side;
+                strength = std::clamp( 0.45f + speed * 0.0025f, 0.45f, 0.85f );
+            }
+
+            AddWaterDisplacementEvent( eventPosition, strength );
+            state.EmitTimer = swimming
+                ? ( bodyState == NPC_BODY_DIVE ? 0.28f : 0.40f )
+                : std::clamp( 0.55f - speed * 0.0015f, 0.27f, 0.55f );
+            state.FootPhase = !state.FootPhase;
+        }
+
+        state.Position = position;
+    }
+
+    for ( auto it = WaterDisplacementActors.begin(); it != WaterDisplacementActors.end(); ) {
+        if ( it->second.LastSeenUpdate != WaterDisplacementUpdateSerial ) {
+            it = WaterDisplacementActors.erase( it );
+        } else {
+            ++it;
+        }
+    }
 }
 
 size_t GothicAPI::CollectNearbyNpcInteractionPositions( const XMFLOAT3& center, float maxDistanceWorld, size_t maxCount, float4* outPositions ) {

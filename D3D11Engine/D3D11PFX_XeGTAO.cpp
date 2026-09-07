@@ -154,8 +154,9 @@ bool D3D11PFX_XeGTAO::EnsureResources( UINT width, UINT height ) {
 
 XRESULT D3D11PFX_XeGTAO::Render( ID3D11ShaderResourceView* depthSRV,
                                   ID3D11ShaderResourceView* normalsSRV,
+                                  ID3D11ShaderResourceView* npcMaskSRV,
                                   ID3D11RenderTargetView* outputRTV ) {
-    if ( !depthSRV || !normalsSRV || !outputRTV ) return XR_FAILED;
+    if ( !depthSRV || !normalsSRV || !npcMaskSRV || !outputRTV ) return XR_FAILED;
 
     auto* engine = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
     auto& context = engine->GetContext();
@@ -258,11 +259,11 @@ XRESULT D3D11PFX_XeGTAO::Render( ID3D11ShaderResourceView* depthSRV,
     viewport.MaxDepth = 1.0f;
     context->RSSetViewports( 1, &viewport );
     context->OMSetRenderTargets( 1, &outputRTV, nullptr );
-    ID3D11ShaderResourceView* finalAO = source->unormSRV.Get();
-    context->PSSetShaderResources( 0, 1, &finalAO );
+    ID3D11ShaderResourceView* finalSRVs[2] = { source->unormSRV.Get(), npcMaskSRV };
+    context->PSSetShaderResources( 0, 2, finalSRVs );
     context->PSSetSamplers( 0, 1, m_pointClampSampler.GetAddressOf() );
     FxRenderer->DrawFullScreenQuad();
-    context->PSSetShaderResources( 0, 1, nullSRVs );
+    context->PSSetShaderResources( 0, 2, nullSRVs );
 
     Engine::GAPI->GetRendererState().BlendState.SetDefault();
     Engine::GAPI->GetRendererState().BlendState.SetDirty();

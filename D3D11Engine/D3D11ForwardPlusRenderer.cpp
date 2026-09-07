@@ -31,15 +31,18 @@ void D3D11ForwardPlusRenderer::AddGeometryPasses(
     RGResourceHandle backBufferHandle,
     RGResourceHandle& outNormalsResource,
     RGResourceHandle& outSpecularResource,
+    RGResourceHandle& outNpcMaskResource,
     RGResourceHandle& outReactiveMaskResource,
     RGResourceHandle& outTransparencyAndCompositionMaskResource ) {
 
     RGResourceHandle normalsResource = RG_INVALID_HANDLE;
     RGResourceHandle specularResource = RG_INVALID_HANDLE;
+    RGResourceHandle npcMaskResource = RG_INVALID_HANDLE;
     RGResourceHandle reactiveMaskResource = RG_INVALID_HANDLE;
     RGResourceHandle transparencyAndCompositionMaskResource = RG_INVALID_HANDLE;
     RGResourceHandle shadowMaskResource = RG_INVALID_HANDLE;
     const auto& rendererSettings = Engine::GAPI->GetRendererState().RendererSettings;
+    const bool xeGTAOActive = rendererSettings.AoMode == AOMode::AO_XEGTAO;
     const bool fsr3MasksActive = rendererSettings.AntiAliasingMode == GothicRendererSettings::AA_FSR3
         && rendererSettings.Upscaler == GothicRendererSettings::UPSCALER_FSR_3;
     const bool useScreenSpaceShadowMask = rendererSettings.EnableShadows
@@ -193,6 +196,9 @@ void D3D11ForwardPlusRenderer::AddGeometryPasses(
         auto size = engine.GetResolution();
         normalsResource = builder.CreateTexture( { static_cast<uint32_t>( size.x ), static_cast<uint32_t>( size.y ), DXGI_FORMAT_R16G16_FLOAT, L"GBufferNormals" } );
         specularResource = builder.CreateTexture( { static_cast<uint32_t>( size.x ), static_cast<uint32_t>( size.y ), DXGI_FORMAT_R16G16B16A16_FLOAT, L"GBufferSpecular" } );
+        if ( xeGTAOActive ) {
+            npcMaskResource = builder.CreateTexture( { static_cast<uint32_t>( size.x ), static_cast<uint32_t>( size.y ), DXGI_FORMAT_R8_UNORM, L"GBufferNpcMask" } );
+        }
         if ( fsr3MasksActive ) {
             reactiveMaskResource = builder.CreateTexture( { static_cast<uint32_t>( size.x ), static_cast<uint32_t>( size.y ), DXGI_FORMAT_R8_UNORM, L"ReactiveMask" } );
             transparencyAndCompositionMaskResource = builder.CreateTexture( { static_cast<uint32_t>( size.x ), static_cast<uint32_t>( size.y ), DXGI_FORMAT_R8_UNORM, L"TransparencyAndCompositionMask" } );
@@ -203,18 +209,22 @@ void D3D11ForwardPlusRenderer::AddGeometryPasses(
         builder.Write( colorResource );
         builder.Write( normalsResource );
         builder.Write( specularResource );
+        if ( xeGTAOActive ) {
+            builder.Write( npcMaskResource );
+        }
         builder.Write( backBufferHandle );
         if ( useScreenSpaceShadowMask && shadowMaskResource != RG_INVALID_HANDLE ) {
             builder.Read( shadowMaskResource );
         }
 
-        pass.m_executeCallback = [this, &engine, colorResource, normalsResource, specularResource, reactiveMaskResource, transparencyAndCompositionMaskResource, velocityBufferHandle, shadowMaskResource, useScreenSpaceShadowMask, fsr3MasksActive]( const RenderGraph& graph ) -> void {
+        pass.m_executeCallback = [this, &engine, colorResource, normalsResource, specularResource, npcMaskResource, reactiveMaskResource, transparencyAndCompositionMaskResource, velocityBufferHandle, shadowMaskResource, useScreenSpaceShadowMask, xeGTAOActive, fsr3MasksActive]( const RenderGraph& graph ) -> void {
             TracyD3D11ZoneCGX( "D3D11ForwardPlusRenderer::Lit Geometry" );
             auto& context = engine.GetContext();
             auto* shadowMaps = engine.GetShadowMaps();
 
             auto normals = graph.GetPhysicalTexture( normalsResource );
             auto specular = graph.GetPhysicalTexture( specularResource );
+            auto npcMask = xeGTAOActive ? graph.GetPhysicalTexture( npcMaskResource ) : nullptr;
             auto reactiveMask = fsr3MasksActive ? graph.GetPhysicalTexture( reactiveMaskResource ) : nullptr;
             auto transparencyAndCompositionMask = fsr3MasksActive ? graph.GetPhysicalTexture( transparencyAndCompositionMaskResource ) : nullptr;
             auto velocityBuffer = fsr3MasksActive ? graph.GetPhysicalTexture( velocityBufferHandle ) : nullptr;
@@ -229,10 +239,11 @@ void D3D11ForwardPlusRenderer::AddGeometryPasses(
                 velocityBuffer ? velocityBuffer->GetRenderTargetView().Get() : nullptr,
                 transparencyAndCompositionMask ? transparencyAndCompositionMask->GetRenderTargetView().Get() : nullptr,
                 reactiveMask ? reactiveMask->GetRenderTargetView().Get() : nullptr,
+                npcMask ? npcMask->GetRenderTargetView().Get() : nullptr,
             };
 
             constexpr float black[] { 0.f, 0.f, 0.f, 0.f };
-            const UINT rtvCount = fsr3MasksActive ? 6u : 3u;
+            const UINT rtvCount = 7u;
             for ( UINT i = 1; i < rtvCount; i++ ) {
                 if ( rtvs[i] )
                     context->ClearRenderTargetView( rtvs[i], black );
@@ -337,6 +348,7 @@ void D3D11ForwardPlusRenderer::AddGeometryPasses(
 
     outNormalsResource = normalsResource;
     outSpecularResource = specularResource;
+    outNpcMaskResource = npcMaskResource;
     outReactiveMaskResource = reactiveMaskResource;
     outTransparencyAndCompositionMaskResource = transparencyAndCompositionMaskResource;
 }

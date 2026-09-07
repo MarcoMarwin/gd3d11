@@ -111,6 +111,7 @@ public:
 
     XRESULT RenderXeGTAO( ID3D11ShaderResourceView* depthSRV,
                             ID3D11ShaderResourceView* normalsSRV,
+                            ID3D11ShaderResourceView* npcMaskSRV,
                             ID3D11RenderTargetView* outputRTV );
 
     /** Accessors */

@@ -35,6 +35,14 @@ cbuffer WaterMaterialInfo : register(b3)
     float3 WM_Padding1;
 };
 
+cbuffer WaterDisplacementInfo : register(b4)
+{
+    // x/z = world position, y = event age in seconds, w = strength.
+    float4 WD_Events[8];
+    // x = event count, y = lifetime, z = maximum radius, w = normal strength.
+    float4 WD_Params;
+};
+
 float LinearizeWaterDepth(float d)
 {
     if (d <= 0.000001f) return 1000000.0f;
@@ -329,6 +337,51 @@ float2 CalculateWaterRainNormalDistortion(
     return impactRipple * ringVisibility * waterRainResponse * waterRingNormalStrength * (1.0f + ringShapeStrength);
 }
 
+float2 CalculateWaterActorDisplacement(
+    float2 worldXZ,
+    float horizontalWaterMask,
+    float waterTopSide,
+    out float ringMask)
+{
+    ringMask = 0.0f;
+    if ( WD_Params.x <= 0.0f )
+        return float2( 0.0f, 0.0f );
+
+    float2 ripple = float2( 0.0f, 0.0f );
+    const float life = max( WD_Params.y, 0.01f );
+    [unroll]
+    for ( int i = 0; i < 8; ++i )
+    {
+        float active = step( (float)i + 0.5f, WD_Params.x );
+        float phase = saturate( WD_Events[i].z / life );
+        float easedPhase = smoothstep( 0.0f, 1.0f, phase );
+        float2 delta = worldXZ - WD_Events[i].xy;
+        float distanceToEvent = length( delta );
+        float2 radialDirection = delta / max( distanceToEvent, 0.001f );
+
+        // The ring starts tight around the feet/body and expands into the
+        // water. Its fading width avoids a hard, decal-like edge.
+        float radius = lerp( 5.0f, WD_Params.z, easedPhase );
+        float width = lerp( 1.8f, 7.0f, easedPhase );
+        float ringDelta = ( distanceToEvent - radius ) / width;
+        float ring = exp2( -ringDelta * ringDelta * 2.35f );
+        ring *= pow( saturate( 1.0f - phase ), 1.15f );
+        ring *= active * saturate( WD_Events[i].w );
+
+        // A short central pulse sells the initial contact without leaving a
+        // permanent bright spot under swimming characters.
+        float centerPulse = exp2( -distanceToEvent * distanceToEvent * 0.10f );
+        centerPulse *= exp2( -phase * 20.0f ) * active * saturate( WD_Events[i].w );
+
+        ripple += radialDirection * ( ring * 0.78f - centerPulse * 0.22f );
+        ringMask = max( ringMask, ring + centerPulse * 0.35f );
+    }
+
+    const float visibility = saturate( horizontalWaterMask ) * saturate( waterTopSide );
+    ringMask *= visibility;
+    return ripple * visibility * WD_Params.w;
+}
+
 struct PS_INPUT
 {
     float2 vTexcoord : TEXCOORD0;
@@ -415,6 +468,12 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         rainAmount,
         horizontalWaterRainMask,
         waterRainTopSide);
+    float actorRingMask = 0.0f;
+    waterRainNormalDistortion += CalculateWaterActorDisplacement(
+        Input.vWorldPosition.xz,
+        horizontalWaterRainMask,
+        waterTopSide,
+        actorRingMask);
 
     bool ssrActive = ssrStrength > 0.0001f;
 
@@ -1176,6 +1235,10 @@ float3 skyReflection =
         maskOut = lerp(0.25f, 1.0f, step(0.5f, WM_DisableRainEffects));
     }
 
+    // Keep the displacement readable in daylight while retaining the scene's
+    // existing night darkening; the actual ring shape remains normal/reflection
+    // based instead of adding a second unlit texture layer.
+    finalColor *= 1.0f + actorRingMask * 0.045f * ( 1.0f - nightAmount );
     o.color = float4(max(finalColor, 0), 1);
     o.waterMask = maskOut;
     o.fsr3ReactiveMask = .45f;

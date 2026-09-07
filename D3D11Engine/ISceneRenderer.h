@@ -31,6 +31,7 @@ public:
         RGResourceHandle backBufferHandle,
         RGResourceHandle& outNormalsResource,
         RGResourceHandle& outSpecularResource,
+        RGResourceHandle& outNpcMaskResource,
         RGResourceHandle& outReactiveMaskResource,
         RGResourceHandle& outTransparencyAndCompositionMaskResource ) = 0;
 

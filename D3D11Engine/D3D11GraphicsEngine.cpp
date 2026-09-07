@@ -252,6 +252,12 @@ namespace
     };
     static_assert( sizeof( WaterMaterialInfoConstantBuffer ) == 48 );
 
+    struct WaterDisplacementConstantBuffer {
+        XMFLOAT4 WD_Events[8]; // world X/Z, age in seconds, strength
+        XMFLOAT4 WD_Params;    // event count, lifetime, max radius, normal strength
+    };
+    static_assert( sizeof( WaterDisplacementConstantBuffer ) == 144 );
+
     struct WaterAnimationTimeConstantBuffer {
         float M_TotalTime;
         float M_WaterWaveTime;
@@ -477,6 +483,20 @@ namespace
         // Used by ocean water; legacy water ignores it.
         wmcb.WM_CameraUnderwater = Engine::GAPI->IsUnderWater() ? 1.0f : 0.0f;
         wmcb.WM_Padding1 = XMFLOAT3( 0.0f, 0.0f, 0.0f );
+    }
+
+    void FillWaterDisplacementInfo( WaterDisplacementConstantBuffer& wdcb ) {
+        const auto& events = Engine::GAPI->GetWaterDisplacementEvents();
+        const size_t eventCount = std::min<size_t>( events.size(), 8 );
+        for ( size_t i = 0; i < eventCount; ++i ) {
+            const WaterDisplacementEvent& event = events[i];
+            wdcb.WD_Events[i] = XMFLOAT4(
+                event.Position.x, event.Position.z, event.Age, event.Strength );
+        }
+
+        wdcb.WD_Params = XMFLOAT4(
+            static_cast<float>( eventCount ),
+            1.35f, 260.0f, 0.65f );
     }
 
     float4 ComputeTransparencyTextureFactor( zCMaterial* material ) {
@@ -5241,6 +5261,7 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
     // Clear textures from the last frame
     RenderedVobs.clear();
     FrameWaterSurfaces.clear();
+    Engine::GAPI->UpdateWaterDisplacement();
     FrameTransparencyMeshes.clear();
     FrameTransparencyMeshesPortal.clear();
 
@@ -5299,6 +5320,7 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
 
     RGResourceHandle normalsResource;
     RGResourceHandle specularResource;
+    RGResourceHandle npcMaskResource;
     RGResourceHandle reactiveMaskResource;
     RGResourceHandle transparencyAndCompositionMaskResource;
     // Re-evaluate active renderer each frame (allows runtime switching)
@@ -5309,7 +5331,7 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
     }
     ActiveSceneRenderer->AddGeometryPasses( graph, *this,
         colorResource, velocityBufferHandle, backBufferHandle,
-        normalsResource, specularResource, reactiveMaskResource,
+        normalsResource, specularResource, npcMaskResource, reactiveMaskResource,
         transparencyAndCompositionMaskResource );
 
     graph.AddPass( RG_PASS_NAME("Draw ParticleFX #1"), [&]( RGBuilder& builder, RenderPass& pass ) {
@@ -5347,15 +5369,18 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
     if ( rendererState.RendererSettings.AoMode == AOMode::AO_XEGTAO ) {
         graph.AddPass( RG_PASS_NAME("XeGTAO"), [&]( RGBuilder& builder, RenderPass& pass ) {
             builder.Read( normalsResource );
+            builder.Read( npcMaskResource );
             builder.Write( backBufferHandle );
 
-            pass.m_executeCallback = [this, normalsResource, backBufferHandle]( const RenderGraph& graph ) {
+            pass.m_executeCallback = [this, normalsResource, npcMaskResource, backBufferHandle]( const RenderGraph& graph ) {
                 TracyD3D11ZoneCGX( "D3D11GraphicsEngine::Draw XeGTAO" );
                 auto normalsTexture = graph.GetPhysicalTexture( normalsResource );
+                auto npcMaskTexture = graph.GetPhysicalTexture( npcMaskResource );
                 auto backBuffer = graph.GetPhysicalTexture( backBufferHandle );
                 PfxRenderer->RenderXeGTAO(
                     GetDepthBufferCopy()->GetShaderResView().Get(),
                     normalsTexture->GetShaderResView().Get(),
+                    npcMaskTexture->GetShaderResView().Get(),
                     backBuffer->GetRenderTargetView().Get() );
                 GetContext()->PSSetSamplers( 0, 1, DefaultSamplerState.GetAddressOf() );
             };
@@ -7139,6 +7164,11 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
         UpdateRefractionViewProjection( ricb );
 
         ActivePS->GetBuffer( "RefractionInfo" ).Update( &ricb ).Bind();
+
+        WaterDisplacementConstantBuffer wdcb = {};
+        FillWaterDisplacementInfo( wdcb );
+        ActivePS->GetBuffer( "WaterDisplacementInfo" ).Update( &wdcb ).Bind();
+
         // Bind the simple reflection cube as a safe fallback. The water shader controls
         // its visibility: full strength when Water Effects or dynamic SSR are off,
         // and only in masked/missing SSR areas when dynamic SSR is active.
@@ -10723,6 +10753,11 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
 
         zCTexture* texture = material->GetTexture();
         if ( !texture ) {
+            continue;
+        }
+        if ( IsLegacyWaterRingTexture( texture ) ) {
+            // Water displacement is now generated in the water shader. Do not
+            // let the old animated WaterRing decal add a second, unlit ring.
             continue;
         }
 

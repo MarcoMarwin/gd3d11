@@ -252,6 +252,15 @@ class MyDirectDrawSurface7;
 class zCMorphMesh;
 class zCDecal;
 
+/** Identifies the legacy animated water-ring visual so the renderer can suppress it. */
+bool IsLegacyWaterRingTexture( zCTexture* texture );
+
+struct WaterDisplacementEvent {
+    XMFLOAT3 Position = XMFLOAT3( 0.0f, 0.0f, 0.0f );
+    float Age = 0.0f;
+    float Strength = 0.0f;
+};
+
 class GothicAPI {
     friend struct MaterialInfo;
 public:
@@ -693,6 +702,12 @@ public:
     /** Collects nearby NPC positions for local vegetation interaction. */
     size_t CollectNearbyNpcInteractionPositions( const XMFLOAT3& center, float maxDistanceWorld, size_t maxCount, float4* outPositions );
 
+    /** Advances and collects the small set of active water-displacement events. */
+    void UpdateWaterDisplacement();
+
+    /** Returns the events prepared for the current frame's water shader. */
+    const std::vector<WaterDisplacementEvent>& GetWaterDisplacementEvents() const { return WaterDisplacementEvents; }
+
     /** Returns the map of static mesh visuals */
     const gtl::flat_hash_map<zCProgMeshProto*, MeshVisualInfo*>& GetStaticMeshVisuals() { return StaticMeshVisuals; }
 
@@ -832,6 +847,8 @@ private:
     void BuildBspVobMapCacheHelper( zCBspBase* base );
     void BuildBspLeafLinearCache();
 
+    void AddWaterDisplacementEvent( const XMFLOAT3& position, float strength );
+
     /** Puts the custom-polygons into the bsp-tree */
     void PutCustomPolygonsIntoBspTree();
     void PutCustomPolygonsIntoBspTreeRec( BspInfo* base );
@@ -880,6 +897,19 @@ private:
     std::vector<zCVob*> ParticleEffectVobs;
     std::vector<zCVob*> DecalVobs;
     std::unordered_map<zCVob*, std::string> tempParticleNames;
+
+    struct WaterDisplacementActorState {
+        XMFLOAT3 Position = XMFLOAT3( 0.0f, 0.0f, 0.0f );
+        float EmitTimer = 0.0f;
+        bool Initialized = false;
+        bool FootPhase = false;
+        uint64_t LastSeenUpdate = 0;
+    };
+
+    std::vector<WaterDisplacementEvent> WaterDisplacementEvents;
+    std::unordered_map<zCVob*, WaterDisplacementActorState> WaterDisplacementActors;
+    uint64_t WaterDisplacementUpdateSerial = 0;
+    DWORD WaterDisplacementLastFrame = ~DWORD( 0 );
 
     /** List of Meshes derived from a zCParticleFX-Visual */
     std::unordered_map<zCVob*, MeshVisualInfo*> ParticleEffectProgMeshes;

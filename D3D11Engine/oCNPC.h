@@ -14,6 +14,19 @@ enum oCNPCFlags : int
     NPC_FLAG_GHOST = (1 << 2)
 };
 
+// The lower five bits are the native locomotion/body-state value. The upper
+// bits are modifiers, so callers must mask before comparing these values.
+enum oCNPCBodyState : int
+{
+    NPC_BODY_WALK = 1,
+    NPC_BODY_SNEAK = 2,
+    NPC_BODY_RUN = 3,
+    NPC_BODY_SPRINT = 4,
+    NPC_BODY_SWIM = 5,
+    NPC_BODY_DIVE = 7,
+    NPC_BODY_STATE_MASK = 0x1F
+};
+
 class oCNPC : public zCVob {
 public:
     static const zCClassDef* GetStaticClassDef() {
@@ -84,6 +97,22 @@ public:
     int IsAPlayer() {
         return (this == *reinterpret_cast<oCNPC**>(GothicMemoryLocations::oCGame::Var_Player));
     }
+
+#if defined(BUILD_GOTHIC_2_6_fix) && !defined(BUILD_SPACER)
+    int GetBodyState() {
+        const auto* bitfields = reinterpret_cast<const unsigned int*>(
+            THISPTR_OFFSET( GothicMemoryLocations::oCNPC::Offset_Bitfield ) );
+        // MSVC starts bodyState in the fifth 32-bit allocation unit after
+        // the preceding NPC bitfields. Only the lower five bits are the
+        // locomotion state; higher bits contain body-state modifiers.
+        return static_cast<int>( bitfields[4] & NPC_BODY_STATE_MASK );
+    }
+#else
+    int GetBodyState() {
+        return -1;
+    }
+#endif
+
     zSTRING GetName( int i = 0 ) {
         zSTRING str;
         reinterpret_cast<void( __fastcall* )( oCNPC*, int, zSTRING&, int )>( GothicMemoryLocations::oCNPC::GetName )( this, 0, str, i );
