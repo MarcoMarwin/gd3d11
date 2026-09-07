@@ -1018,3 +1018,4 @@
 - Korrekturpush: F11-Konfiguration für CSM-Intervalle entfernt (wieder als interne Konstanten); Zenith-Stabilisierung zurückgebaut; Fackel-Lichtfarben wärmer optimiert.
 - Korrekturpush: Zenith-Schattenstabilisierung korrigiert (Lazy-Updates werden bei fast senkrechtem Sonnenstand nun wieder sicher deaktiviert).
 - Korrekturpush: Zenith-Schattenstabilisierung wiederhergestellt (überarbeitete Vektor-Berechnung); Godrays im Low-Preset aktiviert; F11-Menü-Reihenfolge optimiert.
+- Korrekturpush: Zenith-Schattenstabilisierung vollständig auf den bewährten 226-Stand zurückgerollt (inkl. texel-genauer Richtungsaktualisierung und Kamera-Bewegungserkennung).

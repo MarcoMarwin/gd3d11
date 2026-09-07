@@ -137,14 +137,22 @@ void CalculateTemporalInterpolatedPosition(
     // Update the stored previous direction for next frame
     previousDir = dir;
 
-    // Match the stable Kirides DX12 direction quantization. Without this
-    // small grid, the light direction keeps moving between shadow-map texels
-    // even when the temporal interpolation has already converged.
-    const XMVECTOR scale = XMVectorReplicate( std::max( frequency, 1.0f ) );
-    dir = XMVectorMultiply( dir, scale );
-    dir = XMVectorRound( dir );
-    dir = XMVectorDivide( dir, scale );
-    outDir = XMVector3Normalize( dir );
+    // Keep the interpolated direction continuous. Cascade centers are already
+    // stabilized on a global shadow-texel grid in CalculateCascadeMatrices.
+    outDir = dir;
+}
+
+static bool ShadowDirectionMovedByOneTexel(
+    FXMVECTOR committedDirection,
+    FXMVECTOR targetDirection,
+    UINT shadowMapSize ) {
+    const float safeMapSize = static_cast<float>( std::max<UINT>( shadowMapSize, 1u ) );
+    // A cascade spans two radii, so 2 / resolution is approximately one
+    // projected texel of angular motion at the cascade radius.
+    const float texelAngle = 2.0f / safeMapSize;
+    const float deltaSq = XMVectorGetX( XMVector3LengthSq(
+        XMVectorSubtract( committedDirection, targetDirection ) ) );
+    return deltaSq >= texelAngle * texelAngle;
 }
 
 /// <summary>
@@ -228,8 +236,8 @@ static void CalculateCascadeMatrices(
     XMVECTOR centerLS = XMVector3TransformCoord( frustumCenter, tempLightView );
 
     // Snap the X and Y coordinates to the exact size of a shadow texel.
-    float snappedX = std::floor( XMVectorGetX( centerLS ) / texelSize ) * texelSize;
-    float snappedY = std::floor( XMVectorGetY( centerLS ) / texelSize ) * texelSize;
+    float snappedX = std::round( XMVectorGetX( centerLS ) / texelSize ) * texelSize;
+    float snappedY = std::round( XMVectorGetY( centerLS ) / texelSize ) * texelSize;
     float centerZ = XMVectorGetZ( centerLS );
 
     XMVECTOR snappedCenterLS = XMVectorSet( snappedX, snappedY, centerZ, 1.0f );
@@ -664,28 +672,41 @@ XRESULT D3D11ShadowMap::PrepareRender()
 
     // Use the sun during the day and Gothic's original moon orbit at night.
     const DirectionalLightState directionalLight = GetDirectionalLightState();
-    const XMVECTOR currentDir = StabilizeShadowDirectionAtZenith(
+    XMVECTOR currentDir = StabilizeShadowDirectionAtZenith(
         XMLoadFloat3( &directionalLight.Direction ) );
 
-    // Keep the same temporal direction path as Kirides. The light direction
-    // source above remains Gothic's established sun/moon direction logic.
+    // This is the complete 226 zenith path: smooth the direction, but commit
+    // it independently for each cascade after roughly one projected texel.
+    // The source direction remains the established sun/moon direction.
     static struct alignas(16) {
-        XMVECTOR PreviousLightDir;
-        XMVECTOR OldPosition;
-        XMVECTOR LightDir;
-        XMVECTOR Position;
-        bool initialized;
-    } lastCascadeData = {};
-
-    static struct {
         size_t frameCount;
+        std::array<XMVECTOR, MAX_CSM_CASCADES> committedLightDirs;
+        std::array<bool, MAX_CSM_CASCADES> lightDirInitialized;
     } perFrameCascadeData = {};
 
     static XMVECTOR s_previousLightDir = currentDir;
     static bool s_lightDirInitialized = false;
+    // A savegame load or a day/night switch can change the sky direction
+    // discontinuously. Do not interpolate through that jump for several
+    // seconds; rebuild all active cascade directions immediately.
+    bool resetCascadeDirections = false;
+    constexpr float maxContinuousLightDirectionDot = 0.9995f;
+    if ( s_lightDirInitialized &&
+        XMVectorGetX( XMVector3Dot( s_previousLightDir, currentDir ) ) < maxContinuousLightDirectionDot ) {
+        s_previousLightDir = currentDir;
+        resetCascadeDirections = true;
+    }
+
     XMVECTOR dir;
 
-    if ( settings.SmoothShadowCameraUpdate ) {
+    if ( resetCascadeDirections ) {
+        // A time-of-day jump (for example 08:00 -> 12:00) is not normal
+        // temporal motion. Apply the new light direction immediately instead
+        // of blending it over several frames.
+        dir = currentDir;
+        s_previousLightDir = currentDir;
+        s_lightDirInitialized = true;
+    } else if ( settings.SmoothShadowCameraUpdate ) {
         // Initialize on first frame
         if ( !s_lightDirInitialized ) {
             s_previousLightDir = currentDir;
@@ -703,39 +724,10 @@ XRESULT D3D11ShadowMap::PrepareRender()
         s_lightDirInitialized = true;
     }
 
-    if ( !lastCascadeData.initialized ) {
-        lastCascadeData.PreviousLightDir = currentDir;
-        lastCascadeData.initialized = true;
-    }
-    CalculateTemporalInterpolatedPosition(
-        currentDir,
-        lastCascadeData.PreviousLightDir,
-        lastCascadeData.LightDir,
-        500.0f );
-
-    // Kirides' hysteresis keeps small camera motion from rebuilding the
-    // shadow frusta while still allowing deliberate movement to advance them.
-    static XMVECTOR oldP = XMVectorZero();
-    XMVECTOR WorldShadowCP;
-    float cameraDistanceSq = 0.0f;
-    XMStoreFloat( &cameraDistanceSq, XMVector3LengthSq( oldP - cameraPositionXm ) );
-    constexpr float shadowAnchorDistanceSq = 64.0f * 64.0f;
-    if ( cameraDistanceSq < shadowAnchorDistanceSq ) {
-        WorldShadowCP = oldP;
-    } else {
-        oldP = cameraPositionXm;
-        WorldShadowCP = oldP;
-    }
-
-    XMStoreFloat( &cameraDistanceSq,
-        XMVector3LengthSq( lastCascadeData.OldPosition - cameraPositionXm ) );
-    if ( cameraDistanceSq < 160.0f * 160.0f ) {
-        lastCascadeData.Position = lastCascadeData.OldPosition;
-    } else {
-        lastCascadeData.OldPosition = cameraPositionXm;
-        lastCascadeData.Position = cameraPositionXm;
-    }
-
+    // Use the real camera position here. The per-cascade texel snap below is
+    // the only camera stabilization, which prevents a stale last-cascade
+    // anchor from exposing an empty map during the zenith transition.
+    const XMVECTOR WorldShadowCP = cameraPositionXm;
     XMStoreFloat3( &m_WorldShadowPos, WorldShadowCP );
 
     // Indoor check
@@ -749,10 +741,6 @@ XRESULT D3D11ShadowMap::PrepareRender()
 
     const FXMVECTOR p = WorldShadowCP + dir * 10000.0f;
     const FXMVECTOR lookAt = WorldShadowCP;
-    const FXMVECTOR lastCascadeP = lastCascadeData.Position
-        + lastCascadeData.LightDir * 10000.0f;
-    const FXMVECTOR lastCascadeLookAt = lastCascadeData.Position;
-
     static const XMVECTORF32 c_XM_Up = { { { 0, 1, 0, 0 } } };
     const XMVECTOR shadowViewDir = XMVector3Normalize( XMVectorSubtract( lookAt, p ) );
     const XMVECTOR shadowUp = BuildStableShadowUp( shadowViewDir, c_XM_Up );
@@ -777,15 +765,12 @@ XRESULT D3D11ShadowMap::PrepareRender()
 
         // Setze Default fuer Indoor
         for ( int i = 0; i < numCascades; ++i ) {
-            const bool isLastCascade = numCascades > 1 && i == numCascades - 1;
-            const XMVECTOR indoorP = isLastCascade ? lastCascadeP : p;
-            const XMVECTOR indoorLookAt = isLastCascade ? lastCascadeLookAt : lookAt;
             XMStoreFloat4x4( &m_CascadeCRs[i].ViewReplacement, XMMatrixTranspose(
-                XMMatrixLookAtLH( indoorP, indoorLookAt, shadowUp ) ) );
+                XMMatrixLookAtLH( p, lookAt, shadowUp ) ) );
             XMStoreFloat4x4( &m_CascadeCRs[i].ProjectionReplacement, XMMatrixTranspose( XMMatrixOrthographicLH(
                 farPlane, farPlane, 1.0f, 20000.f ) ) );
-            XMStoreFloat3( &m_CascadeCRs[i].PositionReplacement, indoorP );
-            XMStoreFloat3( &m_CascadeCRs[i].LookAtReplacement, indoorLookAt );
+            XMStoreFloat3( &m_CascadeCRs[i].PositionReplacement, p );
+            XMStoreFloat3( &m_CascadeCRs[i].LookAtReplacement, lookAt );
         }
     } else {
         lastBspMode = zBSP_MODE_OUTDOOR;
@@ -816,6 +801,41 @@ XRESULT D3D11ShadowMap::PrepareRender()
             );
         }
 
+        // Keep the 226 safety behavior for deliberate camera changes. The
+        // normal lazy cadence remains 1/2/10; a large move or turn simply
+        // rebuilds all active cascades once so a stale far map cannot become
+        // visible during the zenith transition.
+        static XMFLOAT3 s_previousShadowCameraPosition = XMFLOAT3( 0.0f, 0.0f, 0.0f );
+        static XMFLOAT3 s_previousShadowCameraForward = XMFLOAT3( 0.0f, 0.0f, 1.0f );
+        static bool s_hasPreviousShadowCamera = false;
+
+        XMFLOAT3 currentShadowCameraPosition;
+        XMStoreFloat3( &currentShadowCameraPosition, cameraPositionXm );
+        const XMMATRIX inverseView = XMMatrixInverse( nullptr, Engine::GAPI->GetViewMatrixXM() );
+        XMFLOAT3 currentShadowCameraForward;
+        XMStoreFloat3( &currentShadowCameraForward, XMVector3Normalize( inverseView.r[2] ) );
+
+        bool forceCascadeUpdateForViewChange = !s_hasPreviousShadowCamera;
+        if ( s_hasPreviousShadowCamera ) {
+            float cameraMoveDistance = 0.0f;
+            XMStoreFloat( &cameraMoveDistance, XMVector3Length(
+                XMLoadFloat3( &currentShadowCameraPosition ) - XMLoadFloat3( &s_previousShadowCameraPosition ) ) );
+
+            float cameraTurnDot = 1.0f;
+            XMStoreFloat( &cameraTurnDot, XMVector3Dot(
+                XMLoadFloat3( &currentShadowCameraForward ), XMLoadFloat3( &s_previousShadowCameraForward ) ) );
+
+            forceCascadeUpdateForViewChange = cameraMoveDistance > 40.0f || cameraTurnDot < 0.9992f;
+        }
+
+        s_previousShadowCameraPosition = currentShadowCameraPosition;
+        s_previousShadowCameraForward = currentShadowCameraForward;
+        s_hasPreviousShadowCamera = true;
+
+        if ( forceCascadeUpdateForViewChange ) {
+            lazyCascadeUpdate = false;
+        }
+
         if ( forceCsmUpdate ) {
             lazyCascadeUpdate = false;
         }
@@ -832,6 +852,9 @@ XRESULT D3D11ShadowMap::PrepareRender()
                     shouldUpdateCascade = ( perFrameCascadeData.frameCount % cascade2Period ) == 0;
                 }
             }
+            if ( resetCascadeDirections ) {
+                shouldUpdateCascade = true;
+            }
             if ( forceCsmUpdate ) {
                 shouldUpdateCascade = true;
             }
@@ -842,7 +865,21 @@ XRESULT D3D11ShadowMap::PrepareRender()
 
             if ( shouldUpdateCascade || !m_CascadeCRs[cascadeIdx].frustum.IsValid() ) {
                 const UINT cascadePixelSize = GetCascadePixelSize( cascadeIdx );
-                const bool isLastCascade = numCascades > 1 && cascadeIdx == numCascades - 1;
+                if ( !perFrameCascadeData.lightDirInitialized[cascadeIdx]
+                    || resetCascadeDirections
+                    || ShadowDirectionMovedByOneTexel(
+                        perFrameCascadeData.committedLightDirs[cascadeIdx], dir, cascadePixelSize ) ) {
+                    perFrameCascadeData.committedLightDirs[cascadeIdx] = dir;
+                    perFrameCascadeData.lightDirInitialized[cascadeIdx] = true;
+                }
+
+                const XMVECTOR cascadeDir = perFrameCascadeData.committedLightDirs[cascadeIdx];
+                const XMVECTOR cascadeP = XMVectorAdd(
+                    WorldShadowCP, XMVectorScale( cascadeDir, 10000.0f ) );
+                const XMVECTOR cascadeLookAt = WorldShadowCP;
+                const XMVECTOR cascadeViewDir = XMVector3Normalize(
+                    XMVectorSubtract( cascadeLookAt, cascadeP ) );
+                const XMVECTOR cascadeUp = BuildStableShadowUp( cascadeViewDir, c_XM_Up );
 
                 CalculateCascadeMatrices(
                     m_CascadeCRs[cascadeIdx],
@@ -851,10 +888,10 @@ XRESULT D3D11ShadowMap::PrepareRender()
                     cascadeIdx,
                     numCascades,
                     farPlane,
-                    isLastCascade ? lastCascadeP : p,
-                    isLastCascade ? lastCascadeLookAt : lookAt,
-                    c_XM_Up,
-                    isLastCascade ? lastCascadeData.Position : WorldShadowCP,
+                    cascadeP,
+                    cascadeLookAt,
+                    cascadeUp,
+                    WorldShadowCP,
                     cascadePixelSize,
                     &m_CascadeTexelWorld[cascadeIdx] );
             }
