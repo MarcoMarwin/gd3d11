@@ -1,4 +1,7 @@
-﻿## Build 227
+## Build 228 (Nightly)
+- **XeGTAO:** Revert der experimentellen NPC-Schatten-Ausnahme über Material-ID (Specular). XeGTAO arbeitet nun wieder regulär und einheitlich für alle Meshes.
+
+## Build 227
 
 ## Build 226 (Release v18.0)
 - **Release v18.0:** Offizielles Release auf Basis des stabilisierten Stands von Build 226.

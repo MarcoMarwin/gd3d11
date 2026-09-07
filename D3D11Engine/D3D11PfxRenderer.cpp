@@ -869,10 +869,9 @@ XRESULT D3D11PfxRenderer::RenderLowClouds( ID3D11RenderTargetView* outputRTV,
 }
 XRESULT D3D11PfxRenderer::RenderXeGTAO( ID3D11ShaderResourceView* depthSRV,
                                         ID3D11ShaderResourceView* normalsSRV,
-                                        ID3D11ShaderResourceView* materialSRV,
                                         ID3D11RenderTargetView* outputRTV ) {
     if ( !PFX_XeGTAO ) return XR_FAILED;
-    return PFX_XeGTAO->Render( depthSRV, normalsSRV, materialSRV, outputRTV );
+    return PFX_XeGTAO->Render( depthSRV, normalsSRV, outputRTV );
 }
 
 TextureHandle D3D11PfxRenderer::GetTempBuffer()

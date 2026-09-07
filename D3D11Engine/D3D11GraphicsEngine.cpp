@@ -5347,19 +5347,15 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
     if ( rendererState.RendererSettings.AoMode == AOMode::AO_XEGTAO ) {
         graph.AddPass( RG_PASS_NAME("XeGTAO"), [&]( RGBuilder& builder, RenderPass& pass ) {
             builder.Read( normalsResource );
-            builder.Read( specularResource );
-            builder.Read( backBufferHandle );
             builder.Write( backBufferHandle );
 
-            pass.m_executeCallback = [this, normalsResource, specularResource, backBufferHandle]( const RenderGraph& graph ) {
+            pass.m_executeCallback = [this, normalsResource, backBufferHandle]( const RenderGraph& graph ) {
                 TracyD3D11ZoneCGX( "D3D11GraphicsEngine::Draw XeGTAO" );
                 auto normalsTexture = graph.GetPhysicalTexture( normalsResource );
-                auto specularTexture = graph.GetPhysicalTexture( specularResource );
                 auto backBuffer = graph.GetPhysicalTexture( backBufferHandle );
                 PfxRenderer->RenderXeGTAO(
                     GetDepthBufferCopy()->GetShaderResView().Get(),
                     normalsTexture->GetShaderResView().Get(),
-                    specularTexture->GetShaderResView().Get(),
                     backBuffer->GetRenderTargetView().Get() );
                 GetContext()->PSSetSamplers( 0, 1, DefaultSamplerState.GetAddressOf() );
             };
@@ -5367,11 +5363,6 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
     }
 
     // Shared state for the PostFX composition pass
-    const bool fsr3UpscalingActive = GetDevice()->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_0
-        && rendererState.RendererSettings.Upscaler == GothicRendererSettings::UPSCALER_FSR_3
-        && rendererState.RendererSettings.ResolutionScalePercent <= 100
-        && rendererState.RendererSettings.AntiAliasingMode == GothicRendererSettings::AA_FSR3
-        && PfxRenderer && PfxRenderer->GetFSR3() && TemporalState;
     ID3D11ShaderResourceView* compositionGodRaysSRV = nullptr;
     bool isOutdoor = loadedWorldInfo->BspTree->GetBspTreeMode() == zBSP_MODE_OUTDOOR;
     const bool isDragonIsland = NormalizeVisualStemForMarker( loadedWorldInfo->WorldName ) == "DRAGONISLAND";
@@ -5398,6 +5389,11 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
     bool compositionLowClouds = (!isDragonIsland && rendererState.RendererSettings.EnableDynamicClouds
         && rendererState.RendererSettings.DrawFog && isOutdoor && dynamicCloudRainWeight < 0.90f
         && dynamicCloudsVisibleThroughWorldFog);
+    const bool fsr3UpscalingActive = GetDevice()->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_0
+        && rendererState.RendererSettings.Upscaler == GothicRendererSettings::UPSCALER_FSR_3
+        && rendererState.RendererSettings.ResolutionScalePercent <= 100
+        && rendererState.RendererSettings.AntiAliasingMode == GothicRendererSettings::AA_FSR3
+        && PfxRenderer && PfxRenderer->GetFSR3() && TemporalState;
     bool compositionNeedsDepth = compositionHeightFog;
     bool compositionActive = compositionGodRays || compositionNeedsDepth;
 
