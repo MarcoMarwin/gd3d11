@@ -7562,24 +7562,7 @@ void GothicAPI::AddWaterDisplacementWake(
     }
 
     mode = std::clamp( mode, 0.0f, 1.0f );
-    age = std::clamp( age, 0.0f, 6.0f );
-
-    // Merge nearby actors into one bounded wake contribution. This keeps the
-    // shader cost fixed in crowded water without introducing periodic emitters.
-    for ( WaterDisplacementWake& wake : WaterDisplacementWakes ) {
-        const float dx = wake.Position.x - position.x;
-        const float dz = wake.Position.z - position.z;
-        if ( dx * dx + dz * dz < 42.0f * 42.0f ) {
-            if ( strength > wake.Strength ) {
-                wake.Position = position;
-                wake.Velocity = velocity;
-                wake.Strength = strength;
-                wake.Mode = mode;
-                wake.Age = age;
-            }
-            return;
-        }
-    }
+    age = std::clamp( age, 0.0f, 4.0f );
 
     WaterDisplacementWake wake;
     wake.Position = position;
@@ -7594,12 +7577,22 @@ void GothicAPI::AddWaterDisplacementWake(
         return;
     }
 
+    // Do not merge nearby samples: the visible V should emerge from several
+    // expanding rings emitted along the actor's path. Keep the eight most
+    // useful events by their remaining visual contribution.
     auto weakest = std::min_element(
         WaterDisplacementWakes.begin(), WaterDisplacementWakes.end(),
         []( const WaterDisplacementWake& a, const WaterDisplacementWake& b ) {
-            return a.Strength < b.Strength;
+            const float aLife = a.Mode < 0.5f ? 3.4f : 1.8f;
+            const float bLife = b.Mode < 0.5f ? 3.4f : 1.8f;
+            const float aScore = a.Strength * std::clamp( 1.0f - a.Age / aLife, 0.0f, 1.0f );
+            const float bScore = b.Strength * std::clamp( 1.0f - b.Age / bLife, 0.0f, 1.0f );
+            return aScore < bScore;
         } );
-    if ( strength > weakest->Strength ) {
+    const float weakestLife = weakest->Mode < 0.5f ? 3.4f : 1.8f;
+    const float weakestScore = weakest->Strength
+        * std::clamp( 1.0f - weakest->Age / weakestLife, 0.0f, 1.0f );
+    if ( strength > weakestScore ) {
         *weakest = wake;
     }
 }
@@ -7615,9 +7608,18 @@ void GothicAPI::UpdateWaterDisplacement() {
     constexpr float MaxActorDistance = 3200.0f;
     constexpr float MaxActorDistanceSq = MaxActorDistance * MaxActorDistance;
 
-    // Wakes are continuous, bounded per-actor influences. Rebuild the small
-    // GPU list each frame instead of emitting repeated expanding rings.
-    WaterDisplacementWakes.clear();
+    // Keep emitted wave events alive for a short physical lifetime. The
+    // shader expands each event as a ring; the overlapping rings form the
+    // wake naturally instead of drawing a persistent V-shaped decal.
+    for ( auto it = WaterDisplacementWakes.begin(); it != WaterDisplacementWakes.end(); ) {
+        it->Age += deltaTime;
+        const float lifetime = it->Mode < 0.5f ? 3.4f : 1.8f;
+        if ( it->Age >= lifetime ) {
+            it = WaterDisplacementWakes.erase( it );
+        } else {
+            ++it;
+        }
+    }
 
     ++WaterDisplacementUpdateSerial;
     const XMFLOAT3 cameraPosition = GetCameraPosition();
@@ -7669,7 +7671,7 @@ void GothicAPI::UpdateWaterDisplacement() {
             state.Velocity = XMFLOAT3( 0.0f, 0.0f, 0.0f );
             state.Speed = 0.0f;
             state.WakeStrength = 0.0f;
-            state.WakeAge = 0.0f;
+            state.WakeEmitTimer = 0.0f;
             state.WakeMoving = false;
             return;
         }
@@ -7702,31 +7704,58 @@ void GothicAPI::UpdateWaterDisplacement() {
             }
         }
 
-        const bool walkingBodyState = bodyState == NPC_BODY_WALK
-            || bodyState == NPC_BODY_SNEAK
-            || bodyState == NPC_BODY_RUN
-            || bodyState == NPC_BODY_SPRINT;
         constexpr float MinimumWaterMovementSpeed = 0.035f;
         const bool movingThroughWater = rawSpeed > MinimumWaterMovementSpeed
             || state.Speed > MinimumWaterMovementSpeed;
-        // GroundPoly + locomotion state are the stable wading signal. The
-        // model animation channel is intentionally not part of this test:
-        // Gothic can report a missing/idle channel while the NPC is visibly
-        // walking, which previously suppressed all wading wakes.
-        const bool wading = waterGroundContact
-            && walkingBodyState && movingThroughWater;
+        // GroundPoly is the primary shallow-water signal. During the swim ->
+        // wade transition Gothic can briefly keep the old ground polygon (or
+        // report a non-walk body state), so retain a moving water interaction
+        // for the transition instead of dropping the wading wake entirely.
+        // The carry is only valid while movement continues; stopping on dry
+        // land clears it on the next update.
+        const bool continuedWaterMovement = state.WakeMoving
+            && movingThroughWater && !swimming;
+        const bool wading = !swimming && movingThroughWater
+            && (waterGroundContact || continuedWaterMovement);
         const bool active = swimming || wading;
         const bool movementWakeActive = active && state.Speed > MinimumWaterMovementSpeed;
 
-        // A wake starts when movement actually begins, not on a periodic
-        // timer. Its age controls the GPU wavefront growth behind the actor.
+        const float nextWakeMode = swimming ? 0.0f : 1.0f;
+        const bool wakeModeChanged = movementWakeActive
+            && state.WakeMoving
+            && std::abs( state.WakeMode - nextWakeMode ) > 0.5f;
+        if ( wakeModeChanged ) {
+            // The old swimming events belong to the previous interaction
+            // mode. Remove only nearby events so other NPCs keep their own
+            // wave trains, then let the new mode emit a fresh first impulse.
+            for ( auto wakeIt = WaterDisplacementWakes.begin();
+                wakeIt != WaterDisplacementWakes.end(); ) {
+                const float dx = wakeIt->Position.x - position.x;
+                const float dz = wakeIt->Position.z - position.z;
+                if ( wakeIt->Mode != nextWakeMode
+                    && dx * dx + dz * dz < 420.0f * 420.0f ) {
+                    wakeIt = WaterDisplacementWakes.erase( wakeIt );
+                } else {
+                    ++wakeIt;
+                }
+            }
+            state.WakeEmitTimer = 0.0f;
+        }
+
+        // Emit separate wave sources at a stable cadence while the actor is
+        // moving. Each source is placed at the previous actor position, so
+        // the surface gets a chain of expanding rings rather than one static
+        // shape anchored to the current actor position.
+        const float emissionInterval = swimming ? 0.105f : 0.16f;
         if ( movementWakeActive ) {
             if ( !state.WakeMoving ) {
-                state.WakeAge = 0.0f;
+                state.WakeEmitTimer = emissionInterval * 0.70f;
+            } else {
+                state.WakeEmitTimer = std::min(
+                    state.WakeEmitTimer + deltaTime, emissionInterval * 3.0f );
             }
-            state.WakeAge = std::min( state.WakeAge + deltaTime, 6.0f );
         } else {
-            state.WakeAge = 0.0f;
+            state.WakeEmitTimer = 0.0f;
         }
         state.WakeMoving = movementWakeActive;
 
@@ -7742,17 +7771,21 @@ void GothicAPI::UpdateWaterDisplacement() {
         state.WakeStrength += (targetStrength - state.WakeStrength) * wakeResponse;
 
         if ( active ) {
-            state.WakeMode = swimming ? 0.0f : 1.0f;
+            state.WakeMode = nextWakeMode;
         } else {
             // Let the last wake fade out briefly after leaving the water.
             state.Velocity.x *= std::exp( -8.0f * deltaTime );
             state.Velocity.z *= std::exp( -8.0f * deltaTime );
+            state.WakeMode = 0.0f;
         }
 
-        if ( state.WakeStrength > 0.015f ) {
-            AddWaterDisplacementWake(
-                position, state.Velocity, state.WakeStrength,
-                state.WakeMode, state.WakeAge );
+        if ( movementWakeActive && state.WakeStrength > 0.015f ) {
+            while ( state.WakeEmitTimer >= emissionInterval ) {
+                state.WakeEmitTimer -= emissionInterval;
+                AddWaterDisplacementWake(
+                    state.Position, state.Velocity, state.WakeStrength,
+                    state.WakeMode, 0.0f );
+            }
         }
 
         state.Position = position;

@@ -257,7 +257,7 @@ struct WaterDisplacementWake {
     XMFLOAT3 Velocity = XMFLOAT3( 0.0f, 0.0f, 0.0f );
     float Strength = 0.0f;
     float Mode = 0.0f; // 0 = swimming, 1 = wading
-    float Age = 0.0f; // seconds since movement-generated wake onset
+    float Age = 0.0f; // seconds since this individual wave was emitted
 };
 
 class GothicAPI {
@@ -906,7 +906,7 @@ private:
         float Speed = 0.0f;
         float WakeStrength = 0.0f;
         float WakeMode = 0.0f;
-        float WakeAge = 0.0f;
+        float WakeEmitTimer = 0.0f;
         bool Initialized = false;
         bool WakeMoving = false;
         uint64_t LastSeenUpdate = 0;

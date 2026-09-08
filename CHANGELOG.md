@@ -1030,3 +1030,4 @@
 - Korrekturpush: CPU-seitige WaterDisplacement-Diagnose (Player State/Wake Logging) zur Fehleranalyse hinzugefügt.
 - Korrekturpush: Wake-Geschwindigkeitsschwellen an interne Gothic-Metriken angepasst; zeitliche Ausbreitung des Nachlaufs (Age) hinzugefügt, um aufploppende Wellen zu verhindern; analytische Kelvin-Wake-Arme (V-Form) für realistische Wasserverdrängung integriert.
 - Korrekturpush: Wading-Erkennung auf robustere BodyState-Logik umgestellt; Kelvin-Wakes um unabhängige linke/rechte Wellenphasen erweitert; Tag-/Nachtsichtbarkeit der Wakes optimiert; Alt-Tab Focus-Bug behoben; Default XeGTAO auf Medium reduziert.
+- Korrekturpush: Wasser-Wakes komplett von starrem V-Muster auf sich ausbreitende Wave-Packets (Ringketten) umgestellt, um organischere Heckwellen zu erzeugen; unnatürliches Leuchten der Wellen bei Nacht entfernt; Wading-Erkennung bei Animations-Übergängen robuster gemacht.

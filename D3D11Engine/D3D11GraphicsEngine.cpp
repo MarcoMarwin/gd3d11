@@ -255,7 +255,7 @@ namespace
     struct WaterDisplacementConstantBuffer {
         XMFLOAT4 WD_Wakes[8];       // world X/Z, velocity X/Z
         XMFLOAT4 WD_WakeParams[8];  // strength, mode, speed, age
-        XMFLOAT4 WD_Params;          // wake count, normal strength, wake length, padding
+        XMFLOAT4 WD_Params;          // event count, normal strength, max radius, padding
     };
     static_assert( sizeof( WaterDisplacementConstantBuffer ) == 272 );
 
@@ -519,7 +519,7 @@ namespace
         }
 
         wdcb.WD_Params = XMFLOAT4(
-            static_cast<float>( wakeCount ), 1.10f, 260.0f, 0.0f );
+            static_cast<float>( wakeCount ), 0.82f, 260.0f, 0.0f );
     }
 
     float4 ComputeTransparencyTextureFactor( zCMaterial* material ) {
