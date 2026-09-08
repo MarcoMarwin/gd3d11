@@ -47,6 +47,7 @@ struct ParticleRenderInfo {
     int BlendMode = zRND_ALPHA_FUNC_BLEND;
     zCTexture* TextureOverride = nullptr;
     bool TextureOverrideRequired = false;
+    bool IsWaterfall = false;
 };
 
 struct ParticleInstanceInfo {

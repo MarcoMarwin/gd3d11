@@ -593,7 +593,7 @@ namespace
         }
 
         wdcb.WD_Params = XMFLOAT4(
-            static_cast<float>( selectedCount ), 1.05f, 260.0f, 0.0f );
+            static_cast<float>( selectedCount ), 1.05f, 360.0f, 0.0f );
     }
 
     float4 ComputeTransparencyTextureFactor( zCMaterial* material ) {
@@ -5703,6 +5703,11 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
     const RGResourceHandle waterCoverageResource = graph.ImportResource(
         L"WaterCoverage", WaterCoverageBuffer.get() );
     const bool fsr3ActiveForReactiveMask = fsr3UpscalingActive;
+    // Keep waterfall particles out of the compressed scene color path for
+    // both HDR modes. HDR frames combine the overlay before luminance/bloom;
+    // non-HDR frames combine it at the final native output.
+    const bool useWaterfallOverlay = rendererState.RendererSettings.CompressBackBuffer
+        && GetBackBufferFormat() == DXGI_FORMAT_R11G11B10_FLOAT;
 
     graph.AddPass( RG_PASS_NAME("DrawWaterSurfaces"), [&]( RGBuilder& builder, RenderPass& pass ) {
         builder.Read( backBufferHandle );
@@ -6140,14 +6145,21 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
         } );
     }
 
+    RGResourceHandle waterfallParticleColorHandle = RG_INVALID_HANDLE;
     graph.AddPass( RG_PASS_NAME("Draw ParticlesSimple"), [&]( RGBuilder& builder, RenderPass& pass ) {
         auto size = GetResolution();
 
         auto particleColorHandle = builder.CreateTexture( { static_cast<uint32_t>(size.x), static_cast<uint32_t>(size.y), DXGI_FORMAT_ENGINE_DEFAULT, L"PfxColor" } );
         auto particleDistortionHandle = builder.CreateTexture({ static_cast<uint32_t>(size.x), static_cast<uint32_t>(size.y), DXGI_FORMAT_R8G8B8A8_SNORM, L"PfxDistortion" });
+        if ( useWaterfallOverlay ) {
+            waterfallParticleColorHandle = builder.CreateTexture( { static_cast<uint32_t>(size.x), static_cast<uint32_t>(size.y), DXGI_FORMAT_R16G16B16A16_FLOAT, L"PfxWaterfallColor" } );
+        }
 
         builder.Write( particleColorHandle );
         builder.Write( particleDistortionHandle );
+        if ( useWaterfallOverlay ) {
+            builder.Write( waterfallParticleColorHandle );
+        }
         builder.Read( particleColorHandle );
         builder.Read( particleDistortionHandle );
         builder.Write( backBufferHandle );
@@ -6156,14 +6168,15 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
             builder.Write( reactiveMaskResource );
         }
 
-        pass.m_executeCallback = [particleColorHandle, particleDistortionHandle, fsr3ActiveForReactiveMask, reactiveMaskResource](const RenderGraph& graph) {
+        pass.m_executeCallback = [particleColorHandle, particleDistortionHandle, waterfallParticleColorHandle, fsr3ActiveForReactiveMask, reactiveMaskResource, useWaterfallOverlay](const RenderGraph& graph) {
             TracyD3D11ZoneCGX( "D3D11GraphicsEngine::Draw ParticlesSimple" );
 
             Engine::GAPI->ResetRenderStates();
             Engine::GAPI->DrawParticlesSimple(
                 graph.GetPhysicalTexture( particleColorHandle ),
                 graph.GetPhysicalTexture( particleDistortionHandle ),
-                fsr3ActiveForReactiveMask ? graph.GetPhysicalTexture( reactiveMaskResource ) : nullptr );
+                fsr3ActiveForReactiveMask ? graph.GetPhysicalTexture( reactiveMaskResource ) : nullptr,
+                useWaterfallOverlay ? graph.GetPhysicalTexture( waterfallParticleColorHandle ) : nullptr );
         };
     });
 
@@ -6223,15 +6236,64 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
         };
     } );
 
+    RGResourceHandle hdrInputHandle = backBufferHandle;
+    if ( useWaterfallOverlay && rendererState.RendererSettings.EnableHDR ) {
+        graph.AddPass( RG_PASS_NAME("Prepare HDR Waterfall Input"), [&]( RGBuilder& builder, RenderPass& pass ) {
+            const auto size = GetResolution();
+            const auto hdrInput = builder.CreateTexture( {
+                static_cast<uint32_t>(size.x),
+                static_cast<uint32_t>(size.y),
+                DXGI_FORMAT_R16G16B16A16_FLOAT,
+                L"PfxWaterfallHDRInput"
+            } );
+            hdrInputHandle = hdrInput;
+            builder.Read( backBufferHandle );
+            builder.Read( waterfallParticleColorHandle );
+
+            pass.m_executeCallback = [this, backBufferHandle, waterfallParticleColorHandle, hdrInput]( const RenderGraph& graph ) {
+                if ( !Engine::GAPI->HasFrameWaterfallParticles() ) {
+                    return;
+                }
+
+                auto* scene = graph.GetPhysicalTexture( backBufferHandle );
+                auto* waterfall = graph.GetPhysicalTexture( waterfallParticleColorHandle );
+                auto* combined = graph.GetPhysicalTexture( hdrInput );
+                if ( !scene || !scene->GetShaderResView() || !waterfall
+                    || !waterfall->GetShaderResView() || !combined
+                    || !combined->GetRenderTargetView() ) {
+                    return;
+                }
+
+                auto& blendState = Engine::GAPI->GetRendererState().BlendState;
+                blendState.SetDefault();
+                blendState.SetDirty();
+                PfxRenderer->CopyTextureToRTV(
+                    scene->GetShaderResView(),
+                    combined->GetRenderTargetView(),
+                    GetResolution() );
+                PfxRenderer->CompositeWaterfallOverlay(
+                    waterfall->GetShaderResView().Get(),
+                    combined->GetRenderTargetView().Get(),
+                    GetResolution() );
+            };
+        } );
+    }
+
     if ( rendererState.RendererSettings.EnableHDR ) {
         graph.AddPass( RG_PASS_NAME("Render HDR"), [&]( RGBuilder& builder, RenderPass& pass ) {
-            builder.Read( backBufferHandle );
+            builder.Read( hdrInputHandle );
             builder.Write( backBufferHandle );
 
-            pass.m_executeCallback = [this, backBufferHandle](const RenderGraph& graph) {
+            pass.m_executeCallback = [this, backBufferHandle, hdrInputHandle](const RenderGraph& graph) {
                 TracyD3D11ZoneCGX( "D3D11GraphicsEngine::Render HDR" );
-                auto backbufferTex = graph.GetPhysicalTexture( backBufferHandle );
-                PfxRenderer->RenderHDR( backbufferTex->GetRenderTargetView().Get(), backbufferTex->GetShaderResView().Get() );
+                auto output = graph.GetPhysicalTexture( backBufferHandle );
+                auto input = Engine::GAPI->HasFrameWaterfallParticles()
+                    ? graph.GetPhysicalTexture( hdrInputHandle )
+                    : output;
+                if ( !output || !output->GetRenderTargetView() || !input || !input->GetShaderResView() ) {
+                    return;
+                }
+                PfxRenderer->RenderHDR( output->GetRenderTargetView().Get(), input->GetShaderResView().Get() );
             };
         } );
     }
@@ -6346,6 +6408,34 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
                 pass.m_executeCallback = [this, backBufferHandle](const RenderGraph& graph) {
                     auto backbufferTex = graph.GetPhysicalTexture( backBufferHandle );
                     PfxRenderer->CopyTextureToRTV( backbufferTex->GetShaderResView(), Backbuffer->GetRenderTargetView(), GetBackbufferResolution() );
+                };
+            } );
+        }
+
+        if ( useWaterfallOverlay && !rendererState.RendererSettings.EnableHDR ) {
+            graph.AddPass( RG_PASS_NAME("Composite Waterfall Particle Overlay"), [&]( RGBuilder& builder, RenderPass& pass ) {
+                // Keep this pass after the final scene/upscaling pass. The
+                // imported back-buffer dependency provides the ordering edge;
+                // the actual destination is the full-precision native output.
+                builder.Read( backBufferHandle );
+                builder.Write( backBufferHandle );
+                builder.Read( waterfallParticleColorHandle );
+
+                pass.m_executeCallback = [this, waterfallParticleColorHandle](const RenderGraph& graph) {
+                    if ( !Engine::GAPI->HasFrameWaterfallParticles() ) {
+                        return;
+                    }
+
+                    auto* waterfall = graph.GetPhysicalTexture( waterfallParticleColorHandle );
+                    if ( !waterfall || !waterfall->GetShaderResView() || !Backbuffer
+                        || !Backbuffer->GetRenderTargetView() ) {
+                        return;
+                    }
+
+                    PfxRenderer->CompositeWaterfallOverlay(
+                        waterfall->GetShaderResView().Get(),
+                        Backbuffer->GetRenderTargetView().Get(),
+                        GetBackbufferResolution() );
                 };
             } );
         }
@@ -11470,8 +11560,17 @@ void D3D11GraphicsEngine::DrawFrameParticles(
     std::map<ParticleBatchKey, ParticleRenderInfo>& info,
     RenderToTextureBuffer* bufferParticleColor,
     RenderToTextureBuffer* bufferParticleDistortion,
-    RenderToTextureBuffer* bufferParticleReactiveMask ) {
-    if ( particles.empty() ) return;
+    RenderToTextureBuffer* bufferParticleReactiveMask,
+    RenderToTextureBuffer* bufferWaterfallColor ) {
+    const bool hasWaterfallParticles = bufferWaterfallColor
+        && Engine::GAPI->HasFrameWaterfallParticles();
+    if ( particles.empty() ) {
+        if ( hasWaterfallParticles ) {
+            const float clearColor[4] = { 0.f, 0.f, 0.f, 0.f };
+            Context->ClearRenderTargetView( bufferWaterfallColor->GetRenderTargetView().Get(), clearColor );
+        }
+        return;
+    }
     SetDefaultStates();
 
     auto Resolution = GetResolution();
@@ -11485,11 +11584,16 @@ void D3D11GraphicsEngine::DrawFrameParticles(
     const float clearColor[4] = { 0.f, 0.f, 0.f, 0.f };
     Context->ClearRenderTargetView( bufferParticleColor->GetRenderTargetView().Get(), clearColor );
     Context->ClearRenderTargetView( bufferParticleDistortion->GetRenderTargetView().Get(), clearColor );
+    if ( hasWaterfallParticles )
+        Context->ClearRenderTargetView( bufferWaterfallColor->GetRenderTargetView().Get(), clearColor );
 
     SetActivePixelShader( PShaderID::PS_ParticleDistortion );
     ActivePS->Apply();
     if ( auto sky = Engine::GAPI->GetSky() ) {
-        ActivePS->GetBuffer( "Atmosphere" ).Update( &sky->GetAtmosphereCB() ).Bind();
+        AtmosphereConstantBuffer atmosphere = sky->GetAtmosphereCB();
+        if ( hasWaterfallParticles )
+            atmosphere.AC_Pad3 += 4.0f;
+        ActivePS->GetBuffer( "Atmosphere" ).Update( &atmosphere ).Bind();
     }
 
     GothicRendererState& state = Engine::GAPI->GetRendererState();
@@ -11505,15 +11609,23 @@ void D3D11GraphicsEngine::DrawFrameParticles(
 
     std::vector<std::tuple<zCTexture*, ParticleRenderInfo*, std::vector<ParticleInstanceInfo>*>> pvecAdd;
     std::vector<std::tuple<zCTexture*, ParticleRenderInfo*, std::vector<ParticleInstanceInfo>*>> pvecRest;
+    std::vector<std::tuple<zCTexture*, ParticleRenderInfo*, std::vector<ParticleInstanceInfo>*>> pvecWaterfallAdd;
+    std::vector<std::tuple<zCTexture*, ParticleRenderInfo*, std::vector<ParticleInstanceInfo>*>> pvecWaterfallRest;
     for ( auto&& textureParticle : particles ) {
         if ( textureParticle.second.empty() ) continue;
 
         ParticleRenderInfo* ri = &info[textureParticle.first];
         zCTexture* texture = textureParticle.first.Texture;
-        if ( ri->BlendMode == zRND_ALPHA_FUNC_ADD )
-            pvecAdd.push_back( std::make_tuple( texture, ri, &textureParticle.second ) );
-        else
-            pvecRest.push_back( std::make_tuple( texture, ri, &textureParticle.second ) );
+        const auto batch = std::make_tuple( texture, ri, &textureParticle.second );
+        if ( ri->BlendMode == zRND_ALPHA_FUNC_ADD ) {
+            pvecAdd.push_back( batch );
+            if ( hasWaterfallParticles && ri->IsWaterfall )
+                pvecWaterfallAdd.push_back( batch );
+        } else {
+            pvecRest.push_back( batch );
+            if ( hasWaterfallParticles && ri->IsWaterfall )
+                pvecWaterfallRest.push_back( batch );
+        }
     }
 
     ID3D11RenderTargetView* rtv[] = {
@@ -11567,6 +11679,45 @@ void D3D11GraphicsEngine::DrawFrameParticles(
         DrawVertexBufferInstanced( TempParticlesVertexBuffer.get(), 4, instances.size(), sizeof( ParticleInstanceInfo ) );
     }
 
+    // Keep waterfall particles out of the compressed scene target. They are
+    // rendered into a full-precision overlay and composited at the correct
+    // stage for the active HDR mode.
+    if ( hasWaterfallParticles && (!pvecWaterfallAdd.empty() || !pvecWaterfallRest.empty()) ) {
+        SetActivePixelShader( PShaderID::PS_ParticleSimple );
+        ActivePS->Apply();
+        if ( auto sky = Engine::GAPI->GetSky() ) {
+            ActivePS->GetBuffer( "Atmosphere" ).Update( &sky->GetAtmosphereCB() ).Bind();
+        }
+
+        Context->OMSetRenderTargets( 1, bufferWaterfallColor->GetRenderTargetView().GetAddressOf(),
+            DepthStencilBuffer->GetDepthStencilView().Get() );
+
+        auto drawWaterfallBatch = [&]( const auto& textureParticleRenderInfo, bool additive ) {
+            zCTexture* tx = std::get<0>( textureParticleRenderInfo );
+            ParticleRenderInfo& partInfo = *std::get<1>( textureParticleRenderInfo );
+            std::vector<ParticleInstanceInfo>& instances = *std::get<2>( textureParticleRenderInfo );
+            if ( instances.empty() || !bindParticleTexture( tx, partInfo ) )
+                return;
+
+            if ( additive ) {
+                state.BlendState.SetAdditiveBlending();
+            } else {
+                state.BlendState = partInfo.BlendState;
+            }
+            state.BlendState.SetDirty();
+            UpdateRenderStates();
+
+            EnsureTempVertexBufferSize( TempParticlesVertexBuffer, sizeof( ParticleInstanceInfo ) * instances.size() );
+            TempParticlesVertexBuffer->UpdateBuffer( &instances[0], sizeof( ParticleInstanceInfo ) * instances.size() );
+            DrawVertexBufferInstanced( TempParticlesVertexBuffer.get(), 4, instances.size(), sizeof( ParticleInstanceInfo ) );
+        };
+
+        for ( auto const& textureParticleRenderInfo : pvecWaterfallAdd )
+            drawWaterfallBatch( textureParticleRenderInfo, true );
+        for ( auto const& textureParticleRenderInfo : pvecWaterfallRest )
+            drawWaterfallBatch( textureParticleRenderInfo, false );
+    }
+
     // Set usual rendering for everything else. Alphablending mostly.
     SetActivePixelShader( PShaderID::PS_ParticleSimple );
     ActivePS->Apply();
@@ -11584,6 +11735,7 @@ void D3D11GraphicsEngine::DrawFrameParticles(
         std::vector<ParticleInstanceInfo>& instances = *std::get<2>( textureParticleRenderInfo );
 
         if ( instances.empty() ) continue;
+        if ( hasWaterfallParticles && partInfo.IsWaterfall ) continue;
 
         if ( !bindParticleTexture( tx, partInfo ) )
             continue;

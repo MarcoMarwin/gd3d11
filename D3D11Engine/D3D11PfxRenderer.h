@@ -35,6 +35,10 @@ public:
 
     /** Renders the HDR-Effect */
     XRESULT RenderHDR(ID3D11RenderTargetView* output, ID3D11ShaderResourceView* backbuffer);
+    /** Composites the full-precision waterfall-particle overlay into output. */
+    XRESULT CompositeWaterfallOverlay( ID3D11ShaderResourceView* waterfallSRV,
+                                       ID3D11RenderTargetView* outputRTV,
+                                       INT2 outputResolution );
     void ResetHDRAdaptation();
 
     /** Renders the SMAA-Effect */

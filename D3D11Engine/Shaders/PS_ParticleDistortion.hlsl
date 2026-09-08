@@ -39,6 +39,8 @@ PS_OUTPUT PSMain( PS_INPUT Input )
 {
 	float4 color = TX_Texture0.Sample(SS_Linear, Input.vTexcoord);
 	color *= Input.vDiffuse;
+	bool waterParticle = false;
+	bool waterfallOverlayEnabled = false;
 
 
 	if (Input.vParticleLightingScale >= 0.0f)
@@ -47,7 +49,9 @@ PS_OUTPUT PSMain( PS_INPUT Input )
 		float rainParticle = max(saturate(AC_RainFXWeight), saturate(AC_SceneWettness));
 		const bool groundFog = Input.vParticleLightingScale > 1.5f
 			&& Input.vParticleLightingScale < 2.5f;
-		const bool waterParticle = Input.vParticleLightingScale >= 2.5f;
+		waterParticle = Input.vParticleLightingScale >= 2.5f;
+		float packedParticleTestFlags = floor(max(AC_Pad3, 0.0f) + 0.5f);
+		waterfallOverlayEnabled = fmod(floor(packedParticleTestFlags / 4.0f), 2.0f) >= 1.0f;
 		const float enabledStrength = saturate(
 			AC_EnableParticleLighting * AC_ParticleLightingStrength);
 		const float regularStrength = enabledStrength
@@ -89,8 +93,12 @@ PS_OUTPUT PSMain( PS_INPUT Input )
 	}
 	
 	PS_OUTPUT o;
-	// Store particle color
-	o.gb0 = color;
+	// Waterfall particles are composited later in a full-precision overlay.
+	// Keep their distortion contribution here, but do not write their color
+	// into the compressed scene particle buffer.
+	o.gb0 = waterfallOverlayEnabled && waterParticle
+		? float4(0.0f, 0.0f, 0.0f, 0.0f)
+		: color;
 	
 	// Center the UV
 	float2 uvCenter = Input.vTexcoord2 - 0.5f;

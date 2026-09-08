@@ -565,7 +565,8 @@ public:
     void DrawParticlesSimple(
         RenderToTextureBuffer* bufferParticleColor,
         RenderToTextureBuffer* bufferParticleDistortion,
-        RenderToTextureBuffer* bufferParticleReactiveMask = nullptr);
+        RenderToTextureBuffer* bufferParticleReactiveMask = nullptr,
+        RenderToTextureBuffer* bufferWaterfallColor = nullptr);
 
     /** Prepares poly strips for feeding into renderer (weapon and effect trails) */
     void CalcPolyStripMeshes();
@@ -767,6 +768,8 @@ float GetPuddleAccumulation() const
 
     /** Returns the frame particle info collected from all DrawParticleFX-Calls */
     std::map<ParticleBatchKey, ParticleRenderInfo>& GetFrameParticleInfo();
+    /** Returns whether this frame contains visible waterfall particle instances. */
+    bool HasFrameWaterfallParticles() const { return FrameHasWaterfallParticles; }
 
     /** Checks if the normalmaps are there */
     bool CheckNormalmapFilesOld();
@@ -877,6 +880,7 @@ private:
 
     std::map<ParticleBatchKey, std::vector<ParticleInstanceInfo>> FrameParticles;
     std::map<ParticleBatchKey, ParticleRenderInfo> FrameParticleInfo;
+    bool FrameHasWaterfallParticles = false;
 
     /** Loaded game sections */
     std::map<int, std::map<int, WorldMeshSectionInfo>> WorldSections;

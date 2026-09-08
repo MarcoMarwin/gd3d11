@@ -387,7 +387,8 @@ public:
 
     /** Draws particle effects */
     void DrawFrameParticles(std::map<ParticleBatchKey, std::vector<ParticleInstanceInfo>>& particles, std::map<ParticleBatchKey, ParticleRenderInfo>& info, RenderToTextureBuffer
-                            * bufferParticleColor, RenderToTextureBuffer* bufferParticleDistortion, RenderToTextureBuffer* bufferParticleReactiveMask = nullptr) override;
+                            * bufferParticleColor, RenderToTextureBuffer* bufferParticleDistortion, RenderToTextureBuffer* bufferParticleReactiveMask = nullptr,
+                            RenderToTextureBuffer* bufferWaterfallColor = nullptr) override;
 
     /** Returns the settings window availability */
     bool HasSettingsWindow();

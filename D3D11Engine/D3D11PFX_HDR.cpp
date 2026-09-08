@@ -129,10 +129,10 @@ XRESULT D3D11PFX_HDR::Render( ID3D11RenderTargetView* output, ID3D11ShaderResour
 	Microsoft::WRL::ComPtr<ID3D11DepthStencilView> oldDSV;
 	engine->GetContext()->OMGetRenderTargets( 1, oldRTV.GetAddressOf(), oldDSV.GetAddressOf() );
 
-	RenderToTextureBuffer* lum = CalcLuminance();
+	RenderToTextureBuffer* lum = CalcLuminance( backbuffer );
 
     auto tempBufferDs4_1 = FxRenderer->GetTempBufferDS4();
-	CreateBloom( lum, tempBufferDs4_1.get() );
+	CreateBloom( lum, tempBufferDs4_1.get(), backbuffer );
 
     auto tempBuffer = FxRenderer->GetTempBuffer();
 	// Copy the original image to our temp-buffer
@@ -168,7 +168,9 @@ XRESULT D3D11PFX_HDR::Render( ID3D11RenderTargetView* output, ID3D11ShaderResour
 }
 
 /** Builds a multi-resolution bloom pyramid and leaves the result in bloomTempBuffer. */
-void D3D11PFX_HDR::CreateBloom( RenderToTextureBuffer* lum, RenderToTextureBuffer* bloomTempBuffer ) {
+void D3D11PFX_HDR::CreateBloom( RenderToTextureBuffer* lum,
+                                RenderToTextureBuffer* bloomTempBuffer,
+                                ID3D11ShaderResourceView* backbuffer ) {
     D3D11GraphicsEngine* engine = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
     auto& context = engine->GetContext();
     const INT2 fullRes = Engine::GraphicsEngine->GetResolution();
@@ -214,7 +216,7 @@ void D3D11PFX_HDR::CreateBloom( RenderToTextureBuffer* lum, RenderToTextureBuffe
     BindLPMConstants( tonemapPS.get() );
 
     lum->BindToPixelShader( context.Get(), 1 );
-    FxRenderer->CopyTextureToRTV( engine->GetHDRBackBuffer().GetShaderResView(), bloomTempBuffer->GetRenderTargetView(), ds4Res, true );
+    FxRenderer->CopyTextureToRTV( backbuffer, bloomTempBuffer->GetRenderTargetView(), ds4Res, true );
 
     auto simplePS = engine->GetShaderManager().GetPShader( PShaderID::PS_PFX_Simple );
     auto gaussPS = engine->GetShaderManager().GetPShader( PShaderID::PS_PFX_GaussBlur );
@@ -270,7 +272,7 @@ void D3D11PFX_HDR::CreateBloom( RenderToTextureBuffer* lum, RenderToTextureBuffe
 }
 
 /** Calcualtes the luminance */
-RenderToTextureBuffer* D3D11PFX_HDR::CalcLuminance() {
+RenderToTextureBuffer* D3D11PFX_HDR::CalcLuminance( ID3D11ShaderResourceView* backbuffer ) {
 	D3D11GraphicsEngine* engine = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
 
 	RenderToTextureBuffer* lumRTV = nullptr;
@@ -304,7 +306,7 @@ RenderToTextureBuffer* D3D11PFX_HDR::CalcLuminance() {
 	lps->Apply();
 
 	// Convert the backbuffer to our luminance buffer
-    FxRenderer->CopyTextureToRTV( engine->GetHDRBackBuffer().GetShaderResView(), currentLum->GetRenderTargetView(), INT2( LUM_SIZE, LUM_SIZE ), true );
+    FxRenderer->CopyTextureToRTV( backbuffer, currentLum->GetRenderTargetView(), INT2( LUM_SIZE, LUM_SIZE ), true );
 
 	// Create the average luminance
 	engine->GetContext()->GenerateMips( currentLum->GetShaderResView().Get() );

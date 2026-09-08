@@ -367,47 +367,49 @@ float2 CalculateWaterActorDisplacement(
         float2 fallbackDirection = float2( 0.0f, 1.0f );
         direction = lerp( fallbackDirection, direction, step( 0.01f, speed ) );
 
-        // Each CPU event is one point disturbance. Its circular wavefront is
-        // deliberately kept intact; the wake shape is created only by the
-        // succession of events emitted along the actor's path. A small
-        // trailing bias models the stronger downstream part of a moving body
-        // without drawing two explicit V-arms.
+        // The event is a point disturbance, but a moving swimmer does not
+        // leave an isotropic circle. Build a cheap directional wake envelope:
+        // the centerline trails behind the swimmer and the two Kelvin-like
+        // arms become stronger toward the sides of the wake.
         float distance = length( delta );
         float2 radialDirection = delta / max( distance, 0.001f );
-        float downstream = -dot( radialDirection, direction );
-        float trailingBias = lerp(
-            0.48f, 1.0f, smoothstep( -0.35f, 0.90f, downstream ) );
+        float2 sideDirection = float2( -direction.y, direction.x );
+        float longitudinal = dot( delta, direction );
+        float lateral = abs( dot( delta, sideDirection ) );
+        float behind = -longitudinal;
+        float behindMask = smoothstep( -8.0f, 8.0f, behind );
+        float armCenter = max( behind, 0.0f ) * 0.36f;
+        float armWidth = 3.5f + saturate( behind / 180.0f ) * 2.5f;
+        float armDistance = abs( lateral - armCenter );
+        float armMask = exp2( -(armDistance / armWidth) * (armDistance / armWidth) );
+        float wakeShape = behindMask * lerp( 0.28f, 1.0f, armMask );
 
-        float lifetime = lerp( 3.4f, 1.8f, mode );
+        float lifetime = lerp( 4.8f, 2.6f, mode );
         float lifeFade = 1.0f - smoothstep( lifetime * 0.58f, lifetime, age );
-        float waveSpeed = lerp( 28.0f, 52.0f, moving );
-        float waveFront = 4.0f + age * waveSpeed;
-        float maxRadius = max( WD_Params.z, 160.0f );
+        float waveSpeed = lerp( 13.0f, 24.0f, moving );
+        float waveFront = 5.0f + age * waveSpeed;
+        float maxRadius = max( WD_Params.z, 320.0f );
         float radiusFade = 1.0f - smoothstep(
             maxRadius * 0.72f, maxRadius, distance );
-        float width = lerp( 4.2f, 3.2f, moving );
-        float wavelength = lerp( 15.0f, 11.0f, mode );
+        float width = lerp( 5.5f, 4.6f, moving );
+        float wavelength = lerp( 22.0f, 16.0f, mode );
 
-        // A damped packet of concentric crests gives every event a readable
-        // outward motion instead of a surface decal that only changes phase.
+        // Use one main crest and one restrained trailing trough. Fewer crests
+        // avoid the artificial stack of rings visible in the old result.
         float frontDelta = distance - waveFront;
         float ring0 = exp2( -(frontDelta / width) * (frontDelta / width) * 1.35f );
         float ring1Delta = distance - (waveFront - wavelength * 1.20f);
         float ring1 = exp2( -(ring1Delta / (width * 1.18f))
             * (ring1Delta / (width * 1.18f)) * 1.35f );
-        float ring2Delta = distance - (waveFront - wavelength * 2.30f);
-        float ring2 = exp2( -(ring2Delta / (width * 1.35f))
-            * (ring2Delta / (width * 1.35f)) * 1.35f );
-        float ringPacket = ring0 - ring1 * 0.46f + ring2 * 0.20f;
+        float ringPacket = ring0 - ring1 * 0.32f;
 
         // Use the radial derivative of the packet as the normal displacement.
         // That makes the crest travel outward and avoids the hard, painted
         // lines produced by a fixed longitudinal V field.
         float ringGradient =
             -(frontDelta / (width * width)) * ring0
-            + (ring1Delta / (width * width * 1.40f)) * ring1 * 0.46f
-            - (ring2Delta / (width * width * 1.82f)) * ring2 * 0.20f;
-        float envelope = strength * lifeFade * radiusFade * trailingBias * moving;
+            + (ring1Delta / (width * width * 1.40f)) * ring1 * 0.32f;
+        float envelope = strength * lifeFade * radiusFade * wakeShape * moving;
         // Every event contributes to the same surface displacement field. The
         // additional overlap boost makes closely spaced forward-swim events
         // reinforce one another instead of reading as isolated circles.
@@ -532,7 +534,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     waterRainNormalDistortion += CalculateWaterActorDisplacement(
         Input.vWorldPosition.xz,
         steepWaterSsrFactor,
-        actorWakeMask) * lerp( 1.0f, 0.92f, nightAmount );
+        actorWakeMask) * lerp( 1.0f, 0.88f, nightAmount );
 
     bool ssrActive = ssrStrength > 0.0001f;
 
@@ -1297,11 +1299,11 @@ float3 skyReflection =
     // Ripples must not emit light. They should only perturb the existing water
     // normal/reflection, especially at night where additive highlights look
     // like a bright painted V on top of the surface.
-    float wakeContrast = actorWakeMask * lerp( 0.13f, 0.09f, nightAmount );
+    float wakeContrast = actorWakeMask * lerp( 0.13f, 0.055f, nightAmount );
     finalColor *= 1.0f + wakeContrast;
-    // Keep a restrained blue night response so the wake remains readable in
-    // dark water without turning into an emissive-looking decal.
-    finalColor += float3( 0.010f, 0.016f, 0.024f )
+    // Keep only a restrained blue night response so the wake remains readable
+    // in dark water without turning into an emissive-looking decal.
+    finalColor += float3( 0.003f, 0.005f, 0.008f )
         * actorWakeMask * nightAmount;
     o.color = float4(max(finalColor, 0), 1);
     o.waterMask = maskOut;

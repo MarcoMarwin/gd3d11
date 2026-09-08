@@ -51,6 +51,7 @@
 #include "zCView.h"
 
 #include "D3D11GraphicsEngine.h"
+#include "RenderToTextureBuffer.h"
 #include "D3D11PointLight.h"
 #include "D3D11PfxRenderer.h"
 #include "MeshManager.h"
@@ -2171,6 +2172,7 @@ static bool GetShouldRenderAsMorphMesh(SkeletalVobInfo* vi, zCModel* model) {
 /** Draws the world-mesh */
 void GothicAPI::DrawWorldMeshNaive() {
     ZoneScopedN( "GothicAPI::DrawWorldMeshNaive" );
+    FrameHasWaterfallParticles = false;
     if ( !zCCamera::GetCamera() || !oCGame::GetGame() )
         return;
 
@@ -2276,7 +2278,8 @@ void GothicAPI::DrawWorldMeshNaive() {
 void GothicAPI::DrawParticlesSimple(
     RenderToTextureBuffer* bufferParticleColor,
     RenderToTextureBuffer* bufferParticleDistortion,
-    RenderToTextureBuffer* bufferParticleReactiveMask) {
+    RenderToTextureBuffer* bufferParticleReactiveMask,
+    RenderToTextureBuffer* bufferWaterfallColor) {
     ZoneScopedN( "GothicAPI::DrawParticlesSimple" );
     ParticleFrameData data;
 
@@ -2292,8 +2295,23 @@ void GothicAPI::DrawParticlesSimple(
             }
         }
 
+        FrameHasWaterfallParticles = false;
+        for ( const auto& particleBatch : FrameParticles ) {
+            const auto infoIt = FrameParticleInfo.find( particleBatch.first );
+            if ( infoIt != FrameParticleInfo.end()
+                && infoIt->second.IsWaterfall
+                && !particleBatch.second.empty() ) {
+                FrameHasWaterfallParticles = true;
+                break;
+            }
+        }
+
         Engine::GraphicsEngine->DrawFrameParticleMeshes( ParticleEffectProgMeshes );
-        Engine::GraphicsEngine->DrawFrameParticles( FrameParticles, FrameParticleInfo, bufferParticleColor, bufferParticleDistortion, bufferParticleReactiveMask);
+        Engine::GraphicsEngine->DrawFrameParticles( FrameParticles, FrameParticleInfo,
+            bufferParticleColor, bufferParticleDistortion, bufferParticleReactiveMask,
+            bufferWaterfallColor );
+    } else {
+        FrameHasWaterfallParticles = false;
     }
 }
 
@@ -4347,6 +4365,7 @@ void GothicAPI::DrawParticleFX( zCVob* source, zCParticleFX* fx, ParticleFrameDa
                 ? GetParticleLightingTextureReplacement(
                     texture, &inf.TextureOverrideRequired )
                 : nullptr;
+            inf.IsWaterfall = waterfallParticle;
 
             switch ( blendMode ) {
             case zRND_ALPHA_FUNC_ADD:
@@ -7579,8 +7598,8 @@ void GothicAPI::AddWaterDisplacementWake(
 
     constexpr size_t MaxWakesPerActor = 10;
     size_t actorWakeCount = 0;
-    auto weakestForActor = WaterDisplacementWakes.end();
-    float weakestScore = std::numeric_limits<float>::max();
+    auto oldestForActor = WaterDisplacementWakes.end();
+    float oldestAge = -1.0f;
     for ( auto it = WaterDisplacementWakes.begin();
         it != WaterDisplacementWakes.end(); ++it ) {
         if ( it->Owner != owner ) {
@@ -7588,12 +7607,9 @@ void GothicAPI::AddWaterDisplacementWake(
         }
 
         ++actorWakeCount;
-        const float lifetime = it->Mode < 0.5f ? 3.4f : 1.8f;
-        const float score = it->Strength
-            * std::clamp( 1.0f - it->Age / lifetime, 0.0f, 1.0f );
-        if ( score < weakestScore ) {
-            weakestScore = score;
-            weakestForActor = it;
+        if ( it->Age > oldestAge ) {
+            oldestAge = it->Age;
+            oldestForActor = it;
         }
     }
 
@@ -7602,11 +7618,10 @@ void GothicAPI::AddWaterDisplacementWake(
         return;
     }
 
-    // Do not merge nearby samples: each NPC keeps its own ten-event
-    // history. Replace only that NPC's weakest event when its history is full.
-    if ( weakestForActor != WaterDisplacementWakes.end()
-        && strength > weakestScore ) {
-        *weakestForActor = wake;
+    // Keep a chronological ten-sample trail per NPC. Replacing the oldest
+    // sample avoids strength-based holes and keeps the wake moving smoothly.
+    if ( oldestForActor != WaterDisplacementWakes.end() ) {
+        *oldestForActor = wake;
     }
 }
 
@@ -7621,12 +7636,11 @@ void GothicAPI::UpdateWaterDisplacement() {
     constexpr float MaxActorDistance = 3200.0f;
     constexpr float MaxActorDistanceSq = MaxActorDistance * MaxActorDistance;
 
-    // Keep emitted wave events alive for a short physical lifetime. The
-    // shader expands each event as a ring; the overlapping rings form the
-    // wake naturally instead of drawing a persistent V-shaped decal.
+    // Keep a short chronological source trail alive. The shader turns these
+    // samples into directional wave packets instead of a persistent decal.
     for ( auto it = WaterDisplacementWakes.begin(); it != WaterDisplacementWakes.end(); ) {
         it->Age += deltaTime;
-        const float lifetime = it->Mode < 0.5f ? 3.4f : 1.8f;
+        const float lifetime = it->Mode < 0.5f ? 4.8f : 2.6f;
         if ( it->Age >= lifetime ) {
             it = WaterDisplacementWakes.erase( it );
         } else {
@@ -7756,17 +7770,16 @@ void GothicAPI::UpdateWaterDisplacement() {
             state.WakeEmitTimer = 0.0f;
         }
 
-        // Emit separate wave sources at a stable cadence while the actor is
-        // moving. Each source is placed at the previous actor position, so
-        // the surface gets a chain of expanding rings rather than one static
-        // shape anchored to the current actor position.
-        const float emissionInterval = swimming ? 0.105f : 0.16f;
+        // Emit a sparse, chronological source trail while the actor is
+        // moving. The longer interval prevents a stack of concentric rings;
+        // the longer lifetime keeps the wake visible behind the swimmer.
+        const float emissionInterval = swimming ? 0.23f : 0.30f;
         if ( movementWakeActive ) {
             if ( !state.WakeMoving ) {
                 state.WakeEmitTimer = emissionInterval * 0.70f;
             } else {
                 state.WakeEmitTimer = std::min(
-                    state.WakeEmitTimer + deltaTime, emissionInterval * 3.0f );
+                    state.WakeEmitTimer + deltaTime, emissionInterval * 1.25f );
             }
         } else {
             state.WakeEmitTimer = 0.0f;
@@ -7794,7 +7807,7 @@ void GothicAPI::UpdateWaterDisplacement() {
         }
 
         if ( movementWakeActive && state.WakeStrength > 0.015f ) {
-            while ( state.WakeEmitTimer >= emissionInterval ) {
+            if ( state.WakeEmitTimer >= emissionInterval ) {
                 state.WakeEmitTimer -= emissionInterval;
                 AddWaterDisplacementWake(
                     npc,

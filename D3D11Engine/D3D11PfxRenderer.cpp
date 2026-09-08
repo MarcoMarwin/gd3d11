@@ -192,6 +192,35 @@ XRESULT D3D11PfxRenderer::RenderHDR( ID3D11RenderTargetView* output, ID3D11Shade
     return FX_HDR->Render( output, backbuffer );
 }
 
+XRESULT D3D11PfxRenderer::CompositeWaterfallOverlay(
+    ID3D11ShaderResourceView* waterfallSRV,
+    ID3D11RenderTargetView* outputRTV,
+    INT2 outputResolution ) {
+    auto* engine = reinterpret_cast<D3D11GraphicsEngine*>( Engine::GraphicsEngine );
+    if ( !engine || !waterfallSRV || !outputRTV )
+        return XR_FAILED;
+
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> outputView;
+    outputView = outputRTV;
+
+    // The overlay already contains premultiplied/blended particle color.
+    // Reuse the existing fullscreen copy shader and add it directly to the
+    // full-precision target; no scene copy or custom shader is needed.
+    auto& blendState = Engine::GAPI->GetRendererState().BlendState;
+    blendState.SetAdditiveBlending();
+    // Gothic's regular additive mode uses SrcAlpha. The overlay is already
+    // premultiplied, so this composite must use One/One to avoid multiplying
+    // the waterfall alpha a second time. Preserve the destination alpha.
+    blendState.SrcBlend = GothicBlendStateInfo::BF_ONE;
+    blendState.SrcBlendAlpha = GothicBlendStateInfo::BF_ZERO;
+    blendState.DestBlendAlpha = GothicBlendStateInfo::BF_ONE;
+    blendState.SetDirty();
+    const XRESULT result = CopyTextureToRTV( waterfallSRV, outputView, outputResolution );
+    blendState.SetDefault();
+    blendState.SetDirty();
+    return result;
+}
+
 void D3D11PfxRenderer::ResetHDRAdaptation() {
     if ( FX_HDR ) {
         FX_HDR->ResetAdaptation();

@@ -230,7 +230,8 @@ public:
         std::map<ParticleBatchKey, ParticleRenderInfo>& info,
         RenderToTextureBuffer* bufferParticleColor,
         RenderToTextureBuffer* bufferParticleDistortion,
-        RenderToTextureBuffer* bufferParticleReactiveMask = nullptr) {}
+        RenderToTextureBuffer* bufferParticleReactiveMask = nullptr,
+        RenderToTextureBuffer* bufferWaterfallColor = nullptr) {}
 
     virtual void DrawString( const std::string& str, float x, float y, const zFont* font, zColor& fontColor ) {};
     

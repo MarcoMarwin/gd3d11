@@ -15,10 +15,12 @@ public:
 
 protected:
     /** Calcualtes the luminance */
-    RenderToTextureBuffer* CalcLuminance();
+    RenderToTextureBuffer* CalcLuminance( ID3D11ShaderResourceView* backbuffer );
 
     /** Builds the multi-resolution bloom pyramid into TempBufferDS4_1 */
-    void CreateBloom( RenderToTextureBuffer* lum, RenderToTextureBuffer* bloomTempBuffer );
+    void CreateBloom( RenderToTextureBuffer* lum,
+                      RenderToTextureBuffer* bloomTempBuffer,
+                      ID3D11ShaderResourceView* backbuffer );
 
     RenderToTextureBuffer* LumBuffer1;
     RenderToTextureBuffer* LumBuffer2;
