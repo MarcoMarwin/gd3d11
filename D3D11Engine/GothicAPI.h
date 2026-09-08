@@ -257,6 +257,7 @@ struct WaterDisplacementWake {
     XMFLOAT3 Velocity = XMFLOAT3( 0.0f, 0.0f, 0.0f );
     float Strength = 0.0f;
     float Mode = 0.0f; // 0 = swimming, 1 = wading
+    float Age = 0.0f; // seconds since movement-generated wake onset
 };
 
 class GothicAPI {
@@ -847,7 +848,8 @@ private:
     void BuildBspLeafLinearCache();
 
     void AddWaterDisplacementWake(
-        const XMFLOAT3& position, const XMFLOAT3& velocity, float strength, float mode );
+        const XMFLOAT3& position, const XMFLOAT3& velocity,
+        float strength, float mode, float age );
 
     /** Puts the custom-polygons into the bsp-tree */
     void PutCustomPolygonsIntoBspTree();
@@ -904,7 +906,9 @@ private:
         float Speed = 0.0f;
         float WakeStrength = 0.0f;
         float WakeMode = 0.0f;
+        float WakeAge = 0.0f;
         bool Initialized = false;
+        bool WakeMoving = false;
         uint64_t LastSeenUpdate = 0;
     };
 

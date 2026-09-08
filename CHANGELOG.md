@@ -1028,3 +1028,4 @@
 - Korrekturpush: Wasser-Wakes feinjustiert (bessere Sichtbarkeit, präzisere Schwimm-Schwelle); Wasser-Wakes nun auch für Gothic 1 verfügbar (GetBodyState-Offset hinzugefügt); Tag-/Nacht-Übergang für transparente Effekte korrigiert.
 - Korrekturpush: Wasser-Wakes nochmals sichtbarer gemacht und Bewegungsschwellen optimiert; Wake-Ripples nun auch unter der Wasseroberflche beim Tauchen korrekt gerendert.
 - Korrekturpush: CPU-seitige WaterDisplacement-Diagnose (Player State/Wake Logging) zur Fehleranalyse hinzugefügt.
+- Korrekturpush: Wake-Geschwindigkeitsschwellen an interne Gothic-Metriken angepasst; zeitliche Ausbreitung des Nachlaufs (Age) hinzugefügt, um aufploppende Wellen zu verhindern; analytische Kelvin-Wake-Arme (V-Form) für realistische Wasserverdrängung integriert.

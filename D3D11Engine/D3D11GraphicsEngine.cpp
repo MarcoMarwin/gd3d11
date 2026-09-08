@@ -254,7 +254,7 @@ namespace
 
     struct WaterDisplacementConstantBuffer {
         XMFLOAT4 WD_Wakes[8];       // world X/Z, velocity X/Z
-        XMFLOAT4 WD_WakeParams[8];  // strength, mode, speed, padding
+        XMFLOAT4 WD_WakeParams[8];  // strength, mode, speed, age
         XMFLOAT4 WD_Params;          // wake count, normal strength, wake length, padding
     };
     static_assert( sizeof( WaterDisplacementConstantBuffer ) == 272 );
@@ -515,21 +515,11 @@ namespace
                 wake.Velocity.x * wake.Velocity.x
                 + wake.Velocity.z * wake.Velocity.z );
             wdcb.WD_WakeParams[i] = XMFLOAT4(
-                wake.Strength, wake.Mode, speed, 0.0f );
+                wake.Strength, wake.Mode, speed, wake.Age );
         }
 
         wdcb.WD_Params = XMFLOAT4(
             static_cast<float>( wakeCount ), 1.10f, 260.0f, 0.0f );
-
-        // Temporary, throttled counterpart to the CPU diagnostic. This
-        // confirms that the water draw actually uploads the active wake list.
-        static DWORD lastWaterDisplacementGpuDiagnostic = 0;
-        const DWORD diagnosticTime = GetTickCount();
-        if ( diagnosticTime - lastWaterDisplacementGpuDiagnostic >= 1000
-            || lastWaterDisplacementGpuDiagnostic == 0 ) {
-            lastWaterDisplacementGpuDiagnostic = diagnosticTime;
-            LogInfo() << "[WaterDisplacementGPU] wakeCount=" << wakeCount;
-        }
     }
 
     float4 ComputeTransparencyTextureFactor( zCMaterial* material ) {

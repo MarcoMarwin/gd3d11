@@ -7554,13 +7554,15 @@ zCVob* GothicAPI::GetPlayerVob() {
 }
 
 void GothicAPI::AddWaterDisplacementWake(
-    const XMFLOAT3& position, const XMFLOAT3& velocity, float strength, float mode ) {
+    const XMFLOAT3& position, const XMFLOAT3& velocity,
+    float strength, float mode, float age ) {
     strength = std::clamp( strength, 0.0f, 1.0f );
     if ( strength <= 0.0f ) {
         return;
     }
 
     mode = std::clamp( mode, 0.0f, 1.0f );
+    age = std::clamp( age, 0.0f, 6.0f );
 
     // Merge nearby actors into one bounded wake contribution. This keeps the
     // shader cost fixed in crowded water without introducing periodic emitters.
@@ -7573,6 +7575,7 @@ void GothicAPI::AddWaterDisplacementWake(
                 wake.Velocity = velocity;
                 wake.Strength = strength;
                 wake.Mode = mode;
+                wake.Age = age;
             }
             return;
         }
@@ -7583,6 +7586,7 @@ void GothicAPI::AddWaterDisplacementWake(
     wake.Velocity = velocity;
     wake.Strength = strength;
     wake.Mode = mode;
+    wake.Age = age;
 
     constexpr size_t MaxWakes = 8;
     if ( WaterDisplacementWakes.size() < MaxWakes ) {
@@ -7620,30 +7624,14 @@ void GothicAPI::UpdateWaterDisplacement() {
 
     oCNPC* player = oCGame::GetPlayer();
     bool playerInCache = false;
-    bool playerVisited = false;
-    bool playerVisible = false;
-    bool playerInRange = false;
-    int playerBodyState = -1;
-    bool playerSwimming = false;
-    bool playerWading = false;
-    float playerSpeed = 0.0f;
-    float playerWakeStrength = 0.0f;
 
     auto processWaterActor = [&]( oCNPC* npc ) {
         if ( !npc ) {
             return;
         }
 
-        if ( npc == player ) {
-            playerVisited = true;
-        }
-
         if ( !npc->GetShowVisual() ) {
             return;
-        }
-
-        if ( npc == player ) {
-            playerVisible = true;
         }
 
         const XMFLOAT3 position = npc->GetPositionWorld();
@@ -7655,10 +7643,6 @@ void GothicAPI::UpdateWaterDisplacement() {
                 stateIt->second.LastSeenUpdate = WaterDisplacementUpdateSerial;
             }
             return;
-        }
-
-        if ( npc == player ) {
-            playerInRange = true;
         }
 
         auto stateIt = WaterDisplacementActors.find( npc );
@@ -7685,6 +7669,8 @@ void GothicAPI::UpdateWaterDisplacement() {
             state.Velocity = XMFLOAT3( 0.0f, 0.0f, 0.0f );
             state.Speed = 0.0f;
             state.WakeStrength = 0.0f;
+            state.WakeAge = 0.0f;
+            state.WakeMoving = false;
             return;
         }
 
@@ -7725,9 +7711,25 @@ void GothicAPI::UpdateWaterDisplacement() {
             || bodyState == NPC_BODY_SNEAK
             || bodyState == NPC_BODY_RUN
             || bodyState == NPC_BODY_SPRINT;
+        constexpr float MinimumWaterMovementSpeed = 0.035f;
+        const bool movingThroughWater = rawSpeed > MinimumWaterMovementSpeed
+            || state.Speed > MinimumWaterMovementSpeed;
         const bool wading = waterGroundContact && hasLocomotionAnimation
-            && walkingBodyState && ( rawSpeed > 3.0f || state.Speed > 2.2f );
+            && walkingBodyState && movingThroughWater;
         const bool active = swimming || wading;
+        const bool movementWakeActive = active && state.Speed > MinimumWaterMovementSpeed;
+
+        // A wake starts when movement actually begins, not on a periodic
+        // timer. Its age controls the GPU wavefront growth behind the actor.
+        if ( movementWakeActive ) {
+            if ( !state.WakeMoving ) {
+                state.WakeAge = 0.0f;
+            }
+            state.WakeAge = std::min( state.WakeAge + deltaTime, 6.0f );
+        } else {
+            state.WakeAge = 0.0f;
+        }
+        state.WakeMoving = movementWakeActive;
 
         const float targetStrength = swimming
             ? std::clamp(
@@ -7740,14 +7742,6 @@ void GothicAPI::UpdateWaterDisplacement() {
         const float wakeResponse = 1.0f - std::exp( -(active ? 10.0f : 7.0f) * deltaTime );
         state.WakeStrength += (targetStrength - state.WakeStrength) * wakeResponse;
 
-        if ( npc == player ) {
-            playerBodyState = bodyState;
-            playerSwimming = swimming;
-            playerWading = wading;
-            playerSpeed = state.Speed;
-            playerWakeStrength = state.WakeStrength;
-        }
-
         if ( active ) {
             state.WakeMode = swimming ? 0.0f : 1.0f;
         } else {
@@ -7758,7 +7752,8 @@ void GothicAPI::UpdateWaterDisplacement() {
 
         if ( state.WakeStrength > 0.015f ) {
             AddWaterDisplacementWake(
-                position, state.Velocity, state.WakeStrength, state.WakeMode );
+                position, state.Velocity, state.WakeStrength,
+                state.WakeMode, state.WakeAge );
         }
 
         state.Position = position;
@@ -7789,24 +7784,6 @@ void GothicAPI::UpdateWaterDisplacement() {
         }
     }
 
-    // Temporary, throttled runtime diagnostic. It distinguishes a missing
-    // animation trigger from a missing GPU wake upload without producing a
-    // per-frame log stream.
-    static DWORD lastWaterDisplacementDiagnostic = 0;
-    const DWORD diagnosticTime = GetTickCount();
-    if ( diagnosticTime - lastWaterDisplacementDiagnostic >= 1000
-        || lastWaterDisplacementDiagnostic == 0 ) {
-        lastWaterDisplacementDiagnostic = diagnosticTime;
-        LogInfo() << "[WaterDisplacement] playerVisited=" << ( playerVisited ? 1 : 0 )
-            << " visible=" << ( playerVisible ? 1 : 0 )
-            << " inRange=" << ( playerInRange ? 1 : 0 )
-            << " bodyState=" << playerBodyState
-            << " swimming=" << ( playerSwimming ? 1 : 0 )
-            << " wading=" << ( playerWading ? 1 : 0 )
-            << " speed=" << playerSpeed
-            << " strength=" << playerWakeStrength
-            << " wakeCount=" << WaterDisplacementWakes.size();
-    }
 }
 
 size_t GothicAPI::CollectNearbyNpcInteractionPositions( const XMFLOAT3& center, float maxDistanceWorld, size_t maxCount, float4* outPositions ) {

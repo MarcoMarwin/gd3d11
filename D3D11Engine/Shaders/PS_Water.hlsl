@@ -39,7 +39,7 @@ cbuffer WaterDisplacementInfo : register(b4)
 {
     // xy = world X/Z position, zw = horizontal X/Z velocity.
     float4 WD_Wakes[8];
-    // x = strength, y = mode (0 swimming, 1 wading), z = speed.
+    // x = strength, y = mode (0 swimming, 1 wading), z = speed, w = age.
     float4 WD_WakeParams[8];
     // x = wake count, y = normal strength, z = maximum swim wake length.
     float4 WD_Params;
@@ -356,13 +356,14 @@ float2 CalculateWaterActorDisplacement(
         float strength = saturate( WD_WakeParams[i].x ) * active;
         float mode = saturate( WD_WakeParams[i].y );
         float speed = max( WD_WakeParams[i].z, 0.0f );
+        float age = max( WD_WakeParams[i].w, 0.0f );
         float2 delta = worldXZ - WD_Wakes[i].xy;
         float2 velocity = WD_Wakes[i].zw;
         float2 direction = velocity / max( speed, 0.001f );
-        // Keep slow swim/wade motion in the moving branch. Gothic movement
-        // speeds are small in world units, so a high threshold makes the wake
-        // look stationary even while the actor is clearly travelling.
-        float moving = smoothstep( 0.5f, 6.0f, speed );
+        // Gothic reports swimming speeds around 0.1-0.25 world units. The
+        // old threshold kept the moving branch effectively disabled, leaving
+        // only the local stationary ripple field.
+        float moving = smoothstep( 0.035f, 0.18f, speed );
         float2 fallbackDirection = float2( 0.0f, 1.0f );
         direction = lerp( fallbackDirection, direction, step( 0.01f, speed ) );
         float2 sideDirection = float2( -direction.y, direction.x );
@@ -377,14 +378,22 @@ float2 CalculateWaterActorDisplacement(
             lerp( 11.0f, 7.0f, mode ),
             lerp( 24.0f, 13.0f, mode ),
             moving );
+        float propagationSpeed = lerp( 24.0f, 60.0f, moving );
+        float propagationLength = min(
+            12.0f + age * propagationSpeed, wakeLength );
         float longitudinal = dot( delta, direction );
         float lateral = dot( delta, sideDirection );
         float behind = -longitudinal;
-        float wakeStart = smoothstep( -10.0f, 8.0f, behind );
+        float propagationFront = 1.0f - smoothstep(
+            max( propagationLength - 10.0f, 0.0f ),
+            propagationLength + 10.0f,
+            behind );
+        float propagationMask = smoothstep( -10.0f, 8.0f, behind )
+            * propagationFront;
         float tail = exp2( -max( behind, 0.0f ) / max( wakeLength, 1.0f ) * 2.2f );
         float lateralFalloff = exp2( -(lateral / max( wakeWidth, 1.0f ))
             * (lateral / max( wakeWidth, 1.0f )) * 1.35f );
-        float wake = wakeStart * tail * lateralFalloff * strength * moving;
+        float wake = wakeStart * propagationMask * tail * lateralFalloff * strength * moving;
 
         float crestPhase = behind * lerp( 0.16f, 0.24f, moving )
             - RI_Time * lerp( 1.15f, 2.0f, moving );
@@ -393,6 +402,26 @@ float2 CalculateWaterActorDisplacement(
         float lateralGradient = lateral / max( wakeWidth, 1.0f );
         distortion += direction * ( wake * crest * 0.42f );
         distortion += sideDirection * ( wake * lateralGradient * 0.26f );
+
+        // Add the two divergent arms of a compact Kelvin-style wake. The
+        // arms are evaluated analytically in the actor's local frame, so no
+        // extra texture samples or particle instances are required.
+        float armBehind = smoothstep( 4.0f, 14.0f, behind );
+        float armSpread = lerp( 0.30f, 0.46f, moving );
+        float armWidth = lerp( 4.0f, 8.0f, moving );
+        float armTail = exp2( -max( behind, 0.0f )
+            / max( wakeLength * 0.85f, 1.0f ) * 1.55f );
+        float leftArmOffset = ( lateral + behind * armSpread ) / max( armWidth, 1.0f );
+        float rightArmOffset = ( lateral - behind * armSpread ) / max( armWidth, 1.0f );
+        float leftArm = exp2( -leftArmOffset * leftArmOffset * 1.35f );
+        float rightArm = exp2( -rightArmOffset * rightArmOffset * 1.35f );
+        float armWave = sin( behind * 0.28f - RI_Time * 1.65f ) * 0.58f
+            + sin( behind * 0.13f - RI_Time * 0.92f + 1.3f ) * 0.24f;
+        float armEnvelope = armBehind * propagationMask * armTail * strength * moving;
+        float armShape = max( leftArm, rightArm ) * armEnvelope;
+        float armBalance = ( rightArm - leftArm ) * armEnvelope;
+        distortion += direction * ( armShape * armWave * 0.38f );
+        distortion += sideDirection * ( armBalance * 0.32f );
 
         // Stationary swimming gets a compact, animated disturbance instead
         // of a timed expanding ring.
@@ -405,7 +434,10 @@ float2 CalculateWaterActorDisplacement(
 
         wakeMask = max(
             wakeMask,
-            saturate( wake * ( 0.45f + abs( crest ) * 0.55f ) + stationary * 1.15f ) );
+            saturate(
+                wake * ( 0.45f + abs( crest ) * 0.55f )
+                + armShape * ( 1.25f + abs( armWave ) * 0.75f )
+                + stationary * 1.15f ) );
     }
 
     // Do not use the camera-side/top-side mask here. A swimming camera is
