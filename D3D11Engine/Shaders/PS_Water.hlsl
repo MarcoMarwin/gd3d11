@@ -38,9 +38,9 @@ cbuffer WaterMaterialInfo : register(b3)
 cbuffer WaterDisplacementInfo : register(b4)
 {
     // xy = world X/Z position, zw = horizontal X/Z velocity.
-    float4 WD_Wakes[48];
+    float4 WD_Wakes[40];
     // x = strength, y = mode (0 swimming, 1 wading), z = speed, w = age.
-    float4 WD_WakeParams[48];
+    float4 WD_WakeParams[40];
     // x = event count, y = normal strength, z = maximum wave radius.
     float4 WD_Params;
 };
@@ -349,8 +349,9 @@ float2 CalculateWaterActorDisplacement(
         return float2( 0.0f, 0.0f );
 
     float2 distortion = float2( 0.0f, 0.0f );
+    float overlapEnergy = 0.0f;
     [loop]
-    for ( int i = 0; i < 48; ++i )
+    for ( int i = 0; i < 40; ++i )
     {
         if ( (float)i >= WD_Params.x )
             break;
@@ -407,18 +408,23 @@ float2 CalculateWaterActorDisplacement(
             + (ring1Delta / (width * width * 1.40f)) * ring1 * 0.46f
             - (ring2Delta / (width * width * 1.82f)) * ring2 * 0.20f;
         float envelope = strength * lifeFade * radiusFade * trailingBias * moving;
-        distortion += radialDirection * ringGradient * envelope * 4.2f;
+        // Every event contributes to the same surface displacement field. The
+        // additional overlap boost makes closely spaced forward-swim events
+        // reinforce one another instead of reading as isolated circles.
+        distortion += radialDirection * ringGradient * envelope * 7.8f;
 
         // A subdued local splash remains around the emission point, including
         // at low swimming speed, but it never forms a second static pattern.
         float bodyMask = exp2( -dot( delta, delta ) * lerp( 0.018f, 0.030f, mode ) );
         float bodyFade = 1.0f - smoothstep( 0.0f, 0.22f, age );
         float stationary = (1.0f - moving) * strength * bodyMask * bodyFade;
-        distortion += radialDirection * stationary * 0.20f;
+        distortion += radialDirection * stationary * 0.34f;
 
-        wakeMask = max(
-            wakeMask,
-                saturate( abs( ringPacket ) * envelope * 1.70f + stationary * 0.65f ) );
+        float localWakeContribution = saturate(
+            abs( ringPacket ) * envelope * 2.10f + stationary * 0.80f );
+        overlapEnergy += localWakeContribution * lerp( 0.70f, 1.0f, moving );
+        wakeMask = saturate(
+            wakeMask + localWakeContribution * (1.0f - wakeMask * 0.35f) );
     }
 
     // Do not use the camera-side/top-side mask here. A swimming camera is
@@ -427,7 +433,8 @@ float2 CalculateWaterActorDisplacement(
     // waterfall faces.
     const float visibility = saturate( horizontalWaterMask );
     wakeMask *= visibility;
-    return distortion * visibility * WD_Params.y;
+    float overlapBoost = 1.0f + min( overlapEnergy * 0.22f, 0.55f );
+    return distortion * visibility * WD_Params.y * overlapBoost;
 }
 
 struct PS_INPUT
@@ -525,7 +532,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     waterRainNormalDistortion += CalculateWaterActorDisplacement(
         Input.vWorldPosition.xz,
         steepWaterSsrFactor,
-        actorWakeMask) * lerp( 1.0f, 0.72f, nightAmount );
+        actorWakeMask) * lerp( 1.0f, 0.92f, nightAmount );
 
     bool ssrActive = ssrStrength > 0.0001f;
 
@@ -1290,8 +1297,12 @@ float3 skyReflection =
     // Ripples must not emit light. They should only perturb the existing water
     // normal/reflection, especially at night where additive highlights look
     // like a bright painted V on top of the surface.
-    float wakeContrast = actorWakeMask * lerp( 0.085f, 0.035f, nightAmount );
+    float wakeContrast = actorWakeMask * lerp( 0.13f, 0.09f, nightAmount );
     finalColor *= 1.0f + wakeContrast;
+    // Keep a restrained blue night response so the wake remains readable in
+    // dark water without turning into an emissive-looking decal.
+    finalColor += float3( 0.010f, 0.016f, 0.024f )
+        * actorWakeMask * nightAmount;
     o.color = float4(max(finalColor, 0), 1);
     o.waterMask = maskOut;
     o.fsr3ReactiveMask = .45f;

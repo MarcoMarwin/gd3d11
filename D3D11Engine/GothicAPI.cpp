@@ -7577,7 +7577,7 @@ void GothicAPI::AddWaterDisplacementWake(
     wake.Mode = mode;
     wake.Age = age;
 
-    constexpr size_t MaxWakesPerActor = 12;
+    constexpr size_t MaxWakesPerActor = 10;
     size_t actorWakeCount = 0;
     auto weakestForActor = WaterDisplacementWakes.end();
     float weakestScore = std::numeric_limits<float>::max();
@@ -7602,7 +7602,7 @@ void GothicAPI::AddWaterDisplacementWake(
         return;
     }
 
-    // Do not merge nearby samples: each NPC keeps its own twelve-event
+    // Do not merge nearby samples: each NPC keeps its own ten-event
     // history. Replace only that NPC's weakest event when its history is full.
     if ( weakestForActor != WaterDisplacementWakes.end()
         && strength > weakestScore ) {

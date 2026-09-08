@@ -254,11 +254,11 @@ namespace
     static_assert( sizeof( WaterMaterialInfoConstantBuffer ) == 48 );
 
     struct WaterDisplacementConstantBuffer {
-        XMFLOAT4 WD_Wakes[48];       // world X/Z, velocity X/Z
-        XMFLOAT4 WD_WakeParams[48];  // strength, mode, speed, age
+        XMFLOAT4 WD_Wakes[40];       // world X/Z, velocity X/Z
+        XMFLOAT4 WD_WakeParams[40];  // strength, mode, speed, age
         XMFLOAT4 WD_Params;          // event count, normal strength, max radius, padding
     };
-    static_assert( sizeof( WaterDisplacementConstantBuffer ) == 1552 );
+    static_assert( sizeof( WaterDisplacementConstantBuffer ) == 1296 );
 
     struct WaterAnimationTimeConstantBuffer {
         float M_TotalTime;
@@ -506,7 +506,7 @@ namespace
 
     void FillWaterDisplacementInfo( WaterDisplacementConstantBuffer& wdcb ) {
         const auto& wakes = Engine::GAPI->GetWaterDisplacementWakes();
-        constexpr size_t MaxWakesPerActor = 12;
+        constexpr size_t MaxWakesPerActor = 10;
         constexpr size_t MaxSelectedActors = 4; // hero + three nearest NPCs
         constexpr size_t MaxShaderWakes = MaxWakesPerActor * MaxSelectedActors;
 
