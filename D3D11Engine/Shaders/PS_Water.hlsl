@@ -37,7 +37,7 @@ cbuffer WaterMaterialInfo : register(b3)
 
 cbuffer WaterDisplacementInfo : register(b4)
 {
-    // x/z = world position, y/z = horizontal velocity.
+    // xy = world X/Z position, zw = horizontal X/Z velocity.
     float4 WD_Wakes[8];
     // x = strength, y = mode (0 swimming, 1 wading), z = speed.
     float4 WD_WakeParams[8];
@@ -342,7 +342,6 @@ float2 CalculateWaterRainNormalDistortion(
 float2 CalculateWaterActorDisplacement(
     float2 worldXZ,
     float horizontalWaterMask,
-    float waterTopSide,
     out float wakeMask)
 {
     wakeMask = 0.0f;
@@ -360,10 +359,10 @@ float2 CalculateWaterActorDisplacement(
         float2 delta = worldXZ - WD_Wakes[i].xy;
         float2 velocity = WD_Wakes[i].zw;
         float2 direction = velocity / max( speed, 0.001f );
-        // Gothic movement speeds are much lower than the world-space scale
-        // used by modern water shaders. Keep the transition close to zero so
-        // slow swimming still gets a short wake instead of a dead spot.
-        float moving = smoothstep( 2.0f, 18.0f, speed );
+        // Keep slow swim/wade motion in the moving branch. Gothic movement
+        // speeds are small in world units, so a high threshold makes the wake
+        // look stationary even while the actor is clearly travelling.
+        float moving = smoothstep( 0.5f, 6.0f, speed );
         float2 fallbackDirection = float2( 0.0f, 1.0f );
         direction = lerp( fallbackDirection, direction, step( 0.01f, speed ) );
         float2 sideDirection = float2( -direction.y, direction.x );
@@ -396,20 +395,24 @@ float2 CalculateWaterActorDisplacement(
         distortion += sideDirection * ( wake * lateralGradient * 0.26f );
 
         // Stationary swimming gets a compact, animated disturbance instead
-        // of a timed expanding ring. It is deliberately low amplitude.
+        // of a timed expanding ring.
         float bodyMask = exp2( -dot( delta, delta ) * lerp( 0.010f, 0.016f, mode ) );
         float2 localWave = float2(
             sin( dot( delta, float2( 0.19f, 0.11f ) ) + RI_Time * 1.70f ),
             sin( dot( delta, float2( -0.13f, 0.17f ) ) - RI_Time * 1.35f ) );
         float stationary = (1.0f - moving) * strength * bodyMask;
-        distortion += localWave * stationary * 0.34f;
+        distortion += localWave * stationary * 0.62f;
 
         wakeMask = max(
             wakeMask,
-            saturate( wake * ( 0.45f + abs( crest ) * 0.55f ) + stationary * 0.70f ) );
+            saturate( wake * ( 0.45f + abs( crest ) * 0.55f ) + stationary * 1.15f ) );
     }
 
-    const float visibility = saturate( horizontalWaterMask ) * saturate( waterTopSide );
+    // Do not use the camera-side/top-side mask here. A swimming camera is
+    // commonly below the surface, while the surface wake must remain visible
+    // from that view. The geometric mask still keeps the effect off steep
+    // waterfall faces.
+    const float visibility = saturate( horizontalWaterMask );
     wakeMask *= visibility;
     return distortion * visibility * WD_Params.y;
 }
@@ -501,10 +504,14 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         horizontalWaterRainMask,
         waterRainTopSide);
     float actorWakeMask = 0.0f;
+    // This shader is already executing for a water-surface pixel. Reusing the
+    // rain ring's near-horizontal normal gate here can discard the actor wake
+    // on ocean meshes whose geometric normal is intentionally animated or
+    // only approximately vertical. Keep the wake on the visible water
+    // surface; its camera-side visibility is handled independently below.
     waterRainNormalDistortion += CalculateWaterActorDisplacement(
         Input.vWorldPosition.xz,
-        horizontalWaterRainMask,
-        waterTopSide,
+        steepWaterSsrFactor,
         actorWakeMask);
 
     bool ssrActive = ssrStrength > 0.0001f;
@@ -1270,7 +1277,7 @@ float3 skyReflection =
     // Keep the displacement readable in daylight while retaining the scene's
     // existing night darkening; the actual ring shape remains normal/reflection
     // based instead of adding a second unlit texture layer.
-    finalColor *= 1.0f + actorWakeMask * 0.11f * ( 1.0f - nightAmount );
+    finalColor *= 1.0f + actorWakeMask * 0.16f * ( 1.0f - nightAmount );
     o.color = float4(max(finalColor, 0), 1);
     o.waterMask = maskOut;
     o.fsr3ReactiveMask = .45f;

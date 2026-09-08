@@ -519,7 +519,17 @@ namespace
         }
 
         wdcb.WD_Params = XMFLOAT4(
-            static_cast<float>( wakeCount ), 0.85f, 260.0f, 0.0f );
+            static_cast<float>( wakeCount ), 1.10f, 260.0f, 0.0f );
+
+        // Temporary, throttled counterpart to the CPU diagnostic. This
+        // confirms that the water draw actually uploads the active wake list.
+        static DWORD lastWaterDisplacementGpuDiagnostic = 0;
+        const DWORD diagnosticTime = GetTickCount();
+        if ( diagnosticTime - lastWaterDisplacementGpuDiagnostic >= 1000
+            || lastWaterDisplacementGpuDiagnostic == 0 ) {
+            lastWaterDisplacementGpuDiagnostic = diagnosticTime;
+            LogInfo() << "[WaterDisplacementGPU] wakeCount=" << wakeCount;
+        }
     }
 
     float4 ComputeTransparencyTextureFactor( zCMaterial* material ) {
