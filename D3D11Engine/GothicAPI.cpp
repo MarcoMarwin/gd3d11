@@ -7620,14 +7620,30 @@ void GothicAPI::UpdateWaterDisplacement() {
 
     oCNPC* player = oCGame::GetPlayer();
     bool playerInCache = false;
+    bool playerVisited = false;
+    bool playerVisible = false;
+    bool playerInRange = false;
+    int playerBodyState = -1;
+    bool playerSwimming = false;
+    bool playerWading = false;
+    float playerSpeed = 0.0f;
+    float playerWakeStrength = 0.0f;
 
     auto processWaterActor = [&]( oCNPC* npc ) {
         if ( !npc ) {
             return;
         }
 
+        if ( npc == player ) {
+            playerVisited = true;
+        }
+
         if ( !npc->GetShowVisual() ) {
             return;
+        }
+
+        if ( npc == player ) {
+            playerVisible = true;
         }
 
         const XMFLOAT3 position = npc->GetPositionWorld();
@@ -7639,6 +7655,10 @@ void GothicAPI::UpdateWaterDisplacement() {
                 stateIt->second.LastSeenUpdate = WaterDisplacementUpdateSerial;
             }
             return;
+        }
+
+        if ( npc == player ) {
+            playerInRange = true;
         }
 
         auto stateIt = WaterDisplacementActors.find( npc );
@@ -7719,6 +7739,15 @@ void GothicAPI::UpdateWaterDisplacement() {
                 : 0.0f);
         const float wakeResponse = 1.0f - std::exp( -(active ? 10.0f : 7.0f) * deltaTime );
         state.WakeStrength += (targetStrength - state.WakeStrength) * wakeResponse;
+
+        if ( npc == player ) {
+            playerBodyState = bodyState;
+            playerSwimming = swimming;
+            playerWading = wading;
+            playerSpeed = state.Speed;
+            playerWakeStrength = state.WakeStrength;
+        }
+
         if ( active ) {
             state.WakeMode = swimming ? 0.0f : 1.0f;
         } else {
@@ -7758,6 +7787,25 @@ void GothicAPI::UpdateWaterDisplacement() {
         } else {
             ++it;
         }
+    }
+
+    // Temporary, throttled runtime diagnostic. It distinguishes a missing
+    // animation trigger from a missing GPU wake upload without producing a
+    // per-frame log stream.
+    static DWORD lastWaterDisplacementDiagnostic = 0;
+    const DWORD diagnosticTime = GetTickCount();
+    if ( diagnosticTime - lastWaterDisplacementDiagnostic >= 1000
+        || lastWaterDisplacementDiagnostic == 0 ) {
+        lastWaterDisplacementDiagnostic = diagnosticTime;
+        LogInfo() << "[WaterDisplacement] playerVisited=" << ( playerVisited ? 1 : 0 )
+            << " visible=" << ( playerVisible ? 1 : 0 )
+            << " inRange=" << ( playerInRange ? 1 : 0 )
+            << " bodyState=" << playerBodyState
+            << " swimming=" << ( playerSwimming ? 1 : 0 )
+            << " wading=" << ( playerWading ? 1 : 0 )
+            << " speed=" << playerSpeed
+            << " strength=" << playerWakeStrength
+            << " wakeCount=" << WaterDisplacementWakes.size();
     }
 }
 

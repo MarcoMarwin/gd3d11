@@ -1027,3 +1027,4 @@
 - Korrekturpush: XeGTAO wertet die neue NPC-Maske nun direkt im Compute-Shader-Kernel aus (Performance-Gewinn und saubere Trennung); Wasserverdrängung von Einzelringen auf kontinuierliche Nachläufe (Wakes) für schwimmende und watende NPCs umgestellt.
 - Korrekturpush: Wasser-Wakes feinjustiert (bessere Sichtbarkeit, präzisere Schwimm-Schwelle); Wasser-Wakes nun auch für Gothic 1 verfügbar (GetBodyState-Offset hinzugefügt); Tag-/Nacht-Übergang für transparente Effekte korrigiert.
 - Korrekturpush: Wasser-Wakes nochmals sichtbarer gemacht und Bewegungsschwellen optimiert; Wake-Ripples nun auch unter der Wasseroberflche beim Tauchen korrekt gerendert.
+- Korrekturpush: CPU-seitige WaterDisplacement-Diagnose (Player State/Wake Logging) zur Fehleranalyse hinzugefügt.
