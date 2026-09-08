@@ -378,6 +378,9 @@ float2 CalculateWaterActorDisplacement(
             lerp( 11.0f, 7.0f, mode ),
             lerp( 24.0f, 13.0f, mode ),
             moving );
+        // Give a newly started wake a short physical build-up instead of
+        // revealing the complete V shape in the first frame.
+        float wakeGrowth = smoothstep( 0.0f, 0.32f, age );
         float propagationSpeed = lerp( 24.0f, 60.0f, moving );
         float propagationLength = min(
             12.0f + age * propagationSpeed, wakeLength );
@@ -393,19 +396,24 @@ float2 CalculateWaterActorDisplacement(
         float tail = exp2( -max( behind, 0.0f ) / max( wakeLength, 1.0f ) * 2.2f );
         float lateralFalloff = exp2( -(lateral / max( wakeWidth, 1.0f ))
             * (lateral / max( wakeWidth, 1.0f )) * 1.35f );
-        float wake = wakeStart * propagationMask * tail * lateralFalloff * strength * moving;
+        float wake = propagationMask * tail * lateralFalloff * strength * moving;
 
-        float crestPhase = behind * lerp( 0.16f, 0.24f, moving )
+        // Several travelling crest bands keep the wake alive. The phase is
+        // time-dependent, so the water does not read as a fixed decal locked
+        // to the actor's position.
+        float crestCoordinate = behind * lerp( 0.16f, 0.24f, moving );
+        float crestPhase = crestCoordinate
             - RI_Time * lerp( 1.15f, 2.0f, moving );
-        float crest = sin( crestPhase ) * 0.55f
-            + sin( crestPhase * 0.47f + 1.7f ) * 0.25f;
+        float crest = sin( crestPhase ) * 0.38f
+            + sin( crestPhase * 1.82f - RI_Time * 0.47f + 1.7f ) * 0.22f
+            + sin( crestPhase * 3.10f - RI_Time * 0.83f - 0.9f ) * 0.11f;
         float lateralGradient = lateral / max( wakeWidth, 1.0f );
-        distortion += direction * ( wake * crest * 0.42f );
-        distortion += sideDirection * ( wake * lateralGradient * 0.26f );
+        distortion += direction * ( wake * crest * 0.48f * wakeGrowth );
+        distortion += sideDirection * ( wake * lateralGradient * 0.30f * wakeGrowth );
 
-        // Add the two divergent arms of a compact Kelvin-style wake. The
-        // arms are evaluated analytically in the actor's local frame, so no
-        // extra texture samples or particle instances are required.
+        // Add two independent divergent wave trains. Keeping left and right
+        // separate avoids a single solid V and lets each arm carry its own
+        // travelling crests without extra textures or particle instances.
         float armBehind = smoothstep( 4.0f, 14.0f, behind );
         float armSpread = lerp( 0.30f, 0.46f, moving );
         float armWidth = lerp( 4.0f, 8.0f, moving );
@@ -415,13 +423,24 @@ float2 CalculateWaterActorDisplacement(
         float rightArmOffset = ( lateral - behind * armSpread ) / max( armWidth, 1.0f );
         float leftArm = exp2( -leftArmOffset * leftArmOffset * 1.35f );
         float rightArm = exp2( -rightArmOffset * rightArmOffset * 1.35f );
-        float armWave = sin( behind * 0.28f - RI_Time * 1.65f ) * 0.58f
-            + sin( behind * 0.13f - RI_Time * 0.92f + 1.3f ) * 0.24f;
-        float armEnvelope = armBehind * propagationMask * armTail * strength * moving;
-        float armShape = max( leftArm, rightArm ) * armEnvelope;
-        float armBalance = ( rightArm - leftArm ) * armEnvelope;
-        distortion += direction * ( armShape * armWave * 0.38f );
-        distortion += sideDirection * ( armBalance * 0.32f );
+        float armEnvelope = armBehind * propagationMask * armTail
+            * strength * moving * wakeGrowth;
+        float armPhase = behind * lerp( 0.25f, 0.40f, moving )
+            - RI_Time * lerp( 1.75f, 2.80f, moving );
+        float leftWave = sin( armPhase + 0.24f ) * 0.54f
+            + sin( armPhase * 1.91f - RI_Time * 0.68f + 1.05f ) * 0.24f
+            + sin( armPhase * 3.07f - RI_Time * 1.12f - 0.40f ) * 0.12f;
+        float rightWave = sin( armPhase - 0.24f ) * 0.54f
+            + sin( armPhase * 1.91f - RI_Time * 0.68f - 1.05f ) * 0.24f
+            + sin( armPhase * 3.07f - RI_Time * 1.12f + 0.40f ) * 0.12f;
+        float leftField = leftArm * leftWave;
+        float rightField = rightArm * rightWave;
+        float armLongitudinal = ( leftField + rightField ) * armEnvelope;
+        float armLateral = ( rightField - leftField ) * armEnvelope;
+        distortion += direction * ( armLongitudinal * 0.43f );
+        distortion += sideDirection * ( armLateral * 0.38f );
+        float armShape = max( abs( leftField ), abs( rightField ) ) * armEnvelope;
+        float armWave = max( abs( leftWave ), abs( rightWave ) );
 
         // Stationary swimming gets a compact, animated disturbance instead
         // of a timed expanding ring.
@@ -435,7 +454,7 @@ float2 CalculateWaterActorDisplacement(
         wakeMask = max(
             wakeMask,
             saturate(
-                wake * ( 0.45f + abs( crest ) * 0.55f )
+                wake * ( 0.45f + abs( crest ) * 0.55f ) * wakeGrowth
                 + armShape * ( 1.25f + abs( armWave ) * 0.75f )
                 + stationary * 1.15f ) );
     }
@@ -544,7 +563,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     waterRainNormalDistortion += CalculateWaterActorDisplacement(
         Input.vWorldPosition.xz,
         steepWaterSsrFactor,
-        actorWakeMask);
+        actorWakeMask) * lerp( 1.0f, 1.35f, nightAmount );
 
     bool ssrActive = ssrStrength > 0.0001f;
 
@@ -1306,10 +1325,16 @@ float3 skyReflection =
         maskOut = lerp(0.25f, 1.0f, step(0.5f, WM_DisableRainEffects));
     }
 
-    // Keep the displacement readable in daylight while retaining the scene's
-    // existing night darkening; the actual ring shape remains normal/reflection
-    // based instead of adding a second unlit texture layer.
-    finalColor *= 1.0f + actorWakeMask * 0.16f * ( 1.0f - nightAmount );
+    // Keep the displacement readable in both lighting conditions. The small
+    // cool contribution at night represents reflected moon/sky light; it is
+    // intentionally subtle and does not reintroduce a separate texture layer.
+    float wakeContrast = actorWakeMask * lerp( 0.18f, 0.30f, nightAmount );
+    finalColor *= 1.0f + wakeContrast;
+    float3 wakeLightTint = lerp(
+        float3( 0.008f, 0.012f, 0.016f ),
+        float3( 0.030f, 0.050f, 0.080f ),
+        nightAmount );
+    finalColor += wakeLightTint * actorWakeMask;
     o.color = float4(max(finalColor, 0), 1);
     o.waterMask = maskOut;
     o.fsr3ReactiveMask = .45f;

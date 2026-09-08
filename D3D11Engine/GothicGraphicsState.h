@@ -494,7 +494,7 @@ struct GothicTransformInfo {
 };
 
 struct XeGTAOConfig {
-    int QualityLevel = 2;   // 0 low, 1 medium, 2 high, 3 ultra
+    int QualityLevel = 1;   // 0 low, 1 medium, 2 high, 3 ultra
     int DenoisePasses = 3;  // 1 sharp, 2 medium, 3 soft
     float Radius = 200.0f;  // Broad, softly filtered Gothic-scale AO radius.
 };

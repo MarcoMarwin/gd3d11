@@ -7689,11 +7689,6 @@ void GothicAPI::UpdateWaterDisplacement() {
         bodyState = npc->GetBodyState() & NPC_BODY_STATE_MASK;
 #endif
 
-        zCModel* model = static_cast<zCModel*>( npc->GetVisual() );
-        const bool hasLocomotionAnimation = model
-            && model->GetNumActiveAnimations() > 0
-            && !model->IdleAnimationRunning();
-
         // The native bodyState is the authoritative swim/dive animation
         // state. Do not add the model-channel idle heuristic here: a paused
         // or single-channel swim animation must still disturb the water.
@@ -7714,7 +7709,11 @@ void GothicAPI::UpdateWaterDisplacement() {
         constexpr float MinimumWaterMovementSpeed = 0.035f;
         const bool movingThroughWater = rawSpeed > MinimumWaterMovementSpeed
             || state.Speed > MinimumWaterMovementSpeed;
-        const bool wading = waterGroundContact && hasLocomotionAnimation
+        // GroundPoly + locomotion state are the stable wading signal. The
+        // model animation channel is intentionally not part of this test:
+        // Gothic can report a missing/idle channel while the NPC is visibly
+        // walking, which previously suppressed all wading wakes.
+        const bool wading = waterGroundContact
             && walkingBodyState && movingThroughWater;
         const bool active = swimming || wading;
         const bool movementWakeActive = active && state.Speed > MinimumWaterMovementSpeed;
@@ -7737,7 +7736,7 @@ void GothicAPI::UpdateWaterDisplacement() {
                     + (bodyState == NPC_BODY_DIVE ? 0.10f : 0.0f),
                 0.18f, 0.95f )
             : (wading
-                ? std::clamp( 0.10f + state.Speed * 0.0020f, 0.10f, 0.62f )
+                ? std::clamp( 0.16f + state.Speed * 0.0030f, 0.16f, 0.70f )
                 : 0.0f);
         const float wakeResponse = 1.0f - std::exp( -(active ? 10.0f : 7.0f) * deltaTime );
         state.WakeStrength += (targetStrength - state.WakeStrength) * wakeResponse;

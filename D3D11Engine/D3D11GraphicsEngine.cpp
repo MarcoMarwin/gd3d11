@@ -10485,15 +10485,21 @@ void D3D11GraphicsEngine::DrawVobSingle( VobInfo* vob, zCCamera& camera ) {
 /** Update focus window state */
 void D3D11GraphicsEngine::UpdateFocus( HWND hWnd, bool focus_state )
 {
-    if ( !hWnd ) {
+    if ( !hWnd || ( OutputWindow && hWnd != OutputWindow ) ) {
         return;
     }
 
-    if ( m_isWindowActive == focus_state ) {
+    // Activation messages can be queued while Windows is still switching the
+    // foreground window (especially when returning via a mouse click after
+    // Alt+Tab). Only treat the game as active once it really owns the
+    // foreground window. This prevents stale activation messages from
+    // re-clipping the cursor and feeding the native input path too early.
+    const bool effectiveFocus = focus_state && GetForegroundWindow() == hWnd;
+    if ( m_isWindowActive == effectiveFocus ) {
         return;
     }
 
-    m_isWindowActive = focus_state;
+    m_isWindowActive = effectiveFocus;
     UpdateClipCursor( hWnd );
 }
 
@@ -10536,11 +10542,11 @@ LRESULT D3D11GraphicsEngine::OnWindowMessage( HWND hWnd, UINT msg, WPARAM wParam
         return 0;
     }
     switch ( msg ) {
+        case WM_ACTIVATEAPP: UpdateFocus( hWnd, wParam != FALSE ); break;
         case WM_NCACTIVATE: UpdateFocus( hWnd, !!wParam ); break;
         case WM_ACTIVATE: UpdateFocus( hWnd, !!LOWORD( wParam ) ); break;
         case WM_SETFOCUS: UpdateFocus( hWnd, true ); break;
-        case WM_KILLFOCUS:
-        case WM_ENTERIDLE: UpdateFocus( hWnd, false ); break;
+        case WM_KILLFOCUS: UpdateFocus( hWnd, false ); break;
         case WM_WINDOWPOSCHANGED: UpdateClipCursor( hWnd ); break;
     }
     return 0;
