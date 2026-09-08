@@ -253,6 +253,7 @@ class zCMorphMesh;
 class zCDecal;
 
 struct WaterDisplacementWake {
+    zCVob* Owner = nullptr;
     XMFLOAT3 Position = XMFLOAT3( 0.0f, 0.0f, 0.0f );
     XMFLOAT3 Velocity = XMFLOAT3( 0.0f, 0.0f, 0.0f );
     float Strength = 0.0f;
@@ -848,6 +849,7 @@ private:
     void BuildBspLeafLinearCache();
 
     void AddWaterDisplacementWake(
+        zCVob* owner,
         const XMFLOAT3& position, const XMFLOAT3& velocity,
         float strength, float mode, float age );
 

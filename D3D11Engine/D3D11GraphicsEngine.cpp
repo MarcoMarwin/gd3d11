@@ -37,6 +37,7 @@
 #include <locale>
 #include <codecvt>
 #include <cmath>
+#include <array>
 #include <functional>
 #include <limits>
 #include <wrl\client.h>
@@ -253,11 +254,11 @@ namespace
     static_assert( sizeof( WaterMaterialInfoConstantBuffer ) == 48 );
 
     struct WaterDisplacementConstantBuffer {
-        XMFLOAT4 WD_Wakes[8];       // world X/Z, velocity X/Z
-        XMFLOAT4 WD_WakeParams[8];  // strength, mode, speed, age
+        XMFLOAT4 WD_Wakes[48];       // world X/Z, velocity X/Z
+        XMFLOAT4 WD_WakeParams[48];  // strength, mode, speed, age
         XMFLOAT4 WD_Params;          // event count, normal strength, max radius, padding
     };
-    static_assert( sizeof( WaterDisplacementConstantBuffer ) == 272 );
+    static_assert( sizeof( WaterDisplacementConstantBuffer ) == 1552 );
 
     struct WaterAnimationTimeConstantBuffer {
         float M_TotalTime;
@@ -505,21 +506,94 @@ namespace
 
     void FillWaterDisplacementInfo( WaterDisplacementConstantBuffer& wdcb ) {
         const auto& wakes = Engine::GAPI->GetWaterDisplacementWakes();
-        const size_t wakeCount = std::min<size_t>( wakes.size(), 8 );
-        for ( size_t i = 0; i < wakeCount; ++i ) {
-            const WaterDisplacementWake& wake = wakes[i];
-            wdcb.WD_Wakes[i] = XMFLOAT4(
-                wake.Position.x, wake.Position.z,
-                wake.Velocity.x, wake.Velocity.z );
-            const float speed = std::sqrt(
-                wake.Velocity.x * wake.Velocity.x
-                + wake.Velocity.z * wake.Velocity.z );
-            wdcb.WD_WakeParams[i] = XMFLOAT4(
-                wake.Strength, wake.Mode, speed, wake.Age );
+        constexpr size_t MaxWakesPerActor = 12;
+        constexpr size_t MaxSelectedActors = 4; // hero + three nearest NPCs
+        constexpr size_t MaxShaderWakes = MaxWakesPerActor * MaxSelectedActors;
+
+        std::array<zCVob*, MaxSelectedActors> selectedOwners = {};
+        size_t selectedOwnerCount = 0;
+
+        auto isSelectedOwner = [&selectedOwners, &selectedOwnerCount]( zCVob* owner ) {
+            for ( size_t i = 0; i < selectedOwnerCount; ++i ) {
+                if ( selectedOwners[i] == owner ) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        const XMFLOAT3 cameraPosition = Engine::GAPI->GetCameraPosition();
+        const auto distanceToCameraSquared = [&cameraPosition]( zCVob* owner ) {
+            const XMFLOAT3 position = owner->GetPositionWorld();
+            const float dx = position.x - cameraPosition.x;
+            const float dy = position.y - cameraPosition.y;
+            const float dz = position.z - cameraPosition.z;
+            return dx * dx + dy * dy + dz * dz;
+        };
+
+        // The hero always gets the first actor group when he has an active
+        // wake. The remaining groups are selected exclusively by camera
+        // distance, so distant NPCs cannot displace a nearby NPC because of
+        // wake strength or event age.
+        zCVob* hero = Engine::GAPI->GetPlayerVob();
+        if ( hero ) {
+            for ( const WaterDisplacementWake& candidate : wakes ) {
+                if ( candidate.Owner == hero ) {
+                    selectedOwners[selectedOwnerCount++] = hero;
+                    break;
+                }
+            }
+        }
+
+        while ( selectedOwnerCount < MaxSelectedActors ) {
+            zCVob* nearestOwner = nullptr;
+            float nearestDistanceSquared = std::numeric_limits<float>::max();
+
+            for ( const WaterDisplacementWake& candidate : wakes ) {
+                zCVob* owner = candidate.Owner;
+                if ( !owner || owner == hero || isSelectedOwner( owner ) ) {
+                    continue;
+                }
+
+                const float distanceSquared = distanceToCameraSquared( owner );
+                if ( distanceSquared < nearestDistanceSquared ) {
+                    nearestOwner = owner;
+                    nearestDistanceSquared = distanceSquared;
+                }
+            }
+
+            if ( !nearestOwner ) {
+                break;
+            }
+            selectedOwners[selectedOwnerCount++] = nearestOwner;
+        }
+
+        size_t selectedCount = 0;
+        for ( size_t ownerIndex = 0;
+              ownerIndex < selectedOwnerCount && selectedCount < MaxShaderWakes;
+              ++ownerIndex ) {
+            const zCVob* owner = selectedOwners[ownerIndex];
+            size_t ownerWakeCount = 0;
+            for ( const WaterDisplacementWake& wake : wakes ) {
+                if ( wake.Owner != owner || ownerWakeCount >= MaxWakesPerActor ) {
+                    continue;
+                }
+
+                wdcb.WD_Wakes[selectedCount] = XMFLOAT4(
+                    wake.Position.x, wake.Position.z,
+                    wake.Velocity.x, wake.Velocity.z );
+                const float speed = std::sqrt(
+                    wake.Velocity.x * wake.Velocity.x
+                    + wake.Velocity.z * wake.Velocity.z );
+                wdcb.WD_WakeParams[selectedCount] = XMFLOAT4(
+                    wake.Strength, wake.Mode, speed, wake.Age );
+                ++ownerWakeCount;
+                ++selectedCount;
+            }
         }
 
         wdcb.WD_Params = XMFLOAT4(
-            static_cast<float>( wakeCount ), 0.82f, 260.0f, 0.0f );
+            static_cast<float>( selectedCount ), 1.05f, 260.0f, 0.0f );
     }
 
     float4 ComputeTransparencyTextureFactor( zCMaterial* material ) {

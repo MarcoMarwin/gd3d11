@@ -38,9 +38,9 @@ cbuffer WaterMaterialInfo : register(b3)
 cbuffer WaterDisplacementInfo : register(b4)
 {
     // xy = world X/Z position, zw = horizontal X/Z velocity.
-    float4 WD_Wakes[8];
+    float4 WD_Wakes[48];
     // x = strength, y = mode (0 swimming, 1 wading), z = speed, w = age.
-    float4 WD_WakeParams[8];
+    float4 WD_WakeParams[48];
     // x = event count, y = normal strength, z = maximum wave radius.
     float4 WD_Params;
 };
@@ -349,11 +349,13 @@ float2 CalculateWaterActorDisplacement(
         return float2( 0.0f, 0.0f );
 
     float2 distortion = float2( 0.0f, 0.0f );
-    [unroll]
-    for ( int i = 0; i < 8; ++i )
+    [loop]
+    for ( int i = 0; i < 48; ++i )
     {
-        float active = step( (float)i + 0.5f, WD_Params.x );
-        float strength = saturate( WD_WakeParams[i].x ) * active;
+        if ( (float)i >= WD_Params.x )
+            break;
+
+        float strength = saturate( WD_WakeParams[i].x );
         float mode = saturate( WD_WakeParams[i].y );
         float speed = max( WD_WakeParams[i].z, 0.0f );
         float age = max( WD_WakeParams[i].w, 0.0f );
@@ -382,8 +384,8 @@ float2 CalculateWaterActorDisplacement(
         float maxRadius = max( WD_Params.z, 160.0f );
         float radiusFade = 1.0f - smoothstep(
             maxRadius * 0.72f, maxRadius, distance );
-        float width = lerp( 3.2f, 2.2f, moving );
-        float wavelength = lerp( 11.0f, 8.0f, mode );
+        float width = lerp( 4.2f, 3.2f, moving );
+        float wavelength = lerp( 15.0f, 11.0f, mode );
 
         // A damped packet of concentric crests gives every event a readable
         // outward motion instead of a surface decal that only changes phase.
@@ -405,7 +407,7 @@ float2 CalculateWaterActorDisplacement(
             + (ring1Delta / (width * width * 1.40f)) * ring1 * 0.46f
             - (ring2Delta / (width * width * 1.82f)) * ring2 * 0.20f;
         float envelope = strength * lifeFade * radiusFade * trailingBias * moving;
-        distortion += radialDirection * ringGradient * envelope * 3.0f;
+        distortion += radialDirection * ringGradient * envelope * 4.2f;
 
         // A subdued local splash remains around the emission point, including
         // at low swimming speed, but it never forms a second static pattern.
@@ -416,7 +418,7 @@ float2 CalculateWaterActorDisplacement(
 
         wakeMask = max(
             wakeMask,
-            saturate( abs( ringPacket ) * envelope * 1.35f + stationary * 0.55f ) );
+                saturate( abs( ringPacket ) * envelope * 1.70f + stationary * 0.65f ) );
     }
 
     // Do not use the camera-side/top-side mask here. A swimming camera is
@@ -488,11 +490,9 @@ PS_OUTPUT PSMain(PS_INPUT Input)
 
     float waterGeometryUp = abs(normalize(Input.vNormalWS).y);
 
-    // Reflections transition from legacy water to waterfall handling between
-    // 15 and 50 degrees. At 15 degrees the legacy-water response is still
-    // fully active; by 50 degrees the steep-water response is fully active.
+    // Reflections fade from 39 to 50 degrees.
     const float waterfallSsrOffCos = 0.64278761f;  // cos(50 degrees)
-    const float waterfallSsrFullCos = 0.96592583f; // cos(15 degrees)
+    const float waterfallSsrFullCos = 0.77714596f; // cos(39 degrees)
 
     float steepWaterSsrFactor = smoothstep(
         waterfallSsrOffCos,
@@ -525,7 +525,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     waterRainNormalDistortion += CalculateWaterActorDisplacement(
         Input.vWorldPosition.xz,
         steepWaterSsrFactor,
-        actorWakeMask) * lerp( 1.0f, 0.38f, nightAmount );
+        actorWakeMask) * lerp( 1.0f, 0.72f, nightAmount );
 
     bool ssrActive = ssrStrength > 0.0001f;
 
@@ -1290,7 +1290,7 @@ float3 skyReflection =
     // Ripples must not emit light. They should only perturb the existing water
     // normal/reflection, especially at night where additive highlights look
     // like a bright painted V on top of the surface.
-    float wakeContrast = actorWakeMask * lerp( 0.055f, 0.012f, nightAmount );
+    float wakeContrast = actorWakeMask * lerp( 0.085f, 0.035f, nightAmount );
     finalColor *= 1.0f + wakeContrast;
     o.color = float4(max(finalColor, 0), 1);
     o.waterMask = maskOut;

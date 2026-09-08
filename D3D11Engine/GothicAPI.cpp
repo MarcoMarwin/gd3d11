@@ -951,7 +951,7 @@ GothicAPI::GothicAPI() {
     PointlightAnimatedSkeletalVobs.reserve(300);
     PointlightAnimatedVobCasters.reserve(100);
     DynamicallyAddedVobs.reserve(100);
-    WaterDisplacementWakes.reserve( 8 );
+    WaterDisplacementWakes.reserve( 96 );
     WaterDisplacementActors.reserve( 64 );
 
 }
@@ -7554,8 +7554,13 @@ zCVob* GothicAPI::GetPlayerVob() {
 }
 
 void GothicAPI::AddWaterDisplacementWake(
+    zCVob* owner,
     const XMFLOAT3& position, const XMFLOAT3& velocity,
     float strength, float mode, float age ) {
+    if ( !owner ) {
+        return;
+    }
+
     strength = std::clamp( strength, 0.0f, 1.0f );
     if ( strength <= 0.0f ) {
         return;
@@ -7565,35 +7570,43 @@ void GothicAPI::AddWaterDisplacementWake(
     age = std::clamp( age, 0.0f, 4.0f );
 
     WaterDisplacementWake wake;
+    wake.Owner = owner;
     wake.Position = position;
     wake.Velocity = velocity;
     wake.Strength = strength;
     wake.Mode = mode;
     wake.Age = age;
 
-    constexpr size_t MaxWakes = 8;
-    if ( WaterDisplacementWakes.size() < MaxWakes ) {
+    constexpr size_t MaxWakesPerActor = 12;
+    size_t actorWakeCount = 0;
+    auto weakestForActor = WaterDisplacementWakes.end();
+    float weakestScore = std::numeric_limits<float>::max();
+    for ( auto it = WaterDisplacementWakes.begin();
+        it != WaterDisplacementWakes.end(); ++it ) {
+        if ( it->Owner != owner ) {
+            continue;
+        }
+
+        ++actorWakeCount;
+        const float lifetime = it->Mode < 0.5f ? 3.4f : 1.8f;
+        const float score = it->Strength
+            * std::clamp( 1.0f - it->Age / lifetime, 0.0f, 1.0f );
+        if ( score < weakestScore ) {
+            weakestScore = score;
+            weakestForActor = it;
+        }
+    }
+
+    if ( actorWakeCount < MaxWakesPerActor ) {
         WaterDisplacementWakes.push_back( wake );
         return;
     }
 
-    // Do not merge nearby samples: the visible V should emerge from several
-    // expanding rings emitted along the actor's path. Keep the eight most
-    // useful events by their remaining visual contribution.
-    auto weakest = std::min_element(
-        WaterDisplacementWakes.begin(), WaterDisplacementWakes.end(),
-        []( const WaterDisplacementWake& a, const WaterDisplacementWake& b ) {
-            const float aLife = a.Mode < 0.5f ? 3.4f : 1.8f;
-            const float bLife = b.Mode < 0.5f ? 3.4f : 1.8f;
-            const float aScore = a.Strength * std::clamp( 1.0f - a.Age / aLife, 0.0f, 1.0f );
-            const float bScore = b.Strength * std::clamp( 1.0f - b.Age / bLife, 0.0f, 1.0f );
-            return aScore < bScore;
-        } );
-    const float weakestLife = weakest->Mode < 0.5f ? 3.4f : 1.8f;
-    const float weakestScore = weakest->Strength
-        * std::clamp( 1.0f - weakest->Age / weakestLife, 0.0f, 1.0f );
-    if ( strength > weakestScore ) {
-        *weakest = wake;
+    // Do not merge nearby samples: each NPC keeps its own twelve-event
+    // history. Replace only that NPC's weakest event when its history is full.
+    if ( weakestForActor != WaterDisplacementWakes.end()
+        && strength > weakestScore ) {
+        *weakestForActor = wake;
     }
 }
 
@@ -7732,7 +7745,8 @@ void GothicAPI::UpdateWaterDisplacement() {
                 wakeIt != WaterDisplacementWakes.end(); ) {
                 const float dx = wakeIt->Position.x - position.x;
                 const float dz = wakeIt->Position.z - position.z;
-                if ( wakeIt->Mode != nextWakeMode
+                if ( wakeIt->Owner == npc
+                    && wakeIt->Mode != nextWakeMode
                     && dx * dx + dz * dz < 420.0f * 420.0f ) {
                     wakeIt = WaterDisplacementWakes.erase( wakeIt );
                 } else {
@@ -7783,6 +7797,7 @@ void GothicAPI::UpdateWaterDisplacement() {
             while ( state.WakeEmitTimer >= emissionInterval ) {
                 state.WakeEmitTimer -= emissionInterval;
                 AddWaterDisplacementWake(
+                    npc,
                     state.Position, state.Velocity, state.WakeStrength,
                     state.WakeMode, 0.0f );
             }
