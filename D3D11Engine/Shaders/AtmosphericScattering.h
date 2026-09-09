@@ -66,7 +66,7 @@ cbuffer Atmosphere : register( b1 )
 	float AC_Pad8;
 	float3 AC_Pad9;
 	float AC_Pad10;
-	// 1 = keep the legacy atmosphere dither, 0 = suppress it for FSR3.
+	// 1 = dither the sky before writing the compressed R11G11B10 target.
 	float AC_AtmosphereDitherEnabled;
 	float AC_Pad12;
 	float AC_Pad13;

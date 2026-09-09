@@ -10447,7 +10447,7 @@ XRESULT D3D11GraphicsEngine::DrawSky() {
     SetupVS_ExMeshDrawCall();
     SetupVS_ExConstantBuffer();
 
-    ID3D11ShaderResourceView* srvs[4]{};
+    ID3D11ShaderResourceView* srvs[5]{};
     // Apply sky texture
     D3D11Texture* cloudsTex = Engine::GAPI->GetSky()->GetCloudTexture();
     if ( cloudsTex ) {
@@ -10467,6 +10467,12 @@ XRESULT D3D11GraphicsEngine::DrawSky() {
     D3D11Texture* rainCloudTex = sky->GetRainCloudTexture();
     if ( rainCloudTex ) {
         srvs[3] = rainCloudTex->GetShaderResourceView().Get();
+    }
+
+    // The compressed R11G11B10 sky path uses this only when
+    // AC_AtmosphereDitherEnabled is set by GSky::RenderSky().
+    if ( BlueNoiseTexture ) {
+        srvs[4] = BlueNoiseTexture->GetShaderResourceView().Get();
     }
 
     GetContext()->PSSetShaderResources( 0, std::size( srvs ), srvs);

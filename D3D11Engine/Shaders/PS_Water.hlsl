@@ -378,42 +378,50 @@ float2 CalculateWaterActorDisplacement(
         float lateral = abs( dot( delta, sideDirection ) );
         float behind = -longitudinal;
         float behindMask = smoothstep( -8.0f, 8.0f, behind );
-        float armCenter = max( behind, 0.0f ) * 0.36f;
-        float armWidth = 3.5f + saturate( behind / 180.0f ) * 2.5f;
+        float armCenter = max( behind, 0.0f ) * 0.44f;
+        float armWidth = 4.5f + saturate( behind / 180.0f ) * 3.0f;
         float armDistance = abs( lateral - armCenter );
         float armMask = exp2( -(armDistance / armWidth) * (armDistance / armWidth) );
-        float wakeShape = behindMask * lerp( 0.28f, 1.0f, armMask );
+        float bedWidth = 14.0f + max( behind, 0.0f ) * 0.40f;
+        float trailBed = 1.0f - smoothstep( bedWidth, bedWidth + 12.0f, lateral );
+        float wakeShape = behindMask * trailBed * lerp( 0.52f, 1.0f, armMask );
 
-        float lifetime = lerp( 4.8f, 2.6f, mode );
+        float lifetime = lerp( 4.2f, 2.3f, mode );
         float lifeFade = 1.0f - smoothstep( lifetime * 0.58f, lifetime, age );
-        float waveSpeed = lerp( 13.0f, 24.0f, moving );
+        float modeWaveSpeed = lerp( 34.0f, 26.0f, mode );
+        float waveSpeed = lerp( 18.0f, modeWaveSpeed, moving );
         float waveFront = 5.0f + age * waveSpeed;
         float maxRadius = max( WD_Params.z, 320.0f );
         float radiusFade = 1.0f - smoothstep(
             maxRadius * 0.72f, maxRadius, distance );
         float width = lerp( 5.5f, 4.6f, moving );
-        float wavelength = lerp( 22.0f, 16.0f, mode );
+        float wavelength = lerp( 23.0f, 18.0f, mode );
 
-        // Use one main crest and one restrained trailing trough. Fewer crests
-        // avoid the artificial stack of rings visible in the old result.
+        // Use a main crest, a restrained trough and one soft secondary crest.
+        // This restores a natural wave train without rebuilding the old stack
+        // of equally bright concentric rings.
         float frontDelta = distance - waveFront;
         float ring0 = exp2( -(frontDelta / width) * (frontDelta / width) * 1.35f );
         float ring1Delta = distance - (waveFront - wavelength * 1.20f);
         float ring1 = exp2( -(ring1Delta / (width * 1.18f))
             * (ring1Delta / (width * 1.18f)) * 1.35f );
-        float ringPacket = ring0 - ring1 * 0.32f;
+        float ring2Delta = distance - (waveFront - wavelength * 2.35f);
+        float ring2 = exp2( -(ring2Delta / (width * 1.42f))
+            * (ring2Delta / (width * 1.42f)) * 1.35f );
+        float ringPacket = ring0 - ring1 * 0.35f + ring2 * 0.12f;
 
         // Use the radial derivative of the packet as the normal displacement.
         // That makes the crest travel outward and avoids the hard, painted
         // lines produced by a fixed longitudinal V field.
         float ringGradient =
             -(frontDelta / (width * width)) * ring0
-            + (ring1Delta / (width * width * 1.40f)) * ring1 * 0.32f;
+            + (ring1Delta / (width * width * 1.40f)) * ring1 * 0.35f
+            - (ring2Delta / (width * width * 1.92f)) * ring2 * 0.12f;
         float envelope = strength * lifeFade * radiusFade * wakeShape * moving;
         // Every event contributes to the same surface displacement field. The
         // additional overlap boost makes closely spaced forward-swim events
         // reinforce one another instead of reading as isolated circles.
-        distortion += radialDirection * ringGradient * envelope * 7.8f;
+        distortion += radialDirection * ringGradient * envelope * 7.2f;
 
         // A subdued local splash remains around the emission point, including
         // at low swimming speed, but it never forms a second static pattern.
@@ -512,6 +520,9 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float waterReflectionSuppress = lerp(0.12f, 1.0f, steepWaterSsrFactor);
     ssrStrength *= lerp(0.45f, 1.0f, steepWaterSsrFactor);
     cubeStrength *= lerp(0.70f, 1.0f, steepWaterSsrFactor);
+    // Legacy water keeps the global reflection response. Ocean water applies
+    // its own response inside the ocean branch below.
+    float waterReflectionStrength = max(cubeStrength, ssrStrength);
 
     const float waterRainRingOffCos = 0.93969262f;
     const float waterRainRingFullCos = 0.98480775f;
@@ -805,6 +816,19 @@ float3 skyReflection =
 
     if (WM_IsOceanWater > .5f)
     {
+        // The previous ocean tuning at F11 reflection 0.2 is the desired
+        // visual baseline. Keep the user-facing default at 1.0, but damp only
+        // ocean reflection energy so legacy water remains unchanged.
+        const float oceanReflectionResponse = 0.20f;
+        float oceanSsrStrength = ssrStrength * oceanReflectionResponse;
+        float oceanCubeStrength = lerp(
+            0.34f,
+            max(0.30f, saturate(oceanSsrStrength * 0.82f)),
+            ssrEnabled)
+            * waterTopSide
+            * lerp(0.70f, 1.0f, steepWaterSsrFactor);
+        waterReflectionStrength = max(oceanCubeStrength, oceanSsrStrength);
+
         // Reject weak, unstable ocean hits with the legacy confidence range.
         float oceanStableGeometryConfidence = smoothstep(
             0.22f,
@@ -823,8 +847,8 @@ float3 skyReflection =
                 oceanGeometrySourceAvailable
                 + oceanSkySourceAvailable);
         float total = lerp(
-            cubeStrength,
-            ssrStrength,
+            oceanCubeStrength,
+            oceanSsrStrength,
             saturate(
                 oceanGeometrySourceAvailable
                 + oceanSkySourceAvailable));
@@ -948,7 +972,7 @@ float3 skyReflection =
         float backupDayAmount = saturate(backupDayRf * total);
         float oceanNightGeometryAmount = saturate(
             oceanGeometrySourceAvailable
-            * ssrStrength
+            * oceanSsrStrength
             * 0.78f);
         float currentNightAmount = saturate(max(
             max(
@@ -999,7 +1023,7 @@ float3 skyReflection =
             1.0f,
             0.25f,
             saturate((1.0f - oceanGeometrySourceAvailable) * grazingFallbackAmount));
-        float glintControl = max(cubeStrength, ssrStrength) * shore * oceanFallbackGlintDim;
+        float glintControl = waterReflectionStrength * shore * oceanFallbackGlintDim;
         color += lerp(float3(1.2, .6, .2), float3(5, 5, 5), AC_LightPos.y)
             * sunSpot * glintControl * lerp(.82f, 1.0f, WM_OceanClimate);
         float3 moonDir = normalize(-AC_MoonPos.xyz);
@@ -1013,6 +1037,16 @@ float3 skyReflection =
             * weatherTintVisibility * nightTintVisibility
             * shoreColor;
         finalColor = lerp(color, color * WM_OceanWaterTint, adaptiveTintStrength);
+        // Lift only open ocean water. Shore pixels retain their existing soft
+        // transition into the scene and do not receive a global brightness
+        // multiplier.
+        float deepOceanMask = SmootherStep01(
+            saturate((shore - 0.48f) / 0.52f));
+        float3 oceanDeepWaterLift = lerp(
+            float3(1.035f, 1.075f, 1.10f),
+            float3(1.025f, 1.09f, 1.14f),
+            WM_OceanClimate);
+        finalColor *= lerp(1.0f.xxx, oceanDeepWaterLift, deepOceanMask);
         maskOut = lerp(.25f * shore, 1, step(.5f, WM_DisableRainEffects));
     }
     else

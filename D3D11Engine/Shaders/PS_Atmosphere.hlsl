@@ -14,6 +14,7 @@ Texture2D	TX_Texture0 : register( t0 );
 Texture2D	TX_Texture1 : register( t1 );
 Texture2D	TX_Texture2 : register( t2 );
 Texture2D	TX_RainCloud : register( t3 );
+Texture2D	TX_AtmosphereBlueNoise : register( t4 );
 
 
 //--------------------------------------------------------------------------------------
@@ -120,6 +121,28 @@ float4 RenderRainCloudDeck(float3 worldPosition)
 	float opacity = saturate((0.98f + structure * 0.02f) * horizonMask);
 	return float4(cloudColor, opacity);
 }
+
+// R11G11B10_FLOAT has only 6/6/5 mantissa bits. Smooth sky gradients can
+// therefore quantize into visible bands before the later full-precision
+// presentation pass. Dither by half of the format's value-dependent quantum
+// so the expected color stays unchanged while adjacent pixels cover the
+// missing representable values.
+float3 ApplyCompressedSkyDither(float3 color, float2 pixelPosition)
+{
+    [branch]
+    if (AC_AtmosphereDitherEnabled <= 0.5f)
+        return color;
+
+    uint2 noiseCoord = uint2(max(pixelPosition, 0.0f)) & uint2(511u, 511u);
+    float noise = TX_AtmosphereBlueNoise.Load(int3(noiseCoord, 0)).r * 2.0f - 1.0f;
+
+    float3 valueForExponent = max(color, float3(1.0e-4f, 1.0e-4f, 1.0e-4f));
+    float3 quantum = exp2(floor(log2(valueForExponent)) - float3(6.0f, 6.0f, 5.0f));
+    float luminance = dot(color, float3(0.2126f, 0.7152f, 0.0722f));
+    float gradientWeight = 1.0f - smoothstep(0.55f, 0.92f, luminance);
+
+    return saturate(color + noise * quantum * (0.5f * gradientWeight));
+}
 // Pixel Shader
 //--------------------------------------------------------------------------------------
 float4 PSMain( PS_INPUT Input ) : SV_TARGET
@@ -150,7 +173,6 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	}
 	
 	// Keep the atmosphere input range compatible with the pre-HDR sky path.
-	// The old dither was intentionally removed, but the HDR-safe clamp must remain.
-	atmoColor = saturate(atmoColor);
+	atmoColor = ApplyCompressedSkyDither(saturate(atmoColor), Input.vPosition.xy);
 	return float4(atmoColor,1);
 }

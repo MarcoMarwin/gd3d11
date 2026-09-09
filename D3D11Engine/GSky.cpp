@@ -478,7 +478,10 @@ XRESULT GSky::RenderSky() {
     AtmosphereCB.AC_Pad8 = 0.0f;
     AtmosphereCB.AC_Pad9 = XMFLOAT3( 0.0f, 0.0f, 0.0f );
     AtmosphereCB.AC_Pad10 = 0.0f;
-    AtmosphereCB.AC_AtmosphereDitherEnabled = 0.0f;
+    // The sky is written directly into the active scene target. Enable the
+    // format-aware dither only when that target is the compressed R11 path;
+    // full-precision rendering stays bit-identical to the non-compressed path.
+    AtmosphereCB.AC_AtmosphereDitherEnabled = rendererSettings.CompressBackBuffer ? 1.0f : 0.0f;
     AtmosphereCB.AC_Pad12 = 0.0f;
     AtmosphereCB.AC_Pad13 = 0.0f;
     AtmosphereCB.AC_DayRainAtmosphereStrength = rendererSettings.DayRainAtmosphereStrength;

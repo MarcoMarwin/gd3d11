@@ -7640,7 +7640,7 @@ void GothicAPI::UpdateWaterDisplacement() {
     // samples into directional wave packets instead of a persistent decal.
     for ( auto it = WaterDisplacementWakes.begin(); it != WaterDisplacementWakes.end(); ) {
         it->Age += deltaTime;
-        const float lifetime = it->Mode < 0.5f ? 4.8f : 2.6f;
+        const float lifetime = it->Mode < 0.5f ? 4.2f : 2.3f;
         if ( it->Age >= lifetime ) {
             it = WaterDisplacementWakes.erase( it );
         } else {
@@ -7770,10 +7770,10 @@ void GothicAPI::UpdateWaterDisplacement() {
             state.WakeEmitTimer = 0.0f;
         }
 
-        // Emit a sparse, chronological source trail while the actor is
-        // moving. The longer interval prevents a stack of concentric rings;
-        // the longer lifetime keeps the wake visible behind the swimmer.
-        const float emissionInterval = swimming ? 0.23f : 0.30f;
+        // Emit a moderate chronological source trail while the actor is
+        // moving. The cadence leaves visible wave spacing without producing
+        // a stack of concentric rings.
+        const float emissionInterval = swimming ? 0.17f : 0.23f;
         if ( movementWakeActive ) {
             if ( !state.WakeMoving ) {
                 state.WakeEmitTimer = emissionInterval * 0.70f;
