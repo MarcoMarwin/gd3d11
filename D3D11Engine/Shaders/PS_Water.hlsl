@@ -349,7 +349,6 @@ float2 CalculateWaterActorDisplacement(
         return float2( 0.0f, 0.0f );
 
     float2 distortion = float2( 0.0f, 0.0f );
-    float overlapEnergy = 0.0f;
     [loop]
     for ( int i = 0; i < 40; ++i )
     {
@@ -360,81 +359,71 @@ float2 CalculateWaterActorDisplacement(
         float mode = saturate( WD_WakeParams[i].y );
         float speed = max( WD_WakeParams[i].z, 0.0f );
         float age = max( WD_WakeParams[i].w, 0.0f );
-        float2 delta = worldXZ - WD_Wakes[i].xy;
         float2 velocity = WD_Wakes[i].zw;
         float2 direction = velocity / max( speed, 0.001f );
-        float moving = smoothstep( 0.035f, 0.18f, speed );
-        float2 fallbackDirection = float2( 0.0f, 1.0f );
-        direction = lerp( fallbackDirection, direction, step( 0.01f, speed ) );
-
-        // The event is a point disturbance, but a moving swimmer does not
-        // leave an isotropic circle. Build a cheap directional wake envelope:
-        // the centerline trails behind the swimmer and the two Kelvin-like
-        // arms become stronger toward the sides of the wake.
-        float distance = length( delta );
-        float2 radialDirection = delta / max( distance, 0.001f );
+        direction = lerp( float2( 0.0f, 1.0f ), direction, step( 0.01f, speed ) );
         float2 sideDirection = float2( -direction.y, direction.x );
+        float2 delta = worldXZ - WD_Wakes[i].xy;
         float longitudinal = dot( delta, direction );
-        float lateral = abs( dot( delta, sideDirection ) );
+        float lateral = dot( delta, sideDirection );
         float behind = -longitudinal;
-        float behindMask = smoothstep( -8.0f, 8.0f, behind );
-        float armCenter = max( behind, 0.0f ) * 0.44f;
-        float armWidth = 4.5f + saturate( behind / 180.0f ) * 3.0f;
-        float armDistance = abs( lateral - armCenter );
-        float armMask = exp2( -(armDistance / armWidth) * (armDistance / armWidth) );
-        float bedWidth = 14.0f + max( behind, 0.0f ) * 0.40f;
-        float trailBed = 1.0f - smoothstep( bedWidth, bedWidth + 12.0f, lateral );
-        float wakeShape = behindMask * trailBed * lerp( 0.52f, 1.0f, armMask );
+
+        // A swimmer leaves a compact disturbance first and then two soft
+        // diverging arms. Keep the fan short; the older ring implementation
+        // produced large, repeated reflective bands across the whole surface.
+        float moving = smoothstep( 0.035f, 0.18f, speed );
+        float speedFactor = saturate( speed / 160.0f );
+        float wakeLength = lerp( 78.0f, 155.0f, speedFactor )
+            * lerp( 0.82f, 1.0f, 1.0f - mode * 0.35f );
+        float behindMask = smoothstep( -10.0f, 10.0f, behind );
+        float lengthFade = 1.0f - smoothstep( wakeLength * 0.52f, wakeLength, behind );
+        float spread = 6.0f + max( behind, 0.0f ) * lerp( 0.13f, 0.095f, mode );
+        float armWidth = lerp( 6.5f, 5.0f, moving )
+            + saturate( max( behind, 0.0f ) / 140.0f ) * 1.5f;
+        float leftOffset = lateral - spread;
+        float rightOffset = lateral + spread;
+        float leftArm = exp2( -(leftOffset / armWidth) * (leftOffset / armWidth) );
+        float rightArm = exp2( -(rightOffset / armWidth) * (rightOffset / armWidth) );
+        float armField = leftArm + rightArm;
+        float centerField = exp2( -(lateral / (armWidth * 1.9f))
+            * (lateral / (armWidth * 1.9f)) ) * 0.24f;
+        float wakeField = armField + centerField;
 
         float lifetime = lerp( 4.2f, 2.3f, mode );
         float lifeFade = 1.0f - smoothstep( lifetime * 0.58f, lifetime, age );
-        float modeWaveSpeed = lerp( 34.0f, 26.0f, mode );
-        float waveSpeed = lerp( 18.0f, modeWaveSpeed, moving );
-        float waveFront = 5.0f + age * waveSpeed;
+        float distance = length( delta );
         float maxRadius = max( WD_Params.z, 320.0f );
-        float radiusFade = 1.0f - smoothstep(
-            maxRadius * 0.72f, maxRadius, distance );
-        float width = lerp( 5.5f, 4.6f, moving );
-        float wavelength = lerp( 23.0f, 18.0f, mode );
+        float radiusFade = 1.0f - smoothstep( maxRadius * 0.70f, maxRadius, distance );
+        float envelope = strength * lifeFade * radiusFade * behindMask * lengthFade * moving;
 
-        // Use a main crest, a restrained trough and one soft secondary crest.
-        // This restores a natural wave train without rebuilding the old stack
-        // of equally bright concentric rings.
-        float frontDelta = distance - waveFront;
-        float ring0 = exp2( -(frontDelta / width) * (frontDelta / width) * 1.35f );
-        float ring1Delta = distance - (waveFront - wavelength * 1.20f);
-        float ring1 = exp2( -(ring1Delta / (width * 1.18f))
-            * (ring1Delta / (width * 1.18f)) * 1.35f );
-        float ring2Delta = distance - (waveFront - wavelength * 2.35f);
-        float ring2 = exp2( -(ring2Delta / (width * 1.42f))
-            * (ring2Delta / (width * 1.42f)) * 1.35f );
-        float ringPacket = ring0 - ring1 * 0.35f + ring2 * 0.12f;
+        // A small travelling wave rides along each arm. Its analytical
+        // gradient perturbs the existing water normal instead of adding a
+        // bright decal, so the wake follows the lighting and reflections.
+        float waveFrequency = lerp( 0.115f, 0.090f, mode );
+        float wavePhase = max( behind, 0.0f ) * waveFrequency
+            - age * lerp( 3.8f, 3.0f, mode );
+        float wave = sin( wavePhase );
+        float waveDerivative = cos( wavePhase ) * waveFrequency;
+        float armGradientLateral =
+            leftArm * (-2.0f * leftOffset / max( armWidth * armWidth, 0.001f ))
+            + rightArm * (-2.0f * rightOffset / max( armWidth * armWidth, 0.001f ));
+        float lateralGradient = armGradientLateral * wave;
+        float longitudinalGradient = -wakeField * waveDerivative;
+        distortion += (
+            sideDirection * lateralGradient
+            + direction * longitudinalGradient ) * envelope * 0.82f;
 
-        // Use the radial derivative of the packet as the normal displacement.
-        // That makes the crest travel outward and avoids the hard, painted
-        // lines produced by a fixed longitudinal V field.
-        float ringGradient =
-            -(frontDelta / (width * width)) * ring0
-            + (ring1Delta / (width * width * 1.40f)) * ring1 * 0.35f
-            - (ring2Delta / (width * width * 1.92f)) * ring2 * 0.12f;
-        float envelope = strength * lifeFade * radiusFade * wakeShape * moving;
-        // Every event contributes to the same surface displacement field. The
-        // additional overlap boost makes closely spaced forward-swim events
-        // reinforce one another instead of reading as isolated circles.
-        distortion += radialDirection * ringGradient * envelope * 7.2f;
-
-        // A subdued local splash remains around the emission point, including
-        // at low swimming speed, but it never forms a second static pattern.
-        float bodyMask = exp2( -dot( delta, delta ) * lerp( 0.018f, 0.030f, mode ) );
-        float bodyFade = 1.0f - smoothstep( 0.0f, 0.22f, age );
-        float stationary = (1.0f - moving) * strength * bodyMask * bodyFade;
-        distortion += radialDirection * stationary * 0.34f;
+        // Keep a very small local body disturbance around the swimmer, but do
+        // not turn a stationary actor into a circular painted ripple.
+        float bodyMask = exp2( -dot( delta, delta ) * lerp( 0.020f, 0.030f, mode ) );
+        float bodyFade = 1.0f - smoothstep( 0.0f, 0.24f, age );
+        float2 radialDirection = delta / max( distance, 0.001f );
+        distortion += radialDirection * bodyMask * (1.0f - moving)
+            * strength * bodyFade * 0.12f;
 
         float localWakeContribution = saturate(
-            abs( ringPacket ) * envelope * 2.10f + stationary * 0.80f );
-        overlapEnergy += localWakeContribution * lerp( 0.70f, 1.0f, moving );
-        wakeMask = saturate(
-            wakeMask + localWakeContribution * (1.0f - wakeMask * 0.35f) );
+            wakeField * envelope * 0.72f + bodyMask * (1.0f - moving) * strength * bodyFade * 0.20f );
+        wakeMask = max( wakeMask, localWakeContribution );
     }
 
     // Do not use the camera-side/top-side mask here. A swimming camera is
@@ -443,8 +432,7 @@ float2 CalculateWaterActorDisplacement(
     // waterfall faces.
     const float visibility = saturate( horizontalWaterMask );
     wakeMask *= visibility;
-    float overlapBoost = 1.0f + min( overlapEnergy * 0.22f, 0.55f );
-    return distortion * visibility * WD_Params.y * overlapBoost;
+    return distortion * visibility * WD_Params.y;
 }
 
 struct PS_INPUT
@@ -617,6 +605,10 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         lerp(0.35f, 1.0f, reflectFresnel) * 0.5f * reflectFresnel)
         * waterReflectionSuppress;
     float3 cubeOnlyReflectionColor = cube * lerp(1.0f, diffuse, 0.6f);
+    // Oceanwater should retain broad sky color instead of copying every small
+    // diffuse-texture contrast into the reflection. Legacy keeps its original
+    // response below.
+    float3 oceanCubeOnlyReflectionColor = cube * lerp(1.0f, diffuse, 0.28f);
     float lum = dot(cube, float3(.2126, .7152, .0722));
     float3 gray = lum.xxx;
     float3 dayRain = lerp(gray * .46f, float3(.18, .20, .21), .55f) * lerp(1, max(AC_LowCloudRainColor, 0), .30f);
@@ -876,7 +868,9 @@ float3 skyReflection =
         float shore = SmootherStep01(saturate(
             (thick - 1.0f)
             / max(shoreEnd - 1.0f, 1.0f)));
-        float shoreColorEnd = max(110.0f, se * 1.35f);
+        // A longer transition prevents a hard turquoise shallow-water patch
+        // and blends the visible floor into the open-water body more naturally.
+        float shoreColorEnd = max(220.0f, se * 2.20f);
         float shoreColor = SmootherStep01(saturate(
             (thick - 1.0f)
             / max(shoreColorEnd - 1.0f, 1.0f)));
@@ -945,7 +939,7 @@ float3 skyReflection =
                     oceanNightRainScatter,
                     rainAmount),
                 nightAmount);
-        scatter *= lerp(.94f, 1.06f, saturate(dot(diffuse, float3(.2126, .7152, .0722)) * 1.4f));
+        scatter *= lerp(.98f, 1.02f, saturate(dot(diffuse, float3(.2126, .7152, .0722)) * 1.4f));
         float3 volume = sceneRefr * trans + scatter * (1 - trans);
         volume = lerp(scatter, volume, sceneValid);
         // Restore the selected ocean volume color with the shorter fade.
@@ -1006,10 +1000,10 @@ float3 skyReflection =
             saturate((oceanSkySourceAvailable + oceanCubeFallbackAvailable) * grazingFallbackAmount));
         float3 oceanSsrColor = lerp(volume, reflectionColor, amount);
         float rawOceanCubeOnlyLuma = max(dot(
-            cubeOnlyReflectionColor,
+            oceanCubeOnlyReflectionColor,
             reflectionLumaWeights), .0001f);
         float oceanNightCubeOnlyLumaLimit = oceanBaseLuma * 1.15f + .003f;
-        float3 oceanNightCubeOnlyColor = cubeOnlyReflectionColor * min(
+        float3 oceanNightCubeOnlyColor = oceanCubeOnlyReflectionColor * min(
             1.0f,
             oceanNightCubeOnlyLumaLimit / rawOceanCubeOnlyLuma);
         float oceanNightCubeOnlyLuma = dot(
@@ -1020,10 +1014,10 @@ float3 skyReflection =
             oceanNightCubeOnlyColor,
             .28f);
         float3 oceanAdaptiveCubeOnlyColor = lerp(
-            cubeOnlyReflectionColor,
+            oceanCubeOnlyReflectionColor,
             oceanNightCubeOnlyColor,
             nightAmount);
-        // Apply the same 0.4 daytime / 1.5 nighttime response to the
+        // Apply the same 0.4 daytime / 1.0 nighttime response to the
         // cubemap-only path as to SSR. This removes hard daytime reflection
         // flecks while retaining the stronger nighttime surface response.
         float oceanCubeOnlyAmount = cubeOnlyReflectionAmount
@@ -1353,12 +1347,8 @@ float3 skyReflection =
     // Ripples must not emit light. They should only perturb the existing water
     // normal/reflection, especially at night where additive highlights look
     // like a bright painted V on top of the surface.
-    float wakeContrast = actorWakeMask * lerp( 0.13f, 0.055f, nightAmount );
+    float wakeContrast = actorWakeMask * lerp( 0.035f, 0.015f, nightAmount );
     finalColor *= 1.0f + wakeContrast;
-    // Keep only a restrained blue night response so the wake remains readable
-    // in dark water without turning into an emissive-looking decal.
-    finalColor += float3( 0.003f, 0.005f, 0.008f )
-        * actorWakeMask * nightAmount;
     o.color = float4(max(finalColor, 0), 1);
     o.waterMask = maskOut;
     o.fsr3ReactiveMask = .45f;

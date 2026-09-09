@@ -673,10 +673,12 @@ struct GothicRendererSettings {
         textureMaxSize = 16384;
         ShadowQuality = E_ShadowQuality::SHADOW_QUALITY_MEDIUM;
         AdvancedPerformanceOptions = false;
-        ShadowMapSize = 2048;
+        // The shipped defaults are the complete Medium graphics profile so
+        // the preset selector stays on Medium until the user changes a value.
+        ShadowMapSize = 1024;
         CSMShadowKernel = E_ShadowKernelQuality::SHADOW_KERNEL_PCF_MEDIUM;
-        PointlightShadowMapSize = 128;
-        PointlightShadowKernel = E_ShadowKernelQuality::SHADOW_KERNEL_PCF_LOW;
+        PointlightShadowMapSize = 256;
+        PointlightShadowKernel = E_ShadowKernelQuality::SHADOW_KERNEL_PCSS;
         EnablePointlightDynamicCasters = true;
         WorldShadowRangeScale = 1.0f;
         // The stored field keeps the four-slot ABI layout; the runtime CSM
@@ -689,7 +691,7 @@ struct GothicRendererSettings {
         ShadowAOStrength = 0.50f;
         WorldAOStrength = 0.50f;
         ShadowSoftness = 1.0f; // CSM: 1.0 = default softness, higher = softer shadows
-        PointlightShadowSoftness = ShadowSoftness;
+        PointlightShadowSoftness = 2.0f;
         // Advanced-menu values are persisted with an Advanced_ prefix in
         // UserSettings.ini when the Advanced master switch is enabled.
         AdvancedWaterAnimation = true;
@@ -849,7 +851,7 @@ struct GothicRendererSettings {
         BinkVideoRunning = false;
         EnableWaterAnimation = true;
 
-        GraphicsPreset = E_GraphicsPreset::GRAPHICS_CUSTOM;
+        GraphicsPreset = E_GraphicsPreset::GRAPHICS_MEDIUM;
         D3D11Language = E_D3D11Language::D3D11_LANGUAGE_ENGLISH;
 
         ResetDebugSettings();
@@ -1067,7 +1069,9 @@ struct GothicRendererSettings {
         case static_cast<int>(E_GraphicsPreset::GRAPHICS_VERY_HIGH):
             return static_cast<E_GraphicsPreset>(preset);
         default:
-            return E_GraphicsPreset::GRAPHICS_CUSTOM;
+            // Invalid or missing persisted values use the shipped Medium
+            // profile. Explicit Custom remains a valid preset value.
+            return E_GraphicsPreset::GRAPHICS_MEDIUM;
         }
     }
 

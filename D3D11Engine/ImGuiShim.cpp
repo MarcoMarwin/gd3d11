@@ -977,7 +977,7 @@ void ApplyGraphicsPresets( GothicRendererSettings& s, bool applyRuntimeUpdates =
         s.SSRStrength = 1.0f;
         break;
     case GothicRendererSettings::GRAPHICS_VERY_HIGH:
-        s.ShadowQuality = GothicRendererSettings::E_ShadowQuality::SHADOW_QUALITY_EXTREME;
+        s.ShadowQuality = GothicRendererSettings::E_ShadowQuality::SHADOW_QUALITY_VERY_HIGH;
         s.AoMode = AOMode::AO_XEGTAO;
         s.EnableDoF = true;
         s.EnableDynamicClouds = true;
@@ -1161,7 +1161,7 @@ void ImGuiShim::RenderSettingsWindow()
             {Tr( "Low", u8"Niedrig" ), GothicRendererSettings::E_GraphicsPreset::GRAPHICS_LOW},
             {Tr( "Medium", u8"Mittel" ), GothicRendererSettings::E_GraphicsPreset::GRAPHICS_MEDIUM},
             {Tr( "High", u8"Hoch" ), GothicRendererSettings::E_GraphicsPreset::GRAPHICS_HIGH},
-            {Tr( "Extreme", u8"Extrem" ), GothicRendererSettings::E_GraphicsPreset::GRAPHICS_VERY_HIGH},
+            {Tr( "Very High", u8"Sehr hoch" ), GothicRendererSettings::E_GraphicsPreset::GRAPHICS_VERY_HIGH},
         }};
 
         const bool graphicsPresetIsCustom = !GraphicsPresetMatchesCurrentSettings( settings );
