@@ -488,16 +488,18 @@ namespace
 
     void FillWaterMaterialInfo( WaterMaterialInfoConstantBuffer& wmcb, zCTexture* texture ) {
         const WorldInfo* world = Engine::GAPI->GetLoadedWorldInfo();
-        const bool mediterraneanOcean = world
+        const bool addonWorldOcean = world
             && NormalizeVisualStemForMarker( world->WorldName ) == "ADDONWORLD";
-        wmcb.WM_OceanClimate = mediterraneanOcean ? 1.0f : 0.0f;
+        // Standard worlds use the cooler, more subdued Baltic-like ocean
+        // palette. AddonWorld uses the clearer Caribbean-like palette.
+        wmcb.WM_OceanClimate = addonWorldOcean ? 1.0f : 0.0f;
         wmcb.WM_DisableRainEffects = 0.0f;
-        wmcb.WM_OceanWaterTintStrength = mediterraneanOcean ? 0.48f : 0.18f;
+        wmcb.WM_OceanWaterTintStrength = addonWorldOcean ? 0.52f : 0.24f;
         wmcb.WM_IsOceanWater = IsOceanWaterTexture( texture ) ? 1.0f : 0.0f;
         // Preserve chroma without changing exposure.
-        wmcb.WM_OceanWaterTint = mediterraneanOcean
-            ? XMFLOAT3( 0.426781f, 1.138082f, 1.321880f )
-            : XMFLOAT3( 0.894520f, 1.026067f, 1.052377f );
+        wmcb.WM_OceanWaterTint = addonWorldOcean
+            ? XMFLOAT3( 0.38f, 1.16f, 1.38f )
+            : XMFLOAT3( 0.84f, 1.04f, 1.10f );
         wmcb.WM_Padding0 = 0.0f;
         // Used by ocean water; legacy water ignores it.
         wmcb.WM_CameraUnderwater = Engine::GAPI->IsUnderWater() ? 1.0f : 0.0f;

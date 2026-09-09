@@ -1408,8 +1408,7 @@ void ImGuiShim::RenderSettingsWindow()
                 settings.CSMShadowKernel = GothicRendererSettings::E_ShadowKernelQuality::SHADOW_KERNEL_PCF_MEDIUM;
             }
             std::vector<std::pair<const char*, GothicRendererSettings::E_ShadowKernelQuality>> csmFilters = {{
-                { Tr( "4-tap PCF", u8"4-Tap-PCF" ), GothicRendererSettings::E_ShadowKernelQuality::SHADOW_KERNEL_PCF_LOW },
-                { Tr( "8-tap PCF", u8"8-Tap-PCF" ), GothicRendererSettings::E_ShadowKernelQuality::SHADOW_KERNEL_PCF_MEDIUM },
+                { Tr( "PCF", u8"PCF" ), GothicRendererSettings::E_ShadowKernelQuality::SHADOW_KERNEL_PCF_MEDIUM },
             }};
             if ( pcssAvailable ) {
                 csmFilters.emplace_back( Tr( "PCSS", u8"PCSS" ), GothicRendererSettings::E_ShadowKernelQuality::SHADOW_KERNEL_PCSS );
@@ -1419,8 +1418,8 @@ void ImGuiShim::RenderSettingsWindow()
                 ImGui::EndCombo();
             }
             ImGui::SetItemTooltip( "%s", Tr(
-                "Chooses how world-shadow edges are softened.",
-                u8"W\u00E4hlt, wie die Kanten von Weltschatten gegl\u00E4ttet werden." ) );
+                "Chooses the world-shadow filter.",
+                u8"W\u00E4hlt den Filter f\u00FCr Weltschatten." ) );
 
             // The renderer uses the full four-cascade layout whenever CSM is
             // enabled. Keep the legacy setting field normalized as well, but
@@ -1477,7 +1476,7 @@ void ImGuiShim::RenderSettingsWindow()
             }
             ImGui::SetItemTooltip( "%s", Tr(
                 "Enables pointlight shadows. Dynamic shadows can be enabled below.",
-                u8"Aktiviert Punktlichtschatten. Dynamische Schatten können darunter aktiviert werden." ) );
+                u8"Aktiviert Punktlichtschatten. Dynamische Schatten k\u00F6nnen darunter aktiviert werden." ) );
 
             ImGui::BeginDisabled( !pointlightShadowsEnabled );
 
@@ -1497,9 +1496,8 @@ void ImGuiShim::RenderSettingsWindow()
                 "Higher resolution sharpens pointlight shadows but uses more memory.",
                 u8"H\u00F6here Aufl\u00F6sung sch\u00E4rft Punktlichtschatten, ben\u00F6tigt aber mehr Speicher." ) );
 
-            const std::array<std::pair<const char*, GothicRendererSettings::E_ShadowKernelQuality>, 3> pointlightFilters = {{
-                { Tr( "4-tap PCF", u8"4-Tap-PCF" ), GothicRendererSettings::E_ShadowKernelQuality::SHADOW_KERNEL_PCF_LOW },
-                { Tr( "8-tap PCF", u8"8-Tap-PCF" ), GothicRendererSettings::E_ShadowKernelQuality::SHADOW_KERNEL_PCF_MEDIUM },
+            const std::array<std::pair<const char*, GothicRendererSettings::E_ShadowKernelQuality>, 2> pointlightFilters = {{
+                { Tr( "PCF", u8"PCF" ), GothicRendererSettings::E_ShadowKernelQuality::SHADOW_KERNEL_PCF_LOW },
                 { Tr( "PCSS", u8"PCSS" ), GothicRendererSettings::E_ShadowKernelQuality::SHADOW_KERNEL_PCSS },
             }};
             advancedRow( Tr( "Filter", u8"Filter" ) );
@@ -1507,8 +1505,8 @@ void ImGuiShim::RenderSettingsWindow()
                 ImGui::EndCombo();
             }
             ImGui::SetItemTooltip( "%s", Tr(
-                "Chooses how pointlight-shadow edges are softened.",
-                u8"W\u00E4hlt, wie die Kanten von Punktlichtschatten gegl\u00E4ttet werden." ) );
+                "Chooses the pointlight-shadow filter.",
+                u8"W\u00E4hlt den Filter f\u00FCr Punktlichtschatten." ) );
 
             advancedRow( Tr( "Softness", u8"Weichheit" ) );
             char pointlightSoftnessText[16] = {};
@@ -1526,7 +1524,7 @@ void ImGuiShim::RenderSettingsWindow()
             }
             ImGui::SetItemTooltip( "%s", Tr(
                 "Enables dynamic pointlight shadows for moving figures.",
-                u8"Aktiviert dynamische Punktlichtschatten für bewegte Figuren." ) );
+                u8"Aktiviert dynamische Punktlichtschatten f\u00FCr bewegte Figuren." ) );
 
             ImGui::EndDisabled();
 
@@ -1820,11 +1818,12 @@ void ImGuiShim::RenderSettingsWindow()
             }
             ImGui::SetItemTooltip( "%s", Tr( "Higher texture quality shows finer detail but uses more video memory.", u8"H\u00F6here Texturqualit\u00E4t zeigt feinere Details, ben\u00F6tigt aber mehr Videospeicher." ) );
 
-            const std::array<std::pair<const char*, GothicRendererSettings::E_ShadowQuality>, 5> shadowQualities = {{
+            const std::array<std::pair<const char*, GothicRendererSettings::E_ShadowQuality>, 6> shadowQualities = {{
                 {Tr( "Off", u8"Aus" ), GothicRendererSettings::E_ShadowQuality::SHADOW_QUALITY_OFF},
                 {Tr( "Low", u8"Niedrig" ), GothicRendererSettings::E_ShadowQuality::SHADOW_QUALITY_LOW},
                 {Tr( "Medium", u8"Mittel" ), GothicRendererSettings::E_ShadowQuality::SHADOW_QUALITY_MEDIUM},
                 {Tr( "High", u8"Hoch" ), GothicRendererSettings::E_ShadowQuality::SHADOW_QUALITY_HIGH},
+                {Tr( "Very High", u8"Sehr hoch" ), GothicRendererSettings::E_ShadowQuality::SHADOW_QUALITY_VERY_HIGH},
                 {Tr( "Extreme", u8"Extrem" ), GothicRendererSettings::E_ShadowQuality::SHADOW_QUALITY_EXTREME},
             }};
 

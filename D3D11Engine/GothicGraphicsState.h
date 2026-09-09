@@ -573,7 +573,10 @@ struct GothicRendererSettings {
         SHADOW_QUALITY_LOW = 2,
         SHADOW_QUALITY_MEDIUM = 3,
         SHADOW_QUALITY_HIGH = 4,
+        // Keep Extreme at its existing persisted value; Very High is appended
+        // so older UserSettings.ini files cannot change meaning.
         SHADOW_QUALITY_EXTREME = 5,
+        SHADOW_QUALITY_VERY_HIGH = 6,
         _SHADOW_QUALITY_NUM_MODES
     };
 
@@ -676,7 +679,9 @@ struct GothicRendererSettings {
         PointlightShadowKernel = E_ShadowKernelQuality::SHADOW_KERNEL_PCF_LOW;
         EnablePointlightDynamicCasters = true;
         WorldShadowRangeScale = 1.0f;
-        NumShadowCascades = MAX_SUPPORTED_CSM_CASCADES; // CSM uses the full four-cascade layout
+        // The stored field keeps the four-slot ABI layout; the runtime CSM
+        // renderer uses three active cascades.
+        NumShadowCascades = MAX_SUPPORTED_CSM_CASCADES;
         ShadowCascadePCFLimit = 1;
         ShadowFrustumCullingMode = E_ShadowFrustumCulling::SHD_FRUSTUM_CULLING_CONSERVATIVE;
 
@@ -937,9 +942,9 @@ struct GothicRendererSettings {
     }
 
     int GetEffectiveShadowCascadeCount() const {
-        // CSM is always rendered with four cascades when enabled. Keep one
-        // as the no-CSM runtime sentinel so disabled shadows need no CSM work.
-        return EnableShadows ? MAX_SUPPORTED_CSM_CASCADES : 1;
+        // The resource layout reserves four slots, but the active renderer
+        // uses three cascades. Keep one as the no-CSM runtime sentinel.
+        return EnableShadows ? 3 : 1;
     }
 
     int GetEffectiveShadowCascadePCFLimit( bool pcssActive = true ) const {
@@ -956,9 +961,10 @@ struct GothicRendererSettings {
     }
 
     static E_ShadowQuality ShadowQualityFromShadowMapSize( int size ) {
-        if ( size <= 1024 ) return E_ShadowQuality::SHADOW_QUALITY_LOW;
-        if ( size <= 2048 ) return E_ShadowQuality::SHADOW_QUALITY_MEDIUM;
-        if ( size <= 4096 ) return E_ShadowQuality::SHADOW_QUALITY_HIGH;
+        if ( size <= 512 ) return E_ShadowQuality::SHADOW_QUALITY_LOW;
+        if ( size <= 1024 ) return E_ShadowQuality::SHADOW_QUALITY_MEDIUM;
+        if ( size <= 2048 ) return E_ShadowQuality::SHADOW_QUALITY_HIGH;
+        if ( size <= 4096 ) return E_ShadowQuality::SHADOW_QUALITY_VERY_HIGH;
         return E_ShadowQuality::SHADOW_QUALITY_EXTREME;
     }
 
@@ -1033,6 +1039,7 @@ struct GothicRendererSettings {
         case static_cast<int>(E_ShadowQuality::SHADOW_QUALITY_MEDIUM):
         case static_cast<int>(E_ShadowQuality::SHADOW_QUALITY_HIGH):
         case static_cast<int>(E_ShadowQuality::SHADOW_QUALITY_EXTREME):
+        case static_cast<int>(E_ShadowQuality::SHADOW_QUALITY_VERY_HIGH):
             return static_cast<E_ShadowQuality>(quality);
         default:
             // Removed/invalid values are ignored instead of being mapped to
@@ -1128,29 +1135,44 @@ struct GothicRendererSettings {
             NumShadowCascades = MAX_SUPPORTED_CSM_CASCADES;
             ShadowCascadePCFLimit = 1;
             ShadowSoftness = DefaultShadowSoftnessForQuality( ShadowQuality );
-            ShadowMapSize = 1024;
+            ShadowMapSize = 512;
             PointlightShadowMapSize = 128;
             break;
         case E_ShadowQuality::SHADOW_QUALITY_MEDIUM:
             EnableShadows = true;
             CSMShadowKernel = E_ShadowKernelQuality::SHADOW_KERNEL_PCF_MEDIUM;
             EnablePointlightShadows = EPointLightShadowMode::PLS_UPDATE_DYNAMIC;
-            PointlightShadowKernel = E_ShadowKernelQuality::SHADOW_KERNEL_PCF_LOW;
+            PointlightShadowKernel = E_ShadowKernelQuality::SHADOW_KERNEL_PCSS;
             EnablePointlightDynamicCasters = true;
             WorldShadowRangeScale = 1.0f;
             NumShadowCascades = MAX_SUPPORTED_CSM_CASCADES;
             ShadowCascadePCFLimit = 1;
             ShadowSoftness = DefaultShadowSoftnessForQuality( ShadowQuality );
-            ShadowMapSize = 2048;
-            PointlightShadowMapSize = 128;
+            ShadowMapSize = 1024;
+            PointlightShadowMapSize = 256;
             break;
         case E_ShadowQuality::SHADOW_QUALITY_HIGH:
+            EnableShadows = true;
+            // High uses the stable 8-tap PCF path for CSM. PCSS remains
+            // reserved for Very High and Extreme world-shadow profiles.
+            CSMShadowKernel = E_ShadowKernelQuality::SHADOW_KERNEL_PCF_MEDIUM;
+            EnablePointlightShadows = EPointLightShadowMode::PLS_UPDATE_DYNAMIC;
+            PointlightShadowKernel = E_ShadowKernelQuality::SHADOW_KERNEL_PCSS;
+            EnablePointlightDynamicCasters = true;
+            WorldShadowRangeScale = 1.25f;
+            NumShadowCascades = MAX_SUPPORTED_CSM_CASCADES;
+            ShadowCascadePCFLimit = 1;
+            ShadowSoftness = 1.0f;
+            ShadowMapSize = 2048;
+            PointlightShadowMapSize = 256;
+            break;
+        case E_ShadowQuality::SHADOW_QUALITY_VERY_HIGH:
             EnableShadows = true;
             CSMShadowKernel = E_ShadowKernelQuality::SHADOW_KERNEL_PCSS;
             EnablePointlightShadows = EPointLightShadowMode::PLS_UPDATE_DYNAMIC;
             PointlightShadowKernel = E_ShadowKernelQuality::SHADOW_KERNEL_PCSS;
             EnablePointlightDynamicCasters = true;
-            WorldShadowRangeScale = 1.25f;
+            WorldShadowRangeScale = 1.5f;
             NumShadowCascades = MAX_SUPPORTED_CSM_CASCADES;
             ShadowCascadePCFLimit = 2;
             ShadowSoftness = DefaultShadowSoftnessForQuality( ShadowQuality );
@@ -1163,7 +1185,7 @@ struct GothicRendererSettings {
             EnablePointlightShadows = EPointLightShadowMode::PLS_UPDATE_DYNAMIC;
             PointlightShadowKernel = E_ShadowKernelQuality::SHADOW_KERNEL_PCSS;
             EnablePointlightDynamicCasters = true;
-            WorldShadowRangeScale = 1.5f;
+            WorldShadowRangeScale = 1.75f;
             NumShadowCascades = MAX_SUPPORTED_CSM_CASCADES;
             ShadowCascadePCFLimit = 2;
             ShadowSoftness = DefaultShadowSoftnessForQuality( ShadowQuality );
@@ -1184,9 +1206,12 @@ struct GothicRendererSettings {
                 ? EPointLightShadowMode::PLS_UPDATE_DYNAMIC
                 : EPointLightShadowMode::PLS_STATIC_ONLY;
         }
-        // Every named Shadow Quality profile starts both softness controls at
-        // the same value. Advanced can separate them afterwards.
-        PointlightShadowSoftness = ShadowSoftness;
+        // Medium and above use the softer 2.0 pointlight profile, while CSM
+        // softness remains at its own quality-specific value.
+        PointlightShadowSoftness = static_cast<int>( ShadowQuality )
+            >= static_cast<int>( E_ShadowQuality::SHADOW_QUALITY_MEDIUM )
+            ? 2.0f
+            : ShadowSoftness;
     }
 
     // Pointlight shadows use the static path by default. Enabling animated

@@ -684,8 +684,12 @@ float3 skyReflection =
             1.30f,
             saturate(clouds.a)),
         0.0f);
-    float2 skyEdge = saturate(abs(skyUV - .5f) * 2);
-    float skyWeight = skyValid * (1 - smoothstep(.78f, 1, max(skyEdge.x, skyEdge.y))) * hemi;
+    // Treat a valid sky probe like a valid world-geometry reflection. Grazing
+    // rays are allowed to leave the viewport; the depth-tested ray walk above
+    // already decides whether the sample is usable. A screen-edge fade here
+    // only exposed the gray cubemap fallback at the sides and bottom, in both
+    // Legacy and Ocean water.
+    float skyWeight = skyValid * hemi;
 
     float3 geoColor = skyReflection;
     float3 geoWorld = Input.vWorldPosition;
@@ -816,10 +820,17 @@ float3 skyReflection =
 
     if (WM_IsOceanWater > .5f)
     {
-        // The previous ocean tuning at F11 reflection 0.2 is the desired
-        // visual baseline. Keep the user-facing default at 1.0, but damp only
-        // ocean reflection energy so legacy water remains unchanged.
-        const float oceanReflectionResponse = 0.20f;
+        // Ocean reflections stay restrained during the day and become stronger
+        // at night. Smooth the existing day/night signal so the transition is
+        // gradual; Legacy water keeps the global reflection response.
+        float oceanNightReflectionBlend = smoothstep(
+            0.15f,
+            0.85f,
+            nightAmount);
+        float oceanReflectionResponse = lerp(
+            0.40f,
+            1.00f,
+            oceanNightReflectionBlend);
         float oceanSsrStrength = ssrStrength * oceanReflectionResponse;
         float oceanCubeStrength = lerp(
             0.34f,
@@ -890,17 +901,22 @@ float3 skyReflection =
             deepWaterException);
         shore = lerp(shore, 1.0f, shoreException);
         shoreColor = lerp(shoreColor, 1.0f, shoreException);
-        // ADDONWORLD uses a clearer turquoise tint; other worlds use denser coastal water.
+        // Standard worlds use a cooler Baltic-like body; ADDONWORLD uses a
+        // clearer, more saturated Caribbean-like body.
         float3 absDay = lerp(
-            float3(.0031f, .00165f, .00108f),
-            float3(.0024f, .00115f, .00062f),
+            // Keep enough blue/green transmission in deep water so the
+            // daytime ocean body does not collapse into a black-green layer.
+            float3(.0022f, .00115f, .00072f),
+            float3(.0018f, .00090f, .00046f),
             WM_OceanClimate);
         float3 absRain = float3(.003, .00155, .00088);
         float3 absorb = lerp(absDay, absRain, rainAmount) * lerp(1, .58f, cameraBelowSurface);
         float3 trans = exp(-absorb * optical);
         float3 oceanClearDayScatter = lerp(
-            float3(0.043f, 0.082f, 0.091f),
-            float3(0.026f, 0.132f, 0.174f),
+            // A brighter blue-green body keeps the 0.4 daytime reflection
+            // response readable without making the surface mirror-like.
+            float3(0.055f, 0.135f, 0.180f),
+            float3(0.038f, 0.175f, 0.255f),
             WM_OceanClimate);
 
         float3 oceanDayRainScatter =
@@ -1007,8 +1023,11 @@ float3 skyReflection =
             cubeOnlyReflectionColor,
             oceanNightCubeOnlyColor,
             nightAmount);
+        // Apply the same 0.4 daytime / 1.5 nighttime response to the
+        // cubemap-only path as to SSR. This removes hard daytime reflection
+        // flecks while retaining the stronger nighttime surface response.
         float oceanCubeOnlyAmount = cubeOnlyReflectionAmount
-            * lerp(1.0f, .55f, nightAmount)
+            * oceanReflectionResponse
             * shore
             * hemi;
         float3 oceanCubeOnlyColor = lerp(
@@ -1016,6 +1035,7 @@ float3 skyReflection =
             oceanAdaptiveCubeOnlyColor,
             oceanCubeOnlyAmount);
         float3 color = lerp(oceanCubeOnlyColor, oceanSsrColor, ssrEnabled);
+
         float3 smallRefl = reflect(-viewDirection, ws);
         float weather = GetRainSkyVisibility();
         float sunSpot = pow(saturate(dot(smallRefl, -AC_LightPos.xyz)), 500) * .5f * smoothstep(-.04f, .08f, AC_LightPos.y) * smoothstep(0.0f, 0.08f, saturate(AC_SunVisibility)) * weather * sunCloudTransmission * (1 - glintBlock);

@@ -81,7 +81,8 @@ int GetRuntimePCFTapCount(int cascadeIndex)
     return nearCascade ? PCF_FILTER_TAPS_NEAR : PCF_FILTER_TAPS_FAR;
 }
 
-// High keeps the first two cascades on PCSS but limits them to 8 filter samples.
+// The runtime limit selects how many near cascades use the higher-quality
+// filter path: one for 8-tap PCF profiles, two for PCSS profiles.
 // Extreme uses the full 16-tap near filter. The shadow-map size is already
 // supplied at runtime, so the quality distinction does not require a shader
 // reload when the user changes the shadow preset.
