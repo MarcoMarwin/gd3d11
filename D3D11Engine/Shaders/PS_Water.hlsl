@@ -891,8 +891,8 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     ssrConfidence = geometrySourceAvailable;
 
     float glintBlock = saturate(ssrConfidence * 1.45f);
-    float3 sunProj = ProjectCelestial(-AC_LightPos.xyz);
-    float3 moonProj = ProjectCelestial(-AC_MoonPos.xyz);
+    float3 sunProj = ProjectCelestial(AC_LightPos.xyz);
+    float3 moonProj = ProjectCelestial(AC_MoonPos.xyz);
     float sunCloudA = ResolveLowCloudLayer(TX_LowClouds.SampleLevel(SS_Linear, sunProj.xy, 0), TX_Scene.SampleLevel(SS_Linear, sunProj.xy, 0).rgb).a * sunProj.z;
     float moonCloudA = ResolveLowCloudLayer(TX_LowClouds.SampleLevel(SS_Linear, moonProj.xy, 0), TX_Scene.SampleLevel(SS_Linear, moonProj.xy, 0).rgb).a * moonProj.z;
     float reflectedCloudTransmission = 1 - smoothstep(.08f, .88f, saturate(clouds.a));
@@ -1221,7 +1221,11 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             legacyDepthRefracted,
             legacyStableDepth,
             legacyDepthCollapse);
-        float3 legacyDiffuse = TX_Diffuse.Sample(SS_Linear, Input.vTexcoord + ds.xy * DIST_SMALL_AMOUNT * 0.5f).rgb;
+        // Continuous waterfall flow along mesh UVs:
+        float2 wfFlowUV = Input.vTexcoord * float2(1.2f, 0.8f) + float2(0.0f, -RI_Time * 0.35f);
+        float2 wfFlowDist = (TX_Distortion.Sample(SS_Linear, wfFlowUV).xy * 2.0f - 1.0f) * 0.020f;
+        float2 legacyDiffuseUV = Input.vTexcoord + lerp(ds.xy * DIST_SMALL_AMOUNT * 0.5f, wfFlowDist, waterfallSurfaceMask);
+        float3 legacyDiffuse = TX_Diffuse.Sample(SS_Linear, legacyDiffuseUV).rgb;
         legacyDiffuse = ApplyAtmosphericScatteringGround(Input.vWorldPosition, legacyDiffuse);
         float3 legacyWavesFres = normalize(
             float3(
@@ -1245,6 +1249,12 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         float3 legacyVolume = legacyScene * legacyTransmittance + legacyScatter * (1.0f - legacyTransmittance);
         legacyScene = lerp(legacyScene, legacyVolume, legacyVolumeInfluence);
         float3 legacySceneClean = TX_Scene.Sample(SS_Linear, lerp(legacyDistUV, screenUV, pow(1.0f - legacyShallowDepth, 20.0f))).rgb;
+
+        // Harmonize waterfall diffuse color with surrounding legacy river water (subtle tint without heavy green cast):
+        float3 riverWaterTone = lerp(float3(1.0f, 1.0f, 1.0f), normalize(float3(legacyScatter.r, legacyScatter.g * 0.82f, legacyScatter.b * 1.05f)) * 1.15f, 0.50f);
+        float3 tintedWaterfallDiffuse = lerp(legacyDiffuse, legacyDiffuse * riverWaterTone, 0.16f);
+        legacyDiffuse = lerp(legacyDiffuse, tintedWaterfallDiffuse, waterfallSurfaceMask);
+
         legacyScene = lerp(legacyScene, legacyDiffuse, 0.73f * max(pow(legacyFresnel, 8.0f), 0.5f));
         float legacySsrFresnel = lerp(0.55f, 0.80f, saturate(pow(1.0f - saturate(dot(-viewDirection, legacyWavesFres)), 2.0f)));
         // Legacy reflections use live sky and stable scene geometry; avoid unstable hits.

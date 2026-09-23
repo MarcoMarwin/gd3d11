@@ -6,6 +6,15 @@
 - Korrekturpush: Celestial Glints & Waterfall Detection
   - **Waterfall Detection:** Umstellung der Wasserfall-Erkennung auf eine performante, rein texturbasierte Prüfung (z.B. "OWODWFALL_A0"). Dies ersetzt die ungenaue Winkelerkennung und löst Probleme mit falschen Zuweisungen. Actor-Wakes (Schwimmwellen) werden auf Wasserfällen nun vollständig unterdrückt.
   - **Celestial Glint Occlusion:** Glints (Sonnen- und Mondspiegelungen) auf dem Wasser werden jetzt physikalisch korrekt von Umgebungsgeometrie und Wolken verdeckt, blenden aber am Bildschirmrand weich aus.
+
+- **Öllampen (Licht & Schatten):**
+  - Jede Öllampe (`NW_CITY_OILLAMP_01`), die über die VOB-Hierarchie (Spacer Child/Parent) oder im 150-Einheiten-Radius ein aktives Licht besitzt, erzeugt nun verlässlich ein eigenes `RendererPointLight` an ihrem Gehäuse-Anker (`y + 50`) mit vollem Punktlicht-Schattenwurf (`AllowsPointlightShadows`).
+  - VOB-Hierarchien aus dem Spacer haben absolute Priorität gegenüber der reinen Raumdistanz.
+  - Das Glühen des Lampenglases (`emissiveColor`), der Lichtschein und der Schattenwurf sind nun synchron gekoppelt. Lampen ohne zugeordnetes Licht bleiben vollständig ausgeschaltet.
+- **Wasserfälle & Glints:**
+  - Kontinuierliche UV-Strömung auf Wasserfallflächen integriert.
+  - Farbangleichung des Wasserfalls an das umgebende Legacy-Flusswasser harmonisiert (ohne Grünstich).
+  - Vorzeichenkorrektur bei der Projektion von Mond- und Sonnenvektoren (`ProjectCelestial`) zur verlässlichen Verdeckung von Moonglints hinter Bergen.
 ## Build 228 (Nightly)
 - **XeGTAO:** Revert der experimentellen NPC-Schatten-Ausnahme über Material-ID (Specular). XeGTAO arbeitet nun wieder regulär und einheitlich für alle Meshes.
 

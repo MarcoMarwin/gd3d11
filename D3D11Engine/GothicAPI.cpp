@@ -6609,22 +6609,34 @@ void GothicAPI::ConfigureAllPointlightShadowSources() {
         oilLampAnchors.push_back( anchor );
     }
 
-    // Emission links deliberately remain independent from exclusive shadow
-    // anchor ownership. They may use the nearest static and dynamic lights even
-    // when either light is geometrically owned by another visible fixture.
+    // Emission and shadow links for oil lamps.
+    // Explicit hierarchy (lights placed as children/parents in the VOB tree) takes
+    // absolute precedence regardless of distance. For loose world lights, the link
+    // requires proximity within LINK_RADIUS_SQ (<= 150 units).
     for ( size_t oilLampIndex = 0; oilLampIndex < oilLampAnchors.size(); ++oilLampIndex ) {
         OilLampAnchor& oilLamp = oilLampAnchors[oilLampIndex];
         for ( int staticKind = 0; staticKind < 2; ++staticKind ) {
             size_t bestLight = INVALID_INDEX;
             float bestDistanceSq = LINK_RADIUS_SQ;
+            bool bestIsRelated = false;
             for ( size_t lightIndex = 0; lightIndex < lights.size(); ++lightIndex ) {
                 if ( static_cast<int>(lights[lightIndex].Info->Vob->IsStatic()) != staticKind )
                     continue;
 
+                const bool candidateIsRelated = isAncestorOrSame( oilLamp.Vob, lights[lightIndex].Info->Vob )
+                    || isAncestorOrSame( lights[lightIndex].Info->Vob, oilLamp.Vob )
+                    || parentsRelated( lights[lightIndex].Parent, getPersistentParent( oilLamp.Vob ) );
+
                 const float candidateDistanceSq = distanceSq( lights[lightIndex].Position, oilLamp.Position );
-                if ( candidateDistanceSq <= bestDistanceSq ) {
-                    bestDistanceSq = candidateDistanceSq;
+                if ( !candidateIsRelated && candidateDistanceSq > LINK_RADIUS_SQ )
+                    continue;
+
+                if ( bestLight == INVALID_INDEX
+                    || (candidateIsRelated && !bestIsRelated)
+                    || (candidateIsRelated == bestIsRelated && candidateDistanceSq < bestDistanceSq) ) {
                     bestLight = lightIndex;
+                    bestIsRelated = candidateIsRelated;
+                    bestDistanceSq = candidateDistanceSq;
                 }
             }
             if ( bestLight != INVALID_INDEX ) {
@@ -6826,8 +6838,8 @@ void GothicAPI::ConfigureAllPointlightShadowSources() {
         const size_t dynamicIndex = oilLamp.NearestDynamicLight;
         const bool hasStatic = staticIndex != INVALID_INDEX;
         const bool hasDynamic = dynamicIndex != INVALID_INDEX;
-        // Static-only lamps keep the authored light.
-        if ( !hasDynamic )
+        // Oil lamps only emit light and shadows when a nearby or parent light is linked.
+        if ( !hasStatic && !hasDynamic )
             continue;
 
         zCVobLight* staticLight = hasStatic ? lights[staticIndex].Info->Vob : nullptr;
