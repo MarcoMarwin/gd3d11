@@ -30,7 +30,7 @@ cbuffer WaterMaterialInfo : register(b3)
     float WM_OceanWaterTintStrength;
     float WM_IsOceanWater;
     float3 WM_OceanWaterTint;
-    float WM_Padding0;
+    float WM_IsWaterfall;
     float WM_CameraUnderwater;
     float3 WM_Padding1;
 };
@@ -229,6 +229,32 @@ float3 ProjectCelestial(float3 direction)
         min(viewportEdgeDistance.x, viewportEdgeDistance.y));
     float valid = projectionValid * viewportValid;
     return float3(saturate(uv), valid);
+}
+
+float EvaluateCelestialGeometryTransmission(float3 celestialProj, float discRadiusPixels)
+{
+    [branch]
+    if (celestialProj.z <= 0.001f)
+        return 1.0f;
+
+    float2 uv = celestialProj.xy;
+    float2 radiusUV = discRadiusPixels / RI_ViewportSize;
+
+    // 5-tap sample: center + 4 compass directions around the celestial disc.
+    // In Gothic's depth buffer, sky is <= 0.000001f (far plane / clear depth),
+    // whereas solid scene geometry (terrain, buildings, trees) has depth > 0.000001f.
+    float sc = step(TX_Depth.SampleLevel(SS_Linear, uv, 0).r, 0.000001f);
+    float s0 = step(TX_Depth.SampleLevel(SS_Linear, uv + float2( radiusUV.x, 0.0f), 0).r, 0.000001f);
+    float s1 = step(TX_Depth.SampleLevel(SS_Linear, uv + float2(-radiusUV.x, 0.0f), 0).r, 0.000001f);
+    float s2 = step(TX_Depth.SampleLevel(SS_Linear, uv + float2(0.0f,  radiusUV.y), 0).r, 0.000001f);
+    float s3 = step(TX_Depth.SampleLevel(SS_Linear, uv + float2(0.0f, -radiusUV.y), 0).r, 0.000001f);
+
+    float skyCoverage = sc * 0.4f + (s0 + s1 + s2 + s3) * 0.15f;
+
+    // When the celestial body is fully on-screen (celestialProj.z == 1), skyCoverage applies directly.
+    // Near viewport borders where celestialProj.z smoothly drops to 0, it transitions smoothly
+    // to the off-screen default of 1.0 (unoccluded), preventing popping at screen edges.
+    return lerp(1.0f, skyCoverage, celestialProj.z);
 }
 
 float WaterRainImpactHash21(float2 p)
@@ -535,17 +561,8 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float ssrStrength = max(0, AC_SSRStrength) * ssrEnabled;
     float cubeStrength = lerp(0.34f, max(0.30f, saturate(ssrStrength * 0.82f)), ssrEnabled) * waterTopSide;
 
-    float waterGeometryUp = abs(normalize(Input.vNormalWS).y);
-
-    // Reflections fade from 39 to 50 degrees.
-    const float waterfallSsrOffCos = 0.64278761f;  // cos(50 degrees)
-    const float waterfallSsrFullCos = 0.77714596f; // cos(39 degrees)
-
-    float steepWaterSsrFactor = smoothstep(
-        waterfallSsrOffCos,
-        waterfallSsrFullCos,
-        waterGeometryUp);
-    float waterfallSurfaceMask = 1.0f - steepWaterSsrFactor;
+    float waterfallSurfaceMask = step(0.5f, WM_IsWaterfall);
+    float steepWaterSsrFactor = 1.0f - waterfallSurfaceMask;
 
     float waterReflectionSuppress = lerp(0.12f, 1.0f, steepWaterSsrFactor);
     ssrStrength *= lerp(0.45f, 1.0f, steepWaterSsrFactor);
@@ -554,12 +571,13 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     // its own response inside the ocean branch below.
     float waterReflectionStrength = max(cubeStrength, ssrStrength);
 
+    float waterGeometryUp = abs(normalize(Input.vNormalWS).y);
     const float waterRainRingOffCos = 0.93969262f;
     const float waterRainRingFullCos = 0.98480775f;
     float horizontalWaterRainMask = smoothstep(
         waterRainRingOffCos,
         waterRainRingFullCos,
-        waterGeometryUp);
+        waterGeometryUp) * (1.0f - waterfallSurfaceMask);
 
     float2 waterRainNormalDistortion = CalculateWaterRainNormalDistortion(
         Input.vWorldPosition,
@@ -884,6 +902,11 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float moonCloudTransmission = min(
         1 - smoothstep(.08f, .88f, moonCloudA),
         reflectedCloudTransmission);
+
+    float sunGeomTransmission = EvaluateCelestialGeometryTransmission(sunProj, 12.0f);
+    float moonGeomTransmission = EvaluateCelestialGeometryTransmission(moonProj, 10.0f);
+    sunCloudTransmission *= sunGeomTransmission;
+    moonCloudTransmission *= moonGeomTransmission;
 
     float3 finalColor;
     float maskOut;

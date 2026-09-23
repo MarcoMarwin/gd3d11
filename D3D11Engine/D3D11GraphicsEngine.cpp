@@ -247,7 +247,7 @@ namespace
         float WM_OceanWaterTintStrength;
         float WM_IsOceanWater;
         XMFLOAT3 WM_OceanWaterTint;
-        float WM_Padding0;
+        float WM_IsWaterfall;
         float WM_CameraUnderwater;
         XMFLOAT3 WM_Padding1;
     };
@@ -480,6 +480,17 @@ namespace
         return stem.rfind( "NW_WATER_LAKE", 0 ) == 0;
     }
 
+    bool IsWaterfallWaterTexture( zCTexture* texture ) {
+        if ( !texture ) {
+            return false;
+        }
+
+        const std::string stem = NormalizeVisualStemForMarker( texture->GetNameWithoutExt() );
+        return stem.find( "WFALL" ) != std::string::npos
+            || stem.find( "WATERFALL" ) != std::string::npos
+            || stem.find( "WASSERFALL" ) != std::string::npos;
+    }
+
     bool IsGrassWindVisual( const std::string& visualName ) {
         const std::string stem = NormalizeVisualStemForMarker( visualName );
         return stem.find( "GRASS" ) != std::string::npos
@@ -500,7 +511,7 @@ namespace
         wmcb.WM_OceanWaterTint = addonWorldOcean
             ? XMFLOAT3( 0.38f, 1.16f, 1.38f )
             : XMFLOAT3( 0.90f, 1.03f, 1.08f );
-        wmcb.WM_Padding0 = 0.0f;
+        wmcb.WM_IsWaterfall = IsWaterfallWaterTexture( texture ) ? 1.0f : 0.0f;
         // Used by ocean water; legacy water ignores it.
         wmcb.WM_CameraUnderwater = Engine::GAPI->IsUnderWater() ? 1.0f : 0.0f;
         wmcb.WM_Padding1 = XMFLOAT3( 0.0f, 0.0f, 0.0f );

@@ -3,6 +3,9 @@
   - **Waterfall Particles:** DestBlend für das neue Waterfall-Overlay auf BF_INV_SRC_ALPHA geändert (Premultiplied Alpha), um transparente Wasserfälle bei Nacht zu beheben.
   - **Sky Banding:** Dither-Cutoff in PS_Atmosphere entfernt und auf RGB-Blue-Noise umgestellt, um starkes Banding um die Sonne herum zu vermeiden.
 
+- Korrekturpush: Celestial Glints & Waterfall Detection
+  - **Waterfall Detection:** Umstellung der Wasserfall-Erkennung auf eine performante, rein texturbasierte Prüfung (z.B. "OWODWFALL_A0"). Dies ersetzt die ungenaue Winkelerkennung und löst Probleme mit falschen Zuweisungen. Actor-Wakes (Schwimmwellen) werden auf Wasserfällen nun vollständig unterdrückt.
+  - **Celestial Glint Occlusion:** Glints (Sonnen- und Mondspiegelungen) auf dem Wasser werden jetzt physikalisch korrekt von Umgebungsgeometrie und Wolken verdeckt, blenden aber am Bildschirmrand weich aus.
 ## Build 228 (Nightly)
 - **XeGTAO:** Revert der experimentellen NPC-Schatten-Ausnahme über Material-ID (Specular). XeGTAO arbeitet nun wieder regulär und einheitlich für alle Meshes.
 
