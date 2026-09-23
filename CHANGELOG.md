@@ -1,4 +1,7 @@
 ## Build 229
+- Korrekturpush: Waterfall & Sky Fixes (Build 229)
+  - **Waterfall Particles:** DestBlend für das neue Waterfall-Overlay auf BF_INV_SRC_ALPHA geändert (Premultiplied Alpha), um transparente Wasserfälle bei Nacht zu beheben.
+  - **Sky Banding:** Dither-Cutoff in PS_Atmosphere entfernt und auf RGB-Blue-Noise umgestellt, um starkes Banding um die Sonne herum zu vermeiden.
 
 ## Build 228 (Nightly)
 - **XeGTAO:** Revert der experimentellen NPC-Schatten-Ausnahme über Material-ID (Specular). XeGTAO arbeitet nun wieder regulär und einheitlich für alle Meshes.

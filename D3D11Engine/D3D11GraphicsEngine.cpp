@@ -11709,8 +11709,12 @@ void D3D11GraphicsEngine::DrawFrameParticles(
 
             if ( additive ) {
                 state.BlendState.SetAdditiveBlending();
+                state.BlendState.SrcBlendAlpha = GothicBlendStateInfo::BF_ZERO;
+                state.BlendState.DestBlendAlpha = GothicBlendStateInfo::BF_ONE;
             } else {
                 state.BlendState = partInfo.BlendState;
+                state.BlendState.SrcBlendAlpha = GothicBlendStateInfo::BF_ONE;
+                state.BlendState.DestBlendAlpha = GothicBlendStateInfo::BF_INV_SRC_ALPHA;
             }
             state.BlendState.SetDirty();
             UpdateRenderStates();

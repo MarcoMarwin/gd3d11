@@ -122,11 +122,11 @@ float4 RenderRainCloudDeck(float3 worldPosition)
 	return float4(cloudColor, opacity);
 }
 
-// R11G11B10_FLOAT has only 6/6/5 mantissa bits. Smooth sky gradients can
-// therefore quantize into visible bands before the later full-precision
-// presentation pass. Dither by half of the format's value-dependent quantum
-// so the expected color stays unchanged while adjacent pixels cover the
-// missing representable values.
+// R11G11B10_FLOAT has only 6/6/5 mantissa bits. Smooth sky and sun gradients
+// can therefore quantize into visible bands before the later presentation pass.
+// Dither across the full dynamic range by the format's value-dependent quantum
+// using three-channel spatial blue noise so adjacent pixels cover missing
+// representable values without banding.
 float3 ApplyCompressedSkyDither(float3 color, float2 pixelPosition)
 {
     [branch]
@@ -134,14 +134,12 @@ float3 ApplyCompressedSkyDither(float3 color, float2 pixelPosition)
         return color;
 
     uint2 noiseCoord = uint2(max(pixelPosition, 0.0f)) & uint2(511u, 511u);
-    float noise = TX_AtmosphereBlueNoise.Load(int3(noiseCoord, 0)).r * 2.0f - 1.0f;
+    float3 noise = TX_AtmosphereBlueNoise.Load(int3(noiseCoord, 0)).rgb * 2.0f - 1.0f;
 
     float3 valueForExponent = max(color, float3(1.0e-4f, 1.0e-4f, 1.0e-4f));
     float3 quantum = exp2(floor(log2(valueForExponent)) - float3(6.0f, 6.0f, 5.0f));
-    float luminance = dot(color, float3(0.2126f, 0.7152f, 0.0722f));
-    float gradientWeight = 1.0f - smoothstep(0.55f, 0.92f, luminance);
 
-    return saturate(color + noise * quantum * (0.5f * gradientWeight));
+    return saturate(color + noise * quantum * 0.5f);
 }
 // Pixel Shader
 //--------------------------------------------------------------------------------------
