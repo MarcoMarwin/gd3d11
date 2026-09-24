@@ -159,7 +159,7 @@ SSRTraceResult SSRCore_TraceWorldRay(
                 }
             }
             if (result.edgeOcclusionWeight <= 0.001f && previousSceneZ > 1e-7f) {
-                result.edgeHitUV = previousUV;
+                result.edgeHitUV = currentUV;
                 result.edgeOcclusionWeight = screenEdgeWeight * saturate(1.0f - travelled / maxDistance);
             }
         }

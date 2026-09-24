@@ -619,16 +619,15 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     // repeated distortion texture turns into a noisy, stippled pattern.
     float farScale = lerp(1.0f, 0.58f, SmootherStep01(saturate((waterViewDistance - 14000.0f) / 38000.0f)));
     float oceanDistanceFade = SmootherStep01(saturate((waterViewDistance - 6500.0f) / 30000.0f));
-    // Standard ocean is calmer in the middle and far field. ADDONWORLD keeps
-    // slightly more small-scale definition for clear Caribbean water.
-    float oceanFarLimit = lerp(0.24f, 0.40f, saturate(WM_OceanClimate));
+    // Standard ocean is calmer in the middle and far field.
+    float oceanFarLimit = 0.24f;
     float oceanFarScale = lerp(1.0f, oceanFarLimit, oceanDistanceFade);
     farScale = lerp(farScale, oceanFarScale, oceanMask);
     float waveScale = farScale * lerp(1.0f, 1.08f, rainAmount);
-    // Suppress the repeated high-frequency normal pattern more strongly than
-    // the broad swell on standard ocean water. ADDONWORLD retains the clearer,
-    // livelier Caribbean surface response.
-    float standardOceanDetailMask = oceanMask * (1.0f - saturate(WM_OceanClimate));
+    // Suppress the repeated high-frequency normal pattern with distance across all
+    // ocean surfaces. This removes the dark pepper-like reflection pattern and aligns
+    // ADDONWORLD wave behavior 1:1 with standard ocean water.
+    float standardOceanDetailMask = oceanMask;
     float oceanDetailDistance = SmootherStep01(saturate(
         (waterViewDistance - 2200.0f) / 18500.0f));
     float smallWaveScale = waveScale * lerp(
@@ -686,7 +685,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float normalSmooth = 0.34f + 0.18f * SmootherStep01(saturate((waterViewDistance - 1500.0f) / 12000.0f));
     // Broad ocean reflections read more naturally than sharp repetitions of
     // the same normal map, especially toward the horizon.
-    float oceanDistanceSmoothAmount = lerp(0.21f, 0.14f, saturate(WM_OceanClimate));
+    float oceanDistanceSmoothAmount = 0.21f;
     float oceanDistanceSmooth = oceanDistanceSmoothAmount
         * SmootherStep01(saturate((waterViewDistance - 3500.0f) / 24000.0f));
     normalSmooth = saturate(normalSmooth + oceanMask * oceanDistanceSmooth);
@@ -950,22 +949,22 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         oceanShore = lerp(oceanShore, 1.0f, oceanShoreException);
 
         // Baltic standard water is cool, blue-green and moderately turbid.
-        // ADDONWORLD uses clearer Caribbean absorption and brighter scatter.
+        // ADDONWORLD uses a warm, clear tropical emerald-turquoise profile.
         float3 oceanAbsorption = lerp(
             float3(0.00260f, 0.00142f, 0.00100f),
-            float3(0.00162f, 0.00076f, 0.00036f),
+            float3(0.00215f, 0.00092f, 0.00072f),
             oceanClimate);
         float3 oceanScatterDay = lerp(
             float3(0.056f, 0.104f, 0.108f),
-            float3(0.026f, 0.176f, 0.255f),
+            float3(0.038f, 0.158f, 0.136f),
             oceanClimate);
         float3 oceanScatterRain = lerp(
             float3(0.055f, 0.068f, 0.072f),
-            float3(0.040f, 0.112f, 0.135f),
+            float3(0.042f, 0.092f, 0.088f),
             oceanClimate);
         float3 oceanScatterNight = lerp(
             float3(0.006f, 0.014f, 0.027f),
-            float3(0.006f, 0.024f, 0.046f),
+            float3(0.006f, 0.018f, 0.029f),
             oceanClimate);
         float3 oceanScatter = lerp(
             lerp(oceanScatterDay, oceanScatterRain, rainAmount),
@@ -1042,9 +1041,9 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         float3 oceanReflection = oceanReflectionNumerator
             / max(oceanReflectionCoverage, 0.0001f);
         // Slightly desaturate and water-tint geometry reflections in standard
-        // worlds while preserving ADDONWORLD's clearer Caribbean response.
+        // ocean water while preserving natural readability across all ocean surfaces.
         float oceanReflectionLuma = dot(oceanReflection, reflectionLumaWeights);
-        float standardReflectionColor = 1.0f - oceanClimate;
+        float standardReflectionColor = 1.0f;
         oceanReflection = lerp(
             oceanReflection,
             lerp(oceanReflectionLuma.xxx, oceanReflection, 0.76f)
@@ -1069,18 +1068,17 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             * max(ssrStrength, 0.0f)
             * oceanShore
             * waterTopSide);
-        oceanReflectionAmount *= lerp(0.66f, 0.90f, oceanClimate);
+        oceanReflectionAmount *= 0.66f;
         oceanReflectionAmount *= lerp(1.0f, 0.86f, rainAmount);
         // Keep more volumetric body in the middle distance and restrain only
         // the extreme live-sky handoff near the horizon.
-        float standardMidDistance = (1.0f - oceanClimate)
-            * SmootherStep01(saturate((waterViewDistance - 5500.0f) / 15000.0f))
+        float standardMidDistance = SmootherStep01(saturate((waterViewDistance - 5500.0f) / 15000.0f))
             * (1.0f - oceanFarSkyAssist);
         oceanReflectionAmount *= lerp(1.0f, 0.88f, standardMidDistance);
         oceanReflectionAmount *= lerp(
             1.0f,
             0.82f,
-            (1.0f - oceanClimate) * oceanFarSkyAssist);
+            oceanFarSkyAssist);
 
         float3 oceanSsrFinalColor = lerp(
             oceanVolume,
@@ -1146,7 +1144,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             saturate((1.0f - oceanGeometryCoverage) * grazingFallbackAmount));
         float glintControl = waterReflectionStrength * oceanShore * oceanFallbackGlintDim;
         finalColor += lerp(float3(1.2, .6, .2), float3(5, 5, 5), AC_LightPos.y)
-            * sunSpot * glintControl * lerp(.82f, 1.0f, WM_OceanClimate);
+            * sunSpot * glintControl * 0.82f;
         float3 moonDir = normalize(-AC_MoonPos.xyz);
         float moonSpot = pow(
             saturate(dot(smallRefl, moonDir)),
@@ -1159,12 +1157,21 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             glintBlock,
             1.0f);
         finalColor += float3(.60f, .70f, 1.00f) * moonSpot * glintControl;
-        // Preserve the established regional tint without changing luminance.
-        float tintStrength = saturate(WM_OceanWaterTintStrength)
+        // Preserve regional tint without changing luminance, avoiding harsh neon
+        // discoloration in Addonworld by harmonizing post-tint to natural levels.
+        float3 effectiveOceanWaterTint = lerp(
+            WM_OceanWaterTint,
+            float3(0.86f, 1.10f, 1.03f),
+            oceanClimate);
+        float effectiveOceanTintStrength = lerp(
+            saturate(WM_OceanWaterTintStrength),
+            0.18f,
+            oceanClimate);
+        float tintStrength = effectiveOceanTintStrength
             * oceanShore
             * (1.0f - rainAmount * 0.55f)
             * (1.0f - nightAmount * 0.80f);
-        float3 tintedOcean = finalColor * WM_OceanWaterTint;
+        float3 tintedOcean = finalColor * effectiveOceanWaterTint;
         float baseLuma = max(dot(finalColor, reflectionLumaWeights), 0.0001f);
         float tintLuma = max(dot(tintedOcean, reflectionLumaWeights), 0.0001f);
         tintedOcean *= baseLuma / tintLuma;

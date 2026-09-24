@@ -683,7 +683,8 @@ WetGroundReflectionTrace TraceWetGroundReflection(
     float skyReflectionWeight,
     float2 skyUVOffset,
     float fallbackVisibilityWeight,
-    float puddleSkyLeakSuppression)
+    float puddleSkyLeakSuppression,
+    float rainExposure = 1.0f)
 {
     WetGroundReflectionTrace result;
     result.Color = surfaceColor;
@@ -724,8 +725,46 @@ WetGroundReflectionTrace TraceWetGroundReflection(
     float validSkyFallback = step(0.001f, trace.skyWeight);
     float2 reflectedSkyUV = saturate(trace.skyUV + skyUVOffset);
     float3 skyFallbackReflection = ComposeWetGroundSky(reflectedSkyUV);
+
+    float edgeOcclusionFactor = saturate(trace.edgeOcclusionWeight * 1.6f);
+    if (edgeOcclusionFactor > 0.001f)
+    {
+        // Check if the occluding edge belongs to an actor, NPC, held item, or dynamic VOB.
+        // Static world geometry (porch roofs, bridges, walls) has non-negative material markers (w >= 0.0f and x >= 0.0f).
+        // Dynamic actors and items carry negative markers in GBuffer specular/material (TX_Material.w < -0.05f or .x < -0.2f).
+        // Characters and items in the foreground must never cut occlusion holes into puddle sky reflections!
+        float2 edgeTapOffset = WG_InvResolution * 3.0f;
+        float4 matCenter = TX_Material.SampleLevel(SS_Linear, saturate(trace.edgeHitUV), 0);
+        float4 matRight  = TX_Material.SampleLevel(SS_Linear, saturate(trace.edgeHitUV + float2(edgeTapOffset.x, 0.0f)), 0);
+        float4 matLeft   = TX_Material.SampleLevel(SS_Linear, saturate(trace.edgeHitUV - float2(edgeTapOffset.x, 0.0f)), 0);
+        float4 matUp     = TX_Material.SampleLevel(SS_Linear, saturate(trace.edgeHitUV + float2(0.0f, edgeTapOffset.y)), 0);
+        float4 matDown   = TX_Material.SampleLevel(SS_Linear, saturate(trace.edgeHitUV - float2(0.0f, edgeTapOffset.y)), 0);
+
+        bool isActorOrDynamic = (matCenter.w < -0.05f || matCenter.x < -0.2f)
+                             || (matRight.w  < -0.05f || matRight.x  < -0.2f)
+                             || (matLeft.w   < -0.05f || matLeft.x   < -0.2f)
+                             || (matUp.w     < -0.05f || matUp.x     < -0.2f)
+                             || (matDown.w   < -0.05f || matDown.x   < -0.2f);
+
+        if (isActorOrDynamic)
+        {
+            edgeOcclusionFactor = 0.0f;
+        }
+    }
+
+    // Outdoor puddles receiving rain are situated under open sky. While nearby walls or eaves
+    // may be brushed by reflection rays, they must not wipe out the overarching sky dome reflection.
+    // Under closed roofs/bridges/caves (rainExposure <= 0.05f), full occlusion remains active.
+    float outdoorPreservation = saturate(rainExposure * 1.5f);
+    if (validSkyFallback > 0.5f && outdoorPreservation > 0.0f)
+    {
+        // When the ray successfully reached the sky in an outdoor area, any earlier edge graze was just
+        // a foreground object (hero body, crates, lamppost) that the ray flew past.
+        edgeOcclusionFactor *= (1.0f - outdoorPreservation * 0.75f);
+    }
+
     float skyGeometryProximity = 0.0f;
-    if (validSkyFallback > 0.0f && puddleSkyLeakSuppression > 0.0f)
+    if (edgeOcclusionFactor > 0.001f && validSkyFallback > 0.0f && puddleSkyLeakSuppression > 0.0f)
     {
         float2 skyProbeOffset = WG_InvResolution * 5.0f;
         const float2 skyProbeDirections[8] =
@@ -755,12 +794,16 @@ WetGroundReflectionTrace TraceWetGroundReflection(
         }
         skyGeometryProximity = smoothstep(1.0f, 4.0f, geometryProbeCount);
     }
-    float edgeOcclusionFactor = saturate(trace.edgeOcclusionWeight * 1.6f);
+    float effectiveOcclusionDamping = lerp(0.95f, 0.35f, outdoorPreservation);
+    float effectiveProximityDamping = lerp(0.88f, 0.30f, outdoorPreservation);
     float skyLeakAttenuation = (1.0f
-        - skyGeometryProximity * saturate(puddleSkyLeakSuppression) * 0.88f)
-        * (1.0f - edgeOcclusionFactor * 0.95f);
+        - skyGeometryProximity * saturate(puddleSkyLeakSuppression) * effectiveProximityDamping)
+        * (1.0f - edgeOcclusionFactor * effectiveOcclusionDamping);
+
+    float skyFadeFloor = lerp(0.18f, 0.03f, outdoorPreservation);
+    float skyFadeCeil  = lerp(0.82f, 0.45f, outdoorPreservation);
     float stableSkyMix = validSkyFallback
-        * smoothstep(0.18f, 0.82f, trace.skyWeight)
+        * smoothstep(skyFadeFloor, skyFadeCeil, trace.skyWeight)
         * saturate(skyReflectionWeight)
         * skyLeakAttenuation;
     float3 fallbackReflection = lerp(
@@ -776,6 +819,7 @@ WetGroundReflectionTrace TraceWetGroundReflection(
         float edgeDepth = TX_Depth.SampleLevel(SS_Linear, trace.edgeHitUV, 0).r;
         if (edgeDepth > 1e-7f)
         {
+            float effectiveEdgeExtrudeWeight = edgeOcclusionFactor * (1.0f - outdoorPreservation * 0.70f);
             float3 edgeExtrudedReflection = SampleRoughReflection(
                 trace.edgeHitUV,
                 roughDistortion,
@@ -785,7 +829,7 @@ WetGroundReflectionTrace TraceWetGroundReflection(
             fallbackReflection = lerp(
                 fallbackReflection,
                 edgeExtrudedReflection,
-                edgeOcclusionFactor);
+                effectiveEdgeExtrudeWeight);
         }
         else
         {
@@ -1130,7 +1174,8 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
             saturate(materialWetMask * 0.72f),
             float2(0.0f, 0.0f),
             0.0f,
-            0.0f);
+            0.0f,
+            rainExposure);
         float materialFresnelBase = pow(
             1.0f - saturate(dot(-viewRay, materialWetNormal)), 3.0f);
         float materialFresnel = lerp(0.085f, 0.28f, materialFresnelBase);
@@ -1165,7 +1210,8 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
             saturate(puddleWetMask * slopeWaterFade * lerp(0.35f, 1.0f, puddleMask)),
             reflectionRippleOffset * lerp(0.18f, 0.80f, puddleMask),
             1.0f,
-            1.0f);
+            1.0f,
+            rainExposure);
         float puddleFresnelBase = pow(
             1.0f - saturate(dot(-viewRay, puddleWetNormal)), 3.0f);
         float puddleFresnel = max(puddleFresnelBase, 0.14f);
