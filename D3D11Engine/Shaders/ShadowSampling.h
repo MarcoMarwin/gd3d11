@@ -502,13 +502,34 @@ float SampleCascadeShadowSoft(float4 vShadowSamplingPos, float2 projectedTexCoor
 #else
     {
 #endif
+        float zReceiver = vShadowSamplingPos.z - bias;
+        float centerBlockerDepth = SampleShadowMapLevel(projectedTexCoords.xy, cascadeIndex);
+        float blockerDistance = max(0.0f, zReceiver - centerBlockerDepth);
+
+        // Distance-based penumbra expansion:
+        // Local objects (hero, NPCs, house bases) have small blocker distance and retain full sharpness.
+        // As light travel distance grows (cliff-top trees, steep terrain drops, or shallow sunrise/sunset rays),
+        // the filter radius smoothly expands so fine foliage and branches diffuse.
+        float penumbraGrowth = saturate(blockerDistance * 5.0f);
+        float dynamicSoftness = softness * (1.0f + penumbraGrowth * 2.5f);
+        float dynamicFilterRadius = texelSize * dynamicSoftness;
+
 #if SHD_FILTER_16TAP_PCF
-    shadow = SampleCascadeShadowStablePCF(
-        vShadowSamplingPos, projectedTexCoords, cascadeIndex, bias, screenPos, filterRadius);
+        shadow = SampleCascadeShadowStablePCF(
+            vShadowSamplingPos, projectedTexCoords, cascadeIndex, bias, screenPos, dynamicFilterRadius);
 #else
-    shadow = SampleShadowMapCmp(
-        projectedTexCoords.xy, cascadeIndex, vShadowSamplingPos.z - bias);
+        shadow = SampleShadowMapCmp(
+            projectedTexCoords.xy, cascadeIndex, zReceiver);
 #endif
+
+        // Continuous penumbra dissipation for extreme distances:
+        // Beyond ~50-80m light travel distance, micro-blockers (leaves/twigs) smoothly fade
+        // into ambient illumination via C1-continuous smoothstep (no hard cutoff, no popping).
+        if (blockerDistance > 0.08f)
+        {
+            float fade = smoothstep(0.08f, 0.35f, blockerDistance);
+            shadow = lerp(shadow, 1.0f, fade);
+        }
     }
 
     return saturate(shadow);

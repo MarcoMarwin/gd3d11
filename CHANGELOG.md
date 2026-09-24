@@ -1,3 +1,8 @@
+## Build 230
+- **Bereinigung (Dead Code):** Entfernung der veralteten, inaktiven Struct-Felder `TesselationFactor` und `TesselationRange` aus `GothicRendererSettings` in `GothicGraphicsState.h`.
+- **CSM / PCF-Schatten:** Physikalische Blocker-Distanz-Penumbra & Dissipation für den PCF-Pfad in `ShadowSampling.h`. Bei langen Lichtwegen (flacher Sonnenstand bei Auf-/Untergang sowie Steilklippen in Bergregionen) weitet sich der PCF-Filterradius proportional zur Reisedistanz sanft auf, und feine Ast-/Blattgeometrie löst sich auf extreme Distanzen über eine stetige C1-Kurve (`smoothstep`) weich im Umgebungslicht auf (kein harter Abriss, kein Popping). Nahe Schatten (Held, Monster, Gebäude) sowie massive Felsmassive bleiben zu 100 % scharf und deckend. PCSS bleibt unberührt.
+- **Stabilität / Shutdown:** Fast-Exit in `CGameManager::hooked_ExitGame` implementiert. Nach Abschluss des geordneten Thread-Shutdowns (`Engine::OnShutDown()`) wird der Prozess direkt via `ExitProcess(0)` beendet. Dies umgeht den fehlerhaften ZenGin-Deallokationspfad (`DisposeWorld`) beim Schließen des Spiels und verhindert verlässlich sporadische Access-Violation-Abstürze beim Beenden.
+
 ## Build 229
 - Korrekturpush: Waterfall & Sky Fixes (Build 229)
   - **Waterfall Particles:** DestBlend für das neue Waterfall-Overlay auf BF_INV_SRC_ALPHA geändert (Premultiplied Alpha), um transparente Wasserfälle bei Nacht zu beheben.

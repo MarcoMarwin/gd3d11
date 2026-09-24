@@ -667,9 +667,6 @@ struct GothicRendererSettings {
 
         AntiAliasingMode = E_AntiAliasingMode::AA_SMAA;
 
-        TesselationFactor = 20.0f;
-        TesselationRange = 8.0f;
-
         textureMaxSize = 16384;
         ShadowQuality = E_ShadowQuality::SHADOW_QUALITY_MEDIUM;
         AdvancedPerformanceOptions = false;
@@ -1331,8 +1328,6 @@ struct GothicRendererSettings {
     int ResolutionScalePercent;
     E_Upscaler Upscaler;
 
-    float TesselationFactor;
-    float TesselationRange;
     float HDRLumWhite;
     float HDRMiddleGray;
     float BloomThreshold;

@@ -23,7 +23,10 @@ public:
 #if BUILD_GOTHIC_2_6_fix
     static int __fastcall hooked_ExitGame( void* thisptr, void* ) {
         Engine::OnShutDown();
-        return HookedFunctions::OriginalFunctions.original_CGameManagerExitGame( thisptr );
+        // Fast-Exit: Background worker threads and file writes are completed.
+        // Bypassing ZenGin's faulty world/VOB/sound teardown prevents Access Violations on exit.
+        ExitProcess( 0 );
+        return 0;
     }
 #endif
 
