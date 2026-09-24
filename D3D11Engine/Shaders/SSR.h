@@ -62,20 +62,24 @@ SSRTraceResult SSRCore_TraceWorldRay(
     float4x4 viewProj, float2 viewportSize,
     float projectionZ, float projectionW,
     float maxDistance, int maxSteps, int refineSteps,
-    float startBias, float thickness, float edgeFadeWidth)
+    float startBias, float thickness, float edgeFadeWidth,
+    float jitterStrength = 0.0f)
 {
     SSRTraceResult result = SSRCore_MissResult();
     float3 rayDirection = normalize(directionWS);
     float stepLength = maxDistance / max((float)maxSteps, 1.0f);
 
-    float3 seedPosition = originWS + rayDirection * startBias;
-    float2 seedUV;
-    float seedClipW;
-    if (!SSRCore_ProjectWorldToUV(seedPosition, viewProj, seedUV, seedClipW)) return result;
-    if (any(seedUV < 0.0f) || any(seedUV > 1.0f)) return result;
+    float startOffset = startBias;
+    if (jitterStrength > 0.001f) {
+        float3 seedPosition = originWS + rayDirection * startBias;
+        float2 seedUV;
+        float seedClipW;
+        if (!SSRCore_ProjectWorldToUV(seedPosition, viewProj, seedUV, seedClipW)) return result;
+        if (any(seedUV < 0.0f) || any(seedUV > 1.0f)) return result;
 
-    float jitter = SSRCore_InterleavedGradientNoise(seedUV * viewportSize);
-    float startOffset = startBias + jitter * (stepLength * 0.95f);
+        float jitter = SSRCore_InterleavedGradientNoise(seedUV * viewportSize);
+        startOffset += jitter * (stepLength * 0.95f) * saturate(jitterStrength);
+    }
 
     float3 previousPosition = originWS + rayDirection * startOffset;
     float2 previousUV;
@@ -86,7 +90,7 @@ SSRTraceResult SSRCore_TraceWorldRay(
     float previousSceneZ = SSRCore_LoadSceneZ(depthTexture, previousUV, viewportSize, projectionZ, projectionW);
     float previousDelta = previousSceneZ > 0.0f ? previousClipW - previousSceneZ : -1.0f;
     float travelled = startOffset;
-    float stepThickness = max(thickness, stepLength * 0.85f);
+    float stepThickness = jitterStrength > 0.001f ? max(thickness, stepLength * 0.85f) : thickness;
 
     [loop]
     for (int stepIndex = 0; stepIndex < maxSteps; ++stepIndex) {

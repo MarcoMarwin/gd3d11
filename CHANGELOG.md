@@ -1,3 +1,15 @@
+## Build 233
+- **CSM / Revert auf Stand von Build 230:** Vollständiger Revert aller experimentellen CSM-Kaskadenskalierungen, Multiplikatoren und Weichheitsanpassungen aus Build 231 und 232 in `ShadowSampling.h`. Das Schattensystem entspricht wieder exakt dem Stand aus Build 230:
+  - Wiederherstellung der reinen Blocker-Distanzberechnung `blockerDistance = max(0.0f, zReceiver - centerBlockerDepth)` ohne Kaskaden-Skalierungsfaktor.
+  - Wiederherstellung des Basis-Filterradius ohne Kaskaden-Multiplikatoren (`filterRadius = texelSize * softness`).
+  - Wiederherstellung der ursprünglichen Dissipationsgrenzen (`if (blockerDistance > 0.08f) smoothstep(0.08f, 0.35f, blockerDistance)`).
+  - Entfernung des Kaskadengrenzen-Fadeouts.
+- **Wasser-SSR / Revert auf Stand von Build 230 (Beseitigung von Krisseln & Bildrauschen):**
+  - *Entkopplung des Raymarch-Jitterings:* Das in Build 232 für Pfützen eingeführte Interleaved-Gradient-Jittering im gemeinsamen Raymarcher `SSRCore_TraceWorldRay` (`SSR.h`) wurde über einen Parameter `jitterStrength` entkoppelt. Da Wasser SSR-Strahlen über bis zu 300 Meter mit 12,5 Meter Schrittweite schlägt und im Gegensatz zu Pfützen keinen Roughness-Blur oder TAA besitzt, verursachte das pixelweise Jittering ein starkes Krisseln/Flimmern in den Reflexionen tagsüber.
+  - *Wasser-Raymarching exakt wie Build 230:* Bei Wasser (`PS_Water.hlsl`) bleibt `jitterStrength = 0.0f` (Standardwert). Der Strahlstartpunkt ist wieder exakt determiniert (`startBias = 2.0f`), und `stepThickness` beträgt wieder standardmäßige 350 Einheiten ohne Aufweitung.
+  - *Beibehaltung der Nachtregen-Korrektur aus Build 231:* Die verbesserte Reflexion von Felsen, Bäumen und NPCs bei Nachtregen (`rainAmount * (1.0f - nightAmount)`) bleibt in `PS_Water.hlsl` unverändert aktiv.
+  - *Pfützen-Anti-Aliasing bleibt erhalten:* Die Pfützen (`PS_PFX_WetGroundSSR.hlsl`) übergeben `jitterStrength = 1.0f` und behalten ihr Glättungsverhalten an Gebäudeecken unverändert bei.
+
 ## Build 232
 - **Wet-Ground SSR / Behebung von Kanten-Aliasing & Silhouetten-Artefakten:**
   - *Interleaved-Gradient-Jittering:* Beseitigung des periodischen Leiter-/Kachel-Musters an senkrechten Geometriekanten (wie Hausecken) durch prozessloses Screen-Space-Jittering des Strahlstartpunkts (`SSRCore_InterleavedGradientNoise`). Die starre 62-cm-Gitterabtastung benachbarter Pixelzeilen wird gebrochen und in einen homogenen, natürlichen Kantenverlauf überführt.

@@ -712,7 +712,8 @@ WetGroundReflectionTrace TraceWetGroundReflection(
         5,
         6.0f,
         traceThickness,
-        0.10f);
+        0.10f,
+        1.0f);
 
     float3 localFallbackReflection = SampleRoughReflection(
         uv,
