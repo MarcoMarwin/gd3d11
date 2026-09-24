@@ -772,16 +772,24 @@ WetGroundReflectionTrace TraceWetGroundReflection(
     // geometry with diffuse roughness rather than showing bright sky or local ground.
     if (edgeOcclusionFactor > 0.001f)
     {
-        float3 edgeExtrudedReflection = SampleRoughReflection(
-            trace.edgeHitUV,
-            roughDistortion,
-            lerp(fallbackRoughness, 0.88f, edgeOcclusionFactor));
-        edgeExtrudedReflection = ApplyWetGroundRainHaze(
-            edgeExtrudedReflection, depth, trace.edgeHitUV);
-        fallbackReflection = lerp(
-            fallbackReflection,
-            edgeExtrudedReflection,
-            edgeOcclusionFactor);
+        float edgeDepth = TX_Depth.SampleLevel(SS_Linear, trace.edgeHitUV, 0).r;
+        if (edgeDepth > 1e-7f)
+        {
+            float3 edgeExtrudedReflection = SampleRoughReflection(
+                trace.edgeHitUV,
+                roughDistortion,
+                lerp(fallbackRoughness, 0.88f, edgeOcclusionFactor));
+            edgeExtrudedReflection = ApplyWetGroundRainHaze(
+                edgeExtrudedReflection, depth, trace.edgeHitUV);
+            fallbackReflection = lerp(
+                fallbackReflection,
+                edgeExtrudedReflection,
+                edgeOcclusionFactor);
+        }
+        else
+        {
+            fallbackReflection = localFallbackReflection;
+        }
     }
 
     float stableFallbackWeight = saturate(fallbackVisibilityWeight);

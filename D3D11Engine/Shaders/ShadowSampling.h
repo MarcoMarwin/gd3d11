@@ -456,7 +456,15 @@ float SampleCascadeShadowSoft(float4 vShadowSamplingPos, float2 projectedTexCoor
 
     float shadow = 1.0f;
     float texelSize = 1.0f / GetCascadeShadowResolution(cascadeIndex);
-    float filterRadius = texelSize * softness;
+
+    // Mid and far cascades (Cascades 1 and 2) cover progressively larger world areas.
+    // Progressively widening the base filter radius for distant cascades ensures that
+    // fine distant tree canopies, twigs, and distant blocker silhouettes naturally
+    // diffuse into soft penumbras without any extra GPU tap overhead, while Cascade 0
+    // retains crisp 1.0x contact sharpness for near objects.
+    static const float c_CascadeSoftnessMultiplier[4] = { 1.0f, 1.45f, 2.35f, 3.0f };
+    float cascadeSoftness = softness * c_CascadeSoftnessMultiplier[clamp(cascadeIndex, 0, 3)];
+    float filterRadius = texelSize * cascadeSoftness;
 
 #if SHD_FILTER_PCSS
     // PCSS is intentionally restricted to the first two cascades. Distant
@@ -519,7 +527,7 @@ float SampleCascadeShadowSoft(float4 vShadowSamplingPos, float2 projectedTexCoor
         // As light travel distance grows (cliff-top trees, steep terrain drops, or shallow sunrise/sunset rays),
         // the filter radius smoothly expands so fine foliage and branches diffuse.
         float penumbraGrowth = saturate(blockerDistance * 5.0f);
-        float dynamicSoftness = softness * (1.0f + penumbraGrowth * 2.5f);
+        float dynamicSoftness = cascadeSoftness * (1.0f + penumbraGrowth * 2.5f);
         float dynamicFilterRadius = texelSize * dynamicSoftness;
 
 #if SHD_FILTER_16TAP_PCF
@@ -531,11 +539,13 @@ float SampleCascadeShadowSoft(float4 vShadowSamplingPos, float2 projectedTexCoor
 #endif
 
         // Continuous penumbra dissipation for extreme distances:
-        // Beyond ~50-80m light travel distance, micro-blockers (leaves/twigs) smoothly fade
+        // Beyond ~40-80m light travel distance, micro-blockers (leaves/twigs) smoothly fade
         // into ambient illumination via C1-continuous smoothstep (no hard cutoff, no popping).
-        if (blockerDistance > 0.08f)
+        float dissipationThreshold = cascadeIndex >= 2 ? 0.04f : 0.08f;
+        float dissipationEnd = cascadeIndex >= 2 ? 0.20f : 0.35f;
+        if (blockerDistance > dissipationThreshold)
         {
-            float fade = smoothstep(0.08f, 0.35f, blockerDistance);
+            float fade = smoothstep(dissipationThreshold, dissipationEnd, blockerDistance);
             shadow = lerp(shadow, 1.0f, fade);
         }
     }
@@ -669,6 +679,11 @@ float ComputeCascadedShadowValueSoft(float3 wsPosition, float3 wsNormal,
                     nextShadowPos, nextProjCoords, nextCascade, bias, screenPos, softness);
                 shadow = lerp(shadow, shadowNext, selectedBlendFactor);
             }
+        }
+        else if (selectedCascade == cascadeCount - 1 && selectedBlendFactor > 0.0f)
+        {
+            // Softly fade out the outermost cascade towards its boundary to prevent hard cutoff lines.
+            shadow = lerp(shadow, vertLighting, selectedBlendFactor);
         }
 
     }
