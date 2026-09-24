@@ -504,7 +504,15 @@ float SampleCascadeShadowSoft(float4 vShadowSamplingPos, float2 projectedTexCoor
 #endif
         float zReceiver = vShadowSamplingPos.z - bias;
         float centerBlockerDepth = SampleShadowMapLevel(projectedTexCoords.xy, cascadeIndex);
-        float blockerDistance = max(0.0f, zReceiver - centerBlockerDepth);
+        float rawBlockerDistance = max(0.0f, zReceiver - centerBlockerDepth);
+
+        // Normalize blocker distance to world scale across all cascades:
+        // Each cascade covers a significantly larger world extent and light-space depth range.
+        // Scaling by SQ_CascadeTexelSize[cascadeIndex] / SQ_CascadeTexelSize[0] ensures that
+        // blockerDistance corresponds to the exact same real-world light-travel distance (in meters)
+        // across Cascade 0, Cascade 1 and Cascade 2 (including PCF fallback cascades under PCSS).
+        float cascadeScale = SQ_CascadeTexelSize[clamp(cascadeIndex, 0, 3)] / max(SQ_CascadeTexelSize[0], 0.0001f);
+        float blockerDistance = rawBlockerDistance * cascadeScale;
 
         // Distance-based penumbra expansion:
         // Local objects (hero, NPCs, house bases) have small blocker distance and retain full sharpness.

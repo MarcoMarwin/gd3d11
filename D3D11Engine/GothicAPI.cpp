@@ -7970,7 +7970,7 @@ XRESULT GothicAPI::SaveMenuSettings( const std::string& file ) {
     WritePrivateProfileStringA( "Display", "LowLatency", std::to_string( s.LowLatency ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Display", "StretchWindow", std::to_string( s.StretchWindow ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Display", "Rain", std::to_string( s.EnableRain ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Display", "RainEffects", std::to_string( s.RainEffects ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Display", "RainPuddles", std::to_string( s.RainPuddles ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Display", "DynamicClouds", std::to_string( s.EnableDynamicClouds ? TRUE : FALSE ).c_str(), ini.c_str() );
     const auto storedWindState = GothicRendererSettings::WindEffectsStateOrDefault(
         static_cast<int>( s.WindEffectsEnabled ) );
@@ -8245,7 +8245,7 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
         }
         s.GothicUIScale = ds.GothicUIScale;
         s.EnableRain = GetPrivateProfileBoolA( "Display", "Rain", ds.EnableRain, ini );
-        s.RainEffects = GetPrivateProfileBoolA( "Display", "RainEffects", ds.RainEffects, ini );
+        s.RainPuddles = GetPrivateProfileBoolA( "Display", "RainPuddles", GetPrivateProfileBoolA( "Display", "RainEffects", ds.RainPuddles, ini ), ini );
         s.EnableDynamicClouds = GetPrivateProfileBoolA( "Display", "DynamicClouds", ds.EnableDynamicClouds, ini );
         s.NightRainMidColor = ds.NightRainMidColor;
         s.NightRainFarColor = ds.NightRainFarColor;

@@ -7,6 +7,8 @@ struct SSRTraceResult {
     float confidence;
     float2 skyUV;
     float skyWeight;
+    float2 edgeHitUV;
+    float edgeOcclusionWeight;
 };
 
 float SSRCore_CalculateEdgeFade(float2 uv, float edgeWidth) {
@@ -44,6 +46,8 @@ SSRTraceResult SSRCore_MissResult() {
     result.confidence = 0.0f;
     result.skyUV = float2(0.0f, 0.0f);
     result.skyWeight = 0.0f;
+    result.edgeHitUV = float2(0.0f, 0.0f);
+    result.edgeOcclusionWeight = 0.0f;
     return result;
 }
 
@@ -90,47 +94,52 @@ SSRTraceResult SSRCore_TraceWorldRay(
         }
 
         float currentDelta = currentClipW - currentSceneZ;
-        if (previousDelta < 0.0f && currentDelta >= 0.0f && currentSceneZ >= previousClipW - thickness) {
-            float3 refinementLow = previousPosition;
-            float3 refinementHigh = currentPosition;
-            float2 refinedUV = currentUV;
-            float refinedGap = currentDelta;
+        if (previousDelta < 0.0f && currentDelta >= 0.0f) {
+            if (currentSceneZ >= previousClipW - thickness) {
+                float3 refinementLow = previousPosition;
+                float3 refinementHigh = currentPosition;
+                float2 refinedUV = currentUV;
+                float refinedGap = currentDelta;
 
-            [unroll]
-            for (int refinementStep = 0; refinementStep < refineSteps; ++refinementStep) {
-                float3 refinementPosition = (refinementLow + refinementHigh) * 0.5f;
-                float2 refinementUV;
-                float refinementClipW;
-                if (!SSRCore_ProjectWorldToUV(refinementPosition, viewProj, refinementUV, refinementClipW)) {
-                    refinementHigh = refinementPosition;
-                    continue;
+                [unroll]
+                for (int refinementStep = 0; refinementStep < refineSteps; ++refinementStep) {
+                    float3 refinementPosition = (refinementLow + refinementHigh) * 0.5f;
+                    float2 refinementUV;
+                    float refinementClipW;
+                    if (!SSRCore_ProjectWorldToUV(refinementPosition, viewProj, refinementUV, refinementClipW)) {
+                        refinementHigh = refinementPosition;
+                        continue;
+                    }
+                    if (any(refinementUV < 0.0f) || any(refinementUV > 1.0f)) {
+                        refinementHigh = refinementPosition;
+                        continue;
+                    }
+                    float refinementSceneZ = SSRCore_LoadSceneZ(depthTexture, refinementUV, viewportSize, projectionZ, projectionW);
+                    if (refinementSceneZ <= 1e-7f) {
+                        refinementLow = refinementPosition;
+                        continue;
+                    }
+                    float refinementGap = refinementClipW - refinementSceneZ;
+                    if (refinementGap >= 0.0f) {
+                        refinementHigh = refinementPosition;
+                        refinedUV = refinementUV;
+                        refinedGap = refinementGap;
+                    } else {
+                        refinementLow = refinementPosition;
+                    }
                 }
-                if (any(refinementUV < 0.0f) || any(refinementUV > 1.0f)) {
-                    refinementHigh = refinementPosition;
-                    continue;
-                }
-                float refinementSceneZ = SSRCore_LoadSceneZ(depthTexture, refinementUV, viewportSize, projectionZ, projectionW);
-                if (refinementSceneZ <= 1e-7f) {
-                    refinementLow = refinementPosition;
-                    continue;
-                }
-                float refinementGap = refinementClipW - refinementSceneZ;
-                if (refinementGap >= 0.0f) {
-                    refinementHigh = refinementPosition;
-                    refinedUV = refinementUV;
-                    refinedGap = refinementGap;
-                } else {
-                    refinementLow = refinementPosition;
-                }
-            }
 
-            if (refinedGap < thickness) {
-                float edgeFade = SSRCore_CalculateEdgeFade(refinedUV, edgeFadeWidth);
-                float distanceFade = saturate(1.0f - travelled / maxDistance);
-                result.hit = 1.0f;
-                result.hitUV = refinedUV;
-                result.confidence = saturate(edgeFade * distanceFade);
-                return result;
+                if (refinedGap < thickness) {
+                    float edgeFade = SSRCore_CalculateEdgeFade(refinedUV, edgeFadeWidth);
+                    float distanceFade = saturate(1.0f - travelled / maxDistance);
+                    result.hit = 1.0f;
+                    result.hitUV = refinedUV;
+                    result.confidence = saturate(edgeFade * distanceFade);
+                    return result;
+                }
+            } else if (result.edgeOcclusionWeight <= 0.001f) {
+                result.edgeHitUV = previousUV;
+                result.edgeOcclusionWeight = screenEdgeWeight * saturate(1.0f - travelled / maxDistance);
             }
         }
         previousPosition = currentPosition;

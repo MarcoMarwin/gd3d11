@@ -444,12 +444,11 @@ float PuddleValueNoise(float2 p)
     return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
 }
 
-float CalculateRawPuddleShape(float2 worldXZ, float wetness)
+float CalculateRawPuddleShape(float2 worldXZ, float wetness, bool highDetail = true)
 {
     float broadNoise = PuddleValueNoise(worldXZ * 0.00120f);
     float mediumNoise = PuddleValueNoise(worldXZ * 0.00315f + float2(17.31f, 43.77f));
     float smallNoise = PuddleValueNoise(worldXZ * 0.00485f + float2(61.19f, 8.53f));
-    float breakupNoise = PuddleValueNoise(worldXZ * 0.01350f + float2(93.41f, 27.19f));
     float puddleField = broadNoise * 0.14f + mediumNoise * 0.50f + smallNoise * 0.36f;
     float threshold = 0.640f - saturate(wetness) * 0.035f;
     float shapeFeather = 0.070f;
@@ -457,6 +456,15 @@ float CalculateRawPuddleShape(float2 worldXZ, float wetness)
         threshold - shapeFeather,
         threshold + shapeFeather,
         puddleField);
+
+    [branch]
+    if (!highDetail)
+    {
+        float rareLargePuddle = smoothstep(0.82f, 0.985f, broadNoise) * 0.20f;
+        return saturate(puddleShape * 0.76f + rareLargePuddle * (1.0f - puddleShape * 0.76f));
+    }
+
+    float breakupNoise = PuddleValueNoise(worldXZ * 0.01350f + float2(93.41f, 27.19f));
     float puddleBreakup = smoothstep(0.16f, 0.80f, breakupNoise);
     float separatedPuddles = puddleShape * lerp(0.24f, 1.0f, puddleBreakup);
 
@@ -486,13 +494,24 @@ float CalculatePuddleMask(float3 wsPosition, float wsNormalY, float wetness)
     float cameraDistance = length(wsPosition - WG_CameraPosition);
     float filterRadius = clamp(22.0f + cameraDistance * 0.0014f, 22.0f, 48.0f);
     float2 worldXZ = wsPosition.xz;
-    float centerShape = CalculateRawPuddleShape(worldXZ, wetness);
-    float axialShape = 0.0f;
-    axialShape += CalculateRawPuddleShape(worldXZ + float2(filterRadius, 0.0f), wetness);
-    axialShape += CalculateRawPuddleShape(worldXZ - float2(filterRadius, 0.0f), wetness);
-    axialShape += CalculateRawPuddleShape(worldXZ + float2(0.0f, filterRadius), wetness);
-    axialShape += CalculateRawPuddleShape(worldXZ - float2(0.0f, filterRadius), wetness);
-    float filteredShape = (centerShape * 4.0f + axialShape) * 0.125f;
+    float lodFactor = smoothstep(950.0f, 2400.0f, cameraDistance);
+    bool highDetail = lodFactor < 0.98f;
+
+    float centerShape = CalculateRawPuddleShape(worldXZ, wetness, highDetail);
+    float filteredShape = centerShape;
+
+    [branch]
+    if (lodFactor < 0.95f)
+    {
+        float axialShape = 0.0f;
+        axialShape += CalculateRawPuddleShape(worldXZ + float2(filterRadius, 0.0f), wetness, false);
+        axialShape += CalculateRawPuddleShape(worldXZ - float2(filterRadius, 0.0f), wetness, false);
+        axialShape += CalculateRawPuddleShape(worldXZ + float2(0.0f, filterRadius), wetness, false);
+        axialShape += CalculateRawPuddleShape(worldXZ - float2(0.0f, filterRadius), wetness, false);
+        float multiTapShape = (centerShape * 4.0f + axialShape) * 0.125f;
+        filteredShape = lerp(multiTapShape, centerShape, lodFactor);
+    }
+
     float compactShape = smoothstep(0.090f, 0.590f, saturate(filteredShape));
     float slopeFeather = max(0.024f, fwidth(wsNormalY) * 3.0f);
     float puddleFlatness = smoothstep(
@@ -735,8 +754,10 @@ WetGroundReflectionTrace TraceWetGroundReflection(
         }
         skyGeometryProximity = smoothstep(1.0f, 4.0f, geometryProbeCount);
     }
-    float skyLeakAttenuation = 1.0f
-        - skyGeometryProximity * saturate(puddleSkyLeakSuppression) * 0.88f;
+    float edgeOcclusionFactor = saturate(trace.edgeOcclusionWeight * 1.6f);
+    float skyLeakAttenuation = (1.0f
+        - skyGeometryProximity * saturate(puddleSkyLeakSuppression) * 0.88f)
+        * (1.0f - edgeOcclusionFactor * 0.95f);
     float stableSkyMix = validSkyFallback
         * smoothstep(0.18f, 0.82f, trace.skyWeight)
         * saturate(skyReflectionWeight)
@@ -745,6 +766,23 @@ WetGroundReflectionTrace TraceWetGroundReflection(
         localFallbackReflection,
         skyFallbackReflection,
         stableSkyMix);
+
+    // If the reflection ray went behind occluding foreground geometry (e.g. wagon,
+    // bridge underside, porch roof), extrude the edge color of that occluding
+    // geometry with diffuse roughness rather than showing bright sky or local ground.
+    if (edgeOcclusionFactor > 0.001f)
+    {
+        float3 edgeExtrudedReflection = SampleRoughReflection(
+            trace.edgeHitUV,
+            roughDistortion,
+            lerp(fallbackRoughness, 0.88f, edgeOcclusionFactor));
+        edgeExtrudedReflection = ApplyWetGroundRainHaze(
+            edgeExtrudedReflection, depth, trace.edgeHitUV);
+        fallbackReflection = lerp(
+            fallbackReflection,
+            edgeExtrudedReflection,
+            edgeOcclusionFactor);
+    }
 
     float stableFallbackWeight = saturate(fallbackVisibilityWeight);
     float screenSpaceConfidence = 0.0f;
@@ -764,6 +802,8 @@ WetGroundReflectionTrace TraceWetGroundReflection(
                 reflectedUV,
                 roughDistortion,
                 hitRoughness);
+            float3 hitWSNormal = DecodeWorldNormal(reflectedUV);
+            float backfacePenalty = smoothstep(0.08f, 0.45f, dot(hitWSNormal, rayDirection));
             float reflectedDepth = TX_Depth.SampleLevel(SS_Linear, reflectedUV, 0).r;
             float reflectedDistanceWeight = 0.0f;
             if (reflectedDepth > 1e-7f)
@@ -778,7 +818,8 @@ WetGroundReflectionTrace TraceWetGroundReflection(
             float directColorWeight = directColorWeightBase * lerp(
                 1.0f,
                 0.22f,
-                smoothstep(0.12f, 0.72f, reflectedDistanceWeight));
+                smoothstep(0.12f, 0.72f, reflectedDistanceWeight))
+                * (1.0f - backfacePenalty * 0.78f);
             screenSpaceReflection = lerp(
                 roughReflection,
                 directReflection,
@@ -905,13 +946,9 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
 
     float3 geometricWSNormal = CalculateGeometricWorldNormal(
         uv, wsPosition, sourceWSNormal);
-    float puddleGeometryValidity = 0.0f;
-    float3 puddleGeometricWSNormal = CalculatePuddleGeometricWorldNormal(
-        wsPosition, puddleGeometryValidity);
 
-    // The Rain effects switch controls both puddles and the reflection layer
-    // of the surrounding wet material.
-    float materialPuddleEligibility = materialWetGroundEligibility;
+    float puddleGeometryValidity = 0.0f;
+    float3 puddleGeometricWSNormal = float3(0.0f, 1.0f, 0.0f);
 
     float3 wsNormal = CalculateSmoothedWetGroundNormal(
         uv,
@@ -923,23 +960,30 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     float wetness = saturate(WG_Wetness);
     float puddleAccumulation = smoothstep( 0.18f, 0.95f, saturate(WG_PuddleAccumulation));
     float commonWetMask = upwardMask * rainExposure * wetness * wetSSRVisibility;
-    float puddleMask = CalculatePuddleMask(
-        wsPosition, puddleGeometricWSNormal.y, puddleAccumulation);
-    float puddleSurfaceSupport = CalculatePuddleSurfaceSupport(
-        wsPosition, puddleGeometricWSNormal, uv);
-    float puddleBoundaryMask = CalculatePuddleBoundaryMask(
-        uv, wsPosition, puddleGeometricWSNormal);
-    float puddleSupportFade = lerp(0.82f, 1.0f, smoothstep(0.05f, 0.95f, puddleSurfaceSupport));
-    puddleMask *= puddleSupportFade
-        * puddleBoundaryMask
-        * materialPuddleEligibility
-        * puddleGeometryValidity;
     float materialWetStrength = materialWetGroundSSRStrength * lerp(0.72f, 1.0f, wetness);
     float materialWetMask = commonWetMask * materialWetStrength
         * max(WG_WetMaterialReflectionsStrength, 0.0f)
         * reflectionsEnabled;
-    puddleMask = saturate(
-        puddleMask * max(WG_ProceduralPuddlesStrength, 0.0f));
+
+    float puddleMask = 0.0f;
+    [branch]
+    if (WG_ProceduralPuddlesStrength > 0.001f && puddleAccumulation > 0.001f)
+    {
+        puddleGeometricWSNormal = CalculatePuddleGeometricWorldNormal(
+            wsPosition, puddleGeometryValidity);
+        puddleMask = CalculatePuddleMask(
+            wsPosition, puddleGeometricWSNormal.y, puddleAccumulation);
+        float puddleSurfaceSupport = CalculatePuddleSurfaceSupport(
+            wsPosition, puddleGeometricWSNormal, uv);
+        float puddleBoundaryMask = CalculatePuddleBoundaryMask(
+            uv, wsPosition, puddleGeometricWSNormal);
+        float puddleSupportFade = lerp(0.82f, 1.0f, smoothstep(0.05f, 0.95f, puddleSurfaceSupport));
+        puddleMask = saturate(puddleMask * puddleSupportFade
+            * puddleBoundaryMask
+            * materialWetGroundEligibility
+            * puddleGeometryValidity
+            * saturate(WG_ProceduralPuddlesStrength));
+    }
     float puddleRainExposure = smoothstep(0.10f, 0.72f, rainExposure);
     float puddleExposure = puddleRainExposure;
     float puddleWetMask = saturate(
@@ -1089,106 +1133,112 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
             materialReflection.Color,
             materialReflectionBlend);
     }
-    float puddleDirectColorWeight = smoothstep(0.32f, 0.94f, puddleMask) * 0.42f;
-    WetGroundReflectionTrace puddleReflection = TraceWetGroundReflection(
-        puddleTraceMask,
-        PUDDLE_SSR_TRACE_STEPS,
-        wsPosition,
-        puddleWetNormal,
-        viewRay,
-        uv,
-        depth,
-        surfaceColor,
-        reflectionRippleOffset,
-        reflectionRippleOffset,
-        0.36f,
-        0.68f,
-        puddleDirectColorWeight,
-        saturate(puddleWetMask * slopeWaterFade * lerp(0.35f, 1.0f, puddleMask)),
-        reflectionRippleOffset * lerp(0.18f, 0.80f, puddleMask),
-        1.0f,
-        1.0f);
-    float puddleFresnelBase = pow(
-        1.0f - saturate(dot(-viewRay, puddleWetNormal)), 3.0f);
-    float puddleFresnel = max(puddleFresnelBase, 0.14f);
-    float3 puddleReflectedColor = puddleReflection.Color;
-    float puddleContaminationNoise = PuddleValueNoise(
-        wsPosition.xz * 0.0055f + float2(191.73f, 73.19f));
-    float puddleSedimentNoise = PuddleValueNoise(
-        wsPosition.xz * 0.0120f + float2(37.11f, 241.57f));
-    float puddleContamination = saturate(
-        0.40f
-        + (puddleContaminationNoise - 0.5f) * 0.12f
-        + (puddleSedimentNoise - 0.5f) * 0.04f);
-    float3 groundLumaWeights = float3(0.2126f, 0.7152f, 0.0722f);
-    float surfaceLuma = dot(surfaceColor, groundLumaWeights);
-    float reflectedLuma = dot(puddleReflectedColor, groundLumaWeights);
-    float3 warmReflectionTone = float3(
-        reflectedLuma * 1.02f,
-        reflectedLuma * 0.78f,
-        reflectedLuma * 0.54f);
-    float3 coolReflectionTone = ApplyAmbientNightTint(
-        warmReflectionTone, 0.90f);
-    float3 earthyReflectionTone = lerp(
-        warmReflectionTone,
-        coolReflectionTone,
-        rainImpactNightAmount);
-    float3 warmGroundTone = float3(
-        surfaceLuma * 0.82f,
-        surfaceLuma * 0.68f,
-        surfaceLuma * 0.49f);
-    float3 coolGroundTone = ApplyAmbientNightTint(
-        warmGroundTone, 0.80f);
-    float3 earthyGroundColor = lerp(
-        surfaceColor,
-        lerp(warmGroundTone, coolGroundTone, rainImpactNightAmount),
-        0.24f);
-    float warmBrownTint = lerp(0.16f, 0.23f, puddleContamination);
-    float uniformBrownTint = lerp(
-        warmBrownTint,
-        warmBrownTint * 0.22f,
-        rainImpactNightAmount);
-    puddleReflectedColor = lerp(
-        puddleReflectedColor,
-        earthyReflectionTone,
-        uniformBrownTint);
-    puddleReflectedColor *= lerp(0.92f, 0.84f, puddleContamination);
-    puddleReflectedColor = lerp(
-        puddleReflectedColor,
-        earthyGroundColor * float3(0.76f, 0.68f, 0.56f),
-        lerp(0.07f, 0.12f, puddleContamination) * puddleBodyMask);
-    float puddleReflectionLuma = dot(
-        puddleReflectedColor, groundLumaWeights);
-    float3 neutralWaterAmbient = lerp(
-        earthyGroundColor * float3(0.76f, 0.68f, 0.56f),
-        WG_RainFogColor * float3(0.74f, 0.70f, 0.64f),
-        0.08f);
-    float darkReflectionSupport = puddleWaterMask
-        * (1.0f - smoothstep(0.08f, 0.28f, puddleReflectionLuma));
-    puddleReflectedColor = lerp(
-        puddleReflectedColor,
-        max(puddleReflectedColor, neutralWaterAmbient),
-        darkReflectionSupport * 0.045f);
-    puddleReflectionLuma = dot(
-        puddleReflectedColor, groundLumaWeights);
-    float puddleHighlightCompression =
-        max(0.0f, puddleReflectionLuma - 0.50f)
-        * lerp(0.22f, 0.40f, puddleMask);
-    puddleReflectedColor *= rcp(1.0f + puddleHighlightCompression);
-    puddleReflectedColor *= rcp(
-        1.0f + max(0.0f, puddleReflectionLuma - 0.86f) * 0.82f);
-    float puddleSurfaceFresnel = puddleWaterMask * puddleGrazing;
-    puddleReflectedColor = lerp(
-        puddleReflectedColor,
-        max(puddleReflectedColor, earthyGroundColor * float3(0.82f, 0.76f, 0.68f)),
-        puddleSurfaceFresnel * 0.040f);
-    float puddleReflectionBlend = saturate(
-        puddleWetMask * slopeWaterFade * puddleReflection.Weight
-        * lerp(0.11f, 0.22f, puddleFresnel) * WG_Strength * 4.10f
-        * max(WG_PuddleReflectionsStrength, 0.0f));
-    composedColor = lerp(
-        composedColor,
-        puddleReflectedColor,
-        puddleReflectionBlend);
+    [branch]
+    if (puddleTraceMask > 0.001f)
+    {
+        float puddleDistance = length(wsPosition - WG_CameraPosition);
+        int adaptivePuddleSteps = int(lerp(float(PUDDLE_SSR_TRACE_STEPS), 24.0f, smoothstep(800.0f, 2600.0f, puddleDistance)));
+        float puddleDirectColorWeight = smoothstep(0.32f, 0.94f, puddleMask) * 0.42f;
+        WetGroundReflectionTrace puddleReflection = TraceWetGroundReflection(
+            puddleTraceMask,
+            adaptivePuddleSteps,
+            wsPosition,
+            puddleWetNormal,
+            viewRay,
+            uv,
+            depth,
+            surfaceColor,
+            reflectionRippleOffset,
+            reflectionRippleOffset,
+            0.36f,
+            0.68f,
+            puddleDirectColorWeight,
+            saturate(puddleWetMask * slopeWaterFade * lerp(0.35f, 1.0f, puddleMask)),
+            reflectionRippleOffset * lerp(0.18f, 0.80f, puddleMask),
+            1.0f,
+            1.0f);
+        float puddleFresnelBase = pow(
+            1.0f - saturate(dot(-viewRay, puddleWetNormal)), 3.0f);
+        float puddleFresnel = max(puddleFresnelBase, 0.14f);
+        float3 puddleReflectedColor = puddleReflection.Color;
+        float puddleContaminationNoise = PuddleValueNoise(
+            wsPosition.xz * 0.0055f + float2(191.73f, 73.19f));
+        float puddleSedimentNoise = PuddleValueNoise(
+            wsPosition.xz * 0.0120f + float2(37.11f, 241.57f));
+        float puddleContamination = saturate(
+            0.40f
+            + (puddleContaminationNoise - 0.5f) * 0.12f
+            + (puddleSedimentNoise - 0.5f) * 0.04f);
+        float3 groundLumaWeights = float3(0.2126f, 0.7152f, 0.0722f);
+        float surfaceLuma = dot(surfaceColor, groundLumaWeights);
+        float reflectedLuma = dot(puddleReflectedColor, groundLumaWeights);
+        float3 warmReflectionTone = float3(
+            reflectedLuma * 1.02f,
+            reflectedLuma * 0.78f,
+            reflectedLuma * 0.54f);
+        float3 coolReflectionTone = ApplyAmbientNightTint(
+            warmReflectionTone, 0.90f);
+        float3 earthyReflectionTone = lerp(
+            warmReflectionTone,
+            coolReflectionTone,
+            rainImpactNightAmount);
+        float3 warmGroundTone = float3(
+            surfaceLuma * 0.82f,
+            surfaceLuma * 0.68f,
+            surfaceLuma * 0.49f);
+        float3 coolGroundTone = ApplyAmbientNightTint(
+            warmGroundTone, 0.80f);
+        float3 earthyGroundColor = lerp(
+            surfaceColor,
+            lerp(warmGroundTone, coolGroundTone, rainImpactNightAmount),
+            0.24f);
+        float warmBrownTint = lerp(0.16f, 0.23f, puddleContamination);
+        float uniformBrownTint = lerp(
+            warmBrownTint,
+            warmBrownTint * 0.22f,
+            rainImpactNightAmount);
+        puddleReflectedColor = lerp(
+            puddleReflectedColor,
+            earthyReflectionTone,
+            uniformBrownTint);
+        puddleReflectedColor *= lerp(0.92f, 0.84f, puddleContamination);
+        puddleReflectedColor = lerp(
+            puddleReflectedColor,
+            earthyGroundColor * float3(0.76f, 0.68f, 0.56f),
+            lerp(0.07f, 0.12f, puddleContamination) * puddleBodyMask);
+        float puddleReflectionLuma = dot(
+            puddleReflectedColor, groundLumaWeights);
+        float3 neutralWaterAmbient = lerp(
+            earthyGroundColor * float3(0.76f, 0.68f, 0.56f),
+            WG_RainFogColor * float3(0.74f, 0.70f, 0.64f),
+            0.08f);
+        float darkReflectionSupport = puddleWaterMask
+            * (1.0f - smoothstep(0.08f, 0.28f, puddleReflectionLuma));
+        puddleReflectedColor = lerp(
+            puddleReflectedColor,
+            max(puddleReflectedColor, neutralWaterAmbient),
+            darkReflectionSupport * 0.045f);
+        puddleReflectionLuma = dot(
+            puddleReflectedColor, groundLumaWeights);
+        float puddleHighlightCompression =
+            max(0.0f, puddleReflectionLuma - 0.50f)
+            * lerp(0.22f, 0.40f, puddleMask);
+        puddleReflectedColor *= rcp(1.0f + puddleHighlightCompression);
+        puddleReflectedColor *= rcp(
+            1.0f + max(0.0f, puddleReflectionLuma - 0.86f) * 0.82f);
+        float puddleSurfaceFresnel = puddleWaterMask * puddleGrazing;
+        puddleReflectedColor = lerp(
+            puddleReflectedColor,
+            max(puddleReflectedColor, earthyGroundColor * float3(0.82f, 0.76f, 0.68f)),
+            puddleSurfaceFresnel * 0.040f);
+        float puddleReflectionBlend = saturate(
+            puddleWetMask * slopeWaterFade * puddleReflection.Weight
+            * lerp(0.11f, 0.22f, puddleFresnel) * WG_Strength * 4.10f
+            * max(WG_PuddleReflectionsStrength, 0.0f));
+        composedColor = lerp(
+            composedColor,
+            puddleReflectedColor,
+            puddleReflectionBlend);
+    }
     return float4(composedColor, 1.0f);
 }

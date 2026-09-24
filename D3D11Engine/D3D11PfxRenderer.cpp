@@ -133,13 +133,13 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
     cb.WG_RainFogColor = rendererSettings.RainFogColor;
     cb.WG_RainFogDensity = rendererSettings.RainFogDensity;
     cb.WG_FogRange = rendererSettings.FogRange;
-    const bool rainEffectsEnabled = rendererSettings.GetEffectiveRainEffects();
-    cb.WG_WetMaterialReflectionsStrength = rainEffectsEnabled ? 1.0f : 0.0f;
-    cb.WG_ProceduralPuddlesStrength = rainEffectsEnabled ? 1.0f : 0.0f;
-    cb.WG_PuddleReflectionsStrength = rainEffectsEnabled ? 1.0f : 0.0f;
+    const bool rainPuddlesEnabled = rendererSettings.GetEffectiveRainPuddles();
+    cb.WG_WetMaterialReflectionsStrength = 1.0f;
+    cb.WG_ProceduralPuddlesStrength = rainPuddlesEnabled ? 1.0f : 0.0f;
+    cb.WG_PuddleReflectionsStrength = rainPuddlesEnabled ? 1.0f : 0.0f;
     cb.WG_WetGroundRainImpactsStrength = 1.0f;
-    cb.WG_PuddleAccumulation = rainEffectsEnabled ? Engine::GAPI->GetPuddleAccumulation() : 0.0f;
-    cb.WG_ReflectionsEnabled = rainEffectsEnabled ? 1.0f : 0.0f;
+    cb.WG_PuddleAccumulation = rainPuddlesEnabled ? Engine::GAPI->GetPuddleAccumulation() : 0.0f;
+    cb.WG_ReflectionsEnabled = 1.0f;
     ps->GetBuffer( "WetGroundSSRConstantBuffer" ).Update( &cb ).Bind();
 
     if ( GSky* sky = Engine::GAPI->GetSky() )

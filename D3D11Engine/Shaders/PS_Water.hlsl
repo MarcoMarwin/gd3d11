@@ -802,6 +802,33 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             geoWorld = Input.vWorldPosition + geoDir * geoSceneZ;
             ssrConfidence = saturate(trace.confidence);
         }
+        else if (trace.edgeOcclusionWeight > 0.001f)
+        {
+            // The reflection ray penetrated behind foreground geometry (e.g. pier,
+            // bridge underside, ship hull, cave entrance overhang).
+            // 1) Suppress sky reflection leaks so bright sky/clouds do not bleed
+            //    under dark structures.
+            // 2) Extrude the occluding geometry's edge color (wood, stone, rock)
+            //    with subtle blur into the reflection.
+            float edgeOcclusionFactor = saturate(trace.edgeOcclusionWeight * 1.6f);
+            skyWeight *= (1.0f - edgeOcclusionFactor * 0.95f);
+
+            float2 edgeUV = saturate(trace.edgeHitUV);
+            float2 edgeBlurOffset = (1.0f / RI_ViewportSize) * 3.0f;
+            float3 edgeColorCenter = TX_Scene.SampleLevel(SS_Linear, edgeUV, 0).rgb;
+            float3 edgeColorCross = (
+                TX_Scene.SampleLevel(SS_Linear, saturate(edgeUV + float2(edgeBlurOffset.x, 0.0f)), 0).rgb +
+                TX_Scene.SampleLevel(SS_Linear, saturate(edgeUV - float2(edgeBlurOffset.x, 0.0f)), 0).rgb +
+                TX_Scene.SampleLevel(SS_Linear, saturate(edgeUV + float2(0.0f, edgeBlurOffset.y)), 0).rgb +
+                TX_Scene.SampleLevel(SS_Linear, saturate(edgeUV - float2(0.0f, edgeBlurOffset.y)), 0).rgb
+            ) * 0.25f;
+            float3 edgeExtrudedColor = lerp(edgeColorCenter, edgeColorCross, 0.65f);
+
+            geoColor = lerp(fallback, edgeExtrudedColor, edgeOcclusionFactor);
+            ssrConfidence = edgeOcclusionFactor * 0.70f;
+            geoValid = edgeOcclusionFactor * 0.70f;
+            geoWorld = Input.vWorldPosition + geoDir * 800.0f;
+        }
     }
 
     float3 processedReflection = max(geoColor, 0.0f);
@@ -811,7 +838,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         processedReflection = lerp(
             processedReflection,
             ApplyAtmosphericScatteringGround(geoWorld, processedReflection),
-            rainAmount);
+            rainAmount * (1.0f - nightAmount));
         float fog = rainAmount * smoothstep(
             5000.0f,
             22000.0f,

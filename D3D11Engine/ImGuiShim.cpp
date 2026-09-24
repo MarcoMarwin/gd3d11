@@ -831,7 +831,7 @@ struct GraphicsPresetComparable {
     int XegtaoQuality;
     int XegtaoDenoise;
     float XegtaoRadius;
-    bool RainEffects;
+    bool RainPuddles;
     int OutdoorSmallVobDrawDistance;
     int SectionDrawRadius;
     float AOStrength;
@@ -865,7 +865,7 @@ GraphicsPresetComparable MakeGraphicsPresetComparable(
         s.XegtaoSettings.QualityLevel,
         s.XegtaoSettings.DenoisePasses,
         s.XegtaoSettings.Radius,
-        s.RainEffects,
+        s.RainPuddles,
         ObjectDrawDistanceMetersToUi(
             s.OutdoorSmallVobDrawRadius ),
         s.SectionDrawRadius,
@@ -901,7 +901,7 @@ bool GraphicsPresetComparableEqual(
         && a.XegtaoQuality == b.XegtaoQuality
         && a.XegtaoDenoise == b.XegtaoDenoise
         && std::abs( a.XegtaoRadius - b.XegtaoRadius ) < 0.0001f
-        && a.RainEffects == b.RainEffects
+        && a.RainPuddles == b.RainPuddles
         && a.OutdoorSmallVobDrawDistance
             == b.OutdoorSmallVobDrawDistance
         && a.SectionDrawRadius == b.SectionDrawRadius
@@ -923,7 +923,7 @@ void ApplyGraphicsPresets( GothicRendererSettings& s, bool applyRuntimeUpdates =
     s.EnableDynamicClouds = true;
     s.EnableSSR = true;
     s.SSRStrength = 1.0f;
-    s.RainEffects = true;
+    s.RainPuddles = true;
     s.GrassDetailsLevel = 4;
 
     // Reset all visible effect strengths to their normalized UI defaults.
@@ -945,7 +945,7 @@ void ApplyGraphicsPresets( GothicRendererSettings& s, bool applyRuntimeUpdates =
         s.AllowNormalmaps = false;
         s.EnableSSR = true;
         s.SSRStrength = 1.0f;
-        s.RainEffects = false;
+        s.RainPuddles = false;
         s.EnableGodRays = true;
         s.GrassDetailsLevel = 2;
         break;
@@ -1994,11 +1994,11 @@ void ImGuiShim::RenderSettingsWindow()
             settings.DoFBokehRadius = depthOfFieldStrength * 3.5f;
             ImGui::SetItemTooltip( "%s", Tr( "Adjusts the strength of depth-of-field blur.", u8"Passt die St\u00E4rke der Tiefenunsch\u00E4rfe an." ) );
 
-            ImText( Tr( "Rain Effects", u8"Regeneffekte" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
-            MenuCheckbox( "##Enable Rain Effects", &settings.RainEffects );
+            ImText( Tr( "Rain Puddles", u8"Regenpf\u00FCtzen" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
+            MenuCheckbox( "##Enable Rain Puddles", &settings.RainPuddles );
             ImGui::SetItemTooltip( "%s", Tr(
-                "Adds puddles and wet-ground reflections while it rains.",
-                u8"Erzeugt bei Regen P\u00FCtzen und Reflexionen auf nassem Boden." ) );
+                "Adds procedural puddles while it rains.",
+                u8"Erzeugt bei Regen prozedurale Pf\u00FCtzen." ) );
 
             ImText( Tr( "Dynamic Clouds", u8"Dynamische Wolken" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
             MenuCheckbox( "##Enable Dynamic Clouds", &settings.EnableDynamicClouds );

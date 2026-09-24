@@ -696,7 +696,7 @@ struct GothicRendererSettings {
         AdvancedCityWindowTransparency = true;
         AdvancedBacklitVegetation = true;
         GrassDetailsLevel = 4;
-        RainEffects = true;
+        RainPuddles = true;
 
         BloomStrength = 1.0f;
         WindEffectsStrength = 1.0f; // UI-normalized: 1.0 maps to the former effective 2.0 wind strength.
@@ -1465,10 +1465,10 @@ struct GothicRendererSettings {
     bool AdvancedWaterAnimation;
     bool AdvancedNightEnhance;
     bool AdvancedCityWindowTransparency;
-    // Normal F11 option. It controls procedural puddles and wet-ground
-    // reflections together; rain particles, impacts, and the rain shadowmap
+    // Normal F11 option. It controls procedural puddles; standard wet-ground
+    // reflections, rain particles, impacts, and the rain shadowmap
     // remain independent.
-    bool RainEffects;
+    bool RainPuddles;
     // Advanced shadow controls. Shadow Quality initializes these values; the
     // pointlight dynamic-caster field can be changed independently in the
     // Advanced menu while preserving settings/profile compatibility.
@@ -1493,8 +1493,12 @@ struct GothicRendererSettings {
         return !AdvancedPerformanceOptions || AdvancedWaterAnimation;
     }
 
+    bool GetEffectiveRainPuddles() const {
+        return RainPuddles;
+    }
+
     bool GetEffectiveRainEffects() const {
-        return RainEffects;
+        return RainPuddles;
     }
 
     bool GetEffectiveNightEnhance() const {
