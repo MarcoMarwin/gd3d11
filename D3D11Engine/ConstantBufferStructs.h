@@ -469,13 +469,6 @@ struct WetGroundSSRConstantBuffer {
 
 static_assert( sizeof(WetGroundSSRConstantBuffer) == 288, "WetGroundSSRConstantBuffer must be exactly 288 bytes" );
 
-struct SSRTemporalConstantBuffer {
-    XMFLOAT4X4 SSR_PrevViewProj;
-    float SSR_TemporalEnable;
-    float3 SSR_Pad;
-};
-static_assert( sizeof(SSRTemporalConstantBuffer) == 80, "SSRTemporalConstantBuffer must be exactly 80 bytes" );
-
 struct AtmosphereConstantBuffer {
     float AC_Kr4PI;
     float AC_Km4PI;

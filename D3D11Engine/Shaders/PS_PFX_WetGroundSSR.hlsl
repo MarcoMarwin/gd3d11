@@ -31,13 +31,6 @@ cbuffer WetGroundSSRConstantBuffer : register(b0)
     float WG_ReflectionsEnabled;
 };
 
-cbuffer SSRTemporalInfo : register(b1)
-{
-    float4x4 SSR_PrevViewProj;
-    float SSR_TemporalEnable;
-    float3 SSR_Pad;
-};
-
 SamplerState SS_Linear : register(s0);
 SamplerComparisonState SS_Comp : register(s1);
 SamplerState SS_Cube : register(s2);
@@ -50,8 +43,6 @@ Texture2D TX_WaterMask : register(t5);
 Texture2D TX_Material : register(t6);
 Texture2D TX_LowClouds : register(t7);
 TextureCube TX_ReflectionCube : register(t8);
-Texture2D TX_PrevScene : register(t9);
-Texture2D TX_PrevDepth : register(t10);
 
 struct PS_INPUT
 {
@@ -813,19 +804,19 @@ WetGroundReflectionTrace TraceWetGroundReflection(
     SSRTraceResult trace;
     [branch]
     if (puddleSkyLeakSuppression > 0.5f)
-        trace = SSRCore_TraceWorldRayTemporalIgnoreObjectEdges(
-            TX_Depth, TX_Material, TX_PrevDepth,
+        trace = SSRCore_TraceWorldRayIgnoreObjectEdges(
+            TX_Depth, TX_Material,
             wsPosition + reflectionNormal * 4.0f, rayDirection,
-            WG_ViewProj, SSR_PrevViewProj, viewportSize, WG_ProjParams.z, WG_ProjParams.w,
+            WG_ViewProj, viewportSize, WG_ProjParams.z, WG_ProjParams.w,
             maxTraceDistance, maxTraceSteps, 5, 6.0f,
-            traceThickness, 0.10f, 1.0f, SSR_TemporalEnable);
+            traceThickness, 0.10f, 1.0f);
     else
-        trace = SSRCore_TraceWorldRayTemporal(
-            TX_Depth, TX_PrevDepth,
+        trace = SSRCore_TraceWorldRay(
+            TX_Depth,
             wsPosition + reflectionNormal * 4.0f, rayDirection,
-            WG_ViewProj, SSR_PrevViewProj, viewportSize, WG_ProjParams.z, WG_ProjParams.w,
+            WG_ViewProj, viewportSize, WG_ProjParams.z, WG_ProjParams.w,
             maxTraceDistance, maxTraceSteps, 5, 6.0f,
-            traceThickness, 0.10f, 1.0f, SSR_TemporalEnable);
+            traceThickness, 0.10f, 1.0f);
 
     float3 localFallbackReflection = SampleRoughReflection(
         uv,
@@ -898,29 +889,18 @@ WetGroundReflectionTrace TraceWetGroundReflection(
             SampleWetSSRBlockMask(reflectedPixel));
         if (reflectedWetSSRBlock <= 0.001f)
         {
-            float3 directReflection;
+            float3 directReflection = TX_Scene.SampleLevel(SS_Linear, reflectedUV, 0).rgb;
             float3 roughReflection;
-            if (trace.isPrevFrame > 0.5f)
-            {
-                directReflection = TX_PrevScene.SampleLevel(SS_Linear, reflectedUV, 0).rgb;
-                roughReflection = directReflection;
-            }
+            [branch]
+            if (puddleSkyLeakSuppression > 0.5f)
+                roughReflection = SamplePuddleHitColor(
+                    reflectedUV, roughDistortion, hitRoughness, viewportSize);
             else
-            {
-                directReflection = TX_Scene.SampleLevel(SS_Linear, reflectedUV, 0).rgb;
-                [branch]
-                if (puddleSkyLeakSuppression > 0.5f)
-                    roughReflection = SamplePuddleHitColor(
-                        reflectedUV, roughDistortion, hitRoughness, viewportSize);
-                else
-                    roughReflection = SampleRoughReflection(
-                        reflectedUV, roughDistortion, hitRoughness);
-            }
-            float3 hitWSNormal = (trace.isPrevFrame > 0.5f) ? reflectionNormal : DecodeWorldNormal(reflectedUV);
+                roughReflection = SampleRoughReflection(
+                    reflectedUV, roughDistortion, hitRoughness);
+            float3 hitWSNormal = DecodeWorldNormal(reflectedUV);
             float backfacePenalty = smoothstep(0.08f, 0.45f, dot(hitWSNormal, rayDirection));
-            float reflectedDepth = (trace.isPrevFrame > 0.5f) ?
-                TX_PrevDepth.SampleLevel(SS_Linear, reflectedUV, 0).r :
-                TX_Depth.SampleLevel(SS_Linear, reflectedUV, 0).r;
+            float reflectedDepth = TX_Depth.SampleLevel(SS_Linear, reflectedUV, 0).r;
             float reflectedDistanceWeight = 0.0f;
             if (reflectedDepth > 1e-7f)
             {
@@ -964,16 +944,17 @@ WetGroundReflectionTrace TraceWetGroundReflection(
             max(rawCubeReflection * 0.72f, WG_RainFogColor * 0.50f),
             saturate(WG_RainFXWeight) * 0.30f);
 
-        // Seamless fallback ONLY when reflection ray actually targeted the sky.
-        // When reflection misses on geometry (walls, pillars, roofs), we strictly
-        // fall back to ground tone (localFallbackReflection) or edge extrusion,
-        // NEVER to the sky or dynamic cubemap!
+        // In outdoor areas, the 360-degree world cubemap provides real mountain,
+        // horizon, and atmospheric radiance for off-screen geometry rays as well
+        // as sky-facing rays.
         float skyTargetWeight = validSkyFallback * smoothstep(0.10f, 0.65f, trace.skyWeight);
+        float offscreenRayWeight = saturate(missingScreenReflection * (1.0f - trace.confidence));
+        float effectiveCubeTarget = max(skyTargetWeight, offscreenRayWeight * 0.85f);
         float rainExposureGround = GetRainExposure(wsPosition, reflectionNormal);
         float outdoorSkyWeight = smoothstep(0.05f, 0.45f, rainExposureGround);
         float cubeFallbackMix = stableFallbackWeight
             * missingScreenReflection
-            * skyTargetWeight
+            * effectiveCubeTarget
             * outdoorSkyWeight
             * skyLeakAttenuation;
 

@@ -1,3 +1,19 @@
+## Build 238
+- **Dynamische 360°-Welt-Cubemap & Nahtlose SSR-Kantenüberblendung:**
+  - *Dynamisches Gebirgs- & Horizontmodell in der Cubemap (`PS_SkyCubemap.hlsl`):*
+    - Ersetzung des flachen Dämmerungs-Einheitsbreis unterhalb des Horizonts durch ein prozedurales $360^\circ$-Geländemodell mit organischen Gebirgskämmen (`CalculateMountainCrest`).
+    - Physikalische direktionale Beleuchtung der Berghänge über Sonnen- (`AC_LightPos`) und Mondvektoren (`AC_MoonPos`).
+    - Vollständige Einbindung in den Gothic-Tageszyklus: Alpenglühen im warmen Abend-/Morgenlicht, kühle Silhouetten bei Nacht, dichte Vernebelung bei Regen.
+    - Gestaffelte Albedo-Texturierung (Granitspitzen, Nadelwald-Hänge, dunkle Talböden) mit atmosphärischer Distanz-Dunst-Perspektive.
+    - Anti-aliaster Übergang der Bergkämme gegen die Himmelskuppel.
+  - *Sanfter SSR-Kantenübergang & Cubemap-Fallback auf Wasser (`PS_Water.hlsl`):*
+    - Erhöhung von `edgeFadeWidth` von `0.001f` (1-Pixel-Cutoff) auf `0.08f` ($8\,\%$ weicher Randverlauf), wodurch SSR-Reflexionen an Bildschirmrändern nicht mehr schlagartig abreißen.
+    - Erweiterung von `geometryMissFallback` zur Einbindung der aufgewerteten 360°-Welt-Cubemap, sodass beim Blick nach unten oder bei Off-Screen-Strahlen Berg- und Horizontsilhouetten stabil im Wasser stehen bleiben.
+  - *Off-Screen-Reflexionen für Pfützen (`PS_PFX_WetGroundSSR.hlsl`):*
+    - Freischaltung der Cubemap-Reflexion für Off-Screen-Strahlen im Außenbereich (`outdoorSkyWeight > 0.05f`), wodurch Pfützen beim Blick nach unten nicht mehr zu mattem Schlamm werden, sondern die umgebende Welt und Horizontkonturen spiegeln.
+  - *Vollständige Rückkehr zu stabiler C++ Architektur:*
+    - Keine zusätzlichen Draw-Calls, keine zusätzlichen VRAM-Pufferkopien, maximale Stabilität und Performance ohne CPU-Overhead.
+
 ## Build 237
 - **Temporal SSR Reprojection (Previous Frame SSR) für Wasser & Pfützen:**
   - *Gemeinsamer 2-Stufen-Raymarcher (`SSR.h`):*
