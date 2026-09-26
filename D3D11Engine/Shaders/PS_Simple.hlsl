@@ -77,6 +77,11 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 		color.rgb *= cbFFData.textureFactor.rgb;
 		return color;
 	}
+	else if (cbFFData.padding.x > 0.5f)
+	{
+		// Dynamic Cubemap geometry pass: clip transparent texels so leaves, fences & cutouts don't write solid borders
+		clip(color.a - 0.5f);
+	}
 #endif
 
 	color *= Input.vDiffuse;

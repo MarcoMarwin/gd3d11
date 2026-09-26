@@ -718,6 +718,7 @@ struct GothicRendererSettings {
         EnableSSR = true;
         SSRStrength = 1.0f; // UI-normalized: 1.0 equals the former 1.4 slider value.
         WaterCubemapStrength = 1.0f;
+        DynamicWorldCubemap = true;
         EnableSSS = true;
         SSSIntensity = 1.0f; // Default Backlit Vegetation intensity.
         EnableParticleLighting = true;
@@ -1278,6 +1279,7 @@ struct GothicRendererSettings {
     bool EnableSSR;
     float SSRStrength;
     float WaterCubemapStrength;
+    bool DynamicWorldCubemap;
     bool EnableSSS;
     float SSSIntensity;
     bool EnableParticleLighting;

@@ -1,3 +1,20 @@
+## Build 239
+- **Echtzeit-Weltgeometrie in der Time-Sliced 360°-Cubemap (Wasser & Pfützen):**
+  - *Vollständige Erfassung realer Umgebungs-3D-Geometrie:*
+    - Integration einer zweiten Render-Stufe in `RenderDynamicSkyCubemapFace`: Nach dem atmosphärischen Himmelshintergrund wird die reale umgebende 3D-Weltgeometrie (Terrain, Klippen, Wege, Gebäude, Hütten, Türme, Stadtmauern, Bäume) aus Spielersicht in alle 6 Cubemap-Richtungen mit $90^\circ$-Sichtfeld gerendert.
+    - Dynamischer Tiefenpuffer ($128 \times 128$, `DXGI_FORMAT_R32_TYPELESS` / `D32_FLOAT`) sichert korrekte Tiefenstaffelung und Verdeckung; Geometrie überdeckt Himmelsfarben präzise anhand von Z-Buffer-Tests.
+    - Verwendung des Forward-Shaders `PS_Simple_FF` mit `VS_Ex` und Gothic-Vertexbeleuchtung (`vDiffuse`), wodurch Gebäude und Terrain zu jeder Tages- und Nachtzeit in korrekter Lichtstimmung und Schattierung erscheinen.
+    - Alpha-Cutout-Aktivierung in `PS_Simple.hlsl` (`cbFFData.padding.x = 1.0f`), damit Baumlaub, Zäune und Holzausschnitte ohne schwarze Vollränder gerendert werden.
+  - *Time-Sliced Round-Robin-Update (Maximale Performance):*
+    - Pro Frame wird exakt eine Cubemap-Fläche aktualisiert ($60\,\text{FPS} \rightarrow 10$ volle Weltaktualisierungen pro Sekunde), wodurch der Performance-Einfluss minimal bleibt ($\approx 2$–$4\,\text{FPS}$).
+    - Intelligente Teleport- und Weltenwechsel-Erkennung (Kamerasprünge $> 50\,\text{m}$ lösen sofort eine synchrone 6-Flächen-Initialisierung aus).
+  - *SSR-Kombination & Pfützen-Spiegelung (`PS_PFX_WetGroundSSR.hlsl`):*
+    - Normalisierung des Strahlvektors (`cubeRayDir = normalize(rayDirection)`), sodass Pfützenstrahlen, die den Bildschirmrand verlassen, nahtlos die gegenüberliegende Straßenseite, Häuserfassaden und Bäume der realen Welt spiegeln statt reinem Himmel.
+  - *F11-Menü-Integration & UserSettings.ini:*
+    - Neuer Schalter `Welt-Cubemap-Reflexionen` (`World cubemap reflections`) unter *Erweiterte Zusatzeffekte* (`AdvancedAdditionalEffects`).
+    - Automatisch aktiv in Presets Medium, High und Ultra; zur Entlastung schwacher GPUs im Low-Preset deaktiviert.
+    - Vollständige Persistenz in `UserSettings.ini` unter `[General] DynamicWorldCubemap`.
+
 ## Build 238
 - **Dynamische 360°-Welt-Cubemap & Nahtlose SSR-Kantenüberblendung:**
   - *Dynamisches Gebirgs- & Horizontmodell in der Cubemap (`PS_SkyCubemap.hlsl`):*

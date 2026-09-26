@@ -932,7 +932,7 @@ WetGroundReflectionTrace TraceWetGroundReflection(
     if (stableFallbackWeight > 0.0f)
     {
         float missingScreenReflection = 1.0f - screenSpaceConfidence;
-        float3 cubeRayDir = normalize(float3(rayDirection.x, max(rayDirection.y, 0.002f), rayDirection.z));
+        float3 cubeRayDir = normalize(rayDirection);
         float3 rawCubeReflection = max(
             TX_ReflectionCube.SampleLevel(SS_Cube, cubeRayDir, 1.5f).rgb,
             0.0f);

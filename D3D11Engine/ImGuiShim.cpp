@@ -825,6 +825,7 @@ struct GraphicsPresetComparable {
     int GrassDetailsLevel;
     bool HeroAffectsObjects;
     bool AdvancedWaterAnimation;
+    bool DynamicWorldCubemap;
     bool AdvancedNightEnhance;
     bool AdvancedCityWindowTransparency;
     bool AdvancedBacklitVegetation;
@@ -859,6 +860,7 @@ GraphicsPresetComparable MakeGraphicsPresetComparable(
         s.GrassDetailsLevel,
         s.HeroAffectsObjects,
         s.AdvancedWaterAnimation,
+        s.DynamicWorldCubemap,
         s.AdvancedNightEnhance,
         s.AdvancedCityWindowTransparency,
         s.AdvancedBacklitVegetation,
@@ -895,6 +897,7 @@ bool GraphicsPresetComparableEqual(
         && a.GrassDetailsLevel == b.GrassDetailsLevel
         && a.HeroAffectsObjects == b.HeroAffectsObjects
         && a.AdvancedWaterAnimation == b.AdvancedWaterAnimation
+        && a.DynamicWorldCubemap == b.DynamicWorldCubemap
         && a.AdvancedNightEnhance == b.AdvancedNightEnhance
         && a.AdvancedCityWindowTransparency == b.AdvancedCityWindowTransparency
         && a.AdvancedBacklitVegetation == b.AdvancedBacklitVegetation
@@ -922,6 +925,7 @@ void ApplyGraphicsPresets( GothicRendererSettings& s, bool applyRuntimeUpdates =
     s.EnableGodRays = true;
     s.EnableDynamicClouds = true;
     s.EnableSSR = true;
+    s.DynamicWorldCubemap = true;
     s.SSRStrength = 1.0f;
     s.RainPuddles = true;
     s.GrassDetailsLevel = 4;
@@ -944,6 +948,7 @@ void ApplyGraphicsPresets( GothicRendererSettings& s, bool applyRuntimeUpdates =
         s.textureMaxSize = static_cast<int>(TX_QUALITY::High);
         s.AllowNormalmaps = false;
         s.EnableSSR = true;
+        s.DynamicWorldCubemap = false;
         s.SSRStrength = 1.0f;
         s.RainPuddles = false;
         s.EnableGodRays = true;
@@ -1338,6 +1343,12 @@ void ImGuiShim::RenderSettingsWindow()
             ImGui::SetItemTooltip( "%s", Tr(
                 "Animates large water surfaces.",
                 u8"Animiert gro\u00DFe Wasserfl\u00E4chen." ) );
+
+            advancedRow( Tr( "World cubemap reflections", u8"Welt-Cubemap-Reflexionen" ) );
+            MenuCheckbox( "##AdvancedDynamicWorldCubemap", &settings.DynamicWorldCubemap );
+            ImGui::SetItemTooltip( "%s", Tr(
+                "Reflects surrounding 3D world geometry on water and puddles.",
+                u8"Spiegelt umgebende 3D-Weltgeometrie auf Wasser und Pf\u00FCtzen." ) );
 
             bool enhancedNightPresentation = settings.AdvancedNightEnhance;
             advancedRow( Tr( "Atmospheric night", u8"Atmosph\u00E4rische Nacht" ) );
