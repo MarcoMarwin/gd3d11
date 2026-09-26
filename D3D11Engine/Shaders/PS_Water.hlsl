@@ -68,9 +68,44 @@ static const float WATER_SHORE_RING_RADIUS = 75.0f;
 
 float SampleWaterObjectMask(float2 uv)
 {
-    // GBuffer alpha is negative for VOB/NPC pixels and non-negative for world geometry.
-    float marker = TX_MaterialClass.SampleLevel(SS_Linear, saturate(uv), 0).w;
-    return step(0.5f, -marker);
+    // Material classes are discrete: filtering their signed marker creates
+    // artificial object outlines at the water/actor boundary.
+    int2 pixel = clamp(int2(saturate(uv) * RI_ViewportSize),
+        int2(0, 0), int2(RI_ViewportSize) - 1);
+    return TX_MaterialClass.Load(int3(pixel, 0)).w < 0.0f ? 1.0f : 0.0f;
+}
+
+float2 KeepWaterRefractionOffObjects(float2 candidateUV, float2 centerUV,
+    float centerObjectMask, float centerSceneViewZ, float surfaceViewZ)
+{
+    // Only foreground objects may cause an outline. Submerged NPCs and VOBs
+    // are behind the water surface and must remain available for refraction.
+    if (centerObjectMask > 0.5f
+        && centerSceneViewZ < surfaceViewZ - 1.0f)
+        return centerUV;
+
+    // Test the bilinear color footprint so no foreground object color is
+    // pulled across its silhouette into an adjacent water pixel.
+    float2 texel = saturate(candidateUV) * RI_ViewportSize - 0.5f;
+    int2 basePixel = int2(floor(texel));
+    int2 maxPixel = int2(RI_ViewportSize) - 1;
+    float foregroundInFootprint = 0.0f;
+    [unroll]
+    for (int y = 0; y < 2; ++y)
+    {
+        [unroll]
+        for (int x = 0; x < 2; ++x)
+        {
+            int2 pixel = clamp(basePixel + int2(x, y), int2(0, 0), maxPixel);
+            float objectPixel = TX_MaterialClass.Load(int3(pixel, 0)).w < 0.0f
+                ? 1.0f : 0.0f;
+            float pixelDepth = LinearizeWaterDepth(
+                TX_Depth.Load(int3(pixel, 0)).r);
+            foregroundInFootprint = max(foregroundInFootprint,
+                objectPixel * step(pixelDepth, surfaceViewZ - 1.0f));
+        }
+    }
+    return lerp(candidateUV, centerUV, foregroundInFootprint);
 }
 
 float SampleWaterCoverage(float2 uv)
@@ -473,13 +508,11 @@ static const float3 WATER_LUMA_WEIGHTS =
 
 float3 PrepareWaterCubeColor(float3 rawCubeColor, float nightAmount)
 {
-    // One authoritative Cubemap night treatment for Oceanwater, Legacy water,
-    // SSR no-hit fallback and the F11 reflections-off path.
-    float3 nightCubeColor = lerp(
-        rawCubeColor * 0.025f,
-        float3(0.004f, 0.009f, 0.023f),
-        0.72f);
-    return lerp(rawCubeColor, nightCubeColor, nightAmount);
+    // Dynamic Sky Cubemap already provides physically correct day, dusk,
+    // weather, and night sky radiance. We enforce only a subtle ambient floor
+    // so reflections remain balanced and visible during deep night.
+    float3 nightFloor = float3(0.003f, 0.006f, 0.015f);
+    return max(rawCubeColor, nightFloor * nightAmount);
 }
 
 float ComputeWaterGlintVisibility(
@@ -655,6 +688,8 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float rawDepth = TX_Depth.Sample(SS_Linear, distUV).r;
     float depth = LinearizeWaterDepth(rawDepth);
     distUV = saturate(CleanRefraction(distUV, screenUV, depth));
+    distUV = KeepWaterRefractionOffObjects(
+        distUV, screenUV, centerObjectMask, sceneViewZ, surfaceViewZ);
     rawDepth = TX_Depth.Sample(SS_Linear, distUV).r;
     depth = LinearizeWaterDepth(rawDepth);
 
@@ -672,13 +707,11 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             ds.y * smallWaveScale + waterRainNormalDistortion.y));
     float3 sceneClean = TX_Scene.Sample(SS_Linear, screenUV).rgb;
     float3 sceneRefr = TX_Scene.Sample(SS_Linear, distUV).rgb;
-    float refractedObjectMask = SampleWaterObjectMask(distUV);
-    float waterObjectMask = max(centerObjectMask, refractedObjectMask);
     float ndv = saturate(dot(-viewDirection, wf));
     float fresnel = 0.02f + 0.98f * pow(1 - ndv, 5);
     float reflectFresnel = pow(1.0f - ndv, 3.0f);
     float3 reflRay = reflect(viewDirection, wf);
-    float3 reflVec = -reflRay;
+    float3 reflVec = reflRay;
     float hemi = smoothstep(0, 0.06f, reflRay.y) * waterTopSide;
 
     // Blend wave normals into the reflection ray without extra samples.
@@ -944,7 +977,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             WATER_DEEP_WATER_DEPTH,
             centerWorldWaterDepth);
         float oceanShoreException = max(
-            max(waterObjectMask, oceanSmallWorldGeometryException),
+            max(centerObjectMask, oceanSmallWorldGeometryException),
             oceanDeepWaterException);
         oceanShore = lerp(oceanShore, 1.0f, oceanShoreException);
 
@@ -1215,19 +1248,11 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             legacyDistUV,
             screenUV,
             legacyDepthCollapse);
-        float legacyStableRawDepth = TX_Depth.Sample(
-            SS_Linear,
-            legacyStableDistUV).r;
-        float legacyStableDepth = LinearizeWaterDepth(legacyStableRawDepth);
-        legacyDistUV = legacyStableDistUV;
-        legacyRawDepthRefracted = lerp(
-            legacyRawDepthRefracted,
-            legacyStableRawDepth,
-            legacyDepthCollapse);
-        legacyDepthRefracted = lerp(
-            legacyDepthRefracted,
-            legacyStableDepth,
-            legacyDepthCollapse);
+        legacyDistUV = KeepWaterRefractionOffObjects(
+            legacyStableDistUV, screenUV, centerObjectMask,
+            sceneViewZ, surfaceViewZ);
+        legacyRawDepthRefracted = TX_Depth.Sample(SS_Linear, legacyDistUV).r;
+        legacyDepthRefracted = LinearizeWaterDepth(legacyRawDepthRefracted);
         // Continuous waterfall flow along mesh UVs:
         float2 wfFlowUV = Input.vTexcoord * float2(1.2f, 0.8f) + float2(0.0f, -RI_Time * 0.35f);
         float2 wfFlowDist = (TX_Distortion.Sample(SS_Linear, wfFlowUV).xy * 2.0f - 1.0f) * 0.020f;
@@ -1343,7 +1368,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             WATER_DEEP_WATER_DEPTH,
             centerWorldWaterDepth);
         float legacyShoreException = max(
-            max(waterObjectMask, legacySmallWorldGeometryException),
+            max(centerObjectMask, legacySmallWorldGeometryException),
             legacyDeepWaterException);
         legacyShoreVisibility = lerp(
             legacyShoreVisibility,
@@ -1529,8 +1554,14 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     // becoming an emissive painted trail.
     float wakeContrast = actorWakeMask * lerp( 0.085f, 0.040f, nightAmount );
     finalColor *= 1.0f + wakeContrast;
+    // A foreground actor/VOB must retain its original scene pixel. Do not
+    // paint water, reflections or a water mask over its silhouette.
+    float foregroundObjectMask = centerObjectMask
+        * step(sceneViewZ, surfaceViewZ - 1.0f);
+    finalColor = lerp(finalColor, sceneClean, foregroundObjectMask);
     o.color = float4(max(finalColor, 0), 1);
-    o.waterMask = maskOut;
-    o.fsr3ReactiveMask = max(.45f, actorWakeMask * .72f);
+    o.waterMask = maskOut * (1.0f - foregroundObjectMask);
+    o.fsr3ReactiveMask = max(.45f, actorWakeMask * .72f)
+        * (1.0f - foregroundObjectMask);
     return o;
 }

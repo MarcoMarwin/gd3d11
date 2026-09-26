@@ -532,6 +532,9 @@ public:
     GMesh* InverseUnitSphereMesh;
     /** Reflection */
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> ReflectionCube;
+    std::unique_ptr<RenderToTextureBuffer> DynamicSkyCubemap;
+    void CreateDynamicSkyCubemapResources();
+    void RenderDynamicSkyCubemap();
 private:
     struct FrameGeometryCache;
 

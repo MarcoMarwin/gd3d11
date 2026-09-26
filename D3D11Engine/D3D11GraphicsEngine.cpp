@@ -814,6 +814,8 @@ D3D11GraphicsEngine::~D3D11GraphicsEngine() {
     // Destroy it while the D3D device is still valid, especially before the AMD
     // path detaches and explicitly destroys that device below.
     ShadowMaps.reset();
+    DynamicSkyCubemap.reset();
+    ReflectionCube.Reset();
     GothicDepthBufferStateInfo::DeleteCachedObjects();
     GothicBlendStateInfo::DeleteCachedObjects();
     GothicRasterizerStateInfo::DeleteCachedObjects();
@@ -1770,12 +1772,8 @@ XRESULT D3D11GraphicsEngine::Init() {
     SetDebugName( InfiniteRangeConstantBuffer->Get().Get(), "InfiniteRangeConstantBuffer" );
     SetDebugName( OutdoorSmallVobsConstantBuffer->Get().Get(), "OutdoorSmallVobsConstantBuffer" );
     SetDebugName( OutdoorVobsConstantBuffer->Get().Get(), "OutdoorVobsConstantBuffer" );
-    // Load reflection cube
-    if ( S_OK != CreateDDSTextureFromFile(
-        GetDevice().Get(), L"system\\GD3D11\\Textures\\SkyCubemap.dds",
-        nullptr, ReflectionCube.GetAddressOf() ) )
-        LogWarn()
-        << "Failed to load file: system\\GD3D11\\Textures\\SkyCubemap.dds";
+    // Initialize dynamic sky cubemap (replaces legacy static SkyCubemap.dds)
+    CreateDynamicSkyCubemapResources();
 
     // Init quad buffers
     ExVertexStruct vx[6];
@@ -5560,6 +5558,15 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
                 GetContext()->OMSetRenderTargets( 1, graph.GetPhysicalTexture( backBufferHandle )->GetRenderTargetView().GetAddressOf(), GetDepthBuffer()->GetDepthStencilView().Get() );
 
                 DrawSky();
+            };
+        } );
+    } else if ( isOutdoor ) {
+        graph.AddPass( RG_PASS_NAME( "Update Dynamic Sky Cubemap" ), [&]( RGBuilder& builder, RenderPass& pass ) {
+            pass.m_executeCallback = [this]( const RenderGraph& )->void {
+                if ( auto s = Engine::GAPI ? Engine::GAPI->GetSky() : nullptr ) {
+                    s->RenderSky();
+                    RenderDynamicSkyCubemap();
+                }
             };
         } );
     }
@@ -10356,6 +10363,9 @@ XRESULT D3D11GraphicsEngine::DrawSky() {
     }
     sky->RenderSky();
 
+    // Render dynamic 360-degree sky cubemap for reflections (water, wet ground SSR, etc.)
+    RenderDynamicSkyCubemap();
+
     auto& rendererState = Engine::GAPI->GetRendererState();
     if ( !rendererState.RendererSettings.AtmosphericScattering ) {
         if ( !outdoorSky ) {
@@ -10510,6 +10520,146 @@ XRESULT D3D11GraphicsEngine::DrawSky() {
     #endif
 
     return XR_SUCCESS;
+}
+
+/** Initializes resources for the real-time dynamic sky cubemap */
+void D3D11GraphicsEngine::CreateDynamicSkyCubemapResources() {
+    HRESULT hr = S_OK;
+    const UINT cubeResolution = 128;
+    DynamicSkyCubemap = std::make_unique<RenderToTextureBuffer>(
+        GetDevice().Get(),
+        cubeResolution,
+        cubeResolution,
+        DXGI_FORMAT_R11G11B10_FLOAT,
+        &hr,
+        DXGI_FORMAT_UNKNOWN,
+        DXGI_FORMAT_UNKNOWN,
+        1,
+        6,
+        D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE );
+
+    if ( SUCCEEDED( hr ) && DynamicSkyCubemap && DynamicSkyCubemap->GetShaderResView() ) {
+        ReflectionCube = DynamicSkyCubemap->GetShaderResView();
+        SetDebugName( DynamicSkyCubemap->GetTexture().Get(), "Dynamic Sky Cubemap" );
+        LogInfo() << "Dynamic Sky Cubemap initialized (128x128 R11G11B10_FLOAT TextureCube).";
+
+        const float blackColor[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+        for ( int face = 0; face < 6; ++face ) {
+            if ( DynamicSkyCubemap->GetRTVCubemapFace( face ) ) {
+                GetContext()->ClearRenderTargetView(
+                    DynamicSkyCubemap->GetRTVCubemapFace( face ).Get(), blackColor );
+            }
+        }
+    } else {
+        LogError() << "Failed to create Dynamic Sky Cubemap resources!";
+    }
+}
+
+/** Renders all 6 faces of the real-time dynamic sky cubemap */
+void D3D11GraphicsEngine::RenderDynamicSkyCubemap() {
+    if ( Engine::IsShuttingDown() || !DynamicSkyCubemap || !Context )
+        return;
+
+    auto sky = Engine::GAPI ? Engine::GAPI->GetSky() : nullptr;
+    if ( !sky )
+        return;
+
+    auto psSkyCube = GetShaderManager().GetPShader( PShaderID::PS_SkyCubemap );
+    auto vsPfx = GetShaderManager().GetVShader( VShaderID::VS_PFX );
+    if ( !psSkyCube || !vsPfx )
+        return;
+
+    auto _ = RecordGraphicsEvent( GE_NAME("RenderDynamicSkyCubemap") );
+
+    // Save previous OM and RS states
+    ID3D11RenderTargetView* oldRTV = nullptr;
+    ID3D11DepthStencilView* oldDSV = nullptr;
+    Context->OMGetRenderTargets( 1, &oldRTV, &oldDSV );
+
+    D3D11_VIEWPORT oldVP;
+    UINT numVPs = 1;
+    Context->RSGetViewports( &numVPs, &oldVP );
+
+    // Setup 128x128 cubemap face viewport
+    D3D11_VIEWPORT vp = {};
+    vp.Width = static_cast<float>( DynamicSkyCubemap->GetSizeX() );
+    vp.Height = static_cast<float>( DynamicSkyCubemap->GetSizeY() );
+    vp.MinDepth = 0.0f;
+    vp.MaxDepth = 1.0f;
+    Context->RSSetViewports( 1, &vp );
+
+    // Setup pipeline states
+    SetDefaultStates();
+    auto& rendererState = Engine::GAPI->GetRendererState();
+    rendererState.DepthState.DepthBufferEnabled = false;
+    rendererState.DepthState.DepthWriteEnabled = false;
+    rendererState.DepthState.SetDirty();
+
+    rendererState.BlendState.SetDefault();
+    rendererState.BlendState.BlendEnabled = false;
+    rendererState.BlendState.SetDirty();
+
+    rendererState.RasterizerState.SetDefault();
+    rendererState.RasterizerState.CullMode = GothicRasterizerStateInfo::CM_CULL_NONE;
+    rendererState.RasterizerState.SetDirty();
+
+    UpdateRenderStates();
+
+    // Bind shaders
+    vsPfx->Apply();
+    psSkyCube->Apply();
+
+    // Update Atmosphere constant buffer
+    psSkyCube->GetBuffer( "Atmosphere" ).Update( &sky->GetAtmosphereCB() ).Bind();
+
+    // Set texture samplers
+    Context->PSSetSamplers( 0, 1, DefaultSamplerState.GetAddressOf() );
+
+    ID3D11ShaderResourceView* srvs[4]{};
+    D3D11Texture* cloudsTex = sky->GetCloudTexture();
+    if ( cloudsTex ) srvs[0] = cloudsTex->GetShaderResourceView().Get();
+
+    D3D11Texture* nightTex = sky->GetNightTexture();
+    if ( nightTex ) srvs[1] = nightTex->GetShaderResourceView().Get();
+
+    D3D11Texture* moonTex = sky->GetMoonTexture();
+    if ( moonTex ) srvs[2] = moonTex->GetShaderResourceView().Get();
+
+    D3D11Texture* rainCloudTex = sky->GetRainCloudTexture();
+    if ( rainCloudTex ) srvs[3] = rainCloudTex->GetShaderResourceView().Get();
+
+    Context->PSSetShaderResources( 0, 4, srvs );
+
+    Context->IASetInputLayout( nullptr );
+    Context->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+
+    // Render each of the 6 cubemap faces
+    struct SkyCubemapFaceData {
+        int FaceIndex;
+        float Padding[3];
+    };
+
+    for ( int face = 0; face < 6; ++face ) {
+        SkyCubemapFaceData faceData = { face, { 0.0f, 0.0f, 0.0f } };
+        psSkyCube->GetBuffer( "SkyCubemapFaceBuffer" ).Update( &faceData ).Bind();
+
+        Context->OMSetRenderTargets( 1, DynamicSkyCubemap->GetRTVCubemapFace( face ).GetAddressOf(), nullptr );
+        Context->Draw( 3, 0 );
+    }
+
+    // Clean up texture bindings to prevent hazards
+    ID3D11ShaderResourceView* nullSRVs[4]{};
+    Context->PSSetShaderResources( 0, 4, nullSRVs );
+
+    // Restore render target and depth stencil
+    Context->OMSetRenderTargets( 1, &oldRTV, oldDSV );
+    if ( oldRTV ) oldRTV->Release();
+    if ( oldDSV ) oldDSV->Release();
+
+    // Restore viewport
+    if ( numVPs > 0 ) {
+        Context->RSSetViewports( numVPs, &oldVP );
+    }
 }
 
 /** Called when a key got pressed */

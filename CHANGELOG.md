@@ -1,3 +1,19 @@
+## Build 235
+- **Echtzeit Dynamic Sky Cubemap & Vollständige Ablösung der statischen Cubemap:**
+  - *Vollständige physikalische Entfernung:* Die veraltete, statische `SkyCubemap.dds` wurde physisch aus dem Dateisystem sowie vollständig aus dem C++-Enginecode (`D3D11GraphicsEngine.cpp`, `D3D11GraphicsEngine.h`) entfernt.
+  - *Dynamische HDR-Cubemap-Generierung (`PS_SkyCubemap.hlsl`):*
+    - Erzeugung einer 128x128 `DXGI_FORMAT_R11G11B10_FLOAT` TextureCube-Textur mit 6 Render-Target-Views.
+    - Pro Frame werden alle 6 Cubemap-Flächen über einen performanten Pass (`VS_PFX`) gerendert und werten die physikalische Atmosphärenstreuung (`AtmosphericScattering.h`), Wolken, Sternenhimmel, Mond und Regenwolken-Decke in 360 Grad aus.
+    - Nahtlose Anbindung an die globale `ReflectionCube`-Resource (`ID3D11ShaderResourceView`), sodass alle Reflexions-Passes (Wasser, Wet Ground SSR, Deferred Lighting, Materialien) automatisch die dynamische Cubemap nutzen.
+    - Auch bei deaktiviertem Himmelsdom (`DrawSky = false`) im Außenbereich wird die dynamische Cubemap im RenderGraph aktualisiert, um stets korrekte Reflexionen zu gewährleisten.
+  - *Harmonisierung in `PS_Water.hlsl`:*
+    - Entfernung der alten statischen `0.025f`-Nachtabdunklung (`PrepareWaterCubeColor`), da die Dynamic Cubemap nachts bereits physikalisch dunkel ist. Ein dezenter Ambient-Boden (`0.003, 0.006, 0.015`) sichert minimale Grundreflektivität in tiefster Nacht.
+    - Ausrichtung des Abtastvektors (`reflVec = reflRay`), wodurch Wellenreflexionen die 360-Grad-Himmelshemisphäre geometrisch und physikalisch korrekt widerspiegeln.
+  - *Harmonisierung in `PS_PFX_WetGroundSSR.hlsl`:*
+    - Vollständige Behebung des vorzeitigen Ausblendens von Himmelsreflexionen in Pfützen bei steilem Kamerawinkel / Annäherung an die Pfütze: Da der dynamische Himmel 360 Grad abdeckt, liefert die Cubemap einen sauberen Fallback, wenn der reflektierte Himmel auf dem Bildschirm außerhalb des Sichtbereichs gerät.
+    - Entfernung der aggressiven Helligkeitsdrosselung (`cubeLumaLimit = surfaceLuma * 1.30f`) und 66%-Entsättigung, die zuvor nur als Notlösung gegen die stets taghelle statische Cubemap existierten.
+    - Die Kanten-Okklusionslogik (`SSRCore_TraceWorldRayIgnoreObjectEdges` und `skyLeakAttenuation`) schützt weiterhin verlässlich vor Himmels-Leaks unter Vordächern und Kanten.
+
 ## Build 234
 - **Wet-Ground SSR / Erhalt der Himmelsspiegelung bei nahen Pfützen & Standard-Kamerawinkel:**
   - *Problem:* Beim 3rd-Person-Blick schräg von oben-hinten auf den Helden schießen die Reflexionsstrahlen naher Pfützen (am unteren Bildschirmrand) steil nach oben. In Städten oder neben Gebäuden (wie dem Hafen-Lagerschuppen) trafen diese Strahlen auf Wände oder Dächer, woraufhin das Okklusionssystem aus Build 231 die Himmelsreflexion zu 95 % abwürgte und durch braune Wandfarbe ersetzte – die Pfützen wirkten unten plötzlich stumpf und „ausgeblendet“. Zudem schnitt der harte Screen-Edge-Cutoff (`smoothstep(0.18f, 0.82f)`) steile Strahlen am oberen Bildrand ab.

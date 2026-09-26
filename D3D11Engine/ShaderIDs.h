@@ -72,6 +72,7 @@ enum class PShaderID : size_t {
     PS_AtmosphereGround,
     PS_Atmosphere,
     PS_AtmosphereOuter,
+    PS_SkyCubemap,
     PS_FixedFunctionPipe,
     PS_Video,
     PS_DS_PointLight,

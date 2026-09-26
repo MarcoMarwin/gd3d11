@@ -1,0 +1,168 @@
+//--------------------------------------------------------------------------------------
+// Dynamic Sky Cubemap Pixel Shader for G2D3D11
+// Evaluates real-time 360-degree atmospheric sky radiance for cubemap faces
+//--------------------------------------------------------------------------------------
+
+#include <AtmosphericScattering.h>
+
+SamplerState SS_Linear : register( s0 );
+Texture2D TX_Texture0 : register( t0 ); // Clouds
+Texture2D TX_Texture1 : register( t1 ); // Night / Stars
+Texture2D TX_Texture2 : register( t2 ); // Moon
+Texture2D TX_RainCloud : register( t3 ); // Rain clouds
+
+cbuffer SkyCubemapFaceBuffer : register( b0 )
+{
+    int FaceIndex;
+    float3 FacePadding;
+};
+
+struct VS_OUTPUT
+{
+    float2 vTexcoord : TEXCOORD0;
+    float3 vEyeRay   : TEXCOORD1;
+    float4 vPosition : SV_POSITION;
+};
+
+float3 GetCubeFaceDirection(int face, float2 uv)
+{
+    float u = 2.0f * uv.x - 1.0f;
+    float v = 2.0f * uv.y - 1.0f;
+    float3 dir = float3(0.0f, 0.0f, 0.0f);
+    switch (face)
+    {
+        case 0: dir = float3( 1.0f, -v, -u); break; // +X
+        case 1: dir = float3(-1.0f, -v,  u); break; // -X
+        case 2: dir = float3( u,  1.0f,  v); break; // +Y
+        case 3: dir = float3( u, -1.0f, -v); break; // -Y
+        case 4: dir = float3( u, -v,  1.0f); break; // +Z
+        case 5: dir = float3(-u, -v, -1.0f); break; // -Z
+    }
+    return normalize(dir);
+}
+
+float GetMoonTextureMask(float3 worldPosition)
+{
+    float3 localPosition = worldPosition - AC_SpherePosition;
+    float3 skyDirection = normalize(localPosition - AC_CameraPos);
+    float3 moonDirection = normalize(AC_MoonPos);
+
+    float3 referenceUp = abs(moonDirection.y) > 0.98f
+        ? float3(0.0f, 0.0f, 1.0f)
+        : float3(0.0f, 1.0f, 0.0f);
+    float3 moonRight = normalize(cross(referenceUp, moonDirection));
+    float3 moonUp = normalize(cross(moonDirection, moonRight));
+
+    float forward = dot(skyDirection, moonDirection);
+    float2 tangentPosition = float2(
+        dot(skyDirection, moonRight),
+        dot(skyDirection, moonUp)) / max(0.001f, forward);
+
+    const float moonAngularHalfSize = 0.08f;
+    float2 moonUV = float2(0.5f, 0.5f) +
+        tangentPosition / (moonAngularHalfSize * 2.0f);
+    moonUV.y = 1.0f - moonUV.y;
+
+    float2 inside = step(0.0f, moonUV) * step(moonUV, 1.0f);
+    float boundsMask = inside.x * inside.y * step(0.0f, forward);
+    float4 moonTexture = TX_Texture2.Sample(SS_Linear, saturate(moonUV));
+    float moonLuminance = max(moonTexture.r, max(moonTexture.g, moonTexture.b));
+    float textureMask = smoothstep(0.005f, 0.03f, moonLuminance);
+    return boundsMask * textureMask * GetRainSkyVisibility();
+}
+
+float3 ApplyMoonTexture(float3 worldPosition)
+{
+    float3 localPosition = worldPosition - AC_SpherePosition;
+    float3 skyDirection = normalize(localPosition - AC_CameraPos);
+    float3 moonDirection = normalize(AC_MoonPos);
+
+    float3 referenceUp = abs(moonDirection.y) > 0.98f
+        ? float3(0.0f, 0.0f, 1.0f)
+        : float3(0.0f, 1.0f, 0.0f);
+    float3 moonRight = normalize(cross(referenceUp, moonDirection));
+    float3 moonUp = normalize(cross(moonDirection, moonRight));
+
+    float forward = dot(skyDirection, moonDirection);
+    float2 tangentPosition = float2(
+        dot(skyDirection, moonRight),
+        dot(skyDirection, moonUp)) / max(0.001f, forward);
+
+    const float moonAngularHalfSize = 0.08f;
+    float2 moonUV = float2(0.5f, 0.5f) +
+        tangentPosition / (moonAngularHalfSize * 2.0f);
+    moonUV.y = 1.0f - moonUV.y;
+
+    float2 inside = step(0.0f, moonUV) * step(moonUV, 1.0f);
+    float boundsMask = inside.x * inside.y * step(0.0f, forward);
+    float4 moonTexture = TX_Texture2.Sample(SS_Linear, saturate(moonUV));
+    return moonTexture.rgb * boundsMask * GetRainSkyVisibility();
+}
+
+float4 RenderRainCloudDeck(float3 worldPosition)
+{
+    float3 skyDirection = normalize(worldPosition - AC_SpherePosition);
+    float horizonMask = smoothstep(0.0f, 0.085f, skyDirection.y);
+
+    float2 wind = float2(0.00028f, 0.00014f) * AC_Time;
+    float2 parallax = AC_WorldCameraPos.xz * 0.0000012f;
+    float2 cloudUV = skyDirection.xz * 1.55f + wind + parallax + float2(0.17f, 0.43f);
+    float3 sample0 = TX_RainCloud.Sample(SS_Linear, cloudUV).rgb;
+    float luma = dot(sample0, float3(0.2126f, 0.7152f, 0.0722f));
+    float structure = smoothstep(0.18f, 0.62f, luma);
+
+    float2 lightPlane = normalize(AC_LightPos.xz + float2(0.001f, 0.001f));
+    float shiftedLuma = dot(
+        TX_RainCloud.Sample(SS_Linear, cloudUV + lightPlane * 0.030f).rgb,
+        float3(0.2126f, 0.7152f, 0.0722f));
+    float relief = saturate(0.58f + (luma - shiftedLuma) * 2.2f);
+
+    float dayWeight = saturate(AC_LightPos.y * 4.0f + 0.10f);
+    float3 dayCloud = lerp(float3(0.24f, 0.25f, 0.25f), float3(0.46f, 0.47f, 0.47f), structure) * lerp(0.88f, 1.06f, relief);
+    float3 nightCloud = lerp(float3(0.012f, 0.017f, 0.027f), float3(0.070f, 0.088f, 0.120f), structure);
+    float3 cloudColor = lerp(nightCloud, dayCloud, dayWeight);
+    cloudColor += float3(0.10f, 0.13f, 0.19f) * AC_MoonVisibility * structure * 0.035f;
+
+    float opacity = saturate((0.98f + structure * 0.02f) * horizonMask);
+    return float4(cloudColor, opacity);
+}
+
+float4 PSMain(VS_OUTPUT input) : SV_TARGET
+{
+    float3 dir = GetCubeFaceDirection(FaceIndex, input.vTexcoord);
+
+    float horizonFade = smoothstep(-0.12f, 0.06f, dir.y);
+    float3 skyDir = float3(dir.x, max(dir.y, 0.005f), dir.z);
+    skyDir = normalize(skyDir);
+
+    float3 worldPos = AC_SpherePosition + skyDir * AC_OuterRadius;
+
+    float3 atmoColor = ApplyAtmosphericScatteringSky(worldPos) * 2.0f;
+
+    float4 clouds = TX_Texture0.Sample(SS_Linear, 0.5f + worldPos.xz / 200000.0f + frac(AC_Time * 0.001f));
+    float4 night = TX_Texture1.Sample(SS_Linear, 0.5f + worldPos.xz / 200000.0f + frac(AC_Time * 0.0001f));
+    clouds.rgb *= lerp(atmoColor, 1.0f, saturate(AC_LightPos.y));
+    night.rgb = lerp(0.0f, night, saturate(-AC_LightPos.y * 4.0f));
+    night.rgb *= GetRainSkyVisibility();
+    float moonSkyMask = GetMoonTextureMask(worldPos);
+    night.rgb *= 1.0f - moonSkyMask;
+    atmoColor += night.rgb * 0.4f;
+    atmoColor += ApplyMoonTexture(worldPos);
+
+    float rainCloudWeight = GetRainCloudTransitionWeight();
+    float clearCloudWeight = 1.0f - rainCloudWeight * 0.85f;
+
+    atmoColor = lerp(atmoColor, clouds.rgb, clouds.a * 0.4f * clearCloudWeight);
+
+    [branch]
+    if (rainCloudWeight > 0.001f)
+    {
+        float4 rainClouds = RenderRainCloudDeck(worldPos);
+        atmoColor = lerp(atmoColor, rainClouds.rgb, rainClouds.a * rainCloudWeight);
+    }
+
+    float3 groundAmbient = atmoColor * 0.35f;
+    atmoColor = lerp(groundAmbient, atmoColor, horizonFade);
+
+    return float4(max(atmoColor, 0.0f), 1.0f);
+}
