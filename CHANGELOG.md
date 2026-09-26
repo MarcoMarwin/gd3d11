@@ -1,3 +1,30 @@
+## Build 236
+- **CSM-Schatten / Schutz massiver Weltgeometrie & Kaskaden-Weichzeichnung:**
+  - *Umbra-Schutz & Massive-Blocker-Footprint (`ShadowSampling.h`):*
+    - Massive Landschafts- und Weltgeometrie (Berge, Klippen, Felsmassive, Gebäude) löst sich bei extremen Lichtwegstrecken oder flachem Sonnenstand (Sonnenauf-/untergang) nicht mehr fälschlicherweise in Tageslicht auf.
+    - Vollständiger Umbra-Schutz: Solide Kernschattenbereiche (`umbraWeight`) bleiben stets voll erhalten.
+    - 4-Tap-Footprint-Check im Shadow-Map-Space: Großflächige Blocker werden erkannt und von der Penumbra-Dissipation ausgenommen; das weiche Ausfaden in das Umgebungslicht bleibt ausschließlich isolierten Mikro-Blockern (Bäumen, Ästen, Pfählen) vorbehalten.
+  - *Kaskaden-spezifische Filterradien & Blocker-Skalierung:*
+    - Progressive Basisschärfe über Kaskaden (`c_CascadeSoftnessMultiplier = { 1.0f, 1.25f, 1.65f, 2.25f }`), wodurch ferne Baumkronen und Silhouetten natürlich in weiche Penumbren übergehen, während Cascade 0 messerscharfe Kontaktschärfe bewahrt.
+    - Normierung der `blockerDistance` anhand von `SQ_CascadeTexelSize`, sodass Blockerabstände über alle Kaskaden hinweg physikalisch konsistenten Entfernungen in Metern entsprechen.
+- **Wet-Ground SSR / Glättung von NPC- und Objekt-Konturen vor Pfützen (Anti-Aliasing):**
+  - *Subpixel-Kantenglättung (`actorEdgeFactor` in `PS_PFX_WetGroundSSR.hlsl`):*
+    - 4-Tap-Kreuzabtastung im G-Buffer (`TX_Material.Load(...).w < 0.0f`) an den Schnittkanten zwischen Charakteren/Objekten und Pfützen.
+    - Sanfte Subpixel-Überblendung (`lerp(sceneColor, composedColor, actorEdgeFactor)`), wodurch pixelige Treppeneffekte und Farbüberläufe an den Rändern vor Pfützen vollständig beseitigt werden.
+  - *Schutz der Bodennormalen:*
+    - Tiefensprünge von NPCs und dynamischen VOBs werden in `CalculatePuddleGeometricWorldNormal` maskiert, sodass sie die Ausrichtung der Bodennormale nicht verzerren.
+  - *Beseitigung vertikaler Streifenartefakte:*
+    - Bei Kantenokklusion (Blickwinkel kurz vor Misses / hinter Kanten) wird die 1D-Streifenextrusion vermieden und sauber auf die lokale Boden-Grundfarbe (`localFallbackReflection`) überblendet.
+  - *Decken- & Vordach-Unterdrückung (`isCeilingOrOverhang`):*
+    - Strikte geometrische Erkennung und Ausschluss von Decken, Dachunterseiten und Überhängen verhindert Nässe und Reflexionen an Unterseiten.
+  - *Präzises Fallback-Gating:*
+    - Die Dynamic Cubemap wird nur dann als Fallback hinzugemischt, wenn der Reflexionsstrahl tatsächlich in den offenen Außenbereichshimmel gerichtet ist (`skyTargetWeight` & `outdoorSkyWeight`).
+- **Dynamic Sky Cubemap & Wasser-SSR-Harmonisierung:**
+  - *Atmosphären-Schnittpunkt in `PS_SkyCubemap.hlsl`:*
+    - Analytische Schnittpunktberechnung des View-Rays mit der äußeren Atmosphärenkugel (`AC_OuterRadius`), korrekte Distanz- und Streuungsberechnung (`ApplyAtmosphericScatteringSky`) aus Kameraposition sowie weiche Horizont-Überblendung zur Vermeidung von Nahtstellen.
+  - *Wasser-Reflexions-Fallback in `PS_Water.hlsl`:*
+    - Geometrie-Misses bei flachen Reflexionsstrahlen oder unter Brücken/Docks blenden konsistent auf den Szenen-/Wasserbett-Ton (`geometryMissFallback = sceneRefr * 0.40f`) ab und verhindern grelles Durchscheinen des Himmels.
+
 ## Build 235
 - **Echtzeit Dynamic Sky Cubemap & Vollständige Ablösung der statischen Cubemap:**
   - *Vollständige physikalische Entfernung:* Die veraltete, statische `SkyCubemap.dds` wurde physisch aus dem Dateisystem sowie vollständig aus dem C++-Enginecode (`D3D11GraphicsEngine.cpp`, `D3D11GraphicsEngine.h`) entfernt.

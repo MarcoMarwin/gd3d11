@@ -456,7 +456,15 @@ float SampleCascadeShadowSoft(float4 vShadowSamplingPos, float2 projectedTexCoor
 
     float shadow = 1.0f;
     float texelSize = 1.0f / GetCascadeShadowResolution(cascadeIndex);
-    float filterRadius = texelSize * softness;
+
+    // Mid and far cascades (Cascades 1 and 2) cover progressively larger world areas.
+    // Progressively widening the base filter radius for distant cascades ensures that
+    // fine distant tree canopies, twigs, and distant blocker silhouettes naturally
+    // diffuse into soft penumbras without any extra GPU tap overhead, while Cascade 0
+    // retains crisp 1.0x contact sharpness for near objects.
+    static const float c_CascadeSoftnessMultiplier[4] = { 1.0f, 1.25f, 1.65f, 2.25f };
+    float cascadeSoftness = softness * c_CascadeSoftnessMultiplier[clamp(cascadeIndex, 0, 3)];
+    float filterRadius = texelSize * cascadeSoftness;
 
 #if SHD_FILTER_PCSS
     // PCSS is intentionally restricted to the first two cascades. Distant
@@ -504,14 +512,22 @@ float SampleCascadeShadowSoft(float4 vShadowSamplingPos, float2 projectedTexCoor
 #endif
         float zReceiver = vShadowSamplingPos.z - bias;
         float centerBlockerDepth = SampleShadowMapLevel(projectedTexCoords.xy, cascadeIndex);
-        float blockerDistance = max(0.0f, zReceiver - centerBlockerDepth);
+        float rawBlockerDistance = max(0.0f, zReceiver - centerBlockerDepth);
+
+        // Normalize blocker distance to world scale across all cascades:
+        // Each cascade covers a significantly larger world extent and light-space depth range.
+        // Scaling by SQ_CascadeTexelSize[cascadeIndex] / SQ_CascadeTexelSize[0] ensures that
+        // blockerDistance corresponds to the exact same real-world light-travel distance (in meters)
+        // across Cascade 0, Cascade 1 and Cascade 2 (including PCF fallback cascades under PCSS).
+        float cascadeScale = SQ_CascadeTexelSize[clamp(cascadeIndex, 0, 3)] / max(SQ_CascadeTexelSize[0], 0.0001f);
+        float blockerDistance = rawBlockerDistance * cascadeScale;
 
         // Distance-based penumbra expansion:
         // Local objects (hero, NPCs, house bases) have small blocker distance and retain full sharpness.
         // As light travel distance grows (cliff-top trees, steep terrain drops, or shallow sunrise/sunset rays),
         // the filter radius smoothly expands so fine foliage and branches diffuse.
         float penumbraGrowth = saturate(blockerDistance * 5.0f);
-        float dynamicSoftness = softness * (1.0f + penumbraGrowth * 2.5f);
+        float dynamicSoftness = cascadeSoftness * (1.0f + penumbraGrowth * 2.5f);
         float dynamicFilterRadius = texelSize * dynamicSoftness;
 
 #if SHD_FILTER_16TAP_PCF
@@ -523,12 +539,47 @@ float SampleCascadeShadowSoft(float4 vShadowSamplingPos, float2 projectedTexCoor
 #endif
 
         // Continuous penumbra dissipation for extreme distances:
-        // Beyond ~50-80m light travel distance, micro-blockers (leaves/twigs) smoothly fade
-        // into ambient illumination via C1-continuous smoothstep (no hard cutoff, no popping).
-        if (blockerDistance > 0.08f)
+        // World geometry (mountains, cliffs, ridges, buildings) must NEVER dissolve into daylight,
+        // even across long light-travel distances or during flat sunrise / sunset rays.
+        // Dissipation is strictly restricted to isolated micro-blockers (trees, foliage, poles)
+        // in their non-umbra regions.
+        float dissipationThreshold = cascadeIndex >= 2 ? 0.04f : 0.08f;
+        if (blockerDistance > dissipationThreshold)
         {
-            float fade = smoothstep(0.08f, 0.35f, blockerDistance);
-            shadow = lerp(shadow, 1.0f, fade);
+            // 1. Umbra protection: A solid, 100% blocked core shadow never dissolves into sunlight.
+            float umbraWeight = 1.0f - smoothstep(0.005f, 0.45f, shadow);
+
+            if (umbraWeight < 0.999f)
+            {
+                // 2. Massive Blocker Footprint Check:
+                // Probe 4 orthogonal samples at wide radius in shadow map space.
+                // A massive mountain/cliff covers a continuous region across dozens of texels,
+                // so probes hit the same blocker (depth < zReceiver).
+                // An isolated tree trunk/branch is only 1-2 texels wide, so wide probes miss into empty space.
+                float probeRadius = texelSize * (cascadeIndex == 0 ? 12.0f : (cascadeIndex == 1 ? 8.0f : 5.0f));
+                float probeD0 = SampleShadowMapLevel(saturate(projectedTexCoords.xy + float2( probeRadius, 0.0f)), cascadeIndex);
+                float probeD1 = SampleShadowMapLevel(saturate(projectedTexCoords.xy + float2(-probeRadius, 0.0f)), cascadeIndex);
+                float probeD2 = SampleShadowMapLevel(saturate(projectedTexCoords.xy + float2(0.0f,  probeRadius)), cascadeIndex);
+                float probeD3 = SampleShadowMapLevel(saturate(projectedTexCoords.xy + float2(0.0f, -probeRadius)), cascadeIndex);
+
+                float totalProbeOcc = (probeD0 < zReceiver ? 1.0f : 0.0f) +
+                                      (probeD1 < zReceiver ? 1.0f : 0.0f) +
+                                      (probeD2 < zReceiver ? 1.0f : 0.0f) +
+                                      (probeD3 < zReceiver ? 1.0f : 0.0f);
+
+                // If 3 or 4 probes are occluded, it is massive continuous world geometry:
+                float massiveOccluderWeight = smoothstep(1.5f, 3.0f, totalProbeOcc);
+
+                float allowedDissipation = (1.0f - massiveOccluderWeight) * (1.0f - umbraWeight);
+
+                if (allowedDissipation > 0.001f)
+                {
+                    float dissipationEnd = cascadeIndex >= 2 ? 0.20f : 0.35f;
+                    float distanceFade = smoothstep(dissipationThreshold, dissipationEnd, blockerDistance);
+                    float finalFade = distanceFade * allowedDissipation;
+                    shadow = lerp(shadow, 1.0f, finalFade);
+                }
+            }
         }
     }
 

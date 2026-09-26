@@ -89,6 +89,14 @@ bool EvaluateWetGroundReceiverSample(
         return false;
     }
 
+    int2 samplePixel = clamp(int2(sampleUV * (1.0f / WG_InvResolution)),
+        int2(0, 0), int2(1.0f / WG_InvResolution) - 1);
+    if (TX_Material.Load(int3(samplePixel, 0)).w < 0.0f)
+    {
+        sampleWSPosition = centerWSPosition;
+        return false;
+    }
+
     sampleWSPosition = ReconstructWorldPosition(sampleDepth, sampleUV);
     float3 sampleWSNormal = DecodeWorldNormal(sampleUV);
     float3 surfaceDelta = sampleWSPosition - centerWSPosition;
@@ -156,17 +164,22 @@ float3 CalculateGeometricWorldNormal(
         return centerWSNormal;
 
     geometricNormal = normalize(geometricNormal);
-    if (dot(geometricNormal, centerWSNormal) < 0.0f)
+    float3 viewRay = normalize(centerWSPosition - WG_CameraPosition);
+    if (dot(geometricNormal, -viewRay) < 0.0f)
         geometricNormal = -geometricNormal;
 
+    // If G-buffer normal disagrees because the visible surface is a downward-facing
+    // ceiling/underside viewed from below, preserve the true camera-facing geometric normal
+    // rather than falling back to an inverted upward normal.
     float normalAgreement = dot(geometricNormal, centerWSNormal);
-    if (normalAgreement < 0.35f)
+    if (normalAgreement < 0.35f && geometricNormal.y >= 0.20f)
         return centerWSNormal;
 
     return geometricNormal;
 }
 float3 CalculatePuddleGeometricWorldNormal(
     float3 wsPosition,
+    float3 fallbackGeometricNormal,
     out float geometryValidity)
 {
     float3 tangentX = ddx(wsPosition);
@@ -175,13 +188,24 @@ float3 CalculatePuddleGeometricWorldNormal(
     float tangentYLength = length(tangentY);
     float cameraDistance = length(wsPosition - WG_CameraPosition);
     float maximumTangentLength = max(96.0f, cameraDistance * 0.040f);
+
+    // If screen quad crosses an actor or object silhouette, ddx/ddy blows up across the depth step.
+    // Fall back to the bilateral geometric normal instead of creating 2x2 pixel holes in the puddle.
+    if (max(tangentXLength, tangentYLength) > maximumTangentLength || min(tangentXLength, tangentYLength) < 1e-5f)
+    {
+        geometryValidity = step(0.35f, fallbackGeometricNormal.y);
+        return fallbackGeometricNormal;
+    }
+
     float3 geometricNormal = cross(tangentY, tangentX);
     float geometricNormalLengthSq = dot(geometricNormal, geometricNormal);
-    geometryValidity = step(1e-5f, min(tangentXLength, tangentYLength))
-        * step(max(tangentXLength, tangentYLength), maximumTangentLength)
-        * step(1e-8f, geometricNormalLengthSq);
-    if (geometryValidity <= 0.0f)
-        return float3(0.0f, 1.0f, 0.0f);
+    if (geometricNormalLengthSq <= 1e-8f)
+    {
+        geometryValidity = step(0.35f, fallbackGeometricNormal.y);
+        return fallbackGeometricNormal;
+    }
+
+    geometryValidity = 1.0f;
     geometricNormal *= rsqrt(geometricNormalLengthSq);
     if (geometricNormal.y < 0.0f)
         geometricNormal = -geometricNormal;
@@ -199,6 +223,15 @@ bool EvaluatePuddleReceiverSample(
         sampleWSPosition = centerWSPosition;
         return false;
     }
+
+    int2 samplePixel = clamp(int2(sampleUV * (1.0f / WG_InvResolution)),
+        int2(0, 0), int2(1.0f / WG_InvResolution) - 1);
+    if (TX_Material.Load(int3(samplePixel, 0)).w < 0.0f)
+    {
+        sampleWSPosition = centerWSPosition;
+        return false;
+    }
+
     float sampleDepth = TX_Depth.SampleLevel(SS_Linear, sampleUV, 0).r;
     if (sampleDepth <= 1e-7f)
     {
@@ -244,6 +277,11 @@ float3 CalculateSmoothedWetGroundNormal(
     {
         float2 sampleUV = uv + offsets[sampleIndex] * WG_InvResolution;
         if (any(sampleUV < 0.0f) || any(sampleUV > 1.0f))
+            continue;
+
+        int2 samplePixel = clamp(int2(sampleUV * (1.0f / WG_InvResolution)),
+            int2(0, 0), int2(1.0f / WG_InvResolution) - 1);
+        if (TX_Material.Load(int3(samplePixel, 0)).w < 0.0f)
             continue;
 
         float sampleDepth = TX_Depth.SampleLevel(SS_Linear, sampleUV, 0).r;
@@ -309,6 +347,12 @@ float GetRainExposure(float3 wsPosition)
     exposure += TX_RainShadow.SampleCmpLevelZero(
         SS_Comp, shadowUV - float2(0.0f, shadowTexelSize.y), comparisonDepth) * 0.15f;
     return saturate(exposure);
+}
+float GetRainExposure(float3 wsPosition, float3 wsNormal)
+{
+    if (wsNormal.y <= 0.15f)
+        return 0.0f;
+    return GetRainExposure(wsPosition);
 }
 
 float EvaluatePuddleEligibilitySample(
@@ -390,13 +434,27 @@ float3 SampleRoughReflection(float2 uv, float2 distortion, float roughness)
         * lerp(0.90f, 1.30f, distortionVariation);
     float2 spread = WG_InvResolution * roughSpread
         + abs(distortion) * lerp(0.00110f, 0.00340f, controlledRoughness);
+    float2 viewportSize = 1.0f / max(WG_InvResolution, float2(1e-6f, 1e-6f));
+    int2 centerPixel = clamp(int2(uv * viewportSize), int2(0, 0), int2(viewportSize) - 1);
+    float centerClass = TX_Material.Load(int3(centerPixel, 0)).w;
+
     float centerWeight = lerp(0.66f, 0.44f, controlledRoughness);
     float sideWeight = (1.0f - centerWeight) * 0.25f;
     float3 color = TX_Scene.SampleLevel(SS_Linear, uv, 0).rgb * centerWeight;
-    color += TX_Scene.SampleLevel(SS_Linear, uv + float2(spread.x, 0.0f), 0).rgb * sideWeight;
-    color += TX_Scene.SampleLevel(SS_Linear, uv - float2(spread.x, 0.0f), 0).rgb * sideWeight;
-    color += TX_Scene.SampleLevel(SS_Linear, uv + float2(0.0f, spread.y), 0).rgb * sideWeight;
-    color += TX_Scene.SampleLevel(SS_Linear, uv - float2(0.0f, spread.y), 0).rgb * sideWeight;
+
+    const float2 offsets[4] = {
+        float2(1.0f, 0.0f), float2(-1.0f, 0.0f),
+        float2(0.0f, 1.0f), float2(0.0f, -1.0f)
+    };
+    [unroll]
+    for (int i = 0; i < 4; ++i)
+    {
+        float2 tapUV = uv + offsets[i] * spread;
+        int2 tapPixel = clamp(int2(tapUV * viewportSize), int2(0, 0), int2(viewportSize) - 1);
+        float tapClass = TX_Material.Load(int3(tapPixel, 0)).w;
+        float2 safeUV = (centerClass >= 0.0f && tapClass < 0.0f) ? uv : tapUV;
+        color += TX_Scene.SampleLevel(SS_Linear, safeUV, 0).rgb * sideWeight;
+    }
     return color;
 }
 
@@ -813,37 +871,10 @@ WetGroundReflectionTrace TraceWetGroundReflection(
         skyFallbackReflection,
         stableSkyMix);
 
-    // If the reflection ray went behind occluding foreground geometry (e.g. wagon,
-    // bridge underside, porch roof), extrude the edge color of that occluding
-    // geometry with diffuse roughness rather than showing bright sky or local ground.
-    if (edgeOcclusionFactor > 0.001f)
-    {
-        float edgeDepth = TX_Depth.SampleLevel(SS_Linear, trace.edgeHitUV, 0).r;
-        if (edgeDepth > 1e-7f)
-        {
-            int2 edgePixel = clamp(int2(trace.edgeHitUV * viewportSize),
-                int2(0, 0), int2(viewportSize) - 1);
-            float edgeObject = (puddleSkyLeakSuppression > 0.5f
-                && TX_Material.Load(int3(edgePixel, 0)).w < 0.0f)
-                ? 1.0f : 0.0f;
-            if (edgeObject < 0.5f)
-            {
-                float3 edgeExtrudedReflection = SampleRoughReflection(
-                    trace.edgeHitUV,
-                    roughDistortion,
-                    lerp(fallbackRoughness, 0.88f, edgeOcclusionFactor));
-                edgeExtrudedReflection = ApplyWetGroundRainHaze(
-                    edgeExtrudedReflection, depth, trace.edgeHitUV);
-                fallbackReflection = lerp(
-                    fallbackReflection, edgeExtrudedReflection,
-                    edgeOcclusionFactor);
-            }
-        }
-        else
-        {
-            fallbackReflection = localFallbackReflection;
-        }
-    }
+    // Geometry miss fallback: when reflection rays are occluded by foreground geometry
+    // (bridge, porch roof, building wall), edgeOcclusionFactor suppresses sky and cubemap leaks.
+    // Rather than stretching a 1D column sample from the occluding edge down the screen
+    // (which causes vertical smear streaks across the puddle), smoothly retain localFallbackReflection.
 
     float stableFallbackWeight = saturate(fallbackVisibilityWeight);
     float screenSpaceConfidence = 0.0f;
@@ -901,9 +932,9 @@ WetGroundReflectionTrace TraceWetGroundReflection(
     if (stableFallbackWeight > 0.0f)
     {
         float missingScreenReflection = 1.0f - screenSpaceConfidence;
-        float downwardView = smoothstep(0.18f, 0.82f, saturate(-viewRay.y));
+        float3 cubeRayDir = normalize(float3(rayDirection.x, max(rayDirection.y, 0.002f), rayDirection.z));
         float3 rawCubeReflection = max(
-            TX_ReflectionCube.SampleLevel(SS_Cube, rayDirection, 1.5f).rgb,
+            TX_ReflectionCube.SampleLevel(SS_Cube, cubeRayDir, 1.5f).rgb,
             0.0f);
 
         // Dynamic Sky Cubemap provides real-time 360-degree sky radiance for all
@@ -913,10 +944,17 @@ WetGroundReflectionTrace TraceWetGroundReflection(
             max(rawCubeReflection * 0.72f, WG_RainFogColor * 0.50f),
             saturate(WG_RainFXWeight) * 0.30f);
 
-        // Seamless fallback when screen-space reflections miss or go off-screen.
-        // Sky leak attenuation respects occlusion from roofs and geometry edges.
+        // Seamless fallback ONLY when reflection ray actually targeted the sky.
+        // When reflection misses on geometry (walls, pillars, roofs), we strictly
+        // fall back to ground tone (localFallbackReflection) or edge extrusion,
+        // NEVER to the sky or dynamic cubemap!
+        float skyTargetWeight = validSkyFallback * smoothstep(0.10f, 0.65f, trace.skyWeight);
+        float rainExposureGround = GetRainExposure(wsPosition, reflectionNormal);
+        float outdoorSkyWeight = smoothstep(0.05f, 0.45f, rainExposureGround);
         float cubeFallbackMix = stableFallbackWeight
             * missingScreenReflection
+            * skyTargetWeight
+            * outdoorSkyWeight
             * skyLeakAttenuation;
 
         fallbackReflection = lerp(
@@ -954,6 +992,15 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
         int2(1.0f / WG_InvResolution) - 1);
     if (TX_Material.Load(int3(receiverPixel, 0)).w < 0.0f)
         return float4(sceneColor, 1.0f);
+
+    int2 maxReceiverPixel = int2(1.0f / WG_InvResolution) - 1;
+    float actorTaps = 0.0f;
+    actorTaps += (TX_Material.Load(int3(clamp(receiverPixel + int2(-1,  0), int2(0, 0), maxReceiverPixel), 0)).w < 0.0f ? 1.0f : 0.0f);
+    actorTaps += (TX_Material.Load(int3(clamp(receiverPixel + int2( 1,  0), int2(0, 0), maxReceiverPixel), 0)).w < 0.0f ? 1.0f : 0.0f);
+    actorTaps += (TX_Material.Load(int3(clamp(receiverPixel + int2( 0, -1), int2(0, 0), maxReceiverPixel), 0)).w < 0.0f ? 1.0f : 0.0f);
+    actorTaps += (TX_Material.Load(int3(clamp(receiverPixel + int2( 0,  1), int2(0, 0), maxReceiverPixel), 0)).w < 0.0f ? 1.0f : 0.0f);
+    float actorEdgeFactor = 1.0f - actorTaps * 0.18f;
+
     float3 wsPosition = ReconstructWorldPosition(depth, uv);
     float3 sourceWSNormal = DecodeWorldNormal(uv);
 
@@ -969,8 +1016,28 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     // return before all puddle geometry, noise and reflection work.
     if (reflectionsEnabled <= 0.001f && WG_ProceduralPuddlesStrength <= 0.001f)
     {
-        float upwardMask = smoothstep(0.38f, 0.82f, sourceWSNormal.y);
-        float rainExposure = GetRainExposure(wsPosition);
+        float3 viewRay = normalize(wsPosition - WG_CameraPosition);
+        float3 screenTangentX = ddx_fine(wsPosition);
+        float3 screenTangentY = ddy_fine(wsPosition);
+        float3 screenGeomNormal = cross(screenTangentY, screenTangentX);
+        if (dot(screenGeomNormal, screenGeomNormal) > 1e-8f)
+        {
+            screenGeomNormal = normalize(screenGeomNormal);
+            if (dot(screenGeomNormal, -viewRay) < 0.0f)
+                screenGeomNormal = -screenGeomNormal;
+        }
+        else
+        {
+            screenGeomNormal = sourceWSNormal;
+        }
+
+        // Strictly reject ceilings, roof undersides and downward-facing overhangs:
+        if (screenGeomNormal.y < 0.35f || sourceWSNormal.y < 0.35f)
+            return float4(sceneColor, 1.0f);
+
+        float upwardMask = smoothstep(0.42f, 0.85f, sourceWSNormal.y)
+            * smoothstep(0.38f, 0.82f, screenGeomNormal.y);
+        float rainExposure = GetRainExposure(wsPosition, screenGeomNormal);
         float wetness = saturate(WG_Wetness);
         float commonWetMask = upwardMask * rainExposure * wetness * wetSSRVisibility;
         float rainAmount = saturate(WG_RainFXWeight);
@@ -1003,7 +1070,7 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
             * float3(0.075f, 0.085f, 0.095f)
             * rainImpactBrightness;
         float3 impactColor = sceneColor + boundedImpactLift * centralImpactVisibility;
-        return float4(impactColor, 1.0f);
+        return float4(lerp(sceneColor, impactColor, actorEdgeFactor), 1.0f);
     }
 
     float3 geometricWSNormal = CalculateGeometricWorldNormal(
@@ -1017,8 +1084,13 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
         wsPosition,
         sourceWSNormal,
         materialWetGroundSSRStrength);
-    float upwardMask = smoothstep(0.38f, 0.82f, geometricWSNormal.y);
-    float rainExposure = GetRainExposure(wsPosition);
+
+    // Strictly reject ceilings, roof undersides, canopies and downward-facing overhangs:
+    bool isCeilingOrOverhang = (geometricWSNormal.y < 0.35f || sourceWSNormal.y < 0.35f);
+
+    float upwardMask = isCeilingOrOverhang ? 0.0f :
+        (smoothstep(0.42f, 0.85f, sourceWSNormal.y) * smoothstep(0.38f, 0.82f, geometricWSNormal.y));
+    float rainExposure = isCeilingOrOverhang ? 0.0f : GetRainExposure(wsPosition, geometricWSNormal);
     float wetness = saturate(WG_Wetness);
     float puddleAccumulation = smoothstep( 0.18f, 0.95f, saturate(WG_PuddleAccumulation));
     float commonWetMask = upwardMask * rainExposure * wetness * wetSSRVisibility;
@@ -1029,10 +1101,10 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
 
     float puddleMask = 0.0f;
     [branch]
-    if (WG_ProceduralPuddlesStrength > 0.001f && puddleAccumulation > 0.001f)
+    if (!isCeilingOrOverhang && WG_ProceduralPuddlesStrength > 0.001f && puddleAccumulation > 0.001f)
     {
         puddleGeometricWSNormal = CalculatePuddleGeometricWorldNormal(
-            wsPosition, puddleGeometryValidity);
+            wsPosition, geometricWSNormal, puddleGeometryValidity);
         puddleMask = CalculatePuddleMask(
             wsPosition, puddleGeometricWSNormal.y, puddleAccumulation);
         float puddleSurfaceSupport = CalculatePuddleSurfaceSupport(
@@ -1053,9 +1125,9 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     float wetMask = saturate(materialWetMask + puddleWetMask * (1.0f - materialWetMask));
     float rainAmount = saturate(WG_RainFXWeight);
     float rainImpactBaseMask = commonWetMask * materialWetGroundEligibility;
-    float rainImpactVisibility =
-        saturate(rainImpactBaseMask + puddleWetMask * (1.0f - rainImpactBaseMask))
-        * rainAmount * smoothstep(0.05f, 0.45f, WG_Wetness);
+    float rainImpactVisibility = isCeilingOrOverhang ? 0.0f :
+        (saturate(rainImpactBaseMask + puddleWetMask * (1.0f - rainImpactBaseMask))
+        * rainAmount * smoothstep(0.05f, 0.45f, WG_Wetness));
     if (max(wetMask, rainImpactVisibility) <= 0.01f)
         return float4(sceneColor, 1.0f);
 
@@ -1302,5 +1374,6 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
             puddleReflectedColor,
             puddleReflectionBlend);
     }
-    return float4(composedColor, 1.0f);
+    float3 finalColor = lerp(sceneColor, composedColor, actorEdgeFactor);
+    return float4(finalColor, 1.0f);
 }

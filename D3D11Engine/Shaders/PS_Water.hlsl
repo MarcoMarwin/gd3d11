@@ -711,8 +711,8 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float fresnel = 0.02f + 0.98f * pow(1 - ndv, 5);
     float reflectFresnel = pow(1.0f - ndv, 3.0f);
     float3 reflRay = reflect(viewDirection, wf);
-    float3 reflVec = reflRay;
-    float hemi = smoothstep(0, 0.06f, reflRay.y) * waterTopSide;
+    float3 reflVec = normalize(float3(reflRay.x, max(reflRay.y, 0.002f), reflRay.z));
+    float hemi = smoothstep(-0.01f, 0.02f, reflRay.y) * waterTopSide;
 
     // Blend wave normals into the reflection ray without extra samples.
     float normalSmooth = 0.34f + 0.18f * SmootherStep01(saturate((waterViewDistance - 1500.0f) / 12000.0f));
@@ -813,15 +813,18 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     // Legacy and Ocean water.
     float skyWeight = skyValid * hemi;
 
-    float3 geoColor = skyReflection;
+    float isUpwardSkyRay = smoothstep(0.10f, 0.35f, geoDir.y);
+    float3 geometryMissFallback = sceneRefr * 0.40f;
+    float3 geoColor = lerp(geometryMissFallback, skyReflection, isUpwardSkyRay);
     float3 geoWorld = Input.vWorldPosition;
     float geoValid = 0.0f;
     float geoSceneZ = 1000000.0f;
     float ssrConfidence = 0.0f;
+    SSRTraceResult trace = SSRCore_MissResult();
 
     if (ssrActive)
     {
-        SSRTraceResult trace = SSRCore_TraceWorldRay(
+        trace = SSRCore_TraceWorldRay(
             TX_Depth, Input.vWorldPosition, geoDir, RI_ViewProj, RI_ViewportSize,
             RI_Projection._43, RI_Projection._33,
             30000.0f, 24, 5, 2.0f, 350.0f, 0.001f);
@@ -833,6 +836,20 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             geoSceneZ = abs(LinearizeWaterDepth(TX_Depth.SampleLevel(SS_Linear, trace.hitUV, 0).r));
             geoWorld = Input.vWorldPosition + geoDir * geoSceneZ;
             ssrConfidence = saturate(trace.confidence);
+        }
+        else if (trace.edgeOcclusionWeight > 0.001f)
+        {
+            // Geometry miss where ray went behind foreground occluder (bridge, pier, dock, cliff)
+            // Extrude the edge color of that occluding geometry instead of leaking bright sky cubemap.
+            float3 edgeColor = TX_Scene.SampleLevel(SS_Linear, trace.edgeHitUV, 0).rgb;
+            float edgeFade = saturate(trace.edgeOcclusionWeight * 1.5f);
+            geoColor = lerp(geometryMissFallback, edgeColor, edgeFade);
+        }
+        else if (isUpwardSkyRay < 0.5f)
+        {
+            // Flat ray that missed geometry without edge occlusion:
+            // Strictly retain dark geometry miss fallback (sceneRefr * 0.40f), never sky!
+            geoColor = geometryMissFallback;
         }
     }
 
@@ -884,8 +901,18 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     processedLuma = dot(processedReflection, reflectionLumaWeights);
 
     float geometryHit = saturate(ssrConfidence);
-    float skyConf = saturate(skyWeight * lerp(.90f, .80f, rainAmount));
+    float skyConf = saturate(skyWeight * lerp(.90f, .80f, rainAmount) * isUpwardSkyRay);
     float3 skyBack = lerp(fallback, skyReflection, skyConf);
+
+    // If SSR missed on geometry (e.g. under bridges, docks, piers, or against steep cliffs),
+    // attenuate the bright sky cubemap fallback towards the local water bed / scene tone.
+    if (ssrActive && geoValid < 0.5f)
+    {
+        float waterEdgeOcclusion = saturate(trace.edgeOcclusionWeight * 1.6f);
+        float flatGeometryMiss = 1.0f - isUpwardSkyRay;
+        float geometryMissAttenuation = max(waterEdgeOcclusion, flatGeometryMiss);
+        skyBack = lerp(skyBack, geometryMissFallback, geometryMissAttenuation * 0.90f);
+    }
     float skyBackLuma = max(dot(skyBack, reflectionLumaWeights), .0001f);
     float nightEdgeFloor = lerp(
         .055f,

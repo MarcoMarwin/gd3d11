@@ -131,11 +131,25 @@ float4 PSMain(VS_OUTPUT input) : SV_TARGET
 {
     float3 dir = GetCubeFaceDirection(FaceIndex, input.vTexcoord);
 
-    float horizonFade = smoothstep(-0.12f, 0.06f, dir.y);
-    float3 skyDir = float3(dir.x, max(dir.y, 0.005f), dir.z);
-    skyDir = normalize(skyDir);
+    // Water and puddle reflections bounce upwards into the sky. For cubemap
+    // directions that dip towards or below the horizon (wave troughs, steep angles),
+    // clamp the elevation smoothly so we sample the horizon glow rather than the
+    // subterranean black void.
+    float horizonFade = smoothstep(-0.12f, 0.04f, dir.y);
+    float skyY = max(dir.y, 0.003f);
+    float3 skyDir = normalize(float3(dir.x, skyY, dir.z));
 
-    float3 worldPos = AC_SpherePosition + skyDir * AC_OuterRadius;
+    // Analytically intersect the view ray from camera position with the outer
+    // atmosphere sphere (radius AC_OuterRadius).
+    // In Gothic's atmosphere model, the camera is at AC_CameraPos (0, 820000, 0)
+    // relative to AC_SpherePosition (center of the earth).
+    float B = 2.0f * dot(AC_CameraPos, skyDir);
+    float C = dot(AC_CameraPos, AC_CameraPos) - AC_OuterRadius * AC_OuterRadius;
+    float det = max(0.0f, B * B - 4.0f * C);
+    float tFar = 0.5f * (-B + sqrt(det));
+
+    float3 spherePoint = AC_CameraPos + skyDir * tFar;
+    float3 worldPos = AC_SpherePosition + spherePoint;
 
     float3 atmoColor = ApplyAtmosphericScatteringSky(worldPos) * 2.0f;
 
@@ -161,6 +175,7 @@ float4 PSMain(VS_OUTPUT input) : SV_TARGET
         atmoColor = lerp(atmoColor, rainClouds.rgb, rainClouds.a * rainCloudWeight);
     }
 
+    // Keep lower hemisphere smoothly grounded without harsh seams
     float3 groundAmbient = atmoColor * 0.35f;
     atmoColor = lerp(groundAmbient, atmoColor, horizonFade);
 
