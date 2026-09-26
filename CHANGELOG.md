@@ -1,3 +1,25 @@
+## Build 237
+- **Temporal SSR Reprojection (Previous Frame SSR) für Wasser & Pfützen:**
+  - *Gemeinsamer 2-Stufen-Raymarcher (`SSR.h`):*
+    - Neues Flag `isPrevFrame` in `SSRTraceResult` signalisiert Geometrietreffer im vorherigen Frame.
+    - Implementierung von `SSRCore_TraceWorldRayTemporal` und `SSRCore_TraceWorldRayTemporalIgnoreObjectEdges`:
+      - **Stufe 1 (Current Frame):** Strahlen suchen wie gewohnt zuerst Geometrie im sichtbaren Bildschirmbereich (`TX_Depth`).
+      - **Stufe 2 (Previous Frame Reprojection):** Verlässt ein Strahl den aktuellen Bildschirm (z. B. nach oben beim Senken des Blicks auf den Boden), wird die 3D-Weltposition über die Vorframe-Matrix `SSR_PrevViewProj` in den Vorframe projiziert und tastet dort `TX_PrevDepth` ab.
+      - Treffer in der Vorframe-Tiefe erfassen Gebäude, Bäume und Geometrie aus dem vorherigen Frame mit nahtloser Subpixel-Refinement-Verfeinerung und Abstandsgewichtung (`confidence = edgeFade * distanceFade * 0.85f`).
+      - **Stufe 3 (Umgebungs-Fallback):** Verfehlen beide Frames, blendet das SSR weich in die Dynamic Sky Cubemap (bei offenem Himmel) bzw. den lokalen Szenen-/Bodenfarbton (unter Dächern/an Wänden) über.
+    - Vollständige Abwärtskompatibilität über Wrapper-Funktionen `SSRCore_TraceWorldRay` und `SSRCore_TraceWorldRayIgnoreObjectEdges`.
+  - *Wasser-Reflexionen (`PS_Water.hlsl`):*
+    - Bindung von `cbuffer SSRTemporalInfo : register(b5)` sowie Texturen `TX_PrevScene` (`t9`) und `TX_PrevDepth` (`t10`).
+    - Bei `trace.isPrevFrame > 0.5f` wird die gespiegelte Farbe direkt aus `TX_PrevScene` und die Tiefe aus `TX_PrevDepth` bezogen, sodass Seen und Ozeanwasser auch bei Neigung der Kamera nach unten Gebäude und Ufergeometrie stabil weiter spiegeln.
+  - *Wet-Ground-SSR (`PS_PFX_WetGroundSSR.hlsl`):*
+    - Bindung von `cbuffer SSRTemporalInfo : register(b1)` sowie Texturen `TX_PrevScene` (`t9`) und `TX_PrevDepth` (`t10`).
+    - Puddle-Hits bei Kameraschwenks nach unten schöpfen die Geometriefarbe aus `TX_PrevScene`, wodurch plötzliche Reflexionsabrisse von Häuserwänden vor Pfützen verhindert werden.
+- **C++ Engine-Infrastruktur (`D3D11GraphicsEngine`, `D3D11PfxRenderer`, `ConstantBufferStructs.h`):**
+  - *Pufferverwaltung:* Allokation von `PreviousSceneBuffer` (HDR-Szenenfarbe) und `PreviousDepthBuffer` (Typeless R32 Tiefe) in Renderauflösung.
+  - *Frame-Synchronisation:* In `D3D11GraphicsEngine::StorePrevViewProjMatrix()` werden die Puffer am Frame-Ende per hardwarebeschleunigtem `CopyResource` synchronisiert, abgestimmt auf `m_PrevViewProjMatrix`.
+  - *Konstanter Puffer `SSRTemporalInfo`:* Dedizierte 80-Byte-Struktur `SSRTemporalConstantBuffer` ohne Veränderung bestehender CBuffer-Größen (`WetGroundSSRConstantBuffer` bleibt 288 Bytes, `RefractionInfoConstantBuffer` bleibt 224 Bytes), wodurch Binär- und Laufzeitkompatibilität mit bestehenden Renderer-DLLs gewahrt bleibt.
+  - *Shader-Bindings:* Bereitstellung von `TX_PrevScene` und `TX_PrevDepth` in `DrawWaterSurfaces` und `RenderWetGroundSSR`.
+
 ## Build 236
 - **CSM-Schatten / Schutz massiver Weltgeometrie & Kaskaden-Weichzeichnung:**
   - *Umbra-Schutz & Massive-Blocker-Footprint (`ShadowSampling.h`):*

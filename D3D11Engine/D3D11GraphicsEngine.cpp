@@ -5722,6 +5722,26 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
     }
     const RGResourceHandle waterCoverageResource = graph.ImportResource(
         L"WaterCoverage", WaterCoverageBuffer.get() );
+
+    const auto ssrHistorySize = GetResolution();
+    if ( !PreviousSceneBuffer
+        || PreviousSceneBuffer->GetSizeX() != ssrHistorySize.x
+        || PreviousSceneBuffer->GetSizeY() != ssrHistorySize.y ) {
+        PreviousSceneBuffer = std::make_unique<RenderToTextureBuffer>(
+            GetDevice().Get(), ssrHistorySize.x, ssrHistorySize.y, GetBackBufferFormat(),
+            nullptr, DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN, 1, 1,
+            D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE );
+        SetDebugName( PreviousSceneBuffer->GetTexture().Get(), "Previous Scene Buffer" );
+    }
+    if ( !PreviousDepthBuffer
+        || PreviousDepthBuffer->GetSizeX() != ssrHistorySize.x
+        || PreviousDepthBuffer->GetSizeY() != ssrHistorySize.y ) {
+        PreviousDepthBuffer = std::make_unique<RenderToTextureBuffer>(
+            GetDevice().Get(), ssrHistorySize.x, ssrHistorySize.y, DXGI_FORMAT_R32_TYPELESS,
+            nullptr, DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R32_FLOAT, 1, 1,
+            D3D11_BIND_SHADER_RESOURCE );
+        SetDebugName( PreviousDepthBuffer->GetTexture().Get(), "Previous Depth Buffer" );
+    }
     const bool fsr3ActiveForReactiveMask = fsr3UpscalingActive;
     // Keep waterfall particles out of the compressed scene color path for
     // both HDR modes. HDR frames combine the overlay before luminance/bloom;
@@ -7375,6 +7395,18 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
         WaterDisplacementConstantBuffer wdcb = {};
         FillWaterDisplacementInfo( wdcb );
         ActivePS->GetBuffer( "WaterDisplacementInfo" ).Update( &wdcb ).Bind();
+
+        // Bind previous scene and depth for temporal SSR:
+        ID3D11ShaderResourceView* prevResources[2] = {
+            PreviousSceneBuffer ? PreviousSceneBuffer->GetShaderResView().Get() : nullptr,
+            PreviousDepthBuffer ? PreviousDepthBuffer->GetShaderResView().Get() : nullptr
+        };
+        GetContext()->PSSetShaderResources( 9, 2, prevResources );
+
+        SSRTemporalConstantBuffer ssrCB = {};
+        ssrCB.SSR_PrevViewProj = m_PrevViewProjMatrix;
+        ssrCB.SSR_TemporalEnable = (PreviousSceneBuffer != nullptr) ? 1.0f : 0.0f;
+        ActivePS->GetBuffer( "SSRTemporalInfo" ).Update( &ssrCB ).Bind();
 
         // Bind the simple reflection cube as a safe fallback. The water shader controls
         // its visibility: full strength when Water Effects or dynamic SSR are off,
@@ -12252,6 +12284,13 @@ void D3D11GraphicsEngine::StorePrevViewProjMatrix() {
         projF._23 = 0;
         XMMATRIX viewProj = XMMatrixMultiply( XMLoadFloat4x4( &projF ), view );
         XMStoreFloat4x4( &m_PrevViewProjMatrix, viewProj );
+    }
+
+    if ( PreviousSceneBuffer && HDRBackBuffer && HDRBackBuffer->GetTexture() ) {
+        GetContext()->CopyResource( PreviousSceneBuffer->GetTexture().Get(), HDRBackBuffer->GetTexture().Get() );
+    }
+    if ( PreviousDepthBuffer && DepthStencilBufferCopy && DepthStencilBufferCopy->GetTexture() ) {
+        GetContext()->CopyResource( PreviousDepthBuffer->GetTexture().Get(), DepthStencilBufferCopy->GetTexture().Get() );
     }
 }
 

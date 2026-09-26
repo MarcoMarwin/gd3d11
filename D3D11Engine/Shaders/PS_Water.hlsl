@@ -45,6 +45,13 @@ cbuffer WaterDisplacementInfo : register(b4)
     float4 WD_Params;
 };
 
+cbuffer SSRTemporalInfo : register(b5)
+{
+    float4x4 SSR_PrevViewProj;
+    float SSR_TemporalEnable;
+    float3 SSR_Pad;
+};
+
 float LinearizeWaterDepth(float d)
 {
     if (d <= 0.000001f) return 1000000.0f;
@@ -62,6 +69,8 @@ Texture2D TX_Scene : register(t5);
 Texture2D TX_LowClouds : register(t6);
 Texture2D TX_MaterialClass : register(t7);
 Texture2D TX_WaterCoverage : register(t8);
+Texture2D TX_PrevScene : register(t9);
+Texture2D TX_PrevDepth : register(t10);
 
 static const float WATER_DEEP_WATER_DEPTH = 100.0f;
 static const float WATER_SHORE_RING_RADIUS = 75.0f;
@@ -824,16 +833,28 @@ PS_OUTPUT PSMain(PS_INPUT Input)
 
     if (ssrActive)
     {
-        trace = SSRCore_TraceWorldRay(
-            TX_Depth, Input.vWorldPosition, geoDir, RI_ViewProj, RI_ViewportSize,
+        trace = SSRCore_TraceWorldRayTemporal(
+            TX_Depth, TX_PrevDepth,
+            Input.vWorldPosition, geoDir,
+            RI_ViewProj, SSR_PrevViewProj,
+            RI_ViewportSize,
             RI_Projection._43, RI_Projection._33,
-            30000.0f, 24, 5, 2.0f, 350.0f, 0.001f);
+            30000.0f, 24, 5, 2.0f, 350.0f, 0.001f,
+            0.0f, SSR_TemporalEnable);
 
         if (trace.hit > 0.5f && trace.confidence > 0.0f)
         {
             geoValid = 1.0f;
-            geoColor = TX_Scene.SampleLevel(SS_Linear, trace.hitUV, 0).rgb;
-            geoSceneZ = abs(LinearizeWaterDepth(TX_Depth.SampleLevel(SS_Linear, trace.hitUV, 0).r));
+            if (trace.isPrevFrame > 0.5f)
+            {
+                geoColor = TX_PrevScene.SampleLevel(SS_Linear, trace.hitUV, 0).rgb;
+                geoSceneZ = abs(LinearizeWaterDepth(TX_PrevDepth.SampleLevel(SS_Linear, trace.hitUV, 0).r));
+            }
+            else
+            {
+                geoColor = TX_Scene.SampleLevel(SS_Linear, trace.hitUV, 0).rgb;
+                geoSceneZ = abs(LinearizeWaterDepth(TX_Depth.SampleLevel(SS_Linear, trace.hitUV, 0).r));
+            }
             geoWorld = Input.vWorldPosition + geoDir * geoSceneZ;
             ssrConfidence = saturate(trace.confidence);
         }

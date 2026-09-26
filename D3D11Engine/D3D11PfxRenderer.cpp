@@ -166,6 +166,20 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
 
     ID3D11ShaderResourceView* reflectionCubeSRV = engine->ReflectionCube.Get();
     context->PSSetShaderResources( 8, 1, &reflectionCubeSRV );
+
+    auto* prevScene = engine->GetPreviousSceneBuffer();
+    auto* prevDepth = engine->GetPreviousDepthBuffer();
+    ID3D11ShaderResourceView* prevResources[2] = {
+        prevScene ? prevScene->GetShaderResView().Get() : nullptr,
+        prevDepth ? prevDepth->GetShaderResView().Get() : nullptr
+    };
+    context->PSSetShaderResources( 9, 2, prevResources );
+
+    SSRTemporalConstantBuffer ssrCB = {};
+    ssrCB.SSR_PrevViewProj = engine->GetPrevViewProjMatrix();
+    ssrCB.SSR_TemporalEnable = (prevScene != nullptr) ? 1.0f : 0.0f;
+    ps->GetBuffer( "SSRTemporalInfo" ).Update( &ssrCB ).Bind();
+
     ID3D11SamplerState* samplers[3] = { engine->GetClampSamplerState(), shadowMaps->GetShadowmapSampler(), engine->GetCubeSamplerState() };
     context->PSSetSamplers( 0, 3, samplers );
     engine->SetDefaultStates();
@@ -179,8 +193,8 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
     engine->SetViewport( ViewportInfo( 0, 0, resolution ) );
     DrawFullScreenQuad();
 
-    ID3D11ShaderResourceView* nullResources[9] = {};
-    context->PSSetShaderResources( 0, 9, nullResources );
+    ID3D11ShaderResourceView* nullResources[11] = {};
+    context->PSSetShaderResources( 0, 11, nullResources );
     ID3D11SamplerState* restoredSamplers[3] = { previousSampler0.Get(), previousSampler1.Get(), previousSampler2.Get() };
     context->PSSetSamplers( 0, 3, restoredSamplers );
     context->OMSetRenderTargets( 1, previousRTV.GetAddressOf(), previousDSV.Get() );

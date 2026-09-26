@@ -238,6 +238,8 @@ public:
     RenderToDepthStencilBuffer* GetDepthBuffer() const { return DepthStencilBuffer.get(); }
     RenderToTextureBuffer* GetDepthBufferCopy() const { return DepthStencilBufferCopy.get(); }
     RenderToTextureBuffer* GetHDRBackBufferPtr() const { return HDRBackBuffer.get(); }
+    RenderToTextureBuffer* GetPreviousSceneBuffer() const { return PreviousSceneBuffer.get(); }
+    RenderToTextureBuffer* GetPreviousDepthBuffer() const { return PreviousDepthBuffer.get(); }
 
     /** Returns the HDRBackbuffer for regular geometry and effects */
     RenderToTextureBuffer& GetHDRBackBuffer() const { return *HDRBackBuffer; }
@@ -762,6 +764,8 @@ private:
     std::unique_ptr<D3D11TemporalState> TemporalState;
     std::unique_ptr<RenderToTextureBuffer> RainExclusionMaskBuffer;
     std::unique_ptr<RenderToTextureBuffer> WaterCoverageBuffer;
+    std::unique_ptr<RenderToTextureBuffer> PreviousSceneBuffer;
+    std::unique_ptr<RenderToTextureBuffer> PreviousDepthBuffer;
     XMFLOAT4X4 m_PrevViewProjMatrix;
     
     INT2 NewResolution;
