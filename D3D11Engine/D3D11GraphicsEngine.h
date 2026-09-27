@@ -538,8 +538,6 @@ public:
     int m_ActiveCubemapFace = 0;
     bool m_CubemapNeedsFullUpdate = true;
     DirectX::XMFLOAT3 m_LastCubemapCamPos = { 0.0f, 0.0f, 0.0f };
-    float m_CubemapDormantMoveDist = 0.0f;
-    bool m_CubemapWasDormant = false;
     int m_CubemapIdleFrameCounter = 0;
     void CreateDynamicSkyCubemapResources();
     void RenderDynamicSkyCubemap();

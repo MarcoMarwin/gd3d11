@@ -10957,41 +10957,9 @@ void D3D11GraphicsEngine::RenderDynamicSkyCubemap() {
     if ( !psSkyCube || !vsPfx )
         return;
 
-    // ------------------------------------------------------------------
-    // 1. Demand-Driven Gating (Dormant Mode):
-    // Check if any reflection receiver exists in this frame:
-    // - Visible water in camera frustum (FrameWaterSurfaces populated by culler)
-    // - Wet ground SSR / procedural rain puddles (EnableRain + SceneWetness > 0)
-    // If neither is present, not a single shader in the pipeline samples
-    // the cubemap. Skip 100% of rendering to save GPU and CPU work!
-    // ------------------------------------------------------------------
-    const auto& rendererState = Engine::GAPI->GetRendererState();
-    const bool hasVisibleWater = !FrameWaterSurfaces.empty();
-    const bool hasWetGround = ( rendererState.RendererSettings.EnableRain && Engine::GAPI->GetSceneWetness() > 1e-6f );
-    const bool needsReflectionCubemap = hasVisibleWater || hasWetGround;
-
     XMVECTOR camPos = Engine::GAPI->GetCameraPositionXM();
     XMVECTOR lastCamPos = XMLoadFloat3( &m_LastCubemapCamPos );
     float moveDist = XMVectorGetX( XMVector3Length( camPos - lastCamPos ) );
-
-    if ( !needsReflectionCubemap ) {
-        // Track accumulated movement while dormant so when water or puddles
-        // appear, we know if the camera translated significantly.
-        m_CubemapDormantMoveDist += moveDist;
-        XMStoreFloat3( &m_LastCubemapCamPos, camPos );
-        m_CubemapWasDormant = true;
-        return;
-    }
-
-    // Waking up from dormant mode:
-    if ( m_CubemapWasDormant ) {
-        if ( m_CubemapDormantMoveDist > 1500.0f ) {
-            // Player moved >15m while dormant: refresh immediately to avoid ghosting
-            m_CubemapNeedsFullUpdate = true;
-        }
-        m_CubemapDormantMoveDist = 0.0f;
-        m_CubemapWasDormant = false;
-    }
 
     // Detect camera teleport or world change (>50m jump in a single frame)
     if ( moveDist > 5000.0f ) {
@@ -10999,7 +10967,7 @@ void D3D11GraphicsEngine::RenderDynamicSkyCubemap() {
     }
 
     // ------------------------------------------------------------------
-    // 2. Adaptive Stationary Throttling:
+    // Adaptive Stationary Throttling:
     // The cubemap is world-axis aligned (+X, -X, +Y, -Y, +Z, -Z) and strictly
     // invariant to camera rotation. When the camera is stationary in space
     // (moveDist < 2.0f, standing or looking around in place), surrounding
@@ -11092,10 +11060,13 @@ void D3D11GraphicsEngine::RenderDynamicSkyCubemap() {
         Context->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
 
         // Dynamically scale blend alpha with camera translation speed:
+        // Stationary: 1.0 (immediate full transfer of the throttled face update)
         // Walking (~3-5cm/f): ~0.20 (silky smooth EMA)
         // Running (~10-15cm/f): ~0.25 - 0.30
         // Fast acrobatics/falling: up to 0.40
-        float blendAlpha = std::clamp( 0.20f + ( moveDist / 50.0f ) * 0.15f, 0.20f, 0.40f );
+        float blendAlpha = isCameraMoving
+            ? std::clamp( 0.20f + ( moveDist / 50.0f ) * 0.15f, 0.20f, 0.40f )
+            : 1.0f;
 
         struct SkyCubemapFaceData {
             int FaceIndex;

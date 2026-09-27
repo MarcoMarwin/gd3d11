@@ -105,8 +105,10 @@ SSRTraceResult SSRCore_TraceWorldRay(
         float screenEdgeWeight = SSRCore_CalculateEdgeFade(currentUV, edgeFadeWidth);
         float currentSceneZ = SSRCore_LoadSceneZ(depthTexture, currentUV, viewportSize, projectionZ, projectionW);
         if (currentSceneZ <= 1e-7f) {
-            result.skyUV = currentUV;
-            result.skyWeight = screenEdgeWeight;
+            if (screenEdgeWeight > result.skyWeight) {
+                result.skyUV = currentUV;
+                result.skyWeight = screenEdgeWeight;
+            }
             previousPosition = currentPosition;
             previousDelta = -1.0f;
             previousSceneZ = 0.0f;
@@ -235,8 +237,10 @@ SSRTraceResult SSRCore_TraceWorldRayIgnoreObjectEdges(
         float screenEdgeWeight = SSRCore_CalculateEdgeFade(currentUV, edgeFadeWidth);
         float currentSceneZ = SSRCore_LoadSceneZ(depthTexture, currentUV, viewportSize, projectionZ, projectionW);
         if (currentSceneZ <= 1e-7f) {
-            result.skyUV = currentUV;
-            result.skyWeight = screenEdgeWeight;
+            if (screenEdgeWeight > result.skyWeight) {
+                result.skyUV = currentUV;
+                result.skyWeight = screenEdgeWeight;
+            }
             previousPosition = currentPosition;
             previousDelta = -1.0f;
             previousSceneZ = 0.0f;
