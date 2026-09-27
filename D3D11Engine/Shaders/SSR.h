@@ -87,7 +87,6 @@ SSRTraceResult SSRCore_TraceWorldRay(
     if (!SSRCore_ProjectWorldToUV(previousPosition, viewProj, previousUV, previousClipW)) return result;
     if (any(previousUV < 0.0f) || any(previousUV > 1.0f)) return result;
 
-    float originClipW = previousClipW;
     float previousSceneZ = SSRCore_LoadSceneZ(depthTexture, previousUV, viewportSize, projectionZ, projectionW);
     float previousDelta = previousSceneZ > 0.0f ? previousClipW - previousSceneZ : -1.0f;
     float travelled = startOffset;
@@ -105,18 +104,8 @@ SSRTraceResult SSRCore_TraceWorldRay(
         float screenEdgeWeight = SSRCore_CalculateEdgeFade(currentUV, edgeFadeWidth);
         float currentSceneZ = SSRCore_LoadSceneZ(depthTexture, currentUV, viewportSize, projectionZ, projectionW);
         if (currentSceneZ <= 1e-7f) {
-            if (screenEdgeWeight > result.skyWeight) {
-                result.skyUV = currentUV;
-                result.skyWeight = screenEdgeWeight;
-            }
-            previousPosition = currentPosition;
-            previousDelta = -1.0f;
-            previousSceneZ = 0.0f;
-            previousClipW = currentClipW;
-            continue;
-        }
-
-        if (currentSceneZ < originClipW - 35.0f) {
+            result.skyUV = currentUV;
+            result.skyWeight = screenEdgeWeight;
             previousPosition = currentPosition;
             previousDelta = -1.0f;
             previousSceneZ = 0.0f;
@@ -168,16 +157,10 @@ SSRTraceResult SSRCore_TraceWorldRay(
                     result.confidence = saturate(edgeFade * distanceFade);
                     return result;
                 }
-                if (result.edgeOcclusionWeight <= 0.001f && previousSceneZ > 1e-7f) {
-                    result.edgeHitUV = currentUV;
-                    result.edgeOcclusionWeight = screenEdgeWeight * saturate(1.0f - travelled / maxDistance);
-                }
-            } else {
-                previousPosition = currentPosition;
-                previousDelta = -1.0f;
-                previousSceneZ = 0.0f;
-                previousClipW = currentClipW;
-                continue;
+            }
+            if (result.edgeOcclusionWeight <= 0.001f && previousSceneZ > 1e-7f) {
+                result.edgeHitUV = currentUV;
+                result.edgeOcclusionWeight = screenEdgeWeight * saturate(1.0f - travelled / maxDistance);
             }
         }
         previousPosition = currentPosition;
@@ -219,7 +202,6 @@ SSRTraceResult SSRCore_TraceWorldRayIgnoreObjectEdges(
     if (!SSRCore_ProjectWorldToUV(previousPosition, viewProj, previousUV, previousClipW)) return result;
     if (any(previousUV < 0.0f) || any(previousUV > 1.0f)) return result;
 
-    float originClipW = previousClipW;
     float previousSceneZ = SSRCore_LoadSceneZ(depthTexture, previousUV, viewportSize, projectionZ, projectionW);
     float previousDelta = previousSceneZ > 0.0f ? previousClipW - previousSceneZ : -1.0f;
     float travelled = startOffset;
@@ -237,18 +219,8 @@ SSRTraceResult SSRCore_TraceWorldRayIgnoreObjectEdges(
         float screenEdgeWeight = SSRCore_CalculateEdgeFade(currentUV, edgeFadeWidth);
         float currentSceneZ = SSRCore_LoadSceneZ(depthTexture, currentUV, viewportSize, projectionZ, projectionW);
         if (currentSceneZ <= 1e-7f) {
-            if (screenEdgeWeight > result.skyWeight) {
-                result.skyUV = currentUV;
-                result.skyWeight = screenEdgeWeight;
-            }
-            previousPosition = currentPosition;
-            previousDelta = -1.0f;
-            previousSceneZ = 0.0f;
-            previousClipW = currentClipW;
-            continue;
-        }
-
-        if (currentSceneZ < originClipW - 35.0f) {
+            result.skyUV = currentUV;
+            result.skyWeight = screenEdgeWeight;
             previousPosition = currentPosition;
             previousDelta = -1.0f;
             previousSceneZ = 0.0f;
@@ -304,21 +276,22 @@ SSRTraceResult SSRCore_TraceWorldRayIgnoreObjectEdges(
                     result.confidence = saturate(edgeFade * distanceFade);
                     return result;
                 }
-                // Invalid crossings on NPC/VOB silhouettes must not become a broad
-                // edge-occlusion fallback. Valid SSR hits above are preserved.
-                bool objectEdge = materialTexture.Load(int3(
-                    clamp(int2(currentUV * viewportSize), int2(0, 0),
-                        int2(viewportSize) - 1), 0)).w < 0.0f;
-                if (!objectEdge && result.edgeOcclusionWeight <= 0.001f && previousSceneZ > 1e-7f) {
-                    result.edgeHitUV = currentUV;
-                    result.edgeOcclusionWeight = screenEdgeWeight * saturate(1.0f - travelled / maxDistance);
-                }
-            } else {
+            }
+            // Invalid crossings on NPC/VOB silhouettes must not become a broad
+            // edge-occlusion fallback. Valid SSR hits above are preserved.
+            bool objectEdge = materialTexture.Load(int3(
+                clamp(int2(currentUV * viewportSize), int2(0, 0),
+                    int2(viewportSize) - 1), 0)).w < 0.0f;
+            if (objectEdge) {
                 previousPosition = currentPosition;
                 previousDelta = -1.0f;
                 previousSceneZ = 0.0f;
                 previousClipW = currentClipW;
                 continue;
+            }
+            if (result.edgeOcclusionWeight <= 0.001f && previousSceneZ > 1e-7f) {
+                result.edgeHitUV = currentUV;
+                result.edgeOcclusionWeight = screenEdgeWeight * saturate(1.0f - travelled / maxDistance);
             }
         }
         previousPosition = currentPosition;
