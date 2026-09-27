@@ -10859,7 +10859,7 @@ void D3D11GraphicsEngine::RenderDynamicSkyCubemapFace( int face, GSky* sky, bool
             float extentX = vobInfo->LastRenderBBox.Max.x - vobInfo->LastRenderBBox.Min.x;
             float extentY = vobInfo->LastRenderBBox.Max.y - vobInfo->LastRenderBBox.Min.y;
             float extentZ = vobInfo->LastRenderBBox.Max.z - vobInfo->LastRenderBBox.Min.z;
-            float maxExtent = max( extentX, max( extentY, extentZ ) );
+            float maxExtent = std::max( extentX, std::max( extentY, extentZ ) );
             if ( maxExtent < 120.0f && vobDistSq > 1500.0f * 1500.0f ) {
                 continue; // tiny props (cups, torches, small boxes) culled beyond 15m
             }

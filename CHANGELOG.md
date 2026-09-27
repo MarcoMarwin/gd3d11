@@ -1,3 +1,8 @@
+## Build 241 (Korrekturpush)
+- **CI-Build-Fix: Behebung von C3861 ('max': identifier not found) (`D3D11GraphicsEngine.cpp`):**
+  - Beim Kompilieren unter MSVC mit `/D NOMINMAX` ist das klassische C-Makro `max` deaktiviert.
+  - In `RenderDynamicSkyCubemapFace` (Zeile 10862) wurde die Ermittlung der maximalen VOB-Ausdehnung für das Small-VOB-Culling von bare `max(extentX, max(extentY, extentZ))` auf `std::max(extentX, std::max(extentY, extentZ))` umgestellt.
+
 ## Build 240
 - **Pfützen-SSR: Beseitigung vertikaler Verzerrungsstreifen & verbesserte Gebirgs-Ersatzdarstellung (`PS_PFX_WetGroundSSR.hlsl`, `D3D11GraphicsEngine.cpp`):**
   - *Top-Edge-Clamping-Unterdrückung:* Wenn Geometrie (z. B. Häuserfassaden, Fensterrahmen, Vordächer) beim Senken des Blicks nach oben aus dem Bildrand wandert, fingen SSR-Reflexionsstrahlen bisher die oberste Pixelzeile des Viewports ein und zogen sie als vertikale 1D-Streifen über die gesamte Pfütze nach unten. Eine neue Randabstandsprüfung (`topEdgeDistance = reflectedUVCandidate.y`) mit sanfter Ausblendung (`smoothstep(0.015f, 0.075f, topEdgeDistance)`) und vollständiger Treffer-Verwerfung bei $y \le 0.015$ eliminiert diese Streifen artefaktfrei.
