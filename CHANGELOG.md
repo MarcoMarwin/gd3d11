@@ -1,3 +1,7 @@
+## Build 245
+- **Korrekturpush (Fehlgeschlagener GitHub-Build nach Build 244):**
+  - Behebung von Compilerfehlern in `D3D11GraphicsEngine.cpp`: Korrektur der Gating-Bedingungen für `RenderDynamicWorldCubemap()`. Statt nicht existierender Member auf `rendererState` werden nun korrekt `Engine::GAPI->GetSceneWetness()`, `rendererSettings.EnableRain`, `rendererSettings.GetEffectiveRainPuddles()` und `rendererSettings.DynamicWorldCubemap` abgefragt.
+
 ## Build 244
 - **Wasser-Pipeline zu 100 % auf Build 236 zurückgesetzt (`PS_Water.hlsl`):**
   - *Vollständiger Rollback:* Rückkehr zum bewährten, ruhigen und physikalisch stimmigen Stand aus Build 236.

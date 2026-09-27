@@ -11073,8 +11073,8 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
 
     // Strict gating: ONLY compute world cubemap when it is actually raining AND puddles are active!
     // When dry or puddles are off: 0% CPU/GPU overhead, 0 draw calls, 0 depth clears.
-    const bool isRaining = ( sky->GetAtmosphereCB().AC_RainFXWeight > 0.001f || rendererState.SceneWetness > 0.001f );
-    const bool puddlesActive = isRaining && rendererState.RendererSettings.EnableWetGroundSSR && rendererState.RendererSettings.ReflectionsEnabled;
+    const bool isRaining = ( sky->GetAtmosphereCB().AC_RainFXWeight > 0.001f || Engine::GAPI->GetSceneWetness() > 0.001f );
+    const bool puddlesActive = isRaining && rendererState.RendererSettings.EnableRain && rendererState.RendererSettings.GetEffectiveRainPuddles() && rendererState.RendererSettings.DynamicWorldCubemap;
     if ( !puddlesActive ) {
         m_WorldCubemapWasActive = false;
         return;
