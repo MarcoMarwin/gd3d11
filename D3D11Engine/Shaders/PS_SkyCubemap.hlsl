@@ -127,67 +127,22 @@ float4 RenderRainCloudDeck(float3 worldPosition)
     return float4(cloudColor, opacity);
 }
 
-float CalculateMountainCrest(float azim)
+float3 RenderAtmosphericHorizon(float3 dir, float3 skyColor)
 {
-    float m1 = sin(azim * 2.0f + 0.5f) * 0.045f;
-    float m2 = cos(azim * 5.0f - 1.2f) * 0.030f;
-    float m3 = sin(azim * 11.0f + 2.1f) * 0.018f;
-    float m4 = cos(azim * 23.0f - 0.7f) * 0.009f;
-    float m5 = sin(azim * 47.0f + 1.8f) * 0.004f;
-    float raw = m1 + m2 + m3 + m4 + m5;
-    float ridge = 0.035f - abs(m2 * 0.8f + m3 * 0.6f);
-    return max(raw + ridge * 0.5f + 0.015f, -0.010f);
-}
+    // Natural atmospheric horizon & grounded fog transition:
+    // Below the horizon (dir.y < 0), smoothly blend the sky horizon glow
+    // into a grounded haze/ambient tone without artificial procedural mountain ridges.
+    // The real 3D world geometry (terrain, cliffs, mountains, trees, houses) is rendered
+    // in Stage 2 directly on top with depth testing.
+    float horizonGlow = smoothstep(-0.15f, 0.05f, dir.y);
+    float3 groundAmbient = skyColor * 0.45f + float3(0.015f, 0.020f, 0.025f) * AC_NightFogBrightness;
 
-float3 RenderTerrainHorizon(float3 dir, float3 skyColor, float azim)
-{
-    float crest = CalculateMountainCrest(azim);
+    // During rain, dense fog merges the horizon seamlessly
+    float rainHaze = saturate(AC_RainFXWeight);
+    float3 fogColor = lerp(skyColor * 0.70f, float3(0.18f, 0.20f, 0.22f), rainHaze);
+    groundAmbient = lerp(groundAmbient, fogColor, rainHaze * 0.65f);
 
-    // Above the highest mountain ridge, purely sky
-    if (dir.y > crest + 0.035f)
-        return skyColor;
-
-    // Mountain surface normal derived from horizontal crest derivative
-    float dElev = CalculateMountainCrest(azim + 0.025f) - CalculateMountainCrest(azim - 0.025f);
-    float3 mountainNormal = normalize(float3(-dir.z * dElev * 10.0f - dir.x * 0.40f, 0.82f, dir.x * dElev * 10.0f - dir.z * 0.40f));
-
-    // Directional sunlight & moonlight
-    float3 sunDir = normalize(AC_LightPos);
-    float NdotL = max(dot(mountainNormal, sunDir), 0.0f);
-    float3 moonDir = normalize(AC_MoonPos);
-    float NdotM = max(dot(mountainNormal, moonDir), 0.0f);
-
-    // Sun illumination with warm sunrise/sunset alpenglow
-    float sunElev = saturate(AC_LightPos.y * 3.5f + 0.10f);
-    float3 sunColor = lerp(float3(1.45f, 0.75f, 0.42f), float3(1.15f, 1.10f, 1.0f), smoothstep(0.05f, 0.35f, AC_LightPos.y));
-    float3 directSun = sunColor * NdotL * sunElev * AC_SunVisibility;
-
-    // Cool moonlight for night
-    float3 directMoon = float3(0.08f, 0.12f, 0.18f) * NdotM * AC_MoonVisibility;
-
-    // Ambient light from sky dome and nocturnal fog
-    float3 ambientLight = skyColor * 0.32f + float3(0.03f, 0.04f, 0.05f) * AC_NightFogBrightness;
-
-    // Multi-tier terrain albedo: Granite peaks -> pine forest slopes -> dark valley earth
-    float slopeDepth = saturate((crest - dir.y) * 12.0f);
-    float3 rockColor = float3(0.26f, 0.25f, 0.23f);
-    float3 forestColor = float3(0.08f, 0.14f, 0.07f);
-    float3 groundColor = float3(0.16f, 0.14f, 0.11f);
-
-    float3 albedo = lerp(rockColor, forestColor, smoothstep(0.10f, 0.55f, slopeDepth));
-    albedo = lerp(albedo, groundColor, smoothstep(0.55f, 1.0f, slopeDepth));
-
-    // Total lit terrain
-    float3 litTerrain = albedo * (ambientLight + directSun + directMoon);
-
-    // Distance aerial haze / fog
-    float hazeFactor = lerp(0.35f, 0.85f, saturate(AC_RainFXWeight));
-    float3 fogColor = lerp(skyColor * 0.75f, float3(0.20f, 0.22f, 0.24f), saturate(AC_RainFXWeight));
-    litTerrain = lerp(litTerrain, fogColor, hazeFactor * 0.45f);
-
-    // Anti-aliased crest transition against the sky
-    float crestTransition = smoothstep(crest - 0.005f, crest + 0.005f, dir.y);
-    return lerp(litTerrain, skyColor, crestTransition);
+    return lerp(groundAmbient, skyColor, horizonGlow);
 }
 
 float4 PSMain(VS_OUTPUT input) : SV_TARGET
@@ -237,9 +192,8 @@ float4 PSMain(VS_OUTPUT input) : SV_TARGET
         atmoColor = lerp(atmoColor, rainClouds.rgb, rainClouds.a * rainCloudWeight);
     }
 
-    // Integrate dynamic 360-degree terrain, mountain silhouettes and grounded horizon
-    float azim = atan2(dir.z, dir.x);
-    float3 finalCubemapColor = RenderTerrainHorizon(dir, atmoColor, azim);
+    // Natural atmospheric horizon transition for Stage 1 sky dome
+    float3 finalCubemapColor = RenderAtmosphericHorizon(dir, atmoColor);
 
     return float4(max(finalCubemapColor, 0.0f), 1.0f);
 }

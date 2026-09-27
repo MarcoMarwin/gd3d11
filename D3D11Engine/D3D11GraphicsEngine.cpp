@@ -10692,9 +10692,17 @@ void D3D11GraphicsEngine::RenderDynamicSkyCubemapFace( int face, GSky* sky ) {
     };
 
     XMVECTOR p = Engine::GAPI->GetCameraPositionXM();
+    oCGame* game = oCGame::GetGame();
+    oCNPC* player = oCGame::GetPlayer();
+    if ( player ) {
+        // Center cubemap projection at player chest level (~1.2m above feet)
+        // This eliminates perspective disparity for puddles and water on the ground!
+        p = XMVectorAdd( player->GetPositionWorldXM(), XMVectorSet( 0.0f, 120.0f, 0.0f, 0.0f ) );
+    }
+
     XMVECTOR lookAt = XMVectorAdd( p, c_FaceLookDirs[face] );
     XMMATRIX crView = XMMatrixLookAtLH( p, lookAt, c_FaceUpDirs[face] );
-    const float cubemapMaxRange = 6000.0f; // 60 meters radius around player
+    const float cubemapMaxRange = 25000.0f; // 250 meters for terrain, mountains, cliffs
     XMMATRIX crProj = XMMatrixPerspectiveFovLH( XM_PIDIV2, 1.0f, 15.0f, cubemapMaxRange );
 
     CameraReplacement cr;
@@ -10759,7 +10767,7 @@ void D3D11GraphicsEngine::RenderDynamicSkyCubemapFace( int face, GSky* sky ) {
     vsBufMPI.Update( &cbInstance, sizeof( cbInstance ) ).Bind();
 
     std::vector<WorldMeshSectionInfo*> sections;
-    Engine::GAPI->CollectVisibleSections( sections, &cr.frustum, true );
+    Engine::GAPI->CollectVisibleSections( sections, &cr.frustum, false );
 
     // A: Render World Mesh Sections (terrain, cliffs, houses, paths)
     for ( auto* section : sections ) {
@@ -10799,8 +10807,9 @@ void D3D11GraphicsEngine::RenderDynamicSkyCubemapFace( int face, GSky* sky ) {
         }
     }
 
-    // B: Render Static VOBs within sections (houses, huts, towers, walls, trees)
-    const float cubemapRangeSq = cubemapMaxRange * cubemapMaxRange;
+    // B: Render Static VOBs within sections (houses, huts, towers, walls, trees up to 100m)
+    const float cubemapVobRange = 10000.0f; // 100 meters
+    const float cubemapRangeSq = cubemapVobRange * cubemapVobRange;
     const XMVECTOR vRangeSquared = XMVectorReplicate( cubemapRangeSq );
 
     for ( auto* section : sections ) {

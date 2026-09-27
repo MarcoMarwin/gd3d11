@@ -799,7 +799,7 @@ WetGroundReflectionTrace TraceWetGroundReflection(
 
     float2 viewportSize = 1.0f / max(WG_InvResolution, float2(1e-6f, 1e-6f));
     float traceRoughness = saturate(hitRoughness);
-    float maxTraceDistance = lerp(3000.0f, 1800.0f, traceRoughness);
+    float maxTraceDistance = lerp(8000.0f, 4000.0f, traceRoughness);
     float traceThickness = lerp(22.0f, 36.0f, traceRoughness);
     SSRTraceResult trace;
     [branch]
@@ -882,6 +882,22 @@ WetGroundReflectionTrace TraceWetGroundReflection(
     if (trace.hit > 0.5f)
     {
         float2 reflectedUVCandidate = trace.hitUV + hitUVOffset;
+
+        // Suppress top-edge clamping artifacts:
+        // When geometry exits the top of the viewport (y near 0), rays hitting the screen boundary
+        // must not clamp and extrude the top texels into 1D vertical columns across the puddle.
+        float topEdgeDistance = reflectedUVCandidate.y;
+        float topEdgeSafety = smoothstep(0.015f, 0.075f, topEdgeDistance);
+        if (topEdgeSafety <= 0.001f)
+        {
+            trace.hit = 0.0f;
+            trace.confidence = 0.0f;
+        }
+        else
+        {
+            trace.confidence *= topEdgeSafety;
+        }
+
         float reflectedScreenFade = SSRCore_CalculateEdgeFade(reflectedUVCandidate, 0.10f);
         float2 reflectedUV = saturate(reflectedUVCandidate);
         float2 reflectedPixel = reflectedUV * viewportSize;
@@ -932,7 +948,20 @@ WetGroundReflectionTrace TraceWetGroundReflection(
     if (stableFallbackWeight > 0.0f)
     {
         float missingScreenReflection = 1.0f - screenSpaceConfidence;
-        float3 cubeRayDir = normalize(rayDirection);
+
+        // Parallax correction using virtual surrounding bounding proxy sphere:
+        // Ground-level puddle receivers sample the player-centered cubemap with vertical
+        // and horizontal parallax compensation, aligning surrounding walls, houses, and
+        // mountain massifs instead of aiming over roofs into empty sky.
+        float3 P_rel = wsPosition - WG_CameraPosition;
+        float b = dot(P_rel, rayDirection);
+        float proxyRadius = 3500.0f;
+        float c = dot(P_rel, P_rel) - proxyRadius * proxyRadius;
+        float d = max(b * b - c, 0.0f);
+        float tProxy = max(-b + sqrt(d), 0.0f);
+        float3 parallaxHitPos = P_rel + rayDirection * tProxy;
+        float3 cubeRayDir = normalize(lerp(rayDirection, parallaxHitPos, 0.75f));
+
         float3 rawCubeReflection = max(
             TX_ReflectionCube.SampleLevel(SS_Cube, cubeRayDir, 1.5f).rgb,
             0.0f);
@@ -949,14 +978,15 @@ WetGroundReflectionTrace TraceWetGroundReflection(
         // as sky-facing rays.
         float skyTargetWeight = validSkyFallback * smoothstep(0.10f, 0.65f, trace.skyWeight);
         float offscreenRayWeight = saturate(missingScreenReflection * (1.0f - trace.confidence));
-        float effectiveCubeTarget = max(skyTargetWeight, offscreenRayWeight * 0.85f);
+        float effectiveCubeTarget = max(skyTargetWeight, offscreenRayWeight * 0.95f);
         float rainExposureGround = GetRainExposure(wsPosition, reflectionNormal);
-        float outdoorSkyWeight = smoothstep(0.05f, 0.45f, rainExposureGround);
+        float outdoorSkyWeight = smoothstep(0.01f, 0.20f, rainExposureGround);
+        float effectiveLeakAttenuation = lerp(1.0f, skyLeakAttenuation, 0.50f * skyTargetWeight);
         float cubeFallbackMix = stableFallbackWeight
             * missingScreenReflection
             * effectiveCubeTarget
             * outdoorSkyWeight
-            * skyLeakAttenuation;
+            * effectiveLeakAttenuation;
 
         fallbackReflection = lerp(
             fallbackReflection,

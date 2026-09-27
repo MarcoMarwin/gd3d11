@@ -579,11 +579,9 @@ PS_OUTPUT PSMain(PS_INPUT Input)
 
     float3 viewDirection = normalize(Input.vWorldPosition - RI_CameraPosition);
     float waterViewDistance = abs(Input.vTexcoord2.y);
-    // Preserve the established V0 reflection composition nearby. The guaranteed
-    // environment fallback takes over only in the far field, with one shared
-    // transition for Oceanwater and Legacy water.
-    float farEnvironmentFallbackBlend = SmootherStep01(saturate(
-        (waterViewDistance - 2000.0f) / 22000.0f));
+    // The dynamic 3D World Cubemap provides full 360-degree environment coverage
+    // seamlessly across both near and far water, eliminating dead reflection zones.
+    float farEnvironmentFallbackBlend = 1.0f;
     float cameraBelowSurface = step(0.5f, WM_CameraUnderwater) * step(0.5f, WM_IsOceanWater);
     float waterTopSide = 1.0f - cameraBelowSurface;
     float waterRainTopSide = 1.0f - step(0.5f, WM_CameraUnderwater);
@@ -734,7 +732,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float cubeOnlyReflectionAmount = saturate(
         lerp(0.35f, 1.0f, reflectFresnel) * 0.5f * reflectFresnel)
         * waterReflectionSuppress;
-    float3 cubeOnlyReflectionColor = cube * lerp(1.0f, diffuse, 0.6f);
+    float3 cubeOnlyReflectionColor = cube * lerp(1.0f, diffuse, 0.28f);
     // Oceanwater should retain broad sky color instead of copying every small
     // diffuse-texture contrast into the reflection. Legacy keeps its original
     // response below.
@@ -814,7 +812,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float skyWeight = skyValid * hemi;
 
     float isUpwardSkyRay = smoothstep(0.10f, 0.35f, geoDir.y);
-    float3 geometryMissFallback = lerp(sceneRefr * 0.40f, cube, 0.75f);
+    float3 geometryMissFallback = cube;
     float3 geoColor = lerp(geometryMissFallback, skyReflection, isUpwardSkyRay);
     float3 geoWorld = Input.vWorldPosition;
     float geoValid = 0.0f;
@@ -848,7 +846,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         else if (isUpwardSkyRay < 0.5f)
         {
             // Flat ray that missed geometry without edge occlusion:
-            // Strictly retain dark geometry miss fallback (sceneRefr * 0.40f), never sky!
+            // Smoothly fall back to the 3D world cubemap.
             geoColor = geometryMissFallback;
         }
     }
@@ -980,9 +978,9 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             6000.0f);
         float oceanDerivative = max(fwidth(oceanThickness), 1.0f);
         float oceanShoreWidth = clamp(
-            max(80.0f, oceanDerivative * 1.35f),
-            80.0f,
-            220.0f);
+            max(25.0f, oceanDerivative * 1.35f),
+            25.0f,
+            75.0f);
         float oceanShore = SmootherStep01(saturate(
             (oceanThickness - 2.0f) / max(oceanShoreWidth - 2.0f, 1.0f)));
 
@@ -1065,17 +1063,14 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             * waterReflectionSuppress
             * ssrEnabled;
 
-        // Preserve V0 behavior nearby: valid geometry and live sky may reflect,
-        // but a missing screen-space source does not immediately inject the
-        // cubemap. The guaranteed cubemap fill is introduced only by the shared
-        // far-distance transition.
+        // The 3D World Cubemap provides seamless 360-degree environment fallback
+        // wherever screen-space geometry and sky are missing or off-screen.
         float oceanLiveSkyAvailability = saturate(skyWeight * ssrEnabled);
         float oceanSkyWeight = (1.0f - oceanGeometryCoverage)
             * oceanLiveSkyAvailability;
         float oceanUncoveredWeight = 1.0f - saturate(
             oceanGeometryCoverage + oceanSkyWeight);
-        float oceanCubeFallbackWeight = oceanUncoveredWeight
-            * farEnvironmentFallbackBlend;
+        float oceanCubeFallbackWeight = oceanUncoveredWeight;
         float oceanEnvironmentWeight = oceanSkyWeight
             + oceanCubeFallbackWeight;
         float oceanFarSkyAssist = SmootherStep01(saturate(
@@ -1361,7 +1356,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             clamp(legacyCenterThickness, 0.0f, 6000.0f),
             legacyDepthCollapse);
         float legacyShoreDerivative = max(fwidth(legacyWaterThickness), 1.0f);
-        float legacyShoreFadeEnd = clamp(max(65.0f, legacyShoreDerivative * 1.25f), 65.0f, 160.0f);
+        float legacyShoreFadeEnd = clamp(max(20.0f, legacyShoreDerivative * 1.25f), 20.0f, 60.0f);
         float legacyShoreVisibility = SmootherStep01(saturate((legacyWaterThickness - 1.0f) / max(legacyShoreFadeEnd - 1.0f, 1.0f)));
         // On vertical sheets, depth measures wall distance; keep it out of shoreline detection.
         legacyShoreVisibility = lerp(
@@ -1496,8 +1491,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             * legacyFarLiveSkyAvailability;
         float legacyFarUncoveredWeight = 1.0f - saturate(
             legacyFarGeometryWeight + legacyFarSkyWeight);
-        float legacyFarCubeWeight = legacyFarUncoveredWeight
-            * farEnvironmentFallbackBlend;
+        float legacyFarCubeWeight = legacyFarUncoveredWeight;
         float legacyFarCoverage = saturate(
             legacyFarGeometryWeight
             + legacyFarSkyWeight
@@ -1518,10 +1512,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             legacyColor,
             legacyFarReflection,
             legacyFarReflectionAmount * legacyFarCoverage);
-        float3 legacySsrFinalColor = lerp(
-            legacyNearSsrFinalColor,
-            legacyFarSsrFinalColor,
-            farEnvironmentFallbackBlend);
+        float3 legacySsrFinalColor = legacyFarSsrFinalColor;
         float3 legacyAdaptiveCubeOnlyColor = cubeOnlyReflectionColor;
         float legacyCubeOnlyAmount = cubeOnlyReflectionAmount
             * legacyShoreVisibility
