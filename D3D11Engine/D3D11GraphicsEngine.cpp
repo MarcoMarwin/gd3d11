@@ -11086,11 +11086,9 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
         m_WorldCubemapWasActive = true;
     }
 
-    // Interleaved cadence: update 1 face every 2 frames (halves GPU draw overhead during rain by 50%)
+    // Update cadence: 1 face every frame.
+    // Face 3 (-Y, ground) is omitted, so the full 360-degree environment updates completely in just 5 frames (smooth motion, no stutter).
     m_WorldCubemapFrameCounter++;
-    if ( ( m_WorldCubemapFrameCounter % 2 ) != 0 && !m_WorldCubemapNeedsFullUpdate ) {
-        return;
-    }
 
     auto psSkyCube = GetShaderManager().GetPShader( PShaderID::PS_SkyCubemap );
     auto vsPfx = GetShaderManager().GetVShader( VShaderID::VS_PFX );
@@ -11117,8 +11115,8 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
     XMVECTOR lastCamPos = XMLoadFloat3( &m_LastWorldCubemapCamPos );
     float distSq = XMVectorGetX( XMVector3LengthSq( camPos - lastCamPos ) );
 
-    // Detect camera teleport or world change (>50m jump)
-    if ( distSq > 5000.0f * 5000.0f ) {
+    // Detect significant camera translation (>25m jump) to refresh all faces
+    if ( distSq > 2500.0f * 2500.0f ) {
         m_WorldCubemapNeedsFullUpdate = true;
     }
 
@@ -11133,8 +11131,9 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
         m_WorldCubemapNeedsFullUpdate = false;
         m_ActiveWorldCubemapFace = 0;
     } else {
-        // Asymmetric sequence: prioritize horizontal faces (4, 0, 5, 1) and zenith (2). Face 3 is omitted.
-        static const int c_ActiveFaceSequence[] = { 4, 0, 5, 1, 4, 2, 5, 0, 4, 1, 5, 2 };
+        // Streamlined sequence for puddles: all 5 visible faces (+Z, +X, -Z, -X, +Y/zenith). Face 3 (ground) is omitted.
+        // Updates the entire 360-degree world in just 5 frames (smooth, no stutter).
+        static const int c_ActiveFaceSequence[] = { 4, 0, 5, 1, 2 };
         static const int c_NumSequenceFaces = sizeof( c_ActiveFaceSequence ) / sizeof( c_ActiveFaceSequence[0] );
 
         int face = c_ActiveFaceSequence[m_ActiveWorldCubemapFace % c_NumSequenceFaces];

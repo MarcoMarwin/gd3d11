@@ -164,7 +164,7 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
     context->PSSetShaderResources( 6, 1, &materialSRV );
     context->PSSetShaderResources( 7, 1, &lowCloudLayerSRV );
 
-    ID3D11ShaderResourceView* reflectionCubeSRV = ( engine->DynamicWorldCubemap && engine->DynamicWorldCubemap->GetShaderResView() )
+    ID3D11ShaderResourceView* reflectionCubeSRV = ( rendererSettings.DynamicWorldCubemap && engine->DynamicWorldCubemap && engine->DynamicWorldCubemap->GetShaderResView() )
         ? engine->DynamicWorldCubemap->GetShaderResView().Get()
         : engine->ReflectionCube.Get();
     context->PSSetShaderResources( 8, 1, &reflectionCubeSRV );

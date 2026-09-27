@@ -1340,8 +1340,11 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     float3 puddleWetNormal = normalize(
         puddlePlaneNormal + float3(rainNormalDistortion.x, 0.0f, rainNormalDistortion.y));
     float2 reflectionRippleOffset = rippleDistortion * float2(0.0040f, 0.0040f);
-    float materialTraceMask = saturate(materialWetMask) * (1.0f - smoothstep(0.70f, 0.98f, footCavityPresence));
     float puddleTraceMask = saturate(puddleWetMask * slopeWaterFade) * (1.0f - smoothstep(0.70f, 0.98f, footCavityPresence));
+    // Physically correct wet ground: where puddles of standing water exist, only the flat water surface reflects.
+    // Submerged soil underneath is diffuse and does not produce a second specular reflection.
+    // This completely eliminates double-contour ghosting in puddles and saves the entire material raymarch.
+    float materialTraceMask = saturate(materialWetMask) * saturate(1.0f - puddleTraceMask * 1.5f) * (1.0f - smoothstep(0.70f, 0.98f, footCavityPresence));
     float3 composedColor = surfaceColor;
 
     // Hard early-out: if reflections are disabled or neither wet material nor puddles need reflections,
