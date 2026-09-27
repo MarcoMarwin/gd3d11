@@ -533,10 +533,14 @@ public:
     /** Reflection */
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> ReflectionCube;
     std::unique_ptr<RenderToTextureBuffer> DynamicSkyCubemap;
+    std::unique_ptr<RenderToTextureBuffer> DynamicSkyCubemapRender;
     std::unique_ptr<RenderToDepthStencilBuffer> DynamicSkyDepthBuffer;
     int m_ActiveCubemapFace = 0;
     bool m_CubemapNeedsFullUpdate = true;
     DirectX::XMFLOAT3 m_LastCubemapCamPos = { 0.0f, 0.0f, 0.0f };
+    float m_CubemapDormantMoveDist = 0.0f;
+    bool m_CubemapWasDormant = false;
+    int m_CubemapIdleFrameCounter = 0;
     void CreateDynamicSkyCubemapResources();
     void RenderDynamicSkyCubemap();
     void RenderDynamicSkyCubemapFace( int face, GSky* sky, bool renderGeometry = true );

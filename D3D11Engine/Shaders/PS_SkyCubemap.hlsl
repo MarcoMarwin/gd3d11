@@ -10,11 +10,13 @@ Texture2D TX_Texture0 : register( t0 ); // Clouds
 Texture2D TX_Texture1 : register( t1 ); // Night / Stars
 Texture2D TX_Texture2 : register( t2 ); // Moon
 Texture2D TX_RainCloud : register( t3 ); // Rain clouds
+TextureCube TX_SourceCube : register( t4 ); // Source cubemap for temporal blending
 
 cbuffer SkyCubemapFaceBuffer : register( b0 )
 {
     int FaceIndex;
-    float3 FacePadding;
+    float BlendAlpha;
+    float2 FacePadding;
 };
 
 struct VS_OUTPUT
@@ -147,6 +149,17 @@ float3 RenderAtmosphericHorizon(float3 dir, float3 skyColor)
 
 float4 PSMain(VS_OUTPUT input) : SV_TARGET
 {
+    // Temporal crossfade blending pass:
+    // If BlendAlpha > 0.001f, sample the source cubemap face and output with BlendAlpha
+    // for hardware alpha blending into the destination cubemap face.
+    [branch]
+    if (BlendAlpha > 0.001f)
+    {
+        float3 dir = GetCubeFaceDirection(FaceIndex, input.vTexcoord);
+        float3 src = max(TX_SourceCube.SampleLevel(SS_Linear, dir, 0).rgb, 0.0f);
+        return float4(src, BlendAlpha);
+    }
+
     float3 dir = GetCubeFaceDirection(FaceIndex, input.vTexcoord);
 
     // Water and puddle reflections bounce upwards into the sky. For cubemap

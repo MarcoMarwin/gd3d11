@@ -541,41 +541,44 @@ float SampleCascadeShadowSoft(float4 vShadowSamplingPos, float2 projectedTexCoor
         // Continuous penumbra dissipation for extreme distances:
         // World geometry (mountains, cliffs, ridges, buildings) must NEVER dissolve into daylight,
         // even across long light-travel distances or during flat sunrise / sunset rays.
-        // Dissipation is strictly restricted to isolated micro-blockers (trees, foliage, poles).
+        // Dissipation is strictly restricted to isolated micro-blockers (trees, foliage, poles)
+        // in their non-umbra regions.
         float dissipationThreshold = cascadeIndex >= 2 ? 0.04f : 0.08f;
         if (blockerDistance > dissipationThreshold)
         {
-            // World-calibrated Massive Blocker Footprint Check:
-            // In all cascades (0, 1, 2), probe 4 orthogonal samples at a true world radius of ~7.5 meters.
-            // A tree crown is at most 6-8m wide, so probes 7.5m away land outside in open space (probes miss).
-            // A massive mountain/cliff covers a continuous region across 40-200m, so all 4 probes hit the massif.
-            float worldUnitsPerTexel = max(SQ_CascadeTexelSize[clamp(cascadeIndex, 0, 3)], 1.0f);
-            float probeTexels = clamp(750.0f / worldUnitsPerTexel, 3.5f, 28.0f);
-            float probeRadius = texelSize * probeTexels;
+            // 1. Umbra protection: A solid, 100% blocked core shadow never dissolves into sunlight.
+            float umbraWeight = 1.0f - smoothstep(0.005f, 0.45f, shadow);
 
-            float probeD0 = SampleShadowMapLevel(saturate(projectedTexCoords.xy + float2( probeRadius, 0.0f)), cascadeIndex);
-            float probeD1 = SampleShadowMapLevel(saturate(projectedTexCoords.xy + float2(-probeRadius, 0.0f)), cascadeIndex);
-            float probeD2 = SampleShadowMapLevel(saturate(projectedTexCoords.xy + float2(0.0f,  probeRadius)), cascadeIndex);
-            float probeD3 = SampleShadowMapLevel(saturate(projectedTexCoords.xy + float2(0.0f, -probeRadius)), cascadeIndex);
-
-            float totalProbeOcc = (probeD0 < zReceiver ? 1.0f : 0.0f) +
-                                  (probeD1 < zReceiver ? 1.0f : 0.0f) +
-                                  (probeD2 < zReceiver ? 1.0f : 0.0f) +
-                                  (probeD3 < zReceiver ? 1.0f : 0.0f);
-
-            // If 3 or 4 probes are occluded, it is massive continuous world geometry (mountain/cliff):
-            float massiveOccluderWeight = smoothstep(1.5f, 3.2f, totalProbeOcc);
-
-            // Non-massive blockers (trees, branches, poles) naturally diffuse over large light-travel
-            // distances due to the sun's 0.5-degree angular diameter. Massive mountains never dissolve.
-            float allowedDissipation = 1.0f - massiveOccluderWeight;
-
-            if (allowedDissipation > 0.001f)
+            if (umbraWeight < 0.999f)
             {
-                float dissipationEnd = cascadeIndex >= 2 ? 0.20f : 0.35f;
-                float distanceFade = smoothstep(dissipationThreshold, dissipationEnd, blockerDistance);
-                float finalFade = distanceFade * allowedDissipation;
-                shadow = lerp(shadow, 1.0f, finalFade);
+                // 2. Massive Blocker Footprint Check:
+                // Probe 4 orthogonal samples at wide radius in shadow map space.
+                // A massive mountain/cliff covers a continuous region across dozens of texels,
+                // so probes hit the same blocker (depth < zReceiver).
+                // An isolated tree trunk/branch is only 1-2 texels wide, so wide probes miss into empty space.
+                float probeRadius = texelSize * (cascadeIndex == 0 ? 12.0f : (cascadeIndex == 1 ? 8.0f : 5.0f));
+                float probeD0 = SampleShadowMapLevel(saturate(projectedTexCoords.xy + float2( probeRadius, 0.0f)), cascadeIndex);
+                float probeD1 = SampleShadowMapLevel(saturate(projectedTexCoords.xy + float2(-probeRadius, 0.0f)), cascadeIndex);
+                float probeD2 = SampleShadowMapLevel(saturate(projectedTexCoords.xy + float2(0.0f,  probeRadius)), cascadeIndex);
+                float probeD3 = SampleShadowMapLevel(saturate(projectedTexCoords.xy + float2(0.0f, -probeRadius)), cascadeIndex);
+
+                float totalProbeOcc = (probeD0 < zReceiver ? 1.0f : 0.0f) +
+                                      (probeD1 < zReceiver ? 1.0f : 0.0f) +
+                                      (probeD2 < zReceiver ? 1.0f : 0.0f) +
+                                      (probeD3 < zReceiver ? 1.0f : 0.0f);
+
+                // If 3 or 4 probes are occluded, it is massive continuous world geometry:
+                float massiveOccluderWeight = smoothstep(1.5f, 3.0f, totalProbeOcc);
+
+                float allowedDissipation = (1.0f - massiveOccluderWeight) * (1.0f - umbraWeight);
+
+                if (allowedDissipation > 0.001f)
+                {
+                    float dissipationEnd = cascadeIndex >= 2 ? 0.20f : 0.35f;
+                    float distanceFade = smoothstep(dissipationThreshold, dissipationEnd, blockerDistance);
+                    float finalFade = distanceFade * allowedDissipation;
+                    shadow = lerp(shadow, 1.0f, finalFade);
+                }
             }
         }
     }
