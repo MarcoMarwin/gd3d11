@@ -539,7 +539,7 @@ public:
     DirectX::XMFLOAT3 m_LastCubemapCamPos = { 0.0f, 0.0f, 0.0f };
     void CreateDynamicSkyCubemapResources();
     void RenderDynamicSkyCubemap();
-    void RenderDynamicSkyCubemapFace( int face, GSky* sky );
+    void RenderDynamicSkyCubemapFace( int face, GSky* sky, bool renderGeometry = true );
 private:
     struct FrameGeometryCache;
 

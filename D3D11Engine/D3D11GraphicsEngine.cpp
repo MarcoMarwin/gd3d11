@@ -10526,7 +10526,7 @@ XRESULT D3D11GraphicsEngine::DrawSky() {
 /** Initializes resources for the real-time dynamic sky cubemap */
 void D3D11GraphicsEngine::CreateDynamicSkyCubemapResources() {
     HRESULT hr = S_OK;
-    const UINT cubeResolution = 128;
+    const UINT cubeResolution = 64;
     DynamicSkyCubemap = std::make_unique<RenderToTextureBuffer>(
         GetDevice().Get(),
         cubeResolution,
@@ -10542,7 +10542,7 @@ void D3D11GraphicsEngine::CreateDynamicSkyCubemapResources() {
     if ( SUCCEEDED( hr ) && DynamicSkyCubemap && DynamicSkyCubemap->GetShaderResView() ) {
         ReflectionCube = DynamicSkyCubemap->GetShaderResView();
         SetDebugName( DynamicSkyCubemap->GetTexture().Get(), "Dynamic Sky Cubemap" );
-        LogInfo() << "Dynamic Sky Cubemap initialized (128x128 R11G11B10_FLOAT TextureCube).";
+        LogInfo() << "Dynamic Sky Cubemap initialized (64x64 R11G11B10_FLOAT TextureCube).";
 
         const float blackColor[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
         for ( int face = 0; face < 6; ++face ) {
@@ -10578,7 +10578,7 @@ void D3D11GraphicsEngine::CreateDynamicSkyCubemapResources() {
 }
 
 /** Renders a single cubemap face: sky background followed by surrounding 3D world geometry */
-void D3D11GraphicsEngine::RenderDynamicSkyCubemapFace( int face, GSky* sky ) {
+void D3D11GraphicsEngine::RenderDynamicSkyCubemapFace( int face, GSky* sky, bool renderGeometry ) {
     if ( face < 0 || face >= 6 || !DynamicSkyCubemap || !Context || !sky )
         return;
 
@@ -10655,7 +10655,8 @@ void D3D11GraphicsEngine::RenderDynamicSkyCubemapFace( int face, GSky* sky ) {
     // ------------------------------------------------------------------
     // 2. Render surrounding 3D World Geometry into the face
     // ------------------------------------------------------------------
-    if ( !rendererState.RendererSettings.DynamicWorldCubemap || !DynamicSkyDepthBuffer ) {
+    // Face 3 is -Y (ground beneath feet): flat water and puddle reflections never sample downward.
+    if ( !renderGeometry || face == 3 || !rendererState.RendererSettings.DynamicWorldCubemap || !DynamicSkyDepthBuffer ) {
         return;
     }
 
@@ -10691,14 +10692,8 @@ void D3D11GraphicsEngine::RenderDynamicSkyCubemapFace( int face, GSky* sky ) {
         XMVectorSet(  0.f,  1.f,  0.f, 0.f )  // -Z: Up
     };
 
+    // Cubemap projection originates strictly from camera position
     XMVECTOR p = Engine::GAPI->GetCameraPositionXM();
-    oCGame* game = oCGame::GetGame();
-    oCNPC* player = oCGame::GetPlayer();
-    if ( player ) {
-        // Center cubemap projection at player chest level (~1.2m above feet)
-        // This eliminates perspective disparity for puddles and water on the ground!
-        p = XMVectorAdd( player->GetPositionWorldXM(), XMVectorSet( 0.0f, 120.0f, 0.0f, 0.0f ) );
-    }
 
     XMVECTOR lookAt = XMVectorAdd( p, c_FaceLookDirs[face] );
     XMMATRIX crView = XMMatrixLookAtLH( p, lookAt, c_FaceUpDirs[face] );
@@ -10748,8 +10743,42 @@ void D3D11GraphicsEngine::RenderDynamicSkyCubemapFace( int face, GSky* sky ) {
     SetupVS_ExMeshDrawCall();
     SetupVS_ExConstantBuffer();
 
+    // Modulate cubemap geometry lighting dynamically based on sun position and night atmosphere:
+    // Gothic world meshes have baked daylight vertex lighting (~0.7).
+    // At night, geometry must be dimmed down to moonlight/ambient levels (~0.05) with a cool blue tint
+    // so it doesn't glow yellow in water/puddle reflections.
+    // At daytime, direct sunlight in HDR reaches 1.5 - 2.2x intensity.
+    const auto& atmo = sky->GetAtmosphereCB();
+    const auto& rendererSettings = rendererState.RendererSettings;
+    float night = GetAmbientNightTransitionWeight(
+        atmo.AC_LightPos.y, atmo.AC_EnableNightAtmosphere );
+
+    // Day lighting: direct sun intensity + weather attenuation
+    float daylight = std::clamp( (atmo.AC_LightPos.y + 0.05f) / 0.35f, 0.0f, 1.0f );
+    float sunScale = std::clamp( rendererSettings.SunLightStrength / 1.5f, 0.75f, 1.5f );
+    float sunDirectIntensity = std::lerp( 1.10f, 2.20f, daylight ) * sunScale;
+    float rain = std::clamp( atmo.AC_RainFXWeight, 0.0f, 1.0f );
+    float weatherScale = std::lerp( 1.0f, 0.65f, rain );
+    float3 dayLighting(
+        1.04f * sunDirectIntensity * weatherScale,
+        1.00f * sunDirectIntensity * weatherScale,
+        0.95f * sunDirectIntensity * weatherScale );
+
+    // Night lighting: moonlight visibility and night near brightness with cool atmospheric tint
+    float moonVis = std::clamp( atmo.AC_MoonVisibility, 0.0f, 1.0f );
+    float nightBrightness = std::clamp( rendererSettings.NightNearBrightness, 0.2f, 2.0f );
+    float nightAmbient = std::lerp( 0.045f, 0.095f, moonVis ) * nightBrightness * std::lerp( 1.0f, 0.60f, rain );
+    float3 nightLighting(
+        0.35f * nightAmbient,
+        0.50f * nightAmbient,
+        0.85f * nightAmbient );
+
+    float r = std::lerp( dayLighting.x, nightLighting.x, night );
+    float g = std::lerp( dayLighting.y, nightLighting.y, night );
+    float b = std::lerp( dayLighting.z, nightLighting.z, night );
+
     PsSimpleFFdata ffData = {};
-    ffData.textureFactor = float4( 1.0f, 1.0f, 1.0f, 1.0f );
+    ffData.textureFactor = float4( r, g, b, 1.0f );
     ffData.windowSkyParams = float2( 0.0f, 0.0f );
     ffData.padding = float2( 1.0f, 0.0f ); // padding.x = 1.0f enables alpha test cutout in PS_Simple_FF
     ActivePS->GetBuffer( "cbFFData" ).Update( &ffData ).Bind();
@@ -10821,8 +10850,21 @@ void D3D11GraphicsEngine::RenderDynamicSkyCubemapFace( int face, GSky* sky ) {
             if ( !vobInfo->Vob->GetShowVisual() ) continue;
 
             XMVECTOR vobPos = XMLoadFloat3( &vobInfo->LastRenderPosition );
-            if ( XMVector3Greater( XMVector3LengthSq( p - vobPos ), vRangeSquared ) ) {
+            float vobDistSq = XMVectorGetX( XMVector3LengthSq( p - vobPos ) );
+            if ( vobDistSq > cubemapRangeSq ) {
                 continue;
+            }
+
+            // Small-VOB distance culling: on a 64x64 cubemap, small props are sub-pixel beyond 15-25m
+            float extentX = vobInfo->LastRenderBBox.Max.x - vobInfo->LastRenderBBox.Min.x;
+            float extentY = vobInfo->LastRenderBBox.Max.y - vobInfo->LastRenderBBox.Min.y;
+            float extentZ = vobInfo->LastRenderBBox.Max.z - vobInfo->LastRenderBBox.Min.z;
+            float maxExtent = max( extentX, max( extentY, extentZ ) );
+            if ( maxExtent < 120.0f && vobDistSq > 1500.0f * 1500.0f ) {
+                continue; // tiny props (cups, torches, small boxes) culled beyond 15m
+            }
+            if ( maxExtent < 220.0f && vobDistSq > 2500.0f * 2500.0f ) {
+                continue; // medium props (benches, barrels, single crates) culled beyond 25m
             }
 
             vobInfo->UpdateVobConstantBuffer( cbInstance );
@@ -10895,26 +10937,35 @@ void D3D11GraphicsEngine::RenderDynamicSkyCubemap() {
     UINT numVPs = 1;
     Context->RSGetViewports( &numVPs, &oldVP );
 
-    // Detect player teleport or world change (>50m camera jump)
+    // Detect camera translation
     XMVECTOR camPos = Engine::GAPI->GetCameraPositionXM();
     XMVECTOR lastCamPos = XMLoadFloat3( &m_LastCubemapCamPos );
     float distSq = XMVectorGetX( XMVector3LengthSq( camPos - lastCamPos ) );
+
+    // Detect camera teleport or world change (>50m jump)
     if ( distSq > 5000.0f * 5000.0f ) {
         m_CubemapNeedsFullUpdate = true;
     }
+
     XMStoreFloat3( &m_LastCubemapCamPos, camPos );
 
     // If initial load or teleport, refresh all 6 faces once
     if ( m_CubemapNeedsFullUpdate ) {
         for ( int face = 0; face < 6; ++face ) {
-            RenderDynamicSkyCubemapFace( face, sky );
+            RenderDynamicSkyCubemapFace( face, sky, face != 3 );
         }
         m_CubemapNeedsFullUpdate = false;
+        m_ActiveCubemapFace = 0;
     } else {
-        // Time-sliced: render exactly 1 face per frame round-robin
-        int face = m_ActiveCubemapFace;
-        m_ActiveCubemapFace = (m_ActiveCubemapFace + 1) % 6;
-        RenderDynamicSkyCubemapFace( face, sky );
+        // Asymmetric update sequence: prioritize horizontal faces 4 (+Z), 0 (+X), 5 (-Z), 1 (-X)
+        // Face 2 (+Y Zenith) refreshed periodically; Face 3 (-Y Ground) geometry never needed.
+        static const int c_ActiveFaceSequence[] = { 4, 0, 5, 1, 4, 2, 5, 0, 4, 1, 5, 2 };
+        static const int c_NumSequenceFaces = sizeof( c_ActiveFaceSequence ) / sizeof( c_ActiveFaceSequence[0] );
+
+        int face = c_ActiveFaceSequence[m_ActiveCubemapFace % c_NumSequenceFaces];
+        m_ActiveCubemapFace = ( m_ActiveCubemapFace + 1 ) % c_NumSequenceFaces;
+
+        RenderDynamicSkyCubemapFace( face, sky, face != 3 );
     }
 
     // Clean up texture bindings to prevent hazards

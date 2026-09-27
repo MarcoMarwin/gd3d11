@@ -729,14 +729,18 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         saturate((0.28f - AC_LightPos.y) * 2.8f)));
     float grazingFallbackAmount = saturate(
         ssrEnabled * lowLightReflectionAmount * smoothstep(0.12f, 0.78f, reflectFresnel));
+    // Physical Fresnel reflection response for pure dynamic cubemap reflections (when F11 SSR is off).
+    // Provides clear, brilliant reflections of sunlit world geometry at day and deep silhouettes at night.
+    float cubeFresnel = lerp(
+        0.04f,
+        0.94f,
+        SmootherStep01(saturate(reflectFresnel)));
     float cubeOnlyReflectionAmount = saturate(
-        lerp(0.35f, 1.0f, reflectFresnel) * 0.5f * reflectFresnel)
+        cubeFresnel * 0.72f)
         * waterReflectionSuppress;
-    float3 cubeOnlyReflectionColor = cube * lerp(1.0f, diffuse, 0.28f);
-    // Oceanwater should retain broad sky color instead of copying every small
-    // diffuse-texture contrast into the reflection. Legacy keeps its original
-    // response below.
-    float3 oceanCubeOnlyReflectionColor = cube * lerp(1.0f, diffuse, 0.28f);
+    float3 cubeOnlyReflectionColor = cube;
+    // Oceanwater retains pure cubemap environment and geometry radiance without muddying with diffuse texture.
+    float3 oceanCubeOnlyReflectionColor = cube;
     float lum = dot(cube, WATER_LUMA_WEIGHTS);
     float3 gray = lum.xxx;
     float3 dayRain = lerp(gray * .46f, float3(.18, .20, .21), .55f) * lerp(1, max(AC_LowCloudRainColor, 0), .30f);
@@ -825,7 +829,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         trace = SSRCore_TraceWorldRay(
             TX_Depth, Input.vWorldPosition, geoDir, RI_ViewProj, RI_ViewportSize,
             RI_Projection._43, RI_Projection._33,
-            30000.0f, 24, 5, 2.0f, 350.0f, 0.08f);
+            30000.0f, 24, 5, 2.0f, 350.0f, 0.001f);
 
         if (trace.hit > 0.5f && trace.confidence > 0.0f)
         {

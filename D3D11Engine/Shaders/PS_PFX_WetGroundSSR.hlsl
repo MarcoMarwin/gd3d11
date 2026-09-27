@@ -809,14 +809,14 @@ WetGroundReflectionTrace TraceWetGroundReflection(
             wsPosition + reflectionNormal * 4.0f, rayDirection,
             WG_ViewProj, viewportSize, WG_ProjParams.z, WG_ProjParams.w,
             maxTraceDistance, maxTraceSteps, 5, 6.0f,
-            traceThickness, 0.10f, 1.0f);
+            traceThickness, 0.10f, 0.0f);
     else
         trace = SSRCore_TraceWorldRay(
             TX_Depth,
             wsPosition + reflectionNormal * 4.0f, rayDirection,
             WG_ViewProj, viewportSize, WG_ProjParams.z, WG_ProjParams.w,
             maxTraceDistance, maxTraceSteps, 5, 6.0f,
-            traceThickness, 0.10f, 1.0f);
+            traceThickness, 0.10f, 0.0f);
 
     float3 localFallbackReflection = SampleRoughReflection(
         uv,
@@ -950,7 +950,7 @@ WetGroundReflectionTrace TraceWetGroundReflection(
         float missingScreenReflection = 1.0f - screenSpaceConfidence;
 
         // Parallax correction using virtual surrounding bounding proxy sphere:
-        // Ground-level puddle receivers sample the player-centered cubemap with vertical
+        // Ground-level puddle receivers sample the camera-centered cubemap with vertical
         // and horizontal parallax compensation, aligning surrounding walls, houses, and
         // mountain massifs instead of aiming over roofs into empty sky.
         float3 P_rel = wsPosition - WG_CameraPosition;
@@ -977,7 +977,8 @@ WetGroundReflectionTrace TraceWetGroundReflection(
         // horizon, and atmospheric radiance for off-screen geometry rays as well
         // as sky-facing rays.
         float skyTargetWeight = validSkyFallback * smoothstep(0.10f, 0.65f, trace.skyWeight);
-        float offscreenRayWeight = saturate(missingScreenReflection * (1.0f - trace.confidence));
+        float raySkyFacing = smoothstep(0.015f, 0.22f, rayDirection.y);
+        float offscreenRayWeight = saturate(missingScreenReflection * (1.0f - trace.confidence)) * raySkyFacing;
         float effectiveCubeTarget = max(skyTargetWeight, offscreenRayWeight * 0.95f);
         float rainExposureGround = GetRainExposure(wsPosition, reflectionNormal);
         float outdoorSkyWeight = smoothstep(0.01f, 0.20f, rainExposureGround);
