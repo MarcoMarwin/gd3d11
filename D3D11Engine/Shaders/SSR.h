@@ -87,6 +87,7 @@ SSRTraceResult SSRCore_TraceWorldRay(
     if (!SSRCore_ProjectWorldToUV(previousPosition, viewProj, previousUV, previousClipW)) return result;
     if (any(previousUV < 0.0f) || any(previousUV > 1.0f)) return result;
 
+    float originClipW = previousClipW;
     float previousSceneZ = SSRCore_LoadSceneZ(depthTexture, previousUV, viewportSize, projectionZ, projectionW);
     float previousDelta = previousSceneZ > 0.0f ? previousClipW - previousSceneZ : -1.0f;
     float travelled = startOffset;
@@ -108,6 +109,14 @@ SSRTraceResult SSRCore_TraceWorldRay(
                 result.skyUV = currentUV;
                 result.skyWeight = screenEdgeWeight;
             }
+            previousPosition = currentPosition;
+            previousDelta = -1.0f;
+            previousSceneZ = 0.0f;
+            previousClipW = currentClipW;
+            continue;
+        }
+
+        if (currentSceneZ < originClipW - 35.0f) {
             previousPosition = currentPosition;
             previousDelta = -1.0f;
             previousSceneZ = 0.0f;
@@ -163,6 +172,12 @@ SSRTraceResult SSRCore_TraceWorldRay(
                     result.edgeHitUV = currentUV;
                     result.edgeOcclusionWeight = screenEdgeWeight * saturate(1.0f - travelled / maxDistance);
                 }
+            } else {
+                previousPosition = currentPosition;
+                previousDelta = -1.0f;
+                previousSceneZ = 0.0f;
+                previousClipW = currentClipW;
+                continue;
             }
         }
         previousPosition = currentPosition;
@@ -204,6 +219,7 @@ SSRTraceResult SSRCore_TraceWorldRayIgnoreObjectEdges(
     if (!SSRCore_ProjectWorldToUV(previousPosition, viewProj, previousUV, previousClipW)) return result;
     if (any(previousUV < 0.0f) || any(previousUV > 1.0f)) return result;
 
+    float originClipW = previousClipW;
     float previousSceneZ = SSRCore_LoadSceneZ(depthTexture, previousUV, viewportSize, projectionZ, projectionW);
     float previousDelta = previousSceneZ > 0.0f ? previousClipW - previousSceneZ : -1.0f;
     float travelled = startOffset;
@@ -225,6 +241,14 @@ SSRTraceResult SSRCore_TraceWorldRayIgnoreObjectEdges(
                 result.skyUV = currentUV;
                 result.skyWeight = screenEdgeWeight;
             }
+            previousPosition = currentPosition;
+            previousDelta = -1.0f;
+            previousSceneZ = 0.0f;
+            previousClipW = currentClipW;
+            continue;
+        }
+
+        if (currentSceneZ < originClipW - 35.0f) {
             previousPosition = currentPosition;
             previousDelta = -1.0f;
             previousSceneZ = 0.0f;
@@ -268,7 +292,11 @@ SSRTraceResult SSRCore_TraceWorldRayIgnoreObjectEdges(
                     }
                 }
 
-                if (refinedGap < thickness) {
+                int2 hitPixel = clamp(int2(refinedUV * viewportSize), int2(0, 0),
+                    int2(viewportSize) - 1);
+                bool objectHit = materialTexture.Load(int3(hitPixel, 0)).w < 0.0f;
+                float effectiveHitThickness = objectHit ? max(thickness, 95.0f) : max(thickness, stepLength * 0.65f);
+                if (refinedGap < effectiveHitThickness) {
                     float edgeFade = SSRCore_CalculateEdgeFade(refinedUV, edgeFadeWidth);
                     float distanceFade = saturate(1.0f - travelled / maxDistance);
                     result.hit = 1.0f;
@@ -285,6 +313,12 @@ SSRTraceResult SSRCore_TraceWorldRayIgnoreObjectEdges(
                     result.edgeHitUV = currentUV;
                     result.edgeOcclusionWeight = screenEdgeWeight * saturate(1.0f - travelled / maxDistance);
                 }
+            } else {
+                previousPosition = currentPosition;
+                previousDelta = -1.0f;
+                previousSceneZ = 0.0f;
+                previousClipW = currentClipW;
+                continue;
             }
         }
         previousPosition = currentPosition;
