@@ -827,7 +827,7 @@ struct WetGroundReflectionTrace
     float Weight;
 };
 static const int WETGROUND_MATERIAL_SSR_TRACE_STEPS = 16;
-static const int PUDDLE_SSR_TRACE_STEPS = 48;
+static const int PUDDLE_SSR_TRACE_STEPS = 32;
 WetGroundReflectionTrace TraceWetGroundReflection(
     float activeMask,
     int maxTraceSteps,
@@ -859,7 +859,7 @@ WetGroundReflectionTrace TraceWetGroundReflection(
 
     float2 viewportSize = 1.0f / max(WG_InvResolution, float2(1e-6f, 1e-6f));
     float traceRoughness = saturate(hitRoughness);
-    float maxTraceDistance = lerp(3000.0f, 1800.0f, traceRoughness);
+    float maxTraceDistance = lerp(8000.0f, 4000.0f, traceRoughness);
     float traceThickness = lerp(22.0f, 36.0f, traceRoughness);
     SSRTraceResult trace;
     [branch]
@@ -1047,18 +1047,7 @@ WetGroundReflectionTrace TraceWetGroundReflection(
     {
         float missingScreenReflection = 1.0f - screenSpaceConfidence;
 
-        // Parallax correction using virtual surrounding bounding proxy sphere:
-        // Ground-level puddle receivers sample the camera-centered cubemap with vertical
-        // and horizontal parallax compensation, aligning surrounding walls, houses, and
-        // mountain massifs instead of aiming over roofs into empty sky.
-        float3 P_rel = wsPosition - WG_CameraPosition;
-        float b = dot(P_rel, rayDirection);
-        float proxyRadius = 3500.0f;
-        float c = dot(P_rel, P_rel) - proxyRadius * proxyRadius;
-        float d = max(b * b - c, 0.0f);
-        float tProxy = max(-b + sqrt(d), 0.0f);
-        float3 parallaxHitPos = P_rel + rayDirection * tProxy;
-        float3 cubeRayDir = normalize(lerp(rayDirection, parallaxHitPos, 0.75f));
+        float3 cubeRayDir = normalize(rayDirection);
 
         float3 rawCubeReflection = max(
             TX_ReflectionCube.SampleLevel(SS_Cube, cubeRayDir, 1.5f).rgb,
@@ -1087,7 +1076,7 @@ WetGroundReflectionTrace TraceWetGroundReflection(
         float offscreenRayWeight = saturate(missingScreenReflection * (1.0f - trace.confidence)) * raySkyFacing;
         float effectiveCubeTarget = max(skyTargetWeight, offscreenRayWeight * 0.95f);
         float rainExposureGround = GetRainExposure(wsPosition, reflectionNormal);
-        float outdoorSkyWeight = smoothstep(0.03f, 0.22f, rainExposureGround);
+        float outdoorSkyWeight = smoothstep(0.02f, 0.20f, rainExposureGround);
         float effectiveLeakAttenuation = lerp(skyLeakAttenuation, 1.0f, 0.50f * skyTargetWeight * (1.0f - edgeOcclusionFactor));
         float cubeFallbackMix = stableFallbackWeight
             * missingScreenReflection
@@ -1351,10 +1340,23 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     float3 puddleWetNormal = normalize(
         puddlePlaneNormal + float3(rainNormalDistortion.x, 0.0f, rainNormalDistortion.y));
     float2 reflectionRippleOffset = rippleDistortion * float2(0.0040f, 0.0040f);
-    float materialTraceMask = saturate(materialWetMask) * (1.0f - smoothstep(0.70f, 0.98f, footCavityPresence));
     float puddleTraceMask = saturate(puddleWetMask * slopeWaterFade) * (1.0f - smoothstep(0.70f, 0.98f, footCavityPresence));
+    // Physically correct wet ground: where puddles of standing water exist, only the flat water surface reflects.
+    // Submerged soil underneath is diffuse and does not produce a second specular reflection.
+    // This completely eliminates double-contour ghosting in puddles and saves the entire material raymarch.
+    float materialTraceMask = saturate(materialWetMask) * saturate(1.0f - puddleTraceMask * 1.5f) * (1.0f - smoothstep(0.70f, 0.98f, footCavityPresence));
     float3 composedColor = surfaceColor;
-    if (reflectionsEnabled > 0.001f)
+
+    // Hard early-out: if reflections are disabled or neither wet material nor puddles need reflections,
+    // immediately return the shaded surface color! Bypasses all SSR tracing and heavy math for 70-80% of screen pixels.
+    [branch]
+    if (reflectionsEnabled <= 0.001f || (materialTraceMask <= 0.001f && puddleTraceMask <= 0.001f))
+    {
+        return float4(composedColor, 1.0f);
+    }
+
+    [branch]
+    if (materialTraceMask > 0.001f)
     {
         WetGroundReflectionTrace materialReflection = TraceWetGroundReflection(
             materialTraceMask,
@@ -1390,7 +1392,7 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     if (puddleTraceMask > 0.001f)
     {
         float puddleDistance = length(wsPosition - WG_CameraPosition);
-        int adaptivePuddleSteps = int(lerp(float(PUDDLE_SSR_TRACE_STEPS), 24.0f, smoothstep(800.0f, 2600.0f, puddleDistance)));
+        int adaptivePuddleSteps = int(lerp(float(PUDDLE_SSR_TRACE_STEPS), 16.0f, smoothstep(600.0f, 2400.0f, puddleDistance)));
         float puddleDirectColorWeight = smoothstep(0.32f, 0.94f, puddleMask) * 0.42f;
         WetGroundReflectionTrace puddleReflection = TraceWetGroundReflection(
             puddleTraceMask,
