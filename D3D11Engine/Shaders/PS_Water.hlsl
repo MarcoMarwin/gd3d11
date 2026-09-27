@@ -721,22 +721,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         * SmootherStep01(saturate((waterViewDistance - 3500.0f) / 24000.0f));
     normalSmooth = saturate(normalSmooth + oceanMask * oceanDistanceSmooth);
     float3 geoDir = reflect(viewDirection, normalize(lerp(wf, float3(0, 1, 0), normalSmooth)));
-
-    // Planar water parallax compensation:
-    // Dynamic cubemap is captured from camera eye height RI_CameraPosition.
-    // For planar water at Input.vWorldPosition, compensating the ray by (P - C) / D_env
-    // corrects the vertical eye-height offset and anchors horizontal reflections
-    // to the surrounding bay geometry (island & cliffs at ~140-360m) without distortion.
-    float3 P_rel = Input.vWorldPosition - RI_CameraPosition;
-    float envDistance = lerp(
-        14000.0f,
-        36000.0f,
-        oceanMask * SmootherStep01(saturate((waterViewDistance - 2500.0f) / 18000.0f)));
-    float3 parallaxRay = reflVec + (P_rel / envDistance);
-    parallaxRay.y = max(parallaxRay.y, 0.002f);
-    float3 cubeRayDir = normalize(lerp(reflVec, parallaxRay, hemi));
-
-    float3 rawCube = max(TX_ReflectionCube.Sample(SS_Linear, cubeRayDir).rgb, 0);
+    float3 rawCube = max(TX_ReflectionCube.Sample(SS_Linear, reflVec).rgb, 0);
     float3 cube = PrepareWaterCubeColor(rawCube, nightAmount);
     // Use the prepared cubemap for unstable grazing rays.
     float lowLightReflectionAmount = saturate(max(
@@ -745,13 +730,13 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float grazingFallbackAmount = saturate(
         ssrEnabled * lowLightReflectionAmount * smoothstep(0.12f, 0.78f, reflectFresnel));
     // Physical Fresnel reflection response for pure dynamic cubemap reflections (when F11 SSR is off).
-    // Harmonize base cubemap reflection amount to match SSR (~0.66x max).
+    // Provides clear, brilliant reflections of sunlit world geometry at day and deep silhouettes at night.
     float cubeFresnel = lerp(
         0.04f,
         0.94f,
         SmootherStep01(saturate(reflectFresnel)));
     float cubeOnlyReflectionAmount = saturate(
-        cubeFresnel * 0.66f)
+        cubeFresnel * 0.72f)
         * waterReflectionSuppress;
     // Soften raw cubemap saturation and tint slightly cool to match SSR reflections.
     float cubeLuma = dot(cube, WATER_LUMA_WEIGHTS);
@@ -1174,7 +1159,12 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             oceanAdaptiveCubeOnlyColor,
             lerp(oceanAdaptiveCubeOnlyColor, oceanVolume, 0.35f),
             oceanDistanceHaze * (1.0f - nightAmount));
-        float oceanCubeOnlyAmount = cubeOnlyReflectionAmount
+        float oceanCubeFresnelLift = lerp(
+            1.16f,
+            1.34f,
+            SmootherStep01(saturate(reflectFresnel)));
+        float oceanCubeOnlyAmount = saturate(
+            cubeOnlyReflectionAmount * oceanCubeFresnelLift)
             * oceanShore
             * hemi;
         float3 oceanCubeOnlyColor = lerp(

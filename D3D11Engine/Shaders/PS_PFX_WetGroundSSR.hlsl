@@ -1047,18 +1047,7 @@ WetGroundReflectionTrace TraceWetGroundReflection(
     {
         float missingScreenReflection = 1.0f - screenSpaceConfidence;
 
-        // Parallax correction using virtual surrounding bounding proxy sphere:
-        // Ground-level puddle receivers sample the camera-centered cubemap with vertical
-        // and horizontal parallax compensation, aligning surrounding walls, houses, and
-        // mountain massifs instead of aiming over roofs into empty sky.
-        float3 P_rel = wsPosition - WG_CameraPosition;
-        float b = dot(P_rel, rayDirection);
-        float proxyRadius = 3500.0f;
-        float c = dot(P_rel, P_rel) - proxyRadius * proxyRadius;
-        float d = max(b * b - c, 0.0f);
-        float tProxy = max(-b + sqrt(d), 0.0f);
-        float3 parallaxHitPos = P_rel + rayDirection * tProxy;
-        float3 cubeRayDir = normalize(lerp(rayDirection, parallaxHitPos, 0.75f));
+        float3 cubeRayDir = normalize(rayDirection);
 
         float3 rawCubeReflection = max(
             TX_ReflectionCube.SampleLevel(SS_Cube, cubeRayDir, 1.5f).rgb,
@@ -1087,7 +1076,7 @@ WetGroundReflectionTrace TraceWetGroundReflection(
         float offscreenRayWeight = saturate(missingScreenReflection * (1.0f - trace.confidence)) * raySkyFacing;
         float effectiveCubeTarget = max(skyTargetWeight, offscreenRayWeight * 0.95f);
         float rainExposureGround = GetRainExposure(wsPosition, reflectionNormal);
-        float outdoorSkyWeight = smoothstep(0.03f, 0.22f, rainExposureGround);
+        float outdoorSkyWeight = smoothstep(0.02f, 0.20f, rainExposureGround);
         float effectiveLeakAttenuation = lerp(skyLeakAttenuation, 1.0f, 0.50f * skyTargetWeight * (1.0f - edgeOcclusionFactor));
         float cubeFallbackMix = stableFallbackWeight
             * missingScreenReflection
