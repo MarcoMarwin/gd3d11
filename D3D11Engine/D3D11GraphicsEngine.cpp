@@ -10578,8 +10578,13 @@ void D3D11GraphicsEngine::CreateDynamicSkyCubemapResources() {
 }
 
 /** Renders a single cubemap face: sky background followed by surrounding 3D world geometry */
-void D3D11GraphicsEngine::RenderDynamicSkyCubemapFace( int face, GSky* sky, D3D11PixelShader* psSkyCube, D3D11VertexShader* vsPfx ) {
-    if ( face < 0 || face >= 6 || !DynamicSkyCubemap || !Context )
+void D3D11GraphicsEngine::RenderDynamicSkyCubemapFace( int face, GSky* sky ) {
+    if ( face < 0 || face >= 6 || !DynamicSkyCubemap || !Context || !sky )
+        return;
+
+    auto psSkyCube = GetShaderManager().GetPShader( PShaderID::PS_SkyCubemap );
+    auto vsPfx = GetShaderManager().GetVShader( VShaderID::VS_PFX );
+    if ( !psSkyCube || !vsPfx )
         return;
 
     auto& rendererState = Engine::GAPI->GetRendererState();
@@ -10893,14 +10898,14 @@ void D3D11GraphicsEngine::RenderDynamicSkyCubemap() {
     // If initial load or teleport, refresh all 6 faces once
     if ( m_CubemapNeedsFullUpdate ) {
         for ( int face = 0; face < 6; ++face ) {
-            RenderDynamicSkyCubemapFace( face, sky, psSkyCube, vsPfx );
+            RenderDynamicSkyCubemapFace( face, sky );
         }
         m_CubemapNeedsFullUpdate = false;
     } else {
         // Time-sliced: render exactly 1 face per frame round-robin
         int face = m_ActiveCubemapFace;
         m_ActiveCubemapFace = (m_ActiveCubemapFace + 1) % 6;
-        RenderDynamicSkyCubemapFace( face, sky, psSkyCube, vsPfx );
+        RenderDynamicSkyCubemapFace( face, sky );
     }
 
     // Clean up texture bindings to prevent hazards

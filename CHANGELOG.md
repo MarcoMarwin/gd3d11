@@ -1,3 +1,10 @@
+## Build 240 (Korrekturpush)
+- **CI-Build-Fix & Header-Bereinigung (`D3D11GraphicsEngine.h`, `D3D11GraphicsEngine.cpp`):**
+  - Behebung von Compiler-Fehler C2061 (`D3D11PixelShader` undefinierter Bezeichner) im MSVC Release_G1/G2 CI-Build:
+    - Signatur von `RenderDynamicSkyCubemapFace` auf `(int face, GSky* sky)` vereinfacht.
+    - Die Shader `PS_SkyCubemap` und `VS_PFX` werden nun typsicher und kapselnd direkt in der Implementierungsdatei über den `ShaderManager` bezogen (`shared_ptr<D3D11PShader>` / `D3D11VShader`).
+    - Beseitigung aller kaskadierenden Syntaxfehler in translation units, die `D3D11GraphicsEngine.h` einbinden.
+
 ## Build 239
 - **Echtzeit-Weltgeometrie in der Time-Sliced 360°-Cubemap (Wasser & Pfützen):**
   - *Vollständige Erfassung realer Umgebungs-3D-Geometrie:*
