@@ -10670,7 +10670,7 @@ void D3D11GraphicsEngine::RenderDynamicSkyCubemap() {
 /** Initializes resources for the dynamic 3D world geometry cubemap (used strictly for puddles during rain) */
 void D3D11GraphicsEngine::CreateDynamicWorldCubemapResources() {
     HRESULT hr = S_OK;
-    const UINT cubeResolution = 128;
+    const UINT cubeResolution = 64;
     DynamicWorldCubemap = std::make_unique<RenderToTextureBuffer>(
         GetDevice().Get(),
         cubeResolution,
@@ -10685,7 +10685,7 @@ void D3D11GraphicsEngine::CreateDynamicWorldCubemapResources() {
 
     if ( SUCCEEDED( hr ) && DynamicWorldCubemap && DynamicWorldCubemap->GetShaderResView() ) {
         SetDebugName( DynamicWorldCubemap->GetTexture().Get(), "Dynamic World Cubemap" );
-        LogInfo() << "Dynamic World Cubemap initialized (128x128 R11G11B10_FLOAT TextureCube).";
+        LogInfo() << "Dynamic World Cubemap initialized (64x64 R11G11B10_FLOAT TextureCube).";
 
         const float blackColor[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
         for ( int face = 0; face < 6; ++face ) {
@@ -10711,7 +10711,7 @@ void D3D11GraphicsEngine::CreateDynamicWorldCubemapResources() {
 
     if ( SUCCEEDED( hrDepth ) && DynamicWorldDepthBuffer && DynamicWorldDepthBuffer->GetDepthStencilView() ) {
         SetDebugName( DynamicWorldDepthBuffer->GetTexture().Get(), "Dynamic World Cubemap Depth" );
-        LogInfo() << "Dynamic World Cubemap Depth Buffer initialized (128x128 D32_FLOAT).";
+        LogInfo() << "Dynamic World Cubemap Depth Buffer initialized (64x64 D32_FLOAT).";
     } else {
         LogError() << "Failed to create Dynamic World Cubemap Depth Buffer!";
     }
@@ -11071,10 +11071,15 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
 
     auto& rendererState = Engine::GAPI->GetRendererState();
 
-    // Strict gating: ONLY compute world cubemap when it is actually raining AND puddles are active!
-    // When dry or puddles are off: 0% CPU/GPU overhead, 0 draw calls, 0 depth clears.
-    const bool isRaining = ( sky->GetAtmosphereCB().AC_RainFXWeight > 0.001f || Engine::GAPI->GetSceneWetness() > 0.001f );
-    const bool puddlesActive = isRaining && rendererState.RendererSettings.EnableRain && rendererState.RendererSettings.GetEffectiveRainPuddles() && rendererState.RendererSettings.DynamicWorldCubemap;
+    // Strict gating: ONLY compute world cubemap when puddles are physically formed and visible!
+    // Procedural puddles form only after accumulation exceeds the 0.18 threshold in PS_PFX_WetGroundSSR.hlsl.
+    // When dry, before puddles form, or after puddles completely dry up: 0% CPU/GPU overhead, 0 draw calls.
+    const float puddleAccum = Engine::GAPI->GetPuddleAccumulation();
+    const bool puddlesVisible = ( puddleAccum > 0.18f );
+    const bool puddlesActive = puddlesVisible
+        && rendererState.RendererSettings.EnableRain
+        && rendererState.RendererSettings.GetEffectiveRainPuddles()
+        && rendererState.RendererSettings.DynamicWorldCubemap;
     if ( !puddlesActive ) {
         m_WorldCubemapWasActive = false;
         return;

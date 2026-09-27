@@ -1440,9 +1440,12 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             (1.0f - legacyStableGeometryConfidence)
             * step(0.0001f, skyWeight)
             * ssrEnabled;
+        // Suppress cubemap fallback in the near field, matching Ocean water behavior.
+        // Valid screen-space geometry and live sky reflect nearby; cubemap takes over only in the far field.
         float legacyCubeFallback =
-            1.0f - saturate(
-                legacyStableGeometryConfidence + legacySkyAvailable);
+            (1.0f - saturate(
+                legacyStableGeometryConfidence + legacySkyAvailable))
+            * farEnvironmentFallbackBlend;
         float legacyBaseLuma = max(dot(
             legacyColor,
             WATER_LUMA_WEIGHTS), .0001f);

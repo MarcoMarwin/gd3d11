@@ -458,49 +458,14 @@ float3 SampleRoughReflection(float2 uv, float2 distortion, float roughness)
     return color;
 }
 
-// Filter a valid puddle hit without pulling alpha-cutout or NPC colors
-// across its silhouette. Only executed on puddle SSR hits.
+// Clean single-tap sampling for valid puddle SSR hits.
+// Eliminates multi-tap cross-filter ghosting and preserves sharp specular reflections.
 float3 SamplePuddleHitColor(float2 uv, float2 distortion,
     float roughness, float2 viewportSize)
 {
-    int2 centerPixel = clamp(int2(uv * viewportSize), int2(0, 0),
-        int2(viewportSize) - 1);
-    float centerDepth = SSRCore_LoadSceneZ(TX_Depth, uv, viewportSize,
-        WG_ProjParams.z, WG_ProjParams.w);
-    float centerClass = TX_Material.Load(int3(centerPixel, 0)).w;
-    float spreadPixels = lerp(1.10f, 3.20f, saturate(roughness));
-    float2 spread = WG_InvResolution * spreadPixels
-        + abs(distortion) * lerp(0.00110f, 0.00340f, saturate(roughness));
-    const float2 offsets[4] = {
-        float2(1.0f, 0.0f), float2(-1.0f, 0.0f),
-        float2(0.0f, 1.0f), float2(0.0f, -1.0f)
-    };
-    float3 sum = TX_Scene.SampleLevel(SS_Linear, uv, 0).rgb * 2.0f;
-    float weight = 2.0f;
-    [unroll]
-    for (int i = 0; i < 4; ++i)
-    {
-        float2 tapUV = uv + offsets[i] * spread;
-        if (any(tapUV < 0.0f) || any(tapUV > 1.0f)) continue;
-        int2 tapPixel = clamp(int2(tapUV * viewportSize), int2(0, 0),
-            int2(viewportSize) - 1);
-        float tapClass = TX_Material.Load(int3(tapPixel, 0)).w;
-        float tapDepth = SSRCore_LoadSceneZ(TX_Depth, tapUV, viewportSize,
-            WG_ProjParams.z, WG_ProjParams.w);
-        float sameSurface = step(1e-7f, tapDepth)
-            * step(0.0f, centerClass * tapClass)
-            * (1.0f - smoothstep(max(4.0f, centerDepth * 0.004f),
-                max(12.0f, centerDepth * 0.012f),
-                abs(tapDepth - centerDepth)));
-        if (sameSurface > 0.001f)
-        {
-            sum += TX_Scene.SampleLevel(SS_Linear, tapUV, 0).rgb
-                * sameSurface;
-            weight += sameSurface;
-        }
-    }
-    return sum / weight;
+    return TX_Scene.SampleLevel(SS_Linear, uv, 0).rgb;
 }
+
 
 float SampleWetSSRBlockMask(float2 pixelPosition)
 {
@@ -970,8 +935,7 @@ WetGroundReflectionTrace TraceWetGroundReflection(
             float3 roughReflection;
             [branch]
             if (puddleSkyLeakSuppression > 0.5f)
-                roughReflection = SamplePuddleHitColor(
-                    reflectedUV, roughDistortion, hitRoughness, viewportSize);
+                roughReflection = directReflection;
             else
                 roughReflection = SampleRoughReflection(
                     reflectedUV, roughDistortion, hitRoughness);
@@ -989,11 +953,12 @@ WetGroundReflectionTrace TraceWetGroundReflection(
                     length(reflectedWSPosition - WG_CameraPosition)
                     / max(WG_FogRange, 1.0f));
             }
-            float directColorWeight = directColorWeightBase * lerp(
-                1.0f,
-                0.22f,
-                smoothstep(0.12f, 0.72f, reflectedDistanceWeight))
-                * (1.0f - backfacePenalty * 0.78f);
+            float directColorWeight = (puddleSkyLeakSuppression > 0.5f) ? 1.0f :
+                (directColorWeightBase * lerp(
+                    1.0f,
+                    0.22f,
+                    smoothstep(0.12f, 0.72f, reflectedDistanceWeight))
+                    * (1.0f - backfacePenalty * 0.78f));
 
             // Ceiling / Overhang Hit Diffusion:
             // Undersides of porches, eaves, and ceilings (hitWSNormal.y < -0.15f) occupy only narrow
@@ -1050,7 +1015,7 @@ WetGroundReflectionTrace TraceWetGroundReflection(
         float3 cubeRayDir = normalize(rayDirection);
 
         float3 rawCubeReflection = max(
-            TX_ReflectionCube.SampleLevel(SS_Cube, cubeRayDir, 1.5f).rgb,
+            TX_ReflectionCube.SampleLevel(SS_Cube, cubeRayDir, 1.0f).rgb,
             0.0f);
 
         // Soften raw cubemap saturation and tint slightly cool to match SSR scene reflections:
@@ -1073,7 +1038,10 @@ WetGroundReflectionTrace TraceWetGroundReflection(
         // as sky-facing rays.
         float skyTargetWeight = validSkyFallback * smoothstep(0.10f, 0.65f, trace.skyWeight);
         float raySkyFacing = smoothstep(0.015f, 0.22f, rayDirection.y);
-        float offscreenRayWeight = saturate(missingScreenReflection * (1.0f - trace.confidence)) * raySkyFacing;
+        // Offscreen geometry cubemap fallback is only valid when ray didn't hit an on-screen object.
+        // Prevents ghosting of 3D geometry underneath valid SSR hits.
+        float offscreenRayWeight = (trace.hit > 0.5f) ? 0.0f :
+            (saturate(missingScreenReflection * (1.0f - trace.confidence)) * raySkyFacing);
         float effectiveCubeTarget = max(skyTargetWeight, offscreenRayWeight * 0.95f);
         float rainExposureGround = GetRainExposure(wsPosition, reflectionNormal);
         float outdoorSkyWeight = smoothstep(0.02f, 0.20f, rainExposureGround);
@@ -1330,8 +1298,9 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     float2 baseNormalDistortion = float2(staticDistortion.x * 0.55f, staticDistortion.y * 0.85f);
     float3 materialWetNormal = normalize(
         wsNormal + float3(baseNormalDistortion.x, 0.0f, baseNormalDistortion.y) * materialMicrostructure);
-    float3 puddlePlaneNormal = normalize(
-        lerp(puddleGeometricWSNormal, float3(0.0f, 1.0f, 0.0f), 0.78f));
+    // Puddles settle horizontally flat according to gravity. A perfectly flat plane normal float3(0, 1, 0)
+    // prevents terrain facet tilting and polygon seam kinks from distorting reflected geometry.
+    float3 puddlePlaneNormal = float3(0.0f, 1.0f, 0.0f);
     float ringNormalStrength = lerp(0.085f, 0.145f, puddleMask);
     float ringShapeStrength = saturate(
         ringVisibility * lerp(0.38f, 0.32f, puddleMask) +
@@ -1339,12 +1308,8 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     float2 rainNormalDistortion = rippleDistortion * ringNormalStrength * (1.0f + ringShapeStrength);
     float3 puddleWetNormal = normalize(
         puddlePlaneNormal + float3(rainNormalDistortion.x, 0.0f, rainNormalDistortion.y));
-    float2 reflectionRippleOffset = rippleDistortion * float2(0.0040f, 0.0040f);
     float puddleTraceMask = saturate(puddleWetMask * slopeWaterFade) * (1.0f - smoothstep(0.70f, 0.98f, footCavityPresence));
-    // Physically correct wet ground: where puddles of standing water exist, only the flat water surface reflects.
-    // Submerged soil underneath is diffuse and does not produce a second specular reflection.
-    // This completely eliminates double-contour ghosting in puddles and saves the entire material raymarch.
-    float materialTraceMask = saturate(materialWetMask) * saturate(1.0f - puddleTraceMask * 1.5f) * (1.0f - smoothstep(0.70f, 0.98f, footCavityPresence));
+    float materialTraceMask = saturate(materialWetMask) * (1.0f - smoothstep(0.70f, 0.98f, footCavityPresence));
     float3 composedColor = surfaceColor;
 
     // Hard early-out: if reflections are disabled or neither wet material nor puddles need reflections,
@@ -1393,7 +1358,6 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     {
         float puddleDistance = length(wsPosition - WG_CameraPosition);
         int adaptivePuddleSteps = int(lerp(float(PUDDLE_SSR_TRACE_STEPS), 16.0f, smoothstep(600.0f, 2400.0f, puddleDistance)));
-        float puddleDirectColorWeight = smoothstep(0.32f, 0.94f, puddleMask) * 0.42f;
         WetGroundReflectionTrace puddleReflection = TraceWetGroundReflection(
             puddleTraceMask,
             adaptivePuddleSteps,
@@ -1403,13 +1367,13 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
             uv,
             depth,
             surfaceColor,
-            reflectionRippleOffset,
-            reflectionRippleOffset,
-            0.36f,
+            float2(0.0f, 0.0f),
+            float2(0.0f, 0.0f),
+            0.05f,
             0.68f,
-            puddleDirectColorWeight,
+            1.0f,
             saturate(puddleWetMask * slopeWaterFade * lerp(0.35f, 1.0f, puddleMask)),
-            reflectionRippleOffset * lerp(0.18f, 0.80f, puddleMask),
+            float2(0.0f, 0.0f),
             1.0f,
             1.0f);
         float puddleFresnelBase = pow(
