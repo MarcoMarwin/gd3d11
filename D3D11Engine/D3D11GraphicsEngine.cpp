@@ -815,7 +815,8 @@ D3D11GraphicsEngine::~D3D11GraphicsEngine() {
     // path detaches and explicitly destroys that device below.
     ShadowMaps.reset();
     DynamicSkyCubemap.reset();
-    DynamicSkyDepthBuffer.reset();
+    DynamicWorldCubemap.reset();
+    DynamicWorldDepthBuffer.reset();
     ReflectionCube.Reset();
     GothicDepthBufferStateInfo::DeleteCachedObjects();
     GothicBlendStateInfo::DeleteCachedObjects();
@@ -1773,8 +1774,9 @@ XRESULT D3D11GraphicsEngine::Init() {
     SetDebugName( InfiniteRangeConstantBuffer->Get().Get(), "InfiniteRangeConstantBuffer" );
     SetDebugName( OutdoorSmallVobsConstantBuffer->Get().Get(), "OutdoorSmallVobsConstantBuffer" );
     SetDebugName( OutdoorVobsConstantBuffer->Get().Get(), "OutdoorVobsConstantBuffer" );
-    // Initialize dynamic sky cubemap (replaces legacy static SkyCubemap.dds)
+    // Initialize dynamic sky cubemap (water) and dynamic world cubemap (puddles in rain)
     CreateDynamicSkyCubemapResources();
+    CreateDynamicWorldCubemapResources();
 
     // Init quad buffers
     ExVertexStruct vx[6];
@@ -5567,6 +5569,7 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
                 if ( auto s = Engine::GAPI ? Engine::GAPI->GetSky() : nullptr ) {
                     s->RenderSky();
                     RenderDynamicSkyCubemap();
+                    RenderDynamicWorldCubemap();
                 }
             };
         } );
@@ -10364,8 +10367,9 @@ XRESULT D3D11GraphicsEngine::DrawSky() {
     }
     sky->RenderSky();
 
-    // Render dynamic 360-degree sky cubemap for reflections (water, wet ground SSR, etc.)
+    // Render dynamic 360-degree sky cubemap (water) and dynamic world cubemap (puddles in rain)
     RenderDynamicSkyCubemap();
+    RenderDynamicWorldCubemap();
 
     auto& rendererState = Engine::GAPI->GetRendererState();
     if ( !rendererState.RendererSettings.AtmosphericScattering ) {
@@ -10523,10 +10527,10 @@ XRESULT D3D11GraphicsEngine::DrawSky() {
     return XR_SUCCESS;
 }
 
-/** Initializes resources for the real-time dynamic sky cubemap */
+/** Initializes resources for the real-time dynamic sky cubemap (water & sky reflections, 100% Build 236) */
 void D3D11GraphicsEngine::CreateDynamicSkyCubemapResources() {
     HRESULT hr = S_OK;
-    const UINT cubeResolution = 64;
+    const UINT cubeResolution = 128;
     DynamicSkyCubemap = std::make_unique<RenderToTextureBuffer>(
         GetDevice().Get(),
         cubeResolution,
@@ -10542,7 +10546,7 @@ void D3D11GraphicsEngine::CreateDynamicSkyCubemapResources() {
     if ( SUCCEEDED( hr ) && DynamicSkyCubemap && DynamicSkyCubemap->GetShaderResView() ) {
         ReflectionCube = DynamicSkyCubemap->GetShaderResView();
         SetDebugName( DynamicSkyCubemap->GetTexture().Get(), "Dynamic Sky Cubemap" );
-        LogInfo() << "Dynamic Sky Cubemap initialized (64x64 R11G11B10_FLOAT TextureCube).";
+        LogInfo() << "Dynamic Sky Cubemap initialized (128x128 R11G11B10_FLOAT TextureCube).";
 
         const float blackColor[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
         for ( int face = 0; face < 6; ++face ) {
@@ -10554,9 +10558,148 @@ void D3D11GraphicsEngine::CreateDynamicSkyCubemapResources() {
     } else {
         LogError() << "Failed to create Dynamic Sky Cubemap resources!";
     }
+}
+
+/** Renders all 6 faces of the real-time dynamic sky cubemap (water & sky reflections, 100% Build 236) */
+void D3D11GraphicsEngine::RenderDynamicSkyCubemap() {
+    if ( Engine::IsShuttingDown() || !DynamicSkyCubemap || !Context )
+        return;
+
+    auto sky = Engine::GAPI ? Engine::GAPI->GetSky() : nullptr;
+    if ( !sky )
+        return;
+
+    auto psSkyCube = GetShaderManager().GetPShader( PShaderID::PS_SkyCubemap );
+    auto vsPfx = GetShaderManager().GetVShader( VShaderID::VS_PFX );
+    if ( !psSkyCube || !vsPfx )
+        return;
+
+    auto _ = RecordGraphicsEvent( GE_NAME("RenderDynamicSkyCubemap") );
+
+    // Save previous OM and RS states
+    ID3D11RenderTargetView* oldRTV = nullptr;
+    ID3D11DepthStencilView* oldDSV = nullptr;
+    Context->OMGetRenderTargets( 1, &oldRTV, &oldDSV );
+
+    D3D11_VIEWPORT oldVP;
+    UINT numVPs = 1;
+    Context->RSGetViewports( &numVPs, &oldVP );
+
+    // Setup 128x128 cubemap face viewport
+    D3D11_VIEWPORT vp = {};
+    vp.Width = static_cast<float>( DynamicSkyCubemap->GetSizeX() );
+    vp.Height = static_cast<float>( DynamicSkyCubemap->GetSizeY() );
+    vp.MinDepth = 0.0f;
+    vp.MaxDepth = 1.0f;
+    Context->RSSetViewports( 1, &vp );
+
+    // Setup pipeline states
+    SetDefaultStates();
+    auto& rendererState = Engine::GAPI->GetRendererState();
+    rendererState.DepthState.DepthBufferEnabled = false;
+    rendererState.DepthState.DepthWriteEnabled = false;
+    rendererState.DepthState.SetDirty();
+
+    rendererState.BlendState.SetDefault();
+    rendererState.BlendState.BlendEnabled = false;
+    rendererState.BlendState.SetDirty();
+
+    rendererState.RasterizerState.SetDefault();
+    rendererState.RasterizerState.CullMode = GothicRasterizerStateInfo::CM_CULL_NONE;
+    rendererState.RasterizerState.SetDirty();
+
+    UpdateRenderStates();
+
+    // Bind shaders
+    vsPfx->Apply();
+    psSkyCube->Apply();
+
+    // Update Atmosphere constant buffer
+    psSkyCube->GetBuffer( "Atmosphere" ).Update( &sky->GetAtmosphereCB() ).Bind();
+
+    // Set texture samplers
+    Context->PSSetSamplers( 0, 1, DefaultSamplerState.GetAddressOf() );
+
+    ID3D11ShaderResourceView* srvs[4]{};
+    D3D11Texture* cloudsTex = sky->GetCloudTexture();
+    if ( cloudsTex ) srvs[0] = cloudsTex->GetShaderResourceView().Get();
+
+    D3D11Texture* nightTex = sky->GetNightTexture();
+    if ( nightTex ) srvs[1] = nightTex->GetShaderResourceView().Get();
+
+    D3D11Texture* moonTex = sky->GetMoonTexture();
+    if ( moonTex ) srvs[2] = moonTex->GetShaderResourceView().Get();
+
+    D3D11Texture* rainCloudTex = sky->GetRainCloudTexture();
+    if ( rainCloudTex ) srvs[3] = rainCloudTex->GetShaderResourceView().Get();
+
+    Context->PSSetShaderResources( 0, 4, srvs );
+
+    Context->IASetInputLayout( nullptr );
+    Context->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+
+    // Render each of the 6 cubemap faces
+    struct SkyCubemapFaceData {
+        int FaceIndex;
+        float Padding[3];
+    };
+
+    for ( int face = 0; face < 6; ++face ) {
+        SkyCubemapFaceData faceData = { face, { 0.0f, 0.0f, 0.0f } };
+        psSkyCube->GetBuffer( "SkyCubemapFaceBuffer" ).Update( &faceData ).Bind();
+
+        Context->OMSetRenderTargets( 1, DynamicSkyCubemap->GetRTVCubemapFace( face ).GetAddressOf(), nullptr );
+        Context->Draw( 3, 0 );
+    }
+
+    // Clean up texture bindings to prevent hazards
+    ID3D11ShaderResourceView* nullSRVs[4]{};
+    Context->PSSetShaderResources( 0, 4, nullSRVs );
+
+    // Restore render target and depth stencil
+    Context->OMSetRenderTargets( 1, &oldRTV, oldDSV );
+    if ( oldRTV ) oldRTV->Release();
+    if ( oldDSV ) oldDSV->Release();
+
+    // Restore viewport
+    if ( numVPs > 0 ) {
+        Context->RSSetViewports( numVPs, &oldVP );
+    }
+}
+
+/** Initializes resources for the dynamic 3D world geometry cubemap (used strictly for puddles during rain) */
+void D3D11GraphicsEngine::CreateDynamicWorldCubemapResources() {
+    HRESULT hr = S_OK;
+    const UINT cubeResolution = 128;
+    DynamicWorldCubemap = std::make_unique<RenderToTextureBuffer>(
+        GetDevice().Get(),
+        cubeResolution,
+        cubeResolution,
+        DXGI_FORMAT_R11G11B10_FLOAT,
+        &hr,
+        DXGI_FORMAT_UNKNOWN,
+        DXGI_FORMAT_UNKNOWN,
+        1,
+        6,
+        D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE );
+
+    if ( SUCCEEDED( hr ) && DynamicWorldCubemap && DynamicWorldCubemap->GetShaderResView() ) {
+        SetDebugName( DynamicWorldCubemap->GetTexture().Get(), "Dynamic World Cubemap" );
+        LogInfo() << "Dynamic World Cubemap initialized (128x128 R11G11B10_FLOAT TextureCube).";
+
+        const float blackColor[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+        for ( int face = 0; face < 6; ++face ) {
+            if ( DynamicWorldCubemap->GetRTVCubemapFace( face ) ) {
+                GetContext()->ClearRenderTargetView(
+                    DynamicWorldCubemap->GetRTVCubemapFace( face ).Get(), blackColor );
+            }
+        }
+    } else {
+        LogError() << "Failed to create Dynamic World Cubemap resources!";
+    }
 
     HRESULT hrDepth = S_OK;
-    DynamicSkyDepthBuffer = std::make_unique<RenderToDepthStencilBuffer>(
+    DynamicWorldDepthBuffer = std::make_unique<RenderToDepthStencilBuffer>(
         GetDevice().Get(),
         cubeResolution,
         cubeResolution,
@@ -10566,20 +10709,26 @@ void D3D11GraphicsEngine::CreateDynamicSkyCubemapResources() {
         DXGI_FORMAT_R32_FLOAT,
         1 );
 
-    if ( SUCCEEDED( hrDepth ) && DynamicSkyDepthBuffer && DynamicSkyDepthBuffer->GetDepthStencilView() ) {
-        SetDebugName( DynamicSkyDepthBuffer->GetTexture().Get(), "Dynamic Sky Cubemap Depth" );
-        LogInfo() << "Dynamic Sky Cubemap Depth Buffer initialized (128x128 D32_FLOAT).";
+    if ( SUCCEEDED( hrDepth ) && DynamicWorldDepthBuffer && DynamicWorldDepthBuffer->GetDepthStencilView() ) {
+        SetDebugName( DynamicWorldDepthBuffer->GetTexture().Get(), "Dynamic World Cubemap Depth" );
+        LogInfo() << "Dynamic World Cubemap Depth Buffer initialized (128x128 D32_FLOAT).";
     } else {
-        LogError() << "Failed to create Dynamic Sky Cubemap Depth Buffer!";
+        LogError() << "Failed to create Dynamic World Cubemap Depth Buffer!";
     }
 
-    m_CubemapNeedsFullUpdate = true;
-    m_ActiveCubemapFace = 0;
+    m_WorldCubemapNeedsFullUpdate = true;
+    m_WorldCubemapWasActive = false;
+    m_WorldCubemapFrameCounter = 0;
+    m_ActiveWorldCubemapFace = 0;
 }
 
-/** Renders a single cubemap face: sky background followed by surrounding 3D world geometry */
-void D3D11GraphicsEngine::RenderDynamicSkyCubemapFace( int face, GSky* sky, bool renderGeometry ) {
-    if ( face < 0 || face >= 6 || !DynamicSkyCubemap || !Context || !sky )
+/** Renders a single world cubemap face for puddles: sky background followed by surrounding 3D world geometry */
+void D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
+    if ( face < 0 || face >= 6 || !DynamicWorldCubemap || !Context || !sky )
+        return;
+
+    // Face 3 is -Y (ground beneath feet): flat puddles never sample downward into ground
+    if ( face == 3 )
         return;
 
     auto psSkyCube = GetShaderManager().GetPShader( PShaderID::PS_SkyCubemap );
@@ -10590,11 +10739,11 @@ void D3D11GraphicsEngine::RenderDynamicSkyCubemapFace( int face, GSky* sky, bool
     auto& rendererState = Engine::GAPI->GetRendererState();
 
     // ------------------------------------------------------------------
-    // 1. Render Sky & Atmosphere background into cubemap face
+    // 1. Render Sky & Atmosphere background into world cubemap face
     // ------------------------------------------------------------------
     D3D11_VIEWPORT vp = {};
-    vp.Width = static_cast<float>( DynamicSkyCubemap->GetSizeX() );
-    vp.Height = static_cast<float>( DynamicSkyCubemap->GetSizeY() );
+    vp.Width = static_cast<float>( DynamicWorldCubemap->GetSizeX() );
+    vp.Height = static_cast<float>( DynamicWorldCubemap->GetSizeY() );
     vp.MinDepth = 0.0f;
     vp.MaxDepth = 1.0f;
     Context->RSSetViewports( 1, &vp );
@@ -10646,7 +10795,7 @@ void D3D11GraphicsEngine::RenderDynamicSkyCubemapFace( int face, GSky* sky, bool
     SkyCubemapFaceData faceData = { face, { 0.0f, 0.0f, 0.0f } };
     psSkyCube->GetBuffer( "SkyCubemapFaceBuffer" ).Update( &faceData ).Bind();
 
-    Context->OMSetRenderTargets( 1, DynamicSkyCubemap->GetRTVCubemapFace( face ).GetAddressOf(), nullptr );
+    Context->OMSetRenderTargets( 1, DynamicWorldCubemap->GetRTVCubemapFace( face ).GetAddressOf(), nullptr );
     Context->Draw( 3, 0 );
 
     ID3D11ShaderResourceView* nullSRVs[4]{};
@@ -10655,8 +10804,7 @@ void D3D11GraphicsEngine::RenderDynamicSkyCubemapFace( int face, GSky* sky, bool
     // ------------------------------------------------------------------
     // 2. Render surrounding 3D World Geometry into the face
     // ------------------------------------------------------------------
-    // Face 3 is -Y (ground beneath feet): flat water and puddle reflections never sample downward.
-    if ( !renderGeometry || face == 3 || !rendererState.RendererSettings.DynamicWorldCubemap || !DynamicSkyDepthBuffer ) {
+    if ( !rendererState.RendererSettings.DynamicWorldCubemap || !DynamicWorldDepthBuffer ) {
         ID3D11RenderTargetView* nullRTV = nullptr;
         Context->OMSetRenderTargets( 1, &nullRTV, nullptr );
         return;
@@ -10671,14 +10819,13 @@ void D3D11GraphicsEngine::RenderDynamicSkyCubemapFace( int face, GSky* sky, bool
     }
 
     // Clear depth buffer for this cubemap face
-    Context->ClearDepthStencilView( DynamicSkyDepthBuffer->GetDepthStencilView().Get(), D3D11_CLEAR_DEPTH, 1.0f, 0 );
+    Context->ClearDepthStencilView( DynamicWorldDepthBuffer->GetDepthStencilView().Get(), D3D11_CLEAR_DEPTH, 1.0f, 0 );
 
     // Bind cubemap face color target and depth buffer
-    Context->OMSetRenderTargets( 1, DynamicSkyCubemap->GetRTVCubemapFace( face ).GetAddressOf(),
-        DynamicSkyDepthBuffer->GetDepthStencilView().Get() );
+    Context->OMSetRenderTargets( 1, DynamicWorldCubemap->GetRTVCubemapFace( face ).GetAddressOf(),
+        DynamicWorldDepthBuffer->GetDepthStencilView().Get() );
 
     // DirectX Cubemap face direction conventions:
-    // +X (Right, Up=+Y), -X (Left, Up=+Y), +Y (Up, Up=-Z), -Y (Down, Up=+Z), +Z (Forward, Up=+Y), -Z (Backward, Up=+Y)
     static const XMVECTOR c_FaceLookDirs[6] = {
         XMVectorSet(  1.f,  0.f,  0.f, 0.f ), // +X: Right
         XMVectorSet( -1.f,  0.f,  0.f, 0.f ), // -X: Left
@@ -10749,20 +10896,11 @@ void D3D11GraphicsEngine::RenderDynamicSkyCubemapFace( int face, GSky* sky, bool
     SetupVS_ExMeshDrawCall();
     SetupVS_ExConstantBuffer();
 
-    // Modulate cubemap geometry lighting dynamically based on sun position and night atmosphere:
-    // Gothic world meshes have baked daylight vertex lighting (~0.7).
-    // At night, geometry must be dimmed down to moonlight/ambient levels (~0.05) with a cool blue tint
-    // so it doesn't glow yellow in water/puddle reflections.
-    // At daytime, direct sunlight in HDR reaches 1.5 - 2.2x intensity.
     const auto& atmo = sky->GetAtmosphereCB();
     const auto& rendererSettings = rendererState.RendererSettings;
     float night = GetAmbientNightTransitionWeight(
         atmo.AC_LightPos.y, atmo.AC_EnableNightAtmosphere );
 
-    // Day lighting: direct sun intensity + weather attenuation
-    // Gothic world meshes already contain baked/vertex daylight illumination (~0.7-1.0).
-    // In dynamic cubemap capture, direct sun intensity should match ambient/diffuse daylight (~1.0)
-    // so world reflections harmonize naturally with the sky and direct scene rendering.
     float daylight = std::clamp( (atmo.AC_LightPos.y + 0.05f) / 0.35f, 0.0f, 1.0f );
     float sunScale = std::clamp( rendererSettings.SunLightStrength / 1.5f, 0.85f, 1.15f );
     float sunDirectIntensity = std::lerp( 0.92f, 1.05f, daylight ) * sunScale;
@@ -10773,7 +10911,6 @@ void D3D11GraphicsEngine::RenderDynamicSkyCubemapFace( int face, GSky* sky, bool
         1.00f * sunDirectIntensity * weatherScale,
         0.98f * sunDirectIntensity * weatherScale );
 
-    // Night lighting: moonlight visibility and night near brightness with cool atmospheric tint
     float moonVis = std::clamp( atmo.AC_MoonVisibility, 0.0f, 1.0f );
     float nightBrightness = std::clamp( rendererSettings.NightNearBrightness, 0.2f, 2.0f );
     float nightAmbient = std::lerp( 0.045f, 0.095f, moonVis ) * nightBrightness * std::lerp( 1.0f, 0.60f, rain );
@@ -10807,7 +10944,7 @@ void D3D11GraphicsEngine::RenderDynamicSkyCubemapFace( int face, GSky* sky, bool
     std::vector<WorldMeshSectionInfo*> sections;
     Engine::GAPI->CollectVisibleSections( sections, &cr.frustum, false );
 
-    // A: Render World Mesh Sections (terrain, cliffs, houses, paths)
+    // A: Render World Mesh Sections (terrain, cliffs, houses, paths up to 250m)
     for ( auto* section : sections ) {
         if ( !section ) continue;
 
@@ -10848,7 +10985,6 @@ void D3D11GraphicsEngine::RenderDynamicSkyCubemapFace( int face, GSky* sky, bool
     // B: Render Static VOBs within sections (houses, huts, towers, walls, trees up to 100m)
     const float cubemapVobRange = 10000.0f; // 100 meters
     const float cubemapRangeSq = cubemapVobRange * cubemapVobRange;
-    const XMVECTOR vRangeSquared = XMVectorReplicate( cubemapRangeSq );
 
     for ( auto* section : sections ) {
         if ( !section ) continue;
@@ -10864,7 +11000,7 @@ void D3D11GraphicsEngine::RenderDynamicSkyCubemapFace( int face, GSky* sky, bool
                 continue;
             }
 
-            // Small-VOB distance culling: on a 64x64 cubemap, small props are sub-pixel beyond 15-25m
+            // Small-VOB distance culling: on cubemap, small props are sub-pixel beyond 15-25m
             float extentX = vobInfo->LastRenderBBox.Max.x - vobInfo->LastRenderBBox.Min.x;
             float extentY = vobInfo->LastRenderBBox.Max.y - vobInfo->LastRenderBBox.Min.y;
             float extentZ = vobInfo->LastRenderBBox.Max.z - vobInfo->LastRenderBBox.Min.z;
@@ -10924,21 +11060,44 @@ void D3D11GraphicsEngine::RenderDynamicSkyCubemapFace( int face, GSky* sky, bool
     Engine::GAPI->SetWorldViewTransform( prevTransformWorld, prevTransformView );
 }
 
-/** Renders the real-time dynamic sky and world geometry cubemap */
-void D3D11GraphicsEngine::RenderDynamicSkyCubemap() {
-    if ( Engine::IsShuttingDown() || !DynamicSkyCubemap || !Context )
+/** Renders the real-time dynamic 3D world geometry cubemap (used strictly for puddles during rain) */
+void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
+    if ( Engine::IsShuttingDown() || !DynamicWorldCubemap || !Context )
         return;
 
     auto sky = Engine::GAPI ? Engine::GAPI->GetSky() : nullptr;
     if ( !sky )
         return;
 
+    auto& rendererState = Engine::GAPI->GetRendererState();
+
+    // Strict gating: ONLY compute world cubemap when it is actually raining AND puddles are active!
+    // When dry or puddles are off: 0% CPU/GPU overhead, 0 draw calls, 0 depth clears.
+    const bool isRaining = ( sky->GetAtmosphereCB().AC_RainFXWeight > 0.001f || rendererState.SceneWetness > 0.001f );
+    const bool puddlesActive = isRaining && rendererState.RendererSettings.EnableWetGroundSSR && rendererState.RendererSettings.ReflectionsEnabled;
+    if ( !puddlesActive ) {
+        m_WorldCubemapWasActive = false;
+        return;
+    }
+
+    // When rain starts or puddles become active, schedule full refresh of all faces
+    if ( !m_WorldCubemapWasActive ) {
+        m_WorldCubemapNeedsFullUpdate = true;
+        m_WorldCubemapWasActive = true;
+    }
+
+    // Interleaved cadence: update 1 face every 2 frames (halves GPU draw overhead during rain by 50%)
+    m_WorldCubemapFrameCounter++;
+    if ( ( m_WorldCubemapFrameCounter % 2 ) != 0 && !m_WorldCubemapNeedsFullUpdate ) {
+        return;
+    }
+
     auto psSkyCube = GetShaderManager().GetPShader( PShaderID::PS_SkyCubemap );
     auto vsPfx = GetShaderManager().GetVShader( VShaderID::VS_PFX );
     if ( !psSkyCube || !vsPfx )
         return;
 
-    auto _ = RecordGraphicsEvent( GE_NAME("RenderDynamicSkyCubemap") );
+    auto _ = RecordGraphicsEvent( GE_NAME("RenderDynamicWorldCubemap") );
 
     // Save previous OM and RS states
     ID3D11RenderTargetView* oldRTVs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
@@ -10949,40 +11108,39 @@ void D3D11GraphicsEngine::RenderDynamicSkyCubemap() {
     UINT numVPs = 1;
     Context->RSGetViewports( &numVPs, &oldVP );
 
-    // Prevent D3D11 pipeline hazard: ensure ReflectionCube / DynamicSkyCubemap SRV
-    // is NOT bound to any pixel shader slot while rendering into its faces.
+    // Prevent D3D11 pipeline hazard: ensure DynamicWorldCubemap SRV is NOT bound to any slot
     ID3D11ShaderResourceView* nullSRVs16[16] = {};
     Context->PSSetShaderResources( 0, 16, nullSRVs16 );
 
     // Detect camera translation
     XMVECTOR camPos = Engine::GAPI->GetCameraPositionXM();
-    XMVECTOR lastCamPos = XMLoadFloat3( &m_LastCubemapCamPos );
+    XMVECTOR lastCamPos = XMLoadFloat3( &m_LastWorldCubemapCamPos );
     float distSq = XMVectorGetX( XMVector3LengthSq( camPos - lastCamPos ) );
 
     // Detect camera teleport or world change (>50m jump)
     if ( distSq > 5000.0f * 5000.0f ) {
-        m_CubemapNeedsFullUpdate = true;
+        m_WorldCubemapNeedsFullUpdate = true;
     }
 
-    XMStoreFloat3( &m_LastCubemapCamPos, camPos );
+    XMStoreFloat3( &m_LastWorldCubemapCamPos, camPos );
 
-    // If initial load or teleport, refresh all 6 faces once
-    if ( m_CubemapNeedsFullUpdate ) {
+    // If initial activation or teleport, refresh all 5 relevant faces (skip face 3 = ground)
+    if ( m_WorldCubemapNeedsFullUpdate ) {
         for ( int face = 0; face < 6; ++face ) {
-            RenderDynamicSkyCubemapFace( face, sky, face != 3 );
+            if ( face == 3 ) continue;
+            RenderDynamicWorldCubemapFace( face, sky );
         }
-        m_CubemapNeedsFullUpdate = false;
-        m_ActiveCubemapFace = 0;
+        m_WorldCubemapNeedsFullUpdate = false;
+        m_ActiveWorldCubemapFace = 0;
     } else {
-        // Asymmetric update sequence: prioritize horizontal faces 4 (+Z), 0 (+X), 5 (-Z), 1 (-X)
-        // Face 2 (+Y Zenith) refreshed periodically; Face 3 (-Y Ground) geometry never needed.
+        // Asymmetric sequence: prioritize horizontal faces (4, 0, 5, 1) and zenith (2). Face 3 is omitted.
         static const int c_ActiveFaceSequence[] = { 4, 0, 5, 1, 4, 2, 5, 0, 4, 1, 5, 2 };
         static const int c_NumSequenceFaces = sizeof( c_ActiveFaceSequence ) / sizeof( c_ActiveFaceSequence[0] );
 
-        int face = c_ActiveFaceSequence[m_ActiveCubemapFace % c_NumSequenceFaces];
-        m_ActiveCubemapFace = ( m_ActiveCubemapFace + 1 ) % c_NumSequenceFaces;
+        int face = c_ActiveFaceSequence[m_ActiveWorldCubemapFace % c_NumSequenceFaces];
+        m_ActiveWorldCubemapFace = ( m_ActiveWorldCubemapFace + 1 ) % c_NumSequenceFaces;
 
-        RenderDynamicSkyCubemapFace( face, sky, face != 3 );
+        RenderDynamicWorldCubemapFace( face, sky );
     }
 
     // Clean up texture bindings to prevent hazards

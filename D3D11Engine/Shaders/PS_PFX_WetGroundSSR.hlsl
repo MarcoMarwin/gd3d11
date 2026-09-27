@@ -827,7 +827,7 @@ struct WetGroundReflectionTrace
     float Weight;
 };
 static const int WETGROUND_MATERIAL_SSR_TRACE_STEPS = 16;
-static const int PUDDLE_SSR_TRACE_STEPS = 48;
+static const int PUDDLE_SSR_TRACE_STEPS = 32;
 WetGroundReflectionTrace TraceWetGroundReflection(
     float activeMask,
     int maxTraceSteps,
@@ -1343,7 +1343,17 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     float materialTraceMask = saturate(materialWetMask) * (1.0f - smoothstep(0.70f, 0.98f, footCavityPresence));
     float puddleTraceMask = saturate(puddleWetMask * slopeWaterFade) * (1.0f - smoothstep(0.70f, 0.98f, footCavityPresence));
     float3 composedColor = surfaceColor;
-    if (reflectionsEnabled > 0.001f)
+
+    // Hard early-out: if reflections are disabled or neither wet material nor puddles need reflections,
+    // immediately return the shaded surface color! Bypasses all SSR tracing and heavy math for 70-80% of screen pixels.
+    [branch]
+    if (reflectionsEnabled <= 0.001f || (materialTraceMask <= 0.001f && puddleTraceMask <= 0.001f))
+    {
+        return float4(composedColor, 1.0f);
+    }
+
+    [branch]
+    if (materialTraceMask > 0.001f)
     {
         WetGroundReflectionTrace materialReflection = TraceWetGroundReflection(
             materialTraceMask,
@@ -1379,7 +1389,7 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     if (puddleTraceMask > 0.001f)
     {
         float puddleDistance = length(wsPosition - WG_CameraPosition);
-        int adaptivePuddleSteps = int(lerp(float(PUDDLE_SSR_TRACE_STEPS), 24.0f, smoothstep(800.0f, 2600.0f, puddleDistance)));
+        int adaptivePuddleSteps = int(lerp(float(PUDDLE_SSR_TRACE_STEPS), 16.0f, smoothstep(600.0f, 2400.0f, puddleDistance)));
         float puddleDirectColorWeight = smoothstep(0.32f, 0.94f, puddleMask) * 0.42f;
         WetGroundReflectionTrace puddleReflection = TraceWetGroundReflection(
             puddleTraceMask,

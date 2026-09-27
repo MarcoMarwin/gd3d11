@@ -530,16 +530,23 @@ protected:
 public:
     /** Lighting */
     GMesh* InverseUnitSphereMesh;
-    /** Reflection */
+    /** Sky Reflection (Water & Sky, 100% Build 236 pure dynamic sky cubemap) */
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> ReflectionCube;
     std::unique_ptr<RenderToTextureBuffer> DynamicSkyCubemap;
-    std::unique_ptr<RenderToDepthStencilBuffer> DynamicSkyDepthBuffer;
-    int m_ActiveCubemapFace = 0;
-    bool m_CubemapNeedsFullUpdate = true;
-    DirectX::XMFLOAT3 m_LastCubemapCamPos = { 0.0f, 0.0f, 0.0f };
     void CreateDynamicSkyCubemapResources();
     void RenderDynamicSkyCubemap();
-    void RenderDynamicSkyCubemapFace( int face, GSky* sky, bool renderGeometry = true );
+
+    /** Dynamic World/Geometry Cubemap (strictly for puddles/WetGround SSR during rain) */
+    std::unique_ptr<RenderToTextureBuffer> DynamicWorldCubemap;
+    std::unique_ptr<RenderToDepthStencilBuffer> DynamicWorldDepthBuffer;
+    int m_ActiveWorldCubemapFace = 0;
+    bool m_WorldCubemapNeedsFullUpdate = true;
+    bool m_WorldCubemapWasActive = false;
+    uint32_t m_WorldCubemapFrameCounter = 0;
+    DirectX::XMFLOAT3 m_LastWorldCubemapCamPos = { 0.0f, 0.0f, 0.0f };
+    void CreateDynamicWorldCubemapResources();
+    void RenderDynamicWorldCubemap();
+    void RenderDynamicWorldCubemapFace( int face, GSky* sky );
 private:
     struct FrameGeometryCache;
 

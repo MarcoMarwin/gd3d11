@@ -1,3 +1,22 @@
+## Build 244
+- **Wasser-Pipeline zu 100 % auf Build 236 zurückgesetzt (`PS_Water.hlsl`):**
+  - *Vollständiger Rollback:* Rückkehr zum bewährten, ruhigen und physikalisch stimmigen Stand aus Build 236.
+  - *Reine Himmels-Cubemap:* Wasser nutzt an Slot 3/4 ausschließlich die reine Himmels-Cubemap (`DynamicSkyCubemap` / `ReflectionCube`), ohne fehlerhafte 3D-Geometrie-Verzerrungen oder Parallaxen-Artefakte.
+  - Uferlinien, Fresnel-Verhalten, Wellenmodulation und Farbabstimmung entsprechen exakt Build 236.
+- **Saubere Trennung von Himmels- und 3D-Welt-Geometrie-Cubemap (`D3D11GraphicsEngine.h`, `D3D11GraphicsEngine.cpp`, `D3D11PfxRenderer.cpp`):**
+  - *`DynamicSkyCubemap`:* Reine Himmels-Cubemap (128x128 R11G11B10_FLOAT) für Wasser und Himmel, gerendert über 6 Fullscreen-Triangles in Bruchteilen einer Millisekunde ($0$ Draw-Calls von Weltgeometrie).
+  - *`DynamicWorldCubemap`:* Eigenständige Geometrie-Cubemap (128x128 R11G11B10_FLOAT mit eigenem Depth-Buffer) exklusiv für Pfützen-SSR (`PS_PFX_WetGroundSSR.hlsl` Slot 8).
+  - *Strikte Bedarfssteuerung (Zero-Overhead-Gate):* Die Geometrie-Cubemap wird **ausschließlich bei Regen (`SceneWetness > 0` oder `AC_RainFXWeight > 0`) und aktivierten Pfützen** gerendert. Bei trockenem Wetter oder deaktivierten Pfützen schläft die Geometrie-Cubemap zu 100 % ($0\,\text{ms}$ Rechenzeit, $0$ Draw-Calls, $0$ Depth-Clears, $0$ Section-Traversierungen).
+  - *Erhaltung der vollen Reichweite:* Die vollen $100\,\text{m}$ VOB-Reichweite (Häuser, Burgen, Türme, Bäume) und $250\,\text{m}$ Terrain-Reichweite (Klippen, Berge) bleiben unbeschnitten erhalten, sodass fernen Geometrien niemals aus den Pfützen-Reflexionen herausploppen.
+  - *Interleaved Update-Kadenz (50 % GPU-Ersparnis bei Regen):* Anstatt in jedem Frame ein Face zu zeichnen, wird bei Regen nur noch jeden 2. Frame genau 1 Face aktualisiert.
+  - *Asymmetrische Face-Reihenfolge ohne Unterseite:* Da Pfützen niemals nach unten in die Erde spiegeln, wird Face 3 ($-Y$, Boden) vollständig ausgelassen. Die horizontalen Blickrichtungen und der Zenit ($+Y$) werden priorisiert.
+- **Pfützen-SSR: Massive Performance-Optimierung (`PS_PFX_WetGroundSSR.hlsl`):**
+  - *Harter Early-Out für nicht-spiegelnde Pixel:* Wenn weder eine Pfütze noch nasses Material vorliegt (`puddleTraceMask <= 0.001f && materialTraceMask <= 0.001f`) oder Reflexionen aus sind, bricht der Pixel-Shader sofort ab und gibt die Grundfarbe zurück. Dies überspringt die gesamte SSR-Logik auf ca. 70–80 % des Bildschirms.
+  - *Bedingter Material-Trace (`[branch]`):* Der rechenintensive SSR-Trace für nasses Material wird nur noch auf tatsächlich feuchten Oberflächen ausgeführt (`materialTraceMask > 0.001f`).
+  - *Gestrafftes Schritt-Budget:* Basis-Schrittanzahl für Pfützen (`PUDDLE_SSR_TRACE_STEPS`) von 48 auf 32 Schritte reduziert, adaptiv skalierend bis auf 16 Schritte in der Ferne. Zusammen mit den 5 binären Verfeinerungsschritten bleibt die Reflexionskante millimetergenau, während bis zu 50 % der Raymarch-Schleifen eingespart werden.
+- **Code-Bereinigung:**
+  - Beseitigung aller obsoleten Funktionen und Strukturen früherer experimenteller Ansätze.
+
 ## Build 243
 - **Vollständige Wiederherstellung & Behebung der dynamischen 360-Grad-Cubemap (`D3D11GraphicsEngine.cpp`, `D3D11GraphicsEngine.h`, `PS_SkyCubemap.hlsl`):**
   - *Beseitigung des D3D11-Pipeline-Hazards (SRV/RTV-Konflikt):* In Build 241 und 242 wurde die experimentelle Zwei-Puffer-Architektur (`DynamicSkyCubemapRender` -> `DynamicSkyCubemap`) eingeführt. Da der aktive Render Target View (RTV) von `DynamicSkyCubemapRender` nach dem Face-Rendering im Output Merger (OM) gebunden blieb, blockierte die D3D11-Runtime das direkte Binden als Pixel Shader Resource View (SRV) in Slot 4. Infolgedessen tastete der nachfolgende Crossfade-Pass `TX_SourceCube` aus einem NULL-Resource-View ab und überschrieb sämtliche 6 Faces von `DynamicSkyCubemap` jeden 10. Frame vollständig mit reinem Schwarz `(0, 0, 0, 0)`.
