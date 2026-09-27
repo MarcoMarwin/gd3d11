@@ -859,7 +859,7 @@ WetGroundReflectionTrace TraceWetGroundReflection(
 
     float2 viewportSize = 1.0f / max(WG_InvResolution, float2(1e-6f, 1e-6f));
     float traceRoughness = saturate(hitRoughness);
-    float maxTraceDistance = lerp(8000.0f, 4000.0f, traceRoughness);
+    float maxTraceDistance = lerp(3000.0f, 1800.0f, traceRoughness);
     float traceThickness = lerp(22.0f, 36.0f, traceRoughness);
     SSRTraceResult trace;
     [branch]

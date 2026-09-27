@@ -292,11 +292,7 @@ SSRTraceResult SSRCore_TraceWorldRayIgnoreObjectEdges(
                     }
                 }
 
-                int2 hitPixel = clamp(int2(refinedUV * viewportSize), int2(0, 0),
-                    int2(viewportSize) - 1);
-                bool objectHit = materialTexture.Load(int3(hitPixel, 0)).w < 0.0f;
-                float effectiveHitThickness = objectHit ? max(thickness, 95.0f) : max(thickness, stepLength * 0.65f);
-                if (refinedGap < effectiveHitThickness) {
+                if (refinedGap < thickness) {
                     float edgeFade = SSRCore_CalculateEdgeFade(refinedUV, edgeFadeWidth);
                     float distanceFade = saturate(1.0f - travelled / maxDistance);
                     result.hit = 1.0f;
