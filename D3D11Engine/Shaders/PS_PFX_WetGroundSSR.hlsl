@@ -981,8 +981,8 @@ WetGroundReflectionTrace TraceWetGroundReflection(
         float offscreenRayWeight = saturate(missingScreenReflection * (1.0f - trace.confidence)) * raySkyFacing;
         float effectiveCubeTarget = max(skyTargetWeight, offscreenRayWeight * 0.95f);
         float rainExposureGround = GetRainExposure(wsPosition, reflectionNormal);
-        float outdoorSkyWeight = smoothstep(0.01f, 0.20f, rainExposureGround);
-        float effectiveLeakAttenuation = lerp(1.0f, skyLeakAttenuation, 0.50f * skyTargetWeight);
+        float outdoorSkyWeight = smoothstep(0.35f, 0.85f, rainExposureGround);
+        float effectiveLeakAttenuation = skyLeakAttenuation;
         float cubeFallbackMix = stableFallbackWeight
             * missingScreenReflection
             * effectiveCubeTarget
