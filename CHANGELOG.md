@@ -1,7 +1,7 @@
 ## Build 248
-- **3D-Geometrie-Cubemap: Kamera-Zentrierung in X/Z mit Boden-Verankerung in Y (`D3D11GraphicsEngine.cpp`):**
-  - *Perfekte horizontale Ausrichtung in Third-Person:* In `CalculateDynamicWorldCubemapOrigin()` werden die horizontalen Koordinaten $X$ und $Z$ nun exakt an die Kameraposition gekoppelt (`X = camPos.x`, `Z = camPos.z`). Dadurch entfällt jede horizontale Parallax-Disparität bei Kameraschwenks und Orbiting um den Helden.
-  - *Vertikale Boden-Verankerung gegen Himmels-Leaks:* Die vertikale Koordinate $Y$ wird auf Boden-/Hüfthöhe unter dem Vordach verankert (`targetY = std::min(camY, playerPos.y + 80cm)`). Steigt die Verfolgerkamera beim Rauszoomen in die Höhe, bleibt die Cubemap unten in der Straßenschlucht und fängt weiterhin die Tavernenfassade und das Vordach ein, statt über das Dach in den leeren Himmel zu blicken. Blickt die Kamera von unten schräg nach oben, wird $Y$ durch `std::min` niemals künstlich angehoben.
+- **3D-Geometrie-Cubemap: Kamera-Zentrierung in X/Z mit 50-cm-Bodenverankerung in Y (`D3D11GraphicsEngine.cpp`):**
+  - *Perfekte horizontale Ausrichtung in Third-Person:* In `CalculateDynamicWorldCubemapOrigin()` werden die horizontalen Koordinaten $X$ und $Z$ exakt an die Kameraposition gekoppelt (`X = camPos.x`, `Z = camPos.z`). Dadurch entfällt jede horizontale Parallax-Disparität bei Kameraschwenks und Orbiting um den Helden.
+  - *Optimierte vertikale Verankerung auf 50 cm (Kniehöhe):* Die vertikale Koordinate $Y$ wird auf $50\,\text{cm}$ über den Heldenfüßen verankert (`targetY = std::min(camY, playerPos.y + 50cm)`). Gegenüber den vorherigen $80\,\text{cm}$ gewinnt die Cubemap $30\,\text{cm}$ mehr Abstand nach oben und zielt noch steiler unter Vordächer, Traufen und Marktstände. Gleichzeitig liegt $50\,\text{cm}$ sicher über Treppenstufen ($15\text{–}20\,\text{cm}$), Stegen und Bordsteinkanten, sodass kein Boden-Clipping entsteht.
   - *Absicherung aller Grenzfälle:* Bei freier Flugkamera (MARVIN `F6` mit Distanz $> 25\,\text{m}$) folgt die Cubemap der Freecam uneingeschränkt in allen 3 Achsen ($X, Y, Z$).
 
 ## Build 247
