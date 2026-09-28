@@ -10982,8 +10982,8 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
         }
     }
 
-    // B: Render Static VOBs within sections (houses, huts, towers, walls, trees up to 100m)
-    const float cubemapVobRange = 10000.0f; // 100 meters
+    // B: Render Static VOBs within sections (houses, huts, towers, walls, trees up to 65m)
+    const float cubemapVobRange = 6500.0f; // 65 meters (optimized for 64x64 cubemap, down from 100m)
     const float cubemapRangeSq = cubemapVobRange * cubemapVobRange;
 
     for ( auto* section : sections ) {
@@ -11000,16 +11000,19 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
                 continue;
             }
 
-            // Small-VOB distance culling: on cubemap, small props are sub-pixel beyond 15-25m
+            // Small-VOB distance culling: on 64x64 cubemap, small props are sub-pixel beyond 12-35m
             float extentX = vobInfo->LastRenderBBox.Max.x - vobInfo->LastRenderBBox.Min.x;
             float extentY = vobInfo->LastRenderBBox.Max.y - vobInfo->LastRenderBBox.Min.y;
             float extentZ = vobInfo->LastRenderBBox.Max.z - vobInfo->LastRenderBBox.Min.z;
             float maxExtent = std::max( extentX, std::max( extentY, extentZ ) );
-            if ( maxExtent < 120.0f && vobDistSq > 1500.0f * 1500.0f ) {
-                continue; // tiny props (cups, torches, small boxes) culled beyond 15m
+            if ( maxExtent < 100.0f && vobDistSq > 1200.0f * 1200.0f ) {
+                continue; // tiny props (cups, torches, small boxes < 1m) culled beyond 12m
             }
-            if ( maxExtent < 220.0f && vobDistSq > 2500.0f * 2500.0f ) {
-                continue; // medium props (benches, barrels, single crates) culled beyond 25m
+            if ( maxExtent < 180.0f && vobDistSq > 2000.0f * 2000.0f ) {
+                continue; // small props (chairs, single barrels, small crates < 1.8m) culled beyond 20m
+            }
+            if ( maxExtent < 260.0f && vobDistSq > 3500.0f * 3500.0f ) {
+                continue; // medium props (benches, handcarts, single stalls < 2.6m) culled beyond 35m
             }
 
             vobInfo->UpdateVobConstantBuffer( cbInstance );
@@ -11136,12 +11139,8 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
         m_WorldCubemapNeedsFullUpdate = false;
         m_ActiveWorldCubemapFace = 0;
     } else {
-        // Option A: 2 faces per frame with dynamic view-direction guidance.
+        // Option A with Hebel 1: 2 faces per frame during motion + Stillstands-Drosselung (Camera Idle Throttling).
         // Puddles reflect horizontally towards where the camera looks, and vertically upwards into the sky/zenith (+Y, Face 2).
-        // 1. Primary forward face: dynamically determined from camera horizontal forward vector.
-        //    Rendered every single frame (60 FPS) to eliminate all puddle reflection stutter when walking or turning.
-        // 2. Secondary face: Face 2 (+Y / Zenith) on even frames (30 FPS, silky smooth for sky/roofs),
-        //    and one rotating horizontal background face on odd frames (each updated every 6 frames).
 
         int primaryHorizontalFace = 4; // default +Z (North)
         if ( Engine::GAPI ) {
@@ -11158,25 +11157,48 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
             }
         }
 
-        // Render the primary horizontal face every frame
-        RenderDynamicWorldCubemapFace( primaryHorizontalFace, sky );
+        static int s_lastPrimaryFace = -1;
+        bool faceChanged = ( primaryHorizontalFace != s_lastPrimaryFace );
+        s_lastPrimaryFace = primaryHorizontalFace;
 
-        // Second face: alternate between Zenith (+Y, Face 2) and background faces
-        if ( ( m_WorldCubemapFrameCounter % 2 ) == 0 ) {
-            // Even frame: update Zenith (+Y, Face 2)
-            RenderDynamicWorldCubemapFace( 2, sky );
-        } else {
-            // Odd frame: update one of the 3 remaining horizontal background faces
-            int bgFaces[3];
-            int bgCount = 0;
-            const int allHorizFaces[4] = { 4, 0, 5, 1 };
-            for ( int f : allHorizFaces ) {
-                if ( f != primaryHorizontalFace ) {
-                    bgFaces[bgCount++] = f;
-                }
+        // Camera movement detection (translation > 2cm per frame or view quadrant change)
+        bool isCameraMoving = ( distSq >= 4.0f );
+        static int s_motionCooldown = 10;
+        if ( isCameraMoving || faceChanged ) {
+            s_motionCooldown = 10; // Keep full 60 FPS 2-face cadence for 10 frames to settle all faces
+        } else if ( s_motionCooldown > 0 ) {
+            s_motionCooldown--;
+        }
+
+        if ( s_motionCooldown == 0 ) {
+            // Hebel 1: Stillstands-Drosselung (Camera Idle Throttling).
+            // Player is standing still looking in the same direction. Surrounding geometry is completely static.
+            // Throttle cubemap rendering to 1 face every 5 frames for sky, clouds and sun lighting (80-90% savings!).
+            if ( ( m_WorldCubemapFrameCounter % 5 ) == 0 ) {
+                // On the 5th frame, update either Zenith (+Y, Face 2) or primary forward face
+                int idleFace = ( ( m_WorldCubemapFrameCounter / 5 ) % 2 == 0 ) ? 2 : primaryHorizontalFace;
+                RenderDynamicWorldCubemapFace( idleFace, sky );
             }
-            int bgIndex = ( ( m_WorldCubemapFrameCounter / 2 ) % 3 );
-            RenderDynamicWorldCubemapFace( bgFaces[bgIndex], sky );
+        } else {
+            // Active motion: Option A full 2-face cadence at 60 FPS!
+            // 1. Primary forward face rendered every single frame (60 FPS) to eliminate all puddle reflection stutter.
+            RenderDynamicWorldCubemapFace( primaryHorizontalFace, sky );
+
+            // 2. Secondary face: Zenith (+Y, Face 2) on even frames (30 FPS), and one rotating background face on odd frames.
+            if ( ( m_WorldCubemapFrameCounter % 2 ) == 0 ) {
+                RenderDynamicWorldCubemapFace( 2, sky );
+            } else {
+                int bgFaces[3];
+                int bgCount = 0;
+                const int allHorizFaces[4] = { 4, 0, 5, 1 };
+                for ( int f : allHorizFaces ) {
+                    if ( f != primaryHorizontalFace ) {
+                        bgFaces[bgCount++] = f;
+                    }
+                }
+                int bgIndex = ( ( m_WorldCubemapFrameCounter / 2 ) % 3 );
+                RenderDynamicWorldCubemapFace( bgFaces[bgIndex], sky );
+            }
         }
     }
 
