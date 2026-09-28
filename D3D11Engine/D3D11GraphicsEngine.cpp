@@ -11136,15 +11136,48 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
         m_WorldCubemapNeedsFullUpdate = false;
         m_ActiveWorldCubemapFace = 0;
     } else {
-        // Streamlined sequence for puddles: all 5 visible faces (+Z, +X, -Z, -X, +Y/zenith). Face 3 (ground) is omitted.
-        // Updates the entire 360-degree world in just 5 frames (smooth, no stutter).
-        static const int c_ActiveFaceSequence[] = { 4, 0, 5, 1, 2 };
-        static const int c_NumSequenceFaces = sizeof( c_ActiveFaceSequence ) / sizeof( c_ActiveFaceSequence[0] );
+        // Option A: 2 faces per frame with dynamic view-direction guidance.
+        // Puddles reflect horizontally towards where the camera looks, and vertically upwards into the sky/zenith (+Y, Face 2).
+        // 1. Primary forward face: dynamically determined from camera horizontal forward vector.
+        //    Rendered every single frame (60 FPS) to eliminate all puddle reflection stutter when walking or turning.
+        // 2. Secondary face: Face 2 (+Y / Zenith) on even frames (30 FPS, silky smooth for sky/roofs),
+        //    and one rotating horizontal background face on odd frames (each updated every 6 frames).
 
-        int face = c_ActiveFaceSequence[m_ActiveWorldCubemapFace % c_NumSequenceFaces];
-        m_ActiveWorldCubemapFace = ( m_ActiveWorldCubemapFace + 1 ) % c_NumSequenceFaces;
+        int primaryHorizontalFace = 4; // default +Z (North)
+        if ( Engine::GAPI ) {
+            XMMATRIX viewMat = Engine::GAPI->GetViewMatrixXM();
+            XMMATRIX invView = XMMatrixInverse( nullptr, viewMat );
+            XMVECTOR camForwardXm = XMVector3Normalize( invView.r[2] );
+            XMFLOAT3 camForward;
+            XMStoreFloat3( &camForward, camForwardXm );
 
-        RenderDynamicWorldCubemapFace( face, sky );
+            if ( std::abs( camForward.x ) > std::abs( camForward.z ) ) {
+                primaryHorizontalFace = ( camForward.x > 0.0f ) ? 0 : 1; // +X (East, Face 0) or -X (West, Face 1)
+            } else {
+                primaryHorizontalFace = ( camForward.z > 0.0f ) ? 4 : 5; // +Z (North, Face 4) or -Z (South, Face 5)
+            }
+        }
+
+        // Render the primary horizontal face every frame
+        RenderDynamicWorldCubemapFace( primaryHorizontalFace, sky );
+
+        // Second face: alternate between Zenith (+Y, Face 2) and background faces
+        if ( ( m_WorldCubemapFrameCounter % 2 ) == 0 ) {
+            // Even frame: update Zenith (+Y, Face 2)
+            RenderDynamicWorldCubemapFace( 2, sky );
+        } else {
+            // Odd frame: update one of the 3 remaining horizontal background faces
+            int bgFaces[3];
+            int bgCount = 0;
+            const int allHorizFaces[4] = { 4, 0, 5, 1 };
+            for ( int f : allHorizFaces ) {
+                if ( f != primaryHorizontalFace ) {
+                    bgFaces[bgCount++] = f;
+                }
+            }
+            int bgIndex = ( ( m_WorldCubemapFrameCounter / 2 ) % 3 );
+            RenderDynamicWorldCubemapFace( bgFaces[bgIndex], sky );
+        }
     }
 
     // Clean up texture bindings to prevent hazards
