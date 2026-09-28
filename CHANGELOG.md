@@ -1,6 +1,10 @@
 ## Build 251
 - **Korrekturpush (MSVC-Kompilierfehler behoben):**
   - *Sichere Typ-Konvertierung in `RenderDynamicWorldCubemapFace()` (`D3D11GraphicsEngine.cpp`):* Behebung des CI-Build-Fehlers `error C2039: 'MorphMeshVisual': is not a member of 'BaseVisualInfo'` in `Release_G1_AVX2` (Run 36441994905). `vobInfo->VisualInfo` (`BaseVisualInfo*`) wird nun typensicher per `dynamic_cast<MeshVisualInfo*>` geprüft, bevor auf `MorphMeshVisual` zugegriffen wird. Zudem werden Skelett-Meshes (`SkeletalMeshVisualInfo`) explizit aus der Cubemap gefiltert.
+- **Korrekturpush (SSR-Heldenreflexionen repariert):**
+  - *SSR-Trefferblock: Exakte Wiederherstellung der Build-229-Logik (`PS_PFX_WetGroundSSR.hlsl`):* Die fehlerhaften SSR-Reflexionen am Helden (Blob- und Flügelartefakte, abgeschnittene Spiegelbilder) wurden durch vollständige Rückkehr zur bewährten Raymarching-Konfiguration aus Build 229 behoben. `SSRCore_TraceWorldRay` mit `traceThickness = lerp(22.0f, 36.0f, traceRoughness)` und `maxTraceDistance = lerp(3000.0f, 1800.0f, traceRoughness)` sorgt für saubere, präzise Heldenspiegelungen ohne Durchdringungsartefakte. `edgeFade = 0.10f` verhindert Randabrisse. Die ursprüngliche 5-Tap-`SampleRoughReflection`-Routine (ohne `SamplePuddleHitColor`) liefert die korrekte Farbabtastung.
+  - *Cubemap-Fallback: Architektur aus Build 250 vollständig erhalten (`PS_PFX_WetGroundSSR.hlsl`):* Bei SSR-Misses, Himmelsstrahlen und entfernten Pfützen (15–30 m) greift weiterhin die 3D-Geometrie-Cubemap mit vollständiger Parallax-Korrektur (50-m-Proxy-Kugel), Wetter-Grading und `raySkyFacing`-gesteuerter `distanceCubeTakeover`-Logik. Das kombinierte Ergebnis bietet präzise Nahreflexionen per SSR und stabile Fernreflexionen per Cubemap ohne gegenseitige Störung.
+
 
 ## Build 250
 - **3D-Welt-Cubemap: Rücksetzung der horizontalen Ausrichtung (X/Z) auf die Kamera (`D3D11GraphicsEngine.cpp`):**
