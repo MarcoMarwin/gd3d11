@@ -10826,7 +10826,7 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
     // ------------------------------------------------------------------
     // 2. Render surrounding 3D World Geometry into the face
     // ------------------------------------------------------------------
-    if ( !rendererState.RendererSettings.DynamicWorldCubemap || !DynamicWorldDepthBuffer ) {
+    if ( !DynamicWorldDepthBuffer ) {
         ID3D11RenderTargetView* nullRTV = nullptr;
         Context->OMSetRenderTargets( 1, &nullRTV, nullptr );
         return;
@@ -11104,8 +11104,7 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
     const bool puddlesVisible = ( puddleAccum > 0.18f );
     const bool puddlesActive = puddlesVisible
         && rendererState.RendererSettings.EnableRain
-        && rendererState.RendererSettings.GetEffectiveRainPuddles()
-        && rendererState.RendererSettings.DynamicWorldCubemap;
+        && rendererState.RendererSettings.GetEffectiveRainPuddles();
     if ( !puddlesActive ) {
         m_WorldCubemapWasActive = false;
         return;

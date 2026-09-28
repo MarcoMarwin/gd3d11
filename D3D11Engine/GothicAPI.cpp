@@ -7948,7 +7948,6 @@ XRESULT GothicAPI::SaveMenuSettings( const std::string& file ) {
     WritePrivateProfileStringA( "General", "AllowNormalmaps", std::to_string( s.AllowNormalmaps ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "General", "EnableParallaxOcclusionMapping", std::to_string( s.EnableParallaxOcclusionMapping ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "General", "EnableSSR", std::to_string( s.EnableSSR ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "General", "DynamicWorldCubemap", std::to_string( s.DynamicWorldCubemap ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "General", "SSRStrength", std::to_string( s.SSRStrength ).c_str(), ini.c_str() );
 
     /*
@@ -8113,7 +8112,6 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
         s.DrawRainThroughTransformFeedback = ds.DrawRainThroughTransformFeedback;
         s.SSRStrength = std::clamp( GetPrivateProfileFloatA( "General", "SSRStrength", ds.SSRStrength, ini ), 0.0f, 2.0f );
         s.EnableSSR = GetPrivateProfileBoolA( "General", "EnableSSR", ds.EnableSSR, ini );
-        s.DynamicWorldCubemap = GetPrivateProfileBoolA( "General", "DynamicWorldCubemap", ds.DynamicWorldCubemap, ini );
         s.WaterCubemapStrength = ds.WaterCubemapStrength;
         s.EnableParticleLighting = ds.EnableParticleLighting;
         s.ParticleLightingStrength = ds.ParticleLightingStrength;
@@ -8415,7 +8413,6 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
     s.DrawG1ForestPortals = ds.DrawG1ForestPortals;
     s.DrawRainThroughTransformFeedback = ds.DrawRainThroughTransformFeedback;
     s.WaterCubemapStrength = ds.WaterCubemapStrength;
-    s.DynamicWorldCubemap = ds.DynamicWorldCubemap;
     s.EnableParticleLighting = ds.EnableParticleLighting;
     s.ParticleLightingStrength = ds.ParticleLightingStrength;
     s.ShadowFrustumCullingMode = ds.ShadowFrustumCullingMode;
