@@ -11022,7 +11022,9 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
             if ( vob->GetVobType() == zVOB_TYPE_NSC || vob->As<oCNPC>() != nullptr ) continue;
             if ( IsNpcOrAttachedVob( vob ) ) continue;
             if ( vob->GetVobType() == zVOB_TYPE_ITEM ) continue;
-            if ( vobInfo->VisualInfo->MorphMeshVisual != nullptr ) continue;
+            if ( dynamic_cast<SkeletalMeshVisualInfo*>( vobInfo->VisualInfo ) != nullptr ) continue;
+            auto* meshVisual = dynamic_cast<MeshVisualInfo*>( vobInfo->VisualInfo );
+            if ( meshVisual && meshVisual->MorphMeshVisual != nullptr ) continue;
 
             XMVECTOR vobPos = XMLoadFloat3( &vobInfo->LastRenderPosition );
             float vobDistSq = XMVectorGetX( XMVector3LengthSq( p - vobPos ) );

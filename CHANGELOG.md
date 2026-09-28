@@ -1,3 +1,7 @@
+## Build 251
+- **Korrekturpush (MSVC-Kompilierfehler behoben):**
+  - *Sichere Typ-Konvertierung in `RenderDynamicWorldCubemapFace()` (`D3D11GraphicsEngine.cpp`):* Behebung des CI-Build-Fehlers `error C2039: 'MorphMeshVisual': is not a member of 'BaseVisualInfo'` in `Release_G1_AVX2` (Run 36441994905). `vobInfo->VisualInfo` (`BaseVisualInfo*`) wird nun typensicher per `dynamic_cast<MeshVisualInfo*>` geprüft, bevor auf `MorphMeshVisual` zugegriffen wird. Zudem werden Skelett-Meshes (`SkeletalMeshVisualInfo`) explizit aus der Cubemap gefiltert.
+
 ## Build 250
 - **3D-Welt-Cubemap: Rücksetzung der horizontalen Ausrichtung (X/Z) auf die Kamera (`D3D11GraphicsEngine.cpp`):**
   - *Perfekte Fluchtung bei Kameraschwenks:* In `CalculateDynamicWorldCubemapOrigin()` folgen die horizontalen Koordinaten $X$ und $Z$ nun wieder direkt der Kameraposition (`camPos.x, camPos.z`). Bei Drehungen und Schwenks der 3rd-Person-Kamera fluchten die gespiegelten Fassaden und Dächer stabil und blickwinkelgerecht mit der sichtbaren Spielwelt. Die Y-Höhe verbleibt weiterhin bodennah verankert (`min(camY, playerPos.y + 50cm)`), sodass kein Höhenversatz unter Vordächern entsteht.
