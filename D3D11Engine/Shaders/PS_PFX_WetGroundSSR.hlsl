@@ -982,9 +982,10 @@ WetGroundReflectionTrace TraceWetGroundReflection(
                 float backfacePenalty = smoothstep(0.08f, 0.45f, dot(hitWSNormal, rayDirection));
                 float reflectedDepth = TX_Depth.SampleLevel(SS_Linear, reflectedUV, 0).r;
                 float reflectedDistanceWeight = 0.0f;
+                float3 reflectedWSPosition = float3(0.0f, 0.0f, 0.0f);
                 if (reflectedDepth > 1e-7f)
                 {
-                    float3 reflectedWSPosition = ReconstructWorldPosition(
+                    reflectedWSPosition = ReconstructWorldPosition(
                         reflectedDepth,
                         reflectedUV);
                     reflectedDistanceWeight = saturate(
