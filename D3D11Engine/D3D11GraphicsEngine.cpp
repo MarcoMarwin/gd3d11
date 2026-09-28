@@ -10738,7 +10738,7 @@ static XMVECTOR CalculateDynamicWorldCubemapOrigin() {
             float camY = XMVectorGetY( camPos );
             float groundY = XMVectorGetY( playerPos ) + 50.0f;
             float targetY = std::min( camY, groundY );
-            return XMVectorSet( XMVectorGetX( camPos ), targetY, XMVectorGetZ( camPos ), 0.0f );
+            return XMVectorSet( XMVectorGetX( playerPos ), targetY, XMVectorGetZ( playerPos ), 0.0f );
         }
     }
     return camPos;

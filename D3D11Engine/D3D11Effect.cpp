@@ -678,7 +678,9 @@ XRESULT D3D11Effect::DrawRainShadowmap() {
     Microsoft::WRL::ComPtr<ID3D11DepthStencilView> oldDSV;
     e->GetContext()->OMGetRenderTargets( 1, oldRTV.GetAddressOf(), oldDSV.GetAddressOf() );
 
-    e->RenderShadowmaps( p, RainShadowmap.get(), true, false );
+    // Render both front and back faces (dontCull = true) so thin, single-sided Gothic
+    // roofs, awnings, and overhangs reliably block rain and prevent indoor rain leaks.
+    e->RenderShadowmaps( p, RainShadowmap.get(), false, true );
 
     // Restore old settings
     e->GetContext()->OMSetRenderTargets( 1, oldRTV.GetAddressOf(), oldDSV.Get() );

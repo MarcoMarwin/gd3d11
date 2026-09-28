@@ -541,7 +541,7 @@ float PuddleValueNoise(float2 p)
     return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
 }
 
-float CalculateRawPuddleShape(float2 worldXZ, float wetness, bool highDetail = true)
+float CalculateRawPuddleShape(float2 worldXZ, float wetness, float detailWeight = 1.0f)
 {
     float broadNoise = PuddleValueNoise(worldXZ * 0.00120f);
     float mediumNoise = PuddleValueNoise(worldXZ * 0.00315f + float2(17.31f, 43.77f));
@@ -554,11 +554,13 @@ float CalculateRawPuddleShape(float2 worldXZ, float wetness, bool highDetail = t
         threshold + shapeFeather,
         puddleField);
 
+    float rareLargePuddle = smoothstep(0.82f, 0.985f, broadNoise) * 0.20f;
+    float basePuddle = saturate(puddleShape * 0.76f + rareLargePuddle * (1.0f - puddleShape * 0.76f));
+
     [branch]
-    if (!highDetail)
+    if (detailWeight <= 0.01f)
     {
-        float rareLargePuddle = smoothstep(0.82f, 0.985f, broadNoise) * 0.20f;
-        return saturate(puddleShape * 0.76f + rareLargePuddle * (1.0f - puddleShape * 0.76f));
+        return basePuddle;
     }
 
     float breakupNoise = PuddleValueNoise(worldXZ * 0.01350f + float2(93.41f, 27.19f));
@@ -582,31 +584,38 @@ float CalculateRawPuddleShape(float2 worldXZ, float wetness, bool highDetail = t
     float emptyAreaWeight = 1.0f - smoothstep(0.16f, 0.52f, separatedPuddles);
     float distributedFill = fillPuddle * emptyAreaWeight * 0.72f;
 
-    float rareLargePuddle = smoothstep(0.82f, 0.985f, broadNoise) * 0.20f;
     float combinedPuddles = separatedPuddles + distributedFill * (1.0f - separatedPuddles);
-    return saturate(combinedPuddles + rareLargePuddle * (1.0f - combinedPuddles));
+    float detailedPuddle = saturate(combinedPuddles + rareLargePuddle * (1.0f - combinedPuddles));
+    return lerp(basePuddle, detailedPuddle, saturate(detailWeight));
 }
 float CalculatePuddleMask(float3 wsPosition, float wsNormalY, float wetness)
 {
     float cameraDistance = length(wsPosition - WG_CameraPosition);
+    // Smooth distance culling: puddles fade out completely between 15m and 30m,
+    // in 1:1 synchronization with SSR raymarching, rain impacts, and parallax.
+    // Beyond 30m, 0% noise and 0% puddle overhead, saving massive pixel-shader work.
+    float puddleDistanceFade = 1.0f - smoothstep(1500.0f, 3000.0f, cameraDistance);
+    if (puddleDistanceFade <= 0.001f)
+        return 0.0f;
+
     float filterRadius = clamp(22.0f + cameraDistance * 0.0014f, 22.0f, 48.0f);
     float2 worldXZ = wsPosition.xz;
-    float lodFactor = smoothstep(950.0f, 2400.0f, cameraDistance);
-    bool highDetail = lodFactor < 0.98f;
+    float smoothLOD = smoothstep(1500.0f, 3000.0f, cameraDistance);
+    float detailWeight = 1.0f - smoothLOD;
 
-    float centerShape = CalculateRawPuddleShape(worldXZ, wetness, highDetail);
+    float centerShape = CalculateRawPuddleShape(worldXZ, wetness, detailWeight);
     float filteredShape = centerShape;
 
     [branch]
-    if (lodFactor < 0.95f)
+    if (smoothLOD < 0.999f)
     {
         float axialShape = 0.0f;
-        axialShape += CalculateRawPuddleShape(worldXZ + float2(filterRadius, 0.0f), wetness, false);
-        axialShape += CalculateRawPuddleShape(worldXZ - float2(filterRadius, 0.0f), wetness, false);
-        axialShape += CalculateRawPuddleShape(worldXZ + float2(0.0f, filterRadius), wetness, false);
-        axialShape += CalculateRawPuddleShape(worldXZ - float2(0.0f, filterRadius), wetness, false);
+        axialShape += CalculateRawPuddleShape(worldXZ + float2(filterRadius, 0.0f), wetness, 0.0f);
+        axialShape += CalculateRawPuddleShape(worldXZ - float2(filterRadius, 0.0f), wetness, 0.0f);
+        axialShape += CalculateRawPuddleShape(worldXZ + float2(0.0f, filterRadius), wetness, 0.0f);
+        axialShape += CalculateRawPuddleShape(worldXZ - float2(0.0f, filterRadius), wetness, 0.0f);
         float multiTapShape = (centerShape * 4.0f + axialShape) * 0.125f;
-        filteredShape = lerp(multiTapShape, centerShape, lodFactor);
+        filteredShape = lerp(multiTapShape, centerShape, smoothLOD);
     }
 
     float compactShape = smoothstep(0.090f, 0.590f, saturate(filteredShape));
@@ -616,7 +625,7 @@ float CalculatePuddleMask(float3 wsPosition, float wsNormalY, float wetness)
         0.992f + slopeFeather,
         wsNormalY);
     float softSlopeFade = puddleFlatness * puddleFlatness * (3.0f - 2.0f * puddleFlatness);
-    return saturate(compactShape * softSlopeFade);
+    return saturate(compactShape * softSlopeFade * puddleDistanceFade);
 }
 float3 ComposeWetGroundSky(float2 skyUV)
 {
@@ -852,13 +861,20 @@ WetGroundReflectionTrace TraceWetGroundReflection(
     if (rayDirection.y <= 0.015f)
         return result;
 
+    float receiverDist = length(wsPosition - WG_CameraPosition);
+    float ssrBlendWeight = 1.0f - smoothstep(1500.0f, 3000.0f, receiverDist);
+
     float2 viewportSize = 1.0f / max(WG_InvResolution, float2(1e-6f, 1e-6f));
     float traceRoughness = saturate(hitRoughness);
     float maxTraceDistance = lerp(8000.0f, 4000.0f, traceRoughness);
     float traceThickness = lerp(22.0f, 36.0f, traceRoughness);
     SSRTraceResult trace;
     [branch]
-    if (puddleSkyLeakSuppression > 0.5f)
+    if (maxTraceSteps <= 0)
+    {
+        trace = SSRCore_MissResult();
+    }
+    else if (puddleSkyLeakSuppression > 0.5f)
         trace = SSRCore_TraceWorldRayIgnoreObjectEdges(
             TX_Depth, TX_Material,
             wsPosition + reflectionNormal * 4.0f, rayDirection,
@@ -879,30 +895,36 @@ WetGroundReflectionTrace TraceWetGroundReflection(
         fallbackRoughness);
     localFallbackReflection = ApplyWetGroundRainHaze(localFallbackReflection, depth, uv);
 
+    // Directional ray shelter probe: detect if upward reflection ray aims into an overhang, porch, or roof
+    float rayUpwardFacing = saturate((rayDirection.y - 0.05f) / 0.25f);
+    float3 rayTargetPos = wsPosition + rayDirection * 250.0f;
+    float targetRainExposure = GetRainExposure(rayTargetPos);
+    float targetShelterFactor = rayUpwardFacing * saturate(1.0f - targetRainExposure * 2.0f);
+
     float validSkyFallback = step(0.001f, trace.skyWeight);
     float2 reflectedSkyUV = saturate(trace.skyUV + skyUVOffset);
     float3 skyFallbackReflection = ComposeWetGroundSky(reflectedSkyUV);
     float skyGeometryProximity = 0.0f;
     if (validSkyFallback > 0.0f && puddleSkyLeakSuppression > 0.0f)
     {
-        float2 skyProbeOffset = WG_InvResolution * 5.0f;
-        const float2 skyProbeDirections[8] =
+        // 12-tap multi-radius probe around reflectedSkyUV (inner ring 6px, outer ring 16px):
+        // Catches silhouettes of roofs, cantilevers, awnings, and house walls that
+        // the SSR ray stepped past into the background sky.
+        const float2 skyProbeOffsets[12] =
         {
-            float2(1.0f, 0.0f),
-            float2(-1.0f, 0.0f),
-            float2(0.0f, 1.0f),
-            float2(0.0f, -1.0f),
-            float2(0.7071f, 0.7071f),
-            float2(-0.7071f, 0.7071f),
-            float2(0.7071f, -0.7071f),
-            float2(-0.7071f, -0.7071f)
+            float2( 6.0f,  0.0f), float2(-6.0f,  0.0f),
+            float2( 0.0f,  6.0f), float2( 0.0f, -6.0f),
+            float2( 4.24f, 4.24f), float2(-4.24f, 4.24f),
+            float2( 4.24f,-4.24f), float2(-4.24f,-4.24f),
+            float2(16.0f,  0.0f), float2(-16.0f,  0.0f),
+            float2( 0.0f, 16.0f), float2( 0.0f,-16.0f)
         };
         float geometryProbeCount = 0.0f;
         [unroll]
-        for (int skyProbeIndex = 0; skyProbeIndex < 8; ++skyProbeIndex)
+        for (int skyProbeIndex = 0; skyProbeIndex < 12; ++skyProbeIndex)
         {
             float2 skyProbeUV = reflectedSkyUV
-                + skyProbeDirections[skyProbeIndex] * skyProbeOffset;
+                + skyProbeOffsets[skyProbeIndex] * WG_InvResolution;
             float probeInsideScreen = step(0.0f, skyProbeUV.x)
                 * step(skyProbeUV.x, 1.0f)
                 * step(0.0f, skyProbeUV.y)
@@ -911,16 +933,18 @@ WetGroundReflectionTrace TraceWetGroundReflection(
                 SS_Linear, saturate(skyProbeUV), 0).r;
             geometryProbeCount += probeInsideScreen * step(1e-7f, probeDepth);
         }
-        skyGeometryProximity = smoothstep(1.0f, 4.0f, geometryProbeCount);
+        skyGeometryProximity = smoothstep(1.0f, 3.5f, geometryProbeCount);
     }
     float edgeOcclusionFactor = saturate(trace.edgeOcclusionWeight * 1.6f);
     float skyLeakAttenuation = (1.0f
-        - skyGeometryProximity * saturate(puddleSkyLeakSuppression) * 0.88f)
-        * (1.0f - edgeOcclusionFactor * 0.95f);
+        - skyGeometryProximity * saturate(puddleSkyLeakSuppression))
+        * (1.0f - saturate(edgeOcclusionFactor * 2.0f))
+        * (1.0f - targetShelterFactor * saturate(puddleSkyLeakSuppression));
     float stableSkyMix = validSkyFallback
         * smoothstep(0.18f, 0.82f, trace.skyWeight)
         * saturate(skyReflectionWeight)
-        * skyLeakAttenuation;
+        * skyLeakAttenuation
+        * ssrBlendWeight;
     float3 fallbackReflection = lerp(
         localFallbackReflection,
         skyFallbackReflection,
@@ -1001,7 +1025,8 @@ WetGroundReflectionTrace TraceWetGroundReflection(
                     reflectedDepth,
                     reflectedUV);
                 screenSpaceConfidence = saturate(
-                    trace.confidence * reflectedScreenFade);
+                    trace.confidence * reflectedScreenFade * ssrBlendWeight);
+                trace.confidence *= ssrBlendWeight;
 
                 // Contact-Zone Foot Damping:
                 // Gothic characters and VOBs hover 2 to 5 cm above ground without a sole in the G-buffer.
@@ -1035,42 +1060,72 @@ WetGroundReflectionTrace TraceWetGroundReflection(
     {
         float missingScreenReflection = 1.0f - screenSpaceConfidence;
 
-        // Parallax correction using virtual surrounding bounding proxy sphere:
-        // Ground-level puddle receivers sample the camera-centered, ground-anchored cubemap.
-        // When camera is close, applies local parallax compensation.
-        // As camera zooms out in 3rd-person, parallax offset smoothly fades out
-        // to pure optical rayDirection, preventing the reflection from tilting into empty sky.
+        // Continuous, discontinuity-free parallax correction:
+        // 1) Upward rays for street architecture (facades, awnings, porches, shacks)
+        //    are angled into the surrounding geometry using a 50m proxy sphere.
+        // 2) Distance fade: between 15m and 30m (in 1:1 synchronization with puddle mask,
+        //    SSR raymarching, and rain impacts), parallax influence smoothly glides to 0.0.
+        // 3) Direction normalization: parallax hit direction is strictly normalized before blending with
+        //    unit rayDirection, ensuring perfectly uniform and smooth angular transitions.
         float3 P_rel = wsPosition - WG_CameraPosition;
-        float cameraDist = length(P_rel);
-        float b = dot(P_rel, rayDirection);
-        float proxyRadius = 3500.0f;
-        float c = dot(P_rel, P_rel) - proxyRadius * proxyRadius;
-        float d = max(b * b - c, 0.0f);
-        float tProxy = max(-b + sqrt(d), 0.0f);
-        float3 parallaxHitPos = P_rel + rayDirection * tProxy;
-        float parallaxWeight = saturate(1.0f - smoothstep(400.0f, 1500.0f, cameraDist)) * 0.75f;
-        float3 cubeRayDir = normalize(lerp(rayDirection, parallaxHitPos, parallaxWeight));
+        float pRelDist = length(P_rel);
+        float upElevation = saturate((rayDirection.y - 0.04f) / 0.32f);
+        float distParallaxFade = 1.0f - smoothstep(1500.0f, 3000.0f, pRelDist);
+        float baseParallaxWeight = lerp(0.75f, 0.90f, upElevation);
+        float parallaxWeight = distParallaxFade * baseParallaxWeight;
 
+        float3 cubeRayDir = rayDirection;
+        [branch]
+        if (parallaxWeight > 0.001f)
+        {
+            const float proxyRadius = 5000.0f; // 50 meters (comfortably covers active 0-30m range)
+            float b = dot(P_rel, rayDirection);
+            float c = dot(P_rel, P_rel) - proxyRadius * proxyRadius;
+            float d = max(b * b - c, 0.0f);
+            float tProxy = max(-b + sqrt(d), 0.0f);
+            float3 parallaxHitPos = P_rel + rayDirection * tProxy;
+            float3 parallaxDir = normalize(parallaxHitPos);
+            cubeRayDir = normalize(lerp(rayDirection, parallaxDir, parallaxWeight));
+        }
+
+        // Sample cubemap at full resolution (Mip 0.0) so building geometry, roofs, and details stay sharp:
         float3 rawCubeReflection = max(
-            TX_ReflectionCube.SampleLevel(SS_Cube, cubeRayDir, 1.5f).rgb,
+            TX_ReflectionCube.SampleLevel(SS_Cube, cubeRayDir, 0.0f).rgb,
             0.0f);
 
-        // Dynamic Sky Cubemap provides real-time 360-degree sky radiance for all
-        // times of day, night, and weather. Apply rain haze during storm/fog.
-        float3 atmosphericCubeReflection = lerp(
-            rawCubeReflection,
-            max(rawCubeReflection * 0.72f, WG_RainFogColor * 0.50f),
-            saturate(WG_RainFXWeight) * 0.30f);
+        float activeRain = saturate(WG_RainFXWeight);
 
-        // In outdoor areas, the 360-degree world cubemap provides real mountain,
-        // horizon, and atmospheric radiance for off-screen geometry rays as well
-        // as sky-facing rays.
-        float skyTargetWeight = validSkyFallback * smoothstep(0.10f, 0.65f, trace.skyWeight);
+        // Dynamic atmospheric weather response:
+        // 1) Active Rain (activeRain -> 1.0):
+        //    Rain sheets and airborne water droplets scatter light, creating a moody, cool,
+        //    slightly desaturated and grayish atmosphere with authentic rain mist.
+        // 2) Cleared Sky after rain (activeRain -> 0.0, wet ground remains):
+        //    Air clears up completely, eliminating all mist/fog wash and producing crystal-clear,
+        //    richly saturated mirror reflections of wood, brick tiles, stone, and open sky.
+        float weatherSaturation = lerp(1.28f, 0.86f, activeRain);
+        float weatherContrast   = lerp(1.08f, 1.01f, activeRain);
+
+        float cubeLuma = dot(rawCubeReflection, float3(0.2126f, 0.7152f, 0.0722f));
+        float3 weatherGradedCube = max(lerp(float3(cubeLuma, cubeLuma, cubeLuma), rawCubeReflection, weatherSaturation), 0.0f);
+        weatherGradedCube = pow(weatherGradedCube, weatherContrast);
+
+        // Atmospheric rain mist: active only during falling rain, fading to exactly 0 when rain ceases
+        float fogStrength = activeRain * saturate(WG_RainFogDensity * 1.5f + 0.25f);
+        float3 atmosphericCubeReflection = lerp(
+            weatherGradedCube,
+            max(weatherGradedCube * 0.76f, WG_RainFogColor * 0.45f),
+            fogStrength * 0.35f);
+
+        // Offscreen and fallback rays transition into the 3D world cubemap.
+        // As receiver distance approaches 30m, ssrBlendWeight smoothly fades to 0, allowing the 3D cubemap
+        // to seamlessly and imperceptibly take over 100% of the reflection without any visible line or step:
         float raySkyFacing = smoothstep(0.015f, 0.22f, rayDirection.y);
         float offscreenRayWeight = saturate(missingScreenReflection * (1.0f - trace.confidence)) * raySkyFacing;
-        float effectiveCubeTarget = max(skyTargetWeight, offscreenRayWeight * 0.95f);
+        float distanceCubeTakeover = saturate(1.0f - ssrBlendWeight) * raySkyFacing;
+        float effectiveCubeTarget = max(max(offscreenRayWeight * 0.95f, saturate(1.0f - stableSkyMix) * raySkyFacing), distanceCubeTakeover);
         float rainExposureGround = GetRainExposure(wsPosition, reflectionNormal);
-        float outdoorSkyWeight = smoothstep(0.35f, 0.85f, rainExposureGround);
+        float effectiveRainExposure = min(rainExposureGround, lerp(rainExposureGround, targetRainExposure, rayUpwardFacing * 0.85f));
+        float outdoorSkyWeight = smoothstep(0.35f, 0.85f, effectiveRainExposure);
 
         // Off-screen rays exiting through the top of the screen transition into the 3D world cubemap.
         // While sky-leak attenuation prevents false bright sky on indoor/sheltered edges,
@@ -1123,6 +1178,7 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
         return float4(sceneColor, 1.0f);
 
     float3 wsPosition = ReconstructWorldPosition(depth, uv);
+    float pixelCameraDist = length(wsPosition - WG_CameraPosition);
     float3 sourceWSNormal = DecodeWorldNormal(uv);
 
     float materialWetGroundSSRStrength = saturate(
@@ -1158,7 +1214,7 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
 
     float puddleMask = 0.0f;
     [branch]
-    if (!isCeilingOrOverhang && WG_ProceduralPuddlesStrength > 0.001f && puddleAccumulation > 0.001f)
+    if (!isCeilingOrOverhang && pixelCameraDist < 5000.0f && WG_ProceduralPuddlesStrength > 0.001f && puddleAccumulation > 0.001f)
     {
         puddleGeometricWSNormal = CalculatePuddleGeometricWorldNormal(
             wsPosition, geometricWSNormal, puddleGeometryValidity);
@@ -1180,10 +1236,11 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
         puddleAccumulation * wetSSRVisibility * puddleMask * puddleRainExposure * 1.12f);
     float wetMask = saturate(materialWetMask + puddleWetMask * (1.0f - materialWetMask));
     float rainAmount = saturate(WG_RainFXWeight);
+    float rainImpactDistFade = 1.0f - smoothstep(1500.0f, 3000.0f, pixelCameraDist);
     float rainImpactBaseMask = commonWetMask * materialWetGroundEligibility;
     float rainImpactVisibility = isCeilingOrOverhang ? 0.0f :
         (saturate(rainImpactBaseMask + puddleWetMask * (1.0f - rainImpactBaseMask))
-        * rainAmount * smoothstep(0.05f, 0.45f, WG_Wetness));
+        * rainAmount * smoothstep(0.05f, 0.45f, WG_Wetness) * rainImpactDistFade);
     if (max(wetMask, rainImpactVisibility) <= 0.01f)
         return float4(sceneColor, 1.0f);
 
@@ -1274,9 +1331,11 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     [branch]
     if (reflectionsEnabled > 0.001f && materialTraceMask > 0.001f)
     {
+        float materialSsrDistWeight = 1.0f - smoothstep(1500.0f, 3000.0f, pixelCameraDist);
+        int adaptiveMaterialSteps = (materialSsrDistWeight <= 0.001f) ? 0 : int(round(lerp(0.0f, float(WETGROUND_MATERIAL_SSR_TRACE_STEPS), materialSsrDistWeight)));
         WetGroundReflectionTrace materialReflection = TraceWetGroundReflection(
             materialTraceMask,
-            WETGROUND_MATERIAL_SSR_TRACE_STEPS,
+            adaptiveMaterialSteps,
             wsPosition,
             materialWetNormal,
             viewRay,
@@ -1307,8 +1366,9 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     [branch]
     if (puddleTraceMask > 0.001f)
     {
-        float puddleDistance = length(wsPosition - WG_CameraPosition);
-        int adaptivePuddleSteps = int(lerp(float(PUDDLE_SSR_TRACE_STEPS), 16.0f, smoothstep(800.0f, 2600.0f, puddleDistance)));
+        float puddleDistance = pixelCameraDist;
+        float ssrDistanceWeight = 1.0f - smoothstep(1500.0f, 3000.0f, puddleDistance);
+        int adaptivePuddleSteps = (ssrDistanceWeight <= 0.001f) ? 0 : int(round(lerp(0.0f, float(PUDDLE_SSR_TRACE_STEPS), ssrDistanceWeight)));
         float puddleDirectColorWeight = smoothstep(0.32f, 0.94f, puddleMask) * 0.42f;
         WetGroundReflectionTrace puddleReflection = TraceWetGroundReflection(
             puddleTraceMask,
