@@ -1,3 +1,9 @@
+## Build 250
+- **3D-Welt-Cubemap: Rücksetzung der horizontalen Ausrichtung (X/Z) auf die Kamera (`D3D11GraphicsEngine.cpp`):**
+  - *Perfekte Fluchtung bei Kameraschwenks:* In `CalculateDynamicWorldCubemapOrigin()` folgen die horizontalen Koordinaten $X$ und $Z$ nun wieder direkt der Kameraposition (`camPos.x, camPos.z`). Bei Drehungen und Schwenks der 3rd-Person-Kamera fluchten die gespiegelten Fassaden und Dächer stabil und blickwinkelgerecht mit der sichtbaren Spielwelt. Die Y-Höhe verbleibt weiterhin bodennah verankert (`min(camY, playerPos.y + 50cm)`), sodass kein Höhenversatz unter Vordächern entsteht.
+- **3D-Welt-Cubemap: Vollständiger Ausschluss aller NPCs und Charaktere (`D3D11GraphicsEngine.cpp`):**
+  - *Restlose Beseitigung von Charakter- und Ausrüstungsartefakten:* In `RenderDynamicWorldCubemapFace()` werden nun ausnahmslos alle NPCs (`zVOB_TYPE_NSC`, `As<oCNPC>()`), der aktive Spieler (`GetPlayerVob()`), an NPCs angehängte Vobs (`IsNpcOrAttachedVob()`), getragene Ausrüstungsgegenstände und Waffen (`zVOB_TYPE_ITEM`) sowie MorphMesh-Köpfe (`MorphMeshVisual`) strikt aus der Cubemap gefiltert. Die Geometrie-Cubemap rendert ausschließlich die umgebende Weltarchitektur (Häuser, Mauern, Bäume, Felsen) und den Himmel, während alle dynamischen Charaktere und Monster nativ und exklusiv über die gestochen scharfe SSR-Screen-Space-Spiegelung abgebildet werden.
+
 ## Build 249
 - **Pfützen-SSR: Vollständig synchronisierte 15 m bis 30 m Pipeline (`PS_PFX_WetGroundSSR.hlsl`):**
   - *Perfekte 1:1-Harmonisierung aller Teilsysteme:* Sämtliche Pfützen-Effekte (Pfützen-Maske, SSR-Raymarching, Regentropfen-Kringel, Mikro-Detail-Noise und Parallaxe) sind auf eine gemeinsame, $15\,\text{m}$ breite Übergangszone ($15\,\text{m} \to 30\,\text{m}$) synchronisiert (`1.0 - smoothstep(1500.0f, 3000.0f, dist)`).

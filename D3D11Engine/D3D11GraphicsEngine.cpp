@@ -10738,7 +10738,7 @@ static XMVECTOR CalculateDynamicWorldCubemapOrigin() {
             float camY = XMVectorGetY( camPos );
             float groundY = XMVectorGetY( playerPos ) + 50.0f;
             float targetY = std::min( camY, groundY );
-            return XMVectorSet( XMVectorGetX( playerPos ), targetY, XMVectorGetZ( playerPos ), 0.0f );
+            return XMVectorSet( XMVectorGetX( camPos ), targetY, XMVectorGetZ( camPos ), 0.0f );
         }
     }
     return camPos;
@@ -11014,8 +11014,15 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
 
         for ( auto* vobInfo : section->Vobs ) {
             if ( !vobInfo || !vobInfo->Vob || !vobInfo->VisualInfo ) continue;
-            if ( IsNpcOrAttachedVob( vobInfo->Vob ) ) continue;
             if ( !vobInfo->Vob->GetShowVisual() ) continue;
+
+            // Strictly exclude all NPCs, player, attached items, and morph meshes from the world cubemap
+            zCVob* vob = vobInfo->Vob;
+            if ( vob == Engine::GAPI->GetPlayerVob() ) continue;
+            if ( vob->GetVobType() == zVOB_TYPE_NSC || vob->As<oCNPC>() != nullptr ) continue;
+            if ( IsNpcOrAttachedVob( vob ) ) continue;
+            if ( vob->GetVobType() == zVOB_TYPE_ITEM ) continue;
+            if ( vobInfo->VisualInfo->MorphMeshVisual != nullptr ) continue;
 
             XMVECTOR vobPos = XMLoadFloat3( &vobInfo->LastRenderPosition );
             float vobDistSq = XMVectorGetX( XMVector3LengthSq( p - vobPos ) );
