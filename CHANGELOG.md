@@ -1,3 +1,13 @@
+## Build 247
+- **3D-Geometrie-Cubemap: Boden-Verankerung auf Spielerhöhe (`D3D11GraphicsEngine.cpp`):**
+  - *Beseitigung des Perspektiven-Kippens beim Kamera-Zoom:* Bisher wurde die 3D-Geometrie-Cubemap direkt von der Kameraposition aus aufgenommen. Wenn der Spieler in der 3rd-Person-Perspektive herauszoomte, stieg die Kamera mehrere Meter in die Höhe (5–7 m). Vom Boden nach schräg oben reflektierte Strahlen tasteten die Cubemap dadurch weit oberhalb von Vordächern und Tavernentraufen im freien Himmel ab, wodurch Pfützen zu grellen Himmelsflecken wurden.
+  - *Verankerung auf Knie-/Hüfthöhe des Spielers:* Das Projektionszentrum (`RenderDynamicWorldCubemapFace`) sowie die Translationserkennung (`RenderDynamicWorldCubemap`) sind nun fest an die Spielerposition auf Knie-/Hüfthöhe gekoppelt (`player->GetPositionWorldXM() + (0, 80cm, 0)`).
+  - *Felsenfeste Straßenschlucht-Perspektive:* Die Cubemap verweilt unabhängig vom 3rd-Person-Kamerazoom stets unten im Straßenraum unter Vordächern und zwischen Hauswänden. Die Wahl der Spielerkoordinaten garantiert zudem, dass die Probe immer in begehbarem, offenem Raum liegt und niemals im Inneren massiven Mauerwerks landet.
+- **Pfützen-SSR: Distanz-adaptives Parallax-Fading bei Kamera-Zoom (`PS_PFX_WetGroundSSR.hlsl`):**
+  - *Stabilisierung der Parallax-Proxy-Berechnung:* Das 35-Meter-Proxy-Kugelmodell (`P_rel + rayDirection * tProxy`) zur Parallax-Korrektur geht davon aus, dass die Kamera nahe am Reflexionspunkt liegt. Bei herausgezoomter 3rd-Person-Kamera (10–15 m) dominierte der Abstandsvektor `P_rel` die Richtungsberechnung und bog den Abtaststrahl künstlich in den Himmel.
+  - *Sanftes Ausblenden mit der Kameradistanz:* Die Parallax-Gewichtung blendet nun zwischen 4 m und 15 m Kameradistanz kontinuierlich aus (`saturate(1.0f - smoothstep(400.0f, 1500.0f, cameraDist)) * 0.75f`).
+  - *Perfekte Reflexionsstabilität:* Im Nahbereich bleibt die präzise Parallax-Ausrichtung für Wände und Pfeiler voll wirksam. Beim Herauszoomen der Kamera geht der Abtaststrahl stufenlos in den reinen optischen Reflexionsvektor `rayDirection` über. Die Spiegelung der Häuserfassade bleibt beim Zoomen felsenfest an Ort und Stelle stehen.
+
 ## Build 246
 - **Pfützen-SSR: Vollständige Farbneutralisierung & klares Regenwasser (`PS_PFX_WetGroundSSR.hlsl`):**
   - *Beseitigung aller künstlichen Braun- & Schlammtöne:* Die künstliche Überfärbung des Spiegelbildes mit Erdtönen (`earthyReflectionTone`, `warmBrownTint`, `turbidPuddleBase`) und Schlamm-Rauschen wurde restlos entfernt. Pfützen spiegeln Himmel, Gebäude, Vegetation und die 3D-Welt-Cubemap nun farbneutral und kristallklar wider.

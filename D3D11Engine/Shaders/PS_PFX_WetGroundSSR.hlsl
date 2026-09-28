@@ -1041,17 +1041,20 @@ WetGroundReflectionTrace TraceWetGroundReflection(
         float missingScreenReflection = 1.0f - screenSpaceConfidence;
 
         // Parallax correction using virtual surrounding bounding proxy sphere:
-        // Ground-level puddle receivers sample the camera-centered cubemap with vertical
-        // and horizontal parallax compensation, aligning surrounding walls, houses, and
-        // mountain massifs instead of aiming over roofs into empty sky.
+        // Ground-level puddle receivers sample the player-anchored cubemap.
+        // When camera is close, applies local parallax compensation.
+        // As camera zooms out in 3rd-person, parallax offset smoothly fades out
+        // to pure optical rayDirection, preventing the reflection from tilting into empty sky.
         float3 P_rel = wsPosition - WG_CameraPosition;
+        float cameraDist = length(P_rel);
         float b = dot(P_rel, rayDirection);
         float proxyRadius = 3500.0f;
         float c = dot(P_rel, P_rel) - proxyRadius * proxyRadius;
         float d = max(b * b - c, 0.0f);
         float tProxy = max(-b + sqrt(d), 0.0f);
         float3 parallaxHitPos = P_rel + rayDirection * tProxy;
-        float3 cubeRayDir = normalize(lerp(rayDirection, parallaxHitPos, 0.75f));
+        float parallaxWeight = saturate(1.0f - smoothstep(400.0f, 1500.0f, cameraDist)) * 0.75f;
+        float3 cubeRayDir = normalize(lerp(rayDirection, parallaxHitPos, parallaxWeight));
 
         float3 rawCubeReflection = max(
             TX_ReflectionCube.SampleLevel(SS_Cube, cubeRayDir, 1.5f).rgb,

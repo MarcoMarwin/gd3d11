@@ -10843,8 +10843,13 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
         XMVectorSet(  0.f,  1.f,  0.f, 0.f )  // -Z: Up
     };
 
-    // Cubemap projection originates strictly from camera position
+    // For ground-level puddle reflections, center cubemap projection at player knee/hip level (~80cm above feet).
+    // This anchors the cubemap firmly down in the street canyon under roofs, porches, and awnings,
+    // completely eliminating perspective disparity and sky leaks when zooming out in 3rd-person!
     XMVECTOR p = Engine::GAPI->GetCameraPositionXM();
+    if ( zCVob* player = Engine::GAPI->GetPlayerVob() ) {
+        p = XMVectorAdd( player->GetPositionWorldXM(), XMVectorSet( 0.0f, 80.0f, 0.0f, 0.0f ) );
+    }
 
     XMVECTOR lookAt = XMVectorAdd( p, c_FaceLookDirs[face] );
     XMMATRIX crView = XMMatrixLookAtLH( p, lookAt, c_FaceUpDirs[face] );
@@ -11118,17 +11123,20 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
     ID3D11ShaderResourceView* nullSRVs16[16] = {};
     Context->PSSetShaderResources( 0, 16, nullSRVs16 );
 
-    // Detect camera translation
-    XMVECTOR camPos = Engine::GAPI->GetCameraPositionXM();
+    // Detect cubemap translation (anchored to player position)
+    XMVECTOR cubemapOrigin = Engine::GAPI->GetCameraPositionXM();
+    if ( zCVob* player = Engine::GAPI->GetPlayerVob() ) {
+        cubemapOrigin = XMVectorAdd( player->GetPositionWorldXM(), XMVectorSet( 0.0f, 80.0f, 0.0f, 0.0f ) );
+    }
     XMVECTOR lastCamPos = XMLoadFloat3( &m_LastWorldCubemapCamPos );
-    float distSq = XMVectorGetX( XMVector3LengthSq( camPos - lastCamPos ) );
+    float distSq = XMVectorGetX( XMVector3LengthSq( cubemapOrigin - lastCamPos ) );
 
-    // Detect significant camera translation (>25m jump) to refresh all faces
+    // Detect significant translation (>25m jump) to refresh all faces
     if ( distSq > 2500.0f * 2500.0f ) {
         m_WorldCubemapNeedsFullUpdate = true;
     }
 
-    XMStoreFloat3( &m_LastWorldCubemapCamPos, camPos );
+    XMStoreFloat3( &m_LastWorldCubemapCamPos, cubemapOrigin );
 
     // If initial activation or teleport, refresh all 5 relevant faces (skip face 3 = ground)
     if ( m_WorldCubemapNeedsFullUpdate ) {
