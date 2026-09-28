@@ -1310,36 +1310,14 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
         * rainImpactBrightness;
     surfaceColor += boundedImpactLift * saturate(solidGroundImpactMask);
 
+    // Physical wet surface darkening: water naturally darkens the porous ground underneath
     float puddleBasePresence = saturate(
         puddleWaterMask * lerp(0.62f, 1.0f, puddleBodyMask));
-    float puddleBaseLuma = dot(
-        surfaceColor, float3(0.2126f, 0.7152f, 0.0722f));
-    float3 warmPuddleEarthTone = float3(
-        puddleBaseLuma * 0.70f,
-        puddleBaseLuma * 0.55f,
-        puddleBaseLuma * 0.38f);
-    float3 coolPuddleEarthTone = ApplyAmbientNightTint(
-        warmPuddleEarthTone, 0.85f);
-    float3 puddleEarthTone = lerp(
-        warmPuddleEarthTone,
-        coolPuddleEarthTone,
-        rainImpactNightAmount);
-    float3 warmPuddleBase = surfaceColor * float3(0.80f, 0.74f, 0.66f);
-    float3 coolPuddleBase = ApplyAmbientNightTint(
-        warmPuddleBase, 0.70f);
-    float3 darkenedPuddleBase = lerp(
-        warmPuddleBase,
-        coolPuddleBase,
-        rainImpactNightAmount);
-    float3 turbidPuddleBase = lerp(
-        darkenedPuddleBase,
-        puddleEarthTone,
-        0.26f);
     float puddleBaseBlend = puddleBasePresence
         * lerp(0.14f, 0.24f, puddleBodyMask);
     surfaceColor = lerp(
         surfaceColor,
-        turbidPuddleBase,
+        surfaceColor * 0.78f,
         puddleBaseBlend);
 
     // Foot micro-cavity contact occlusion:
@@ -1428,76 +1406,21 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
             1.0f - saturate(dot(-viewRay, puddleWetNormal)), 3.0f);
         float puddleFresnel = max(puddleFresnelBase, 0.14f);
         float3 puddleReflectedColor = puddleReflection.Color;
-        float puddleContaminationNoise = PuddleValueNoise(
-            wsPosition.xz * 0.0055f + float2(191.73f, 73.19f));
-        float puddleSedimentNoise = PuddleValueNoise(
-            wsPosition.xz * 0.0120f + float2(37.11f, 241.57f));
-        float puddleContamination = saturate(
-            0.40f
-            + (puddleContaminationNoise - 0.5f) * 0.12f
-            + (puddleSedimentNoise - 0.5f) * 0.04f);
         float3 groundLumaWeights = float3(0.2126f, 0.7152f, 0.0722f);
-        float surfaceLuma = dot(surfaceColor, groundLumaWeights);
-        float reflectedLuma = dot(puddleReflectedColor, groundLumaWeights);
-        float3 warmReflectionTone = float3(
-            reflectedLuma * 1.02f,
-            reflectedLuma * 0.78f,
-            reflectedLuma * 0.54f);
-        float3 coolReflectionTone = ApplyAmbientNightTint(
-            warmReflectionTone, 0.90f);
-        float3 earthyReflectionTone = lerp(
-            warmReflectionTone,
-            coolReflectionTone,
-            rainImpactNightAmount);
-        float3 warmGroundTone = float3(
-            surfaceLuma * 0.82f,
-            surfaceLuma * 0.68f,
-            surfaceLuma * 0.49f);
-        float3 coolGroundTone = ApplyAmbientNightTint(
-            warmGroundTone, 0.80f);
-        float3 earthyGroundColor = lerp(
-            surfaceColor,
-            lerp(warmGroundTone, coolGroundTone, rainImpactNightAmount),
-            0.24f);
-        float warmBrownTint = lerp(0.16f, 0.23f, puddleContamination);
-        float uniformBrownTint = lerp(
-            warmBrownTint,
-            warmBrownTint * 0.22f,
-            rainImpactNightAmount);
-        puddleReflectedColor = lerp(
-            puddleReflectedColor,
-            earthyReflectionTone,
-            uniformBrownTint);
-        puddleReflectedColor *= lerp(0.92f, 0.84f, puddleContamination);
-        puddleReflectedColor = lerp(
-            puddleReflectedColor,
-            earthyGroundColor * float3(0.76f, 0.68f, 0.56f),
-            lerp(0.07f, 0.12f, puddleContamination) * puddleBodyMask);
         float puddleReflectionLuma = dot(
             puddleReflectedColor, groundLumaWeights);
-        float3 neutralWaterAmbient = lerp(
-            earthyGroundColor * float3(0.76f, 0.68f, 0.56f),
-            WG_RainFogColor * float3(0.74f, 0.70f, 0.64f),
-            0.08f);
-        float darkReflectionSupport = puddleWaterMask
-            * (1.0f - smoothstep(0.08f, 0.28f, puddleReflectionLuma));
-        puddleReflectedColor = lerp(
-            puddleReflectedColor,
-            max(puddleReflectedColor, neutralWaterAmbient),
-            darkReflectionSupport * 0.045f);
-        puddleReflectionLuma = dot(
-            puddleReflectedColor, groundLumaWeights);
+
+        // Highlight compression for intense HDR reflections
         float puddleHighlightCompression =
             max(0.0f, puddleReflectionLuma - 0.50f)
             * lerp(0.22f, 0.40f, puddleMask);
         puddleReflectedColor *= rcp(1.0f + puddleHighlightCompression);
         puddleReflectedColor *= rcp(
             1.0f + max(0.0f, puddleReflectionLuma - 0.86f) * 0.82f);
-        float puddleSurfaceFresnel = puddleWaterMask * puddleGrazing;
-        puddleReflectedColor = lerp(
-            puddleReflectedColor,
-            max(puddleReflectedColor, earthyGroundColor * float3(0.82f, 0.76f, 0.68f)),
-            puddleSurfaceFresnel * 0.040f);
+
+        // Physical water reflection composition:
+        // Clear rainwater reflects the scene and dynamic 3D world cubemap neutrally,
+        // while the underlying wet ground (surfaceColor) naturally shows through based on Fresnel.
         float puddleReflectionBlend = saturate(
             puddleWetMask * slopeWaterFade * puddleReflection.Weight
             * lerp(0.11f, 0.22f, puddleFresnel) * WG_Strength * 4.10f
