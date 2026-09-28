@@ -10723,7 +10723,9 @@ void D3D11GraphicsEngine::CreateDynamicWorldCubemapResources() {
 }
 
 /** Calculates projection origin for dynamic world cubemap:
- *  - Normal gameplay (1st / 3rd-person): Anchored at player knee/hip level (~80cm above feet) under roofs & awnings.
+ *  - Normal gameplay (1st / 3rd-person): X and Z follow the camera position for perfect
+ *    horizontal alignment and camera orbiting. Y is anchored at ground/hip level beneath
+ *    roofs and awnings (clamped to never exceed camera height).
  *  - Freecam (MARVIN F6) / Detached camera (>25m from player): Follows the camera directly.
  */
 static XMVECTOR CalculateDynamicWorldCubemapOrigin() {
@@ -10733,7 +10735,10 @@ static XMVECTOR CalculateDynamicWorldCubemapOrigin() {
         float distToPlayerSq = XMVectorGetX( XMVector3LengthSq( camPos - playerPos ) );
         // 25 meters (2500 units): maximum 3rd-person zoom is ~12-15m, anything beyond is Freecam / detached camera
         if ( distToPlayerSq < 2500.0f * 2500.0f ) {
-            return XMVectorAdd( playerPos, XMVectorSet( 0.0f, 80.0f, 0.0f, 0.0f ) );
+            float camY = XMVectorGetY( camPos );
+            float groundY = XMVectorGetY( playerPos ) + 80.0f;
+            float targetY = std::min( camY, groundY );
+            return XMVectorSet( XMVectorGetX( camPos ), targetY, XMVectorGetZ( camPos ), 0.0f );
         }
     }
     return camPos;

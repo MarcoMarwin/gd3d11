@@ -1,3 +1,9 @@
+## Build 248
+- **3D-Geometrie-Cubemap: Kamera-Zentrierung in X/Z mit Boden-Verankerung in Y (`D3D11GraphicsEngine.cpp`):**
+  - *Perfekte horizontale Ausrichtung in Third-Person:* In `CalculateDynamicWorldCubemapOrigin()` werden die horizontalen Koordinaten $X$ und $Z$ nun exakt an die Kameraposition gekoppelt (`X = camPos.x`, `Z = camPos.z`). Dadurch entfällt jede horizontale Parallax-Disparität bei Kameraschwenks und Orbiting um den Helden.
+  - *Vertikale Boden-Verankerung gegen Himmels-Leaks:* Die vertikale Koordinate $Y$ wird auf Boden-/Hüfthöhe unter dem Vordach verankert (`targetY = std::min(camY, playerPos.y + 80cm)`). Steigt die Verfolgerkamera beim Rauszoomen in die Höhe, bleibt die Cubemap unten in der Straßenschlucht und fängt weiterhin die Tavernenfassade und das Vordach ein, statt über das Dach in den leeren Himmel zu blicken. Blickt die Kamera von unten schräg nach oben, wird $Y$ durch `std::min` niemals künstlich angehoben.
+  - *Absicherung aller Grenzfälle:* Bei freier Flugkamera (MARVIN `F6` mit Distanz $> 25\,\text{m}$) folgt die Cubemap der Freecam uneingeschränkt in allen 3 Achsen ($X, Y, Z$).
+
 ## Build 247
 - **3D-Geometrie-Cubemap: Boden-Verankerung & automatische Freecam-Erkennung (`D3D11GraphicsEngine.cpp`):**
   - *Beseitigung des Perspektiven-Kippens beim Kamera-Zoom:* Bisher wurde die 3D-Geometrie-Cubemap direkt von der Kameraposition aus aufgenommen. Wenn der Spieler in der 3rd-Person-Perspektive herauszoomte, stieg die Kamera mehrere Meter in die Höhe (5–7 m). Vom Boden nach schräg oben reflektierte Strahlen tasteten die Cubemap dadurch weit oberhalb von Vordächern und Tavernentraufen im freien Himmel ab, wodurch Pfützen zu grellen Himmelsflecken wurden.
