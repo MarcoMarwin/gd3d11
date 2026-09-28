@@ -10722,6 +10722,23 @@ void D3D11GraphicsEngine::CreateDynamicWorldCubemapResources() {
     m_ActiveWorldCubemapFace = 0;
 }
 
+/** Calculates projection origin for dynamic world cubemap:
+ *  - Normal gameplay (1st / 3rd-person): Anchored at player knee/hip level (~80cm above feet) under roofs & awnings.
+ *  - Freecam (MARVIN F6) / Detached camera (>25m from player): Follows the camera directly.
+ */
+static XMVECTOR CalculateDynamicWorldCubemapOrigin() {
+    XMVECTOR camPos = Engine::GAPI->GetCameraPositionXM();
+    if ( zCVob* player = Engine::GAPI->GetPlayerVob() ) {
+        XMVECTOR playerPos = player->GetPositionWorldXM();
+        float distToPlayerSq = XMVectorGetX( XMVector3LengthSq( camPos - playerPos ) );
+        // 25 meters (2500 units): maximum 3rd-person zoom is ~12-15m, anything beyond is Freecam / detached camera
+        if ( distToPlayerSq < 2500.0f * 2500.0f ) {
+            return XMVectorAdd( playerPos, XMVectorSet( 0.0f, 80.0f, 0.0f, 0.0f ) );
+        }
+    }
+    return camPos;
+}
+
 /** Renders a single world cubemap face for puddles: sky background followed by surrounding 3D world geometry */
 void D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
     if ( face < 0 || face >= 6 || !DynamicWorldCubemap || !Context || !sky )
@@ -10844,12 +10861,8 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
     };
 
     // For ground-level puddle reflections, center cubemap projection at player knee/hip level (~80cm above feet).
-    // This anchors the cubemap firmly down in the street canyon under roofs, porches, and awnings,
-    // completely eliminating perspective disparity and sky leaks when zooming out in 3rd-person!
-    XMVECTOR p = Engine::GAPI->GetCameraPositionXM();
-    if ( zCVob* player = Engine::GAPI->GetPlayerVob() ) {
-        p = XMVectorAdd( player->GetPositionWorldXM(), XMVectorSet( 0.0f, 80.0f, 0.0f, 0.0f ) );
-    }
+    // In Freecam mode (>25m from player), automatically centers at the detached camera.
+    XMVECTOR p = CalculateDynamicWorldCubemapOrigin();
 
     XMVECTOR lookAt = XMVectorAdd( p, c_FaceLookDirs[face] );
     XMMATRIX crView = XMMatrixLookAtLH( p, lookAt, c_FaceUpDirs[face] );
@@ -11123,11 +11136,8 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
     ID3D11ShaderResourceView* nullSRVs16[16] = {};
     Context->PSSetShaderResources( 0, 16, nullSRVs16 );
 
-    // Detect cubemap translation (anchored to player position)
-    XMVECTOR cubemapOrigin = Engine::GAPI->GetCameraPositionXM();
-    if ( zCVob* player = Engine::GAPI->GetPlayerVob() ) {
-        cubemapOrigin = XMVectorAdd( player->GetPositionWorldXM(), XMVectorSet( 0.0f, 80.0f, 0.0f, 0.0f ) );
-    }
+    // Detect cubemap translation (anchored to player position or freecam)
+    XMVECTOR cubemapOrigin = CalculateDynamicWorldCubemapOrigin();
     XMVECTOR lastCamPos = XMLoadFloat3( &m_LastWorldCubemapCamPos );
     float distSq = XMVectorGetX( XMVector3LengthSq( cubemapOrigin - lastCamPos ) );
 
