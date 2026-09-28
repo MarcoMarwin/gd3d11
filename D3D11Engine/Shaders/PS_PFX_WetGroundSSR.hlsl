@@ -249,11 +249,6 @@ bool EvaluatePuddleReceiverSample(
         max(tangentDistance * 0.18f, cameraDistance * 0.0012f));
     return planeDeviation <= planeTolerance;
 }
-float CalculateReflectionScreenFade(float2 uv)
-{
-    float2 edgeDistance = min(uv, 1.0f - uv);
-    return smoothstep(0.012f, 0.105f, min(edgeDistance.x, edgeDistance.y));
-}
 float3 CalculateSmoothedWetGroundNormal(
     float2 uv,
     float3 centerWSPosition,
@@ -1041,7 +1036,7 @@ WetGroundReflectionTrace TraceWetGroundReflection(
         float missingScreenReflection = 1.0f - screenSpaceConfidence;
 
         // Parallax correction using virtual surrounding bounding proxy sphere:
-        // Ground-level puddle receivers sample the player-anchored cubemap.
+        // Ground-level puddle receivers sample the camera-centered, ground-anchored cubemap.
         // When camera is close, applies local parallax compensation.
         // As camera zooms out in 3rd-person, parallax offset smoothly fades out
         // to pure optical rayDirection, preventing the reflection from tilting into empty sky.
@@ -1135,70 +1130,6 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     float materialWetGroundEligibility = step(0.0001f, materialWetGroundSSRStrength);
     float reflectionsEnabled = step(0.5f, WG_ReflectionsEnabled) * step(0.001f, WG_Strength);
 
-    // Rain impacts remain visible when Rain effects are disabled, but they
-    // must not keep the complete puddle/SSR analysis alive. In this mode the
-    // original result consists only of the small central impact lift on
-    // eligible, rain-exposed ground pixels, so evaluate exactly that part and
-    // return before all puddle geometry, noise and reflection work.
-    if (reflectionsEnabled <= 0.001f && WG_ProceduralPuddlesStrength <= 0.001f)
-    {
-        float3 viewRay = normalize(wsPosition - WG_CameraPosition);
-        float3 screenTangentX = ddx_fine(wsPosition);
-        float3 screenTangentY = ddy_fine(wsPosition);
-        float3 screenGeomNormal = cross(screenTangentY, screenTangentX);
-        if (dot(screenGeomNormal, screenGeomNormal) > 1e-8f)
-        {
-            screenGeomNormal = normalize(screenGeomNormal);
-            if (dot(screenGeomNormal, -viewRay) < 0.0f)
-                screenGeomNormal = -screenGeomNormal;
-        }
-        else
-        {
-            screenGeomNormal = sourceWSNormal;
-        }
-
-        // Strictly reject ceilings, roof undersides and downward-facing overhangs:
-        if (screenGeomNormal.y < 0.35f || sourceWSNormal.y < 0.35f)
-            return float4(sceneColor, 1.0f);
-
-        float upwardMask = smoothstep(0.42f, 0.85f, sourceWSNormal.y)
-            * smoothstep(0.38f, 0.82f, screenGeomNormal.y);
-        float rainExposure = GetRainExposure(wsPosition, screenGeomNormal);
-        float wetness = saturate(WG_Wetness);
-        float commonWetMask = upwardMask * rainExposure * wetness * wetSSRVisibility;
-        float rainAmount = saturate(WG_RainFXWeight);
-        float rainImpactVisibility = commonWetMask * materialWetGroundEligibility
-            * rainAmount * smoothstep(0.05f, 0.45f, WG_Wetness);
-        if (rainImpactVisibility <= 0.01f)
-            return float4(sceneColor, 1.0f);
-
-        float2 wetUV = wsPosition.xz / 1100.0f;
-        float animationTime = fmod(max(WG_Time, 0.0f), 256.0f);
-        float impactDensity = rainAmount * lerp(0.64f, 1.0f, rainAmount);
-        float2 impactRipple = float2(0.0f, 0.0f);
-        float impactRing = 0.0f;
-        float impactPulse = 0.0f;
-        AccumulateRainImpactLayer(
-            wsPosition.xz, animationTime, 58.0f, 1.08f, impactDensity, 3.17f,
-            impactRipple, impactRing, impactPulse);
-        AccumulateRainImpactLayer(
-            wsPosition.xz, animationTime, 41.0f, 1.46f, impactDensity * 0.98f, 11.83f,
-            impactRipple, impactRing, impactPulse);
-        AccumulateRainImpactLayer(
-            wsPosition.xz, animationTime, 31.0f, 1.92f, impactDensity * 0.94f, 23.41f,
-            impactRipple, impactRing, impactPulse);
-
-        float centralImpactVisibility = saturate(impactPulse)
-            * rainImpactVisibility * 1.10f * max(WG_WetGroundRainImpactsStrength, 0.0f);
-        float rainImpactNightAmount = GetAmbientNightWeight();
-        float rainImpactBrightness = lerp(1.0f, 0.40f, rainImpactNightAmount);
-        float3 boundedImpactLift = max(1.0f - saturate(sceneColor), 0.0f)
-            * float3(0.075f, 0.085f, 0.095f)
-            * rainImpactBrightness;
-        float3 impactColor = sceneColor + boundedImpactLift * centralImpactVisibility;
-        return float4(impactColor, 1.0f);
-    }
-
     float3 geometricWSNormal = CalculateGeometricWorldNormal(
         uv, wsPosition, sourceWSNormal);
 
@@ -1245,9 +1176,8 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
             * saturate(WG_ProceduralPuddlesStrength));
     }
     float puddleRainExposure = smoothstep(0.10f, 0.72f, rainExposure);
-    float puddleExposure = puddleRainExposure;
     float puddleWetMask = saturate(
-        puddleAccumulation * wetSSRVisibility * puddleMask * puddleExposure * 1.12f);
+        puddleAccumulation * wetSSRVisibility * puddleMask * puddleRainExposure * 1.12f);
     float wetMask = saturate(materialWetMask + puddleWetMask * (1.0f - materialWetMask));
     float rainAmount = saturate(WG_RainFXWeight);
     float rainImpactBaseMask = commonWetMask * materialWetGroundEligibility;
@@ -1287,10 +1217,6 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     float ringVisibility = saturate(impactRing) * rainImpactVisibility * rainSurfaceResponse * wetGroundRainImpactsStrength;
     float centralImpactVisibility = saturate(impactPulse) * rainImpactVisibility * rainSurfaceResponse * wetGroundRainImpactsStrength;
     float3 viewRay = normalize(wsPosition - WG_CameraPosition);
-    float puddleViewFacing = saturate(dot(-viewRay, puddleGeometricWSNormal));
-    float puddleGrazing = pow(1.0f - puddleViewFacing, 2.5f);
-    float puddleDistance = length(wsPosition - WG_CameraPosition);
-    float puddleDistanceVisibility = smoothstep(450.0f, 2200.0f, puddleDistance);
     float puddleTransitionMask = smoothstep(0.002f, 0.42f, puddleWetMask);
     float puddleInteriorMask = smoothstep(0.12f, 0.88f, puddleWetMask);
     float slopeWaterFeather = max(0.018f, fwidth(puddleGeometricWSNormal.y) * 2.5f);
@@ -1300,9 +1226,6 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     slopeWaterFade = slopeWaterFade * slopeWaterFade * (3.0f - 2.0f * slopeWaterFade);
     float puddleWaterMask = puddleTransitionMask * slopeWaterFade;
     float puddleBodyMask = puddleInteriorMask * slopeWaterFade;
-    float puddleCore = puddleBodyMask;
-    float puddleSurfacePresence = puddleWaterMask * saturate(
-        lerp(0.68f, 0.80f, puddleGrazing) + puddleDistanceVisibility * 0.020f);
 
     float solidGroundImpactMask = (1.0f - smoothstep(0.12f, 0.72f, puddleMask)) * centralImpactVisibility;
     float3 surfaceColor = sceneColor;
