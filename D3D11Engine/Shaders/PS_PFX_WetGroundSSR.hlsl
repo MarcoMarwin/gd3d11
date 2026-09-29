@@ -29,6 +29,9 @@ cbuffer WetGroundSSRConstantBuffer : register(b0)
     float WG_WetGroundRainImpactsStrength;
     float WG_PuddleAccumulation;
     float WG_ReflectionsEnabled;
+
+    float3 WG_CubemapOrigin;
+    float WG_CubemapOriginPad;
 };
 
 SamplerState SS_Linear : register(s0);
@@ -891,12 +894,22 @@ WetGroundReflectionTrace TraceWetGroundReflection(
     if (trace.hit > 0.5f)
     {
         float2 reflectedUVCandidate = trace.hitUV + hitUVOffset;
+        int2 hitPixel = clamp(int2(reflectedUVCandidate * viewportSize), int2(0, 0), int2(viewportSize) - 1);
+        bool isActorHit = TX_Material.Load(int3(hitPixel, 0)).w < 0.0f;
 
-        // Suppress top-edge clamping artifacts:
-        // When geometry exits the top of the viewport (y near 0), rays hitting the screen boundary
-        // must not clamp and extrude the top texels into 1D vertical columns across the puddle.
+        // Suppress top-edge clamping artifacts on background geometry,
+        // but preserve actor/hero reflections right up to the topmost border:
         float topEdgeDistance = reflectedUVCandidate.y;
-        topEdgeFade = smoothstep(0.040f, 0.160f, topEdgeDistance);
+        float topEdgeFade;
+        if (isActorHit)
+        {
+            topEdgeFade = smoothstep(0.002f, 0.015f, topEdgeDistance);
+        }
+        else
+        {
+            topEdgeFade = smoothstep(0.040f, 0.160f, topEdgeDistance);
+        }
+
         if (topEdgeFade <= 0.001f)
         {
             trace.hit = 0.0f;
@@ -909,7 +922,8 @@ WetGroundReflectionTrace TraceWetGroundReflection(
 
         if (trace.hit > 0.5f)
         {
-            float reflectedScreenFade = SSRCore_CalculateEdgeFade(reflectedUVCandidate, 0.10f);
+            float edgeFadeWidth = isActorHit ? 0.015f : 0.10f;
+            float reflectedScreenFade = SSRCore_CalculateEdgeFade(reflectedUVCandidate, edgeFadeWidth);
             float2 reflectedUV = saturate(reflectedUVCandidate);
             float2 reflectedPixel = reflectedUV * viewportSize;
             float reflectedWetSSRBlock = DecodeWetSSRBlock(
@@ -951,25 +965,92 @@ WetGroundReflectionTrace TraceWetGroundReflection(
         }
     }
 
+    // Actor Top-Edge Extrapolation & Cylinder Fallback (Method 3):
+    // When the camera pitches steeply towards the ground, the hero's upper body / head
+    // exits the top of the viewport (UV.y <= 0). An analytic world-space cylinder test
+    // catches reflection rays intersecting the player volume and clamps the sampling
+    // to the top visible edge of the character, keeping the hero reflection clean and unbroken.
+    if (screenSpaceConfidence <= 0.001f && dot(WG_CubemapOrigin, WG_CubemapOrigin) > 0.001f)
+    {
+        float3 heroDelta = wsPosition - WG_CubemapOrigin;
+        float heroDistSq = dot(heroDelta.xz, heroDelta.xz);
+        // Only evaluate for puddles in the hero's immediate vicinity (<4.5m)
+        if (heroDistSq < 450.0f * 450.0f && rayDirection.y > 0.05f)
+        {
+            float dirXZLenSq = dot(rayDirection.xz, rayDirection.xz);
+            if (dirXZLenSq > 1e-4f)
+            {
+                float tClose = -dot(heroDelta.xz, rayDirection.xz) / dirXZLenSq;
+                if (tClose > 10.0f && tClose < 450.0f)
+                {
+                    float2 closeXZ = heroDelta.xz + rayDirection.xz * tClose;
+                    // Hero cylinder radius ~45cm
+                    if (dot(closeXZ, closeXZ) < 45.0f * 45.0f)
+                    {
+                        float yHit = wsPosition.y + rayDirection.y * tClose;
+                        // Height bounds: feet (origin - 85cm) to head (origin + 115cm)
+                        if (yHit >= WG_CubemapOrigin.y - 85.0f && yHit <= WG_CubemapOrigin.y + 115.0f)
+                        {
+                            float3 hitWS = float3(closeXZ.x + WG_CubemapOrigin.x, yHit, closeXZ.y + WG_CubemapOrigin.z);
+                            float4 projHit = mul(float4(hitWS, 1.0f), WG_ViewProj);
+                            if (projHit.w > 0.0f)
+                            {
+                                float2 heroUV = projHit.xy / projHit.w * float2(0.5f, -0.5f) + 0.5f;
+                                if (heroUV.x > 0.02f && heroUV.x < 0.98f && heroUV.y < 0.20f)
+                                {
+                                    // Search down from the top edge for the character's topmost visible pixels
+                                    float clampY = clamp(heroUV.y, 0.008f, 0.25f);
+                                    int2 probePixel = clamp(int2(heroUV.x * viewportSize.x, clampY * viewportSize.y), int2(0, 0), int2(viewportSize) - 1);
+                                    bool hasActorInColumn = TX_Material.Load(int3(probePixel, 0)).w < 0.0f;
+                                    if (!hasActorInColumn)
+                                    {
+                                        // Probe slightly lower in the column
+                                        probePixel.y = clamp(int((clampY + 0.04f) * viewportSize.y), 0, int(viewportSize.y) - 1);
+                                        hasActorInColumn = TX_Material.Load(int3(probePixel, 0)).w < 0.0f;
+                                    }
+                                    if (hasActorInColumn)
+                                    {
+                                        float2 actorSampleUV = float2(heroUV.x, clampY);
+                                        float3 directActorRefl = TX_Scene.SampleLevel(SS_Linear, actorSampleUV, 0).rgb;
+                                        float3 roughActorRefl = SampleRoughReflection(
+                                            actorSampleUV,
+                                            roughDistortion,
+                                            hitRoughness);
+                                        screenSpaceReflection = lerp(roughActorRefl, directActorRefl, directColorWeightBase);
+                                        screenSpaceConfidence = ssrBlendWeight;
+                                        trace.confidence = ssrBlendWeight;
+                                        trace.hit = 1.0f;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if (stableFallbackWeight > 0.0f)
     {
         float missingScreenReflection = 1.0f - screenSpaceConfidence;
 
         // Parallax correction using virtual surrounding bounding proxy sphere:
         // Ground-level puddle receivers sample the player-anchored cubemap.
-        // When camera is close, applies local parallax compensation.
-        // As camera zooms out in 3rd-person, parallax offset smoothly fades out
-        // to pure optical rayDirection, preventing the reflection from tilting into empty sky.
-        float3 P_rel = wsPosition - WG_CameraPosition;
-        float cameraDist = length(P_rel);
+        // Parallax ray is calculated relative to the dynamic cubemap origin (WG_CubemapOrigin),
+        // accurately compensating for the hero-to-camera offset in 3rd-person view while
+        // maintaining identical alignment in 1st-person and Freecam modes.
+        float3 cubemapOrigin = dot(WG_CubemapOrigin, WG_CubemapOrigin) > 0.001f ? WG_CubemapOrigin : WG_CameraPosition;
+        float3 P_rel = wsPosition - cubemapOrigin;
+        float distToCubemap = length(P_rel);
         float b = dot(P_rel, rayDirection);
         float proxyRadius = 3500.0f;
         float c = dot(P_rel, P_rel) - proxyRadius * proxyRadius;
         float d = max(b * b - c, 0.0f);
         float tProxy = max(-b + sqrt(d), 0.0f);
         float3 parallaxHitPos = P_rel + rayDirection * tProxy;
-        float parallaxWeight = saturate(1.0f - smoothstep(400.0f, 1500.0f, cameraDist)) * 0.75f;
-        float3 cubeRayDir = normalize(lerp(rayDirection, parallaxHitPos, parallaxWeight));
+        float3 parallaxDir = normalize(parallaxHitPos);
+        float parallaxWeight = saturate(1.0f - smoothstep(600.0f, 2400.0f, distToCubemap)) * 0.75f;
+        float3 cubeRayDir = normalize(lerp(rayDirection, parallaxDir, parallaxWeight));
 
         float3 rawCubeReflection = max(
             TX_ReflectionCube.SampleLevel(SS_Cube, cubeRayDir, 1.5f).rgb,

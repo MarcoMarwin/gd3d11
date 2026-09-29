@@ -10726,7 +10726,7 @@ void D3D11GraphicsEngine::CreateDynamicWorldCubemapResources() {
  *  - Player near camera (<25m): Anchored at player position near ground (80cm above player origin, knee/hip level).
  *  - Freecam (MARVIN F6) / Detached camera (>25m from player): Follows the camera directly.
  */
-static XMVECTOR CalculateDynamicWorldCubemapOrigin() {
+XMVECTOR D3D11GraphicsEngine::CalculateDynamicWorldCubemapOrigin() {
     XMVECTOR camPos = Engine::GAPI->GetCameraPositionXM();
     if ( zCVob* player = Engine::GAPI->GetPlayerVob() ) {
         XMVECTOR playerPos = player->GetPositionWorldXM();
