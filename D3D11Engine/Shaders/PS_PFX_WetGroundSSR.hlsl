@@ -937,18 +937,17 @@ WetGroundReflectionTrace TraceWetGroundReflection(
     if (stableFallbackWeight > 0.0f)
     {
         // Continuous, discontinuity-free parallax correction:
-        // 1) Upward rays for street architecture (facades, awnings, porches, shacks)
+        // Parallax correction using virtual surrounding bounding proxy sphere:
+        // 1) Upward rays for street architecture (facades, awnings, porches)
         //    are angled into the surrounding geometry using a 50m proxy sphere.
-        // 2) Distance fade: between 15m and 30m (in 1:1 synchronization with puddle mask,
-        //    SSR raymarching, and rain impacts), parallax influence smoothly glides to 0.0.
+        // 2) Distance/Zoom fade: as camera zooms out in 3rd-person or for distant puddles (4m to 15m),
+        //    parallax offset smoothly glides to 0.0, transitioning to the pure optical rayDirection.
+        //    This prevents the 3rd-person camera offset from tilting reflection rays into the empty sky.
         // 3) Direction normalization: parallax hit direction is strictly normalized before blending with
-        //    unit rayDirection, ensuring perfectly uniform and smooth angular transitions.
+        //    unit rayDirection, ensuring perfectly uniform, seamless transitions without tear lines.
         float3 P_rel = wsPosition - WG_CameraPosition;
-        float pRelDist = length(P_rel);
-        float upElevation = saturate((rayDirection.y - 0.04f) / 0.32f);
-        float distParallaxFade = 1.0f - smoothstep(1500.0f, 3000.0f, pRelDist);
-        float baseParallaxWeight = lerp(0.75f, 0.90f, upElevation);
-        float parallaxWeight = distParallaxFade * baseParallaxWeight;
+        float cameraDist = length(P_rel);
+        float parallaxWeight = saturate(1.0f - smoothstep(400.0f, 1500.0f, cameraDist)) * 0.75f;
 
         float3 cubeRayDir = rayDirection;
         [branch]

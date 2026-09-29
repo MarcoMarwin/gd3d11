@@ -1,3 +1,8 @@
+## Build 253
+- **Pfützen-SSR: Zoom-adaptives Parallax-Fading & abrisskantenfreie Einheitsnormalisierung (`PS_PFX_WetGroundSSR.hlsl`):**
+  - *Zoom-adaptives Parallax-Fading (4 m bis 15 m):* Im Nahbereich ($0\text{--}4\,\text{m}$, First-Person sowie dichter Zoom) greift die volle Parallax-Kompensation ($0{,}75$), wodurch Gassenwände und Vordächer steil und blickwinkelgerecht abgetastet werden. Beim Herauszoomen der Kamera in die 3rd-Person blendet das Parallax-Gewicht stufenlos auf $0{,}0$ ab (`saturate(1.0f - smoothstep(400.0f, 1500.0f, cameraDist)) * 0.75f`). Der Abtaststrahl geht nahtlos in die reine, unverzerrte optische `rayDirection` über – das künstliche Hochbiegen der Reflexionsstrahlen in den Himmel bei 3rd-Person und Freecam ist restlos behoben.
+  - *Beseitigung der harten Abrisskante:* Der Parallax-Treffpunktvektor wird vor der Interpolation strikt einheitsnormiert (`parallaxDir = normalize(parallaxHitPos)`). Da beide Vektoren vor dem `lerp` auf Einheitslänge $1{,}0$ normiert sind und der Kugelradius großzügige $50\,\text{m}$ (`proxyRadius = 5000.0f`) beträgt, verläuft das Ausblenden mathematisch 100 % nahtlos ohne sichtbare Abriss- oder Klemmerkante.
+
 ## Build 252
 - **3D-Welt-Cubemap: 128×128-Auflösung & multidirektionale 30-FPS-Kadenz (`D3D11GraphicsEngine.cpp`):**
   - *4-fache Auflösung (128×128 TextureCube):* In `CreateDynamicWorldCubemapResources()` wurde die Textur- und Tiefenpuffer-Auflösung von 64×64 auf 128×128 (`cubeResolution = 128`) angehoben. Mauerwerk, Holzfachwerk, Fenster und Dachkanten werden in Pfützen bei minimalem Speicheraufwand (< 0,5 MB) deutlich schärfer und detailreicher abgebildet.
