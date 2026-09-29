@@ -1,3 +1,9 @@
+## Build 252
+- **3D-Welt-Cubemap: 128×128-Auflösung & multidirektionale 30-FPS-Kadenz (`D3D11GraphicsEngine.cpp`):**
+  - *4-fache Auflösung (128×128 TextureCube):* In `CreateDynamicWorldCubemapResources()` wurde die Textur- und Tiefenpuffer-Auflösung von 64×64 auf 128×128 (`cubeResolution = 128`) angehoben. Mauerwerk, Holzfachwerk, Fenster und Dachkanten werden in Pfützen bei minimalem Speicheraufwand (< 0,5 MB) deutlich schärfer und detailreicher abgebildet.
+  - *Multidirektionale 30-FPS-Kadenz bei Bewegung:* In `RenderDynamicWorldCubemap()` wurde die Face-Kadenz neu ausbalanciert: Frontseite und Zenit (+Y) aktualisieren stabil mit 30 FPS (jeder gerade Frame). Die linke und rechte Flanke laufen ebenfalls mit reaktionsschnellen ~26 FPS (ungerade Frames 1, 3, 5), wodurch seitliche Kameraschwenks sofort flüssig gespiegelt werden. Die selten einsehbare Rückseite wird periodisch (7,5 FPS, Frame 7) nachgeführt.
+  - *Konstantes Frame-Budget & Stillstands-Drosselung:* Das Render-Budget bleibt mit exakt 2 Faces pro Frame absolut konstant (keine Frame-Time-Spitzen). Die Stillstands-Drosselung (Hebel 1) auf 1 Face alle 5 Frames bleibt im Stehen für maximale Strom- und Rechenzeiteinsparung (80–90 %) voll aktiv.
+
 ## Build 251
 - **Korrekturpush (MSVC-Kompilierfehler behoben):**
   - *Sichere Typ-Konvertierung in `RenderDynamicWorldCubemapFace()` (`D3D11GraphicsEngine.cpp`):* Behebung des CI-Build-Fehlers `error C2039: 'MorphMeshVisual': is not a member of 'BaseVisualInfo'` in `Release_G1_AVX2` (Run 36441994905). `vobInfo->VisualInfo` (`BaseVisualInfo*`) wird nun typensicher per `dynamic_cast<MeshVisualInfo*>` geprüft, bevor auf `MorphMeshVisual` zugegriffen wird. Zudem werden Skelett-Meshes (`SkeletalMeshVisualInfo`) explizit aus der Cubemap gefiltert.

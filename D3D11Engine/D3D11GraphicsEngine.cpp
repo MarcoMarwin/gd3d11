@@ -10670,7 +10670,7 @@ void D3D11GraphicsEngine::RenderDynamicSkyCubemap() {
 /** Initializes resources for the dynamic 3D world geometry cubemap (used strictly for puddles during rain) */
 void D3D11GraphicsEngine::CreateDynamicWorldCubemapResources() {
     HRESULT hr = S_OK;
-    const UINT cubeResolution = 64;
+    const UINT cubeResolution = 128;
     DynamicWorldCubemap = std::make_unique<RenderToTextureBuffer>(
         GetDevice().Get(),
         cubeResolution,
@@ -10685,7 +10685,7 @@ void D3D11GraphicsEngine::CreateDynamicWorldCubemapResources() {
 
     if ( SUCCEEDED( hr ) && DynamicWorldCubemap && DynamicWorldCubemap->GetShaderResView() ) {
         SetDebugName( DynamicWorldCubemap->GetTexture().Get(), "Dynamic World Cubemap" );
-        LogInfo() << "Dynamic World Cubemap initialized (64x64 R11G11B10_FLOAT TextureCube).";
+        LogInfo() << "Dynamic World Cubemap initialized (128x128 R11G11B10_FLOAT TextureCube).";
 
         const float blackColor[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
         for ( int face = 0; face < 6; ++face ) {
@@ -10711,7 +10711,7 @@ void D3D11GraphicsEngine::CreateDynamicWorldCubemapResources() {
 
     if ( SUCCEEDED( hrDepth ) && DynamicWorldDepthBuffer && DynamicWorldDepthBuffer->GetDepthStencilView() ) {
         SetDebugName( DynamicWorldDepthBuffer->GetTexture().Get(), "Dynamic World Cubemap Depth" );
-        LogInfo() << "Dynamic World Cubemap Depth Buffer initialized (64x64 D32_FLOAT).";
+        LogInfo() << "Dynamic World Cubemap Depth Buffer initialized (128x128 D32_FLOAT).";
     } else {
         LogError() << "Failed to create Dynamic World Cubemap Depth Buffer!";
     }
@@ -11170,10 +11170,16 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
         m_WorldCubemapNeedsFullUpdate = false;
         m_ActiveWorldCubemapFace = 0;
     } else {
-        // Option A with Hebel 1: 2 faces per frame during motion + Stillstands-Drosselung (Camera Idle Throttling).
-        // Puddles reflect horizontally towards where the camera looks, and vertically upwards into the sky/zenith (+Y, Face 2).
+        // Camera-relative face mapping:
+        // DirectX Cubemap conventions:
+        // Face 0 = +X (East), Face 1 = -X (West)
+        // Face 2 = +Y (Zenith / Up), Face 3 = -Y (Ground / Down - always omitted)
+        // Face 4 = +Z (North), Face 5 = -Z (South)
+        int frontFace = 4;
+        int leftFace = 1;
+        int rightFace = 0;
+        int backFace = 5;
 
-        int primaryHorizontalFace = 4; // default +Z (North)
         if ( Engine::GAPI ) {
             XMMATRIX viewMat = Engine::GAPI->GetViewMatrixXM();
             XMMATRIX invView = XMMatrixInverse( nullptr, viewMat );
@@ -11182,21 +11188,45 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
             XMStoreFloat3( &camForward, camForwardXm );
 
             if ( std::abs( camForward.x ) > std::abs( camForward.z ) ) {
-                primaryHorizontalFace = ( camForward.x > 0.0f ) ? 0 : 1; // +X (East, Face 0) or -X (West, Face 1)
+                if ( camForward.x > 0.0f ) {
+                    // Facing East (+X, Face 0)
+                    frontFace = 0;
+                    leftFace  = 4; // +Z (North) is Left
+                    rightFace = 5; // -Z (South) is Right
+                    backFace  = 1; // -X (West) is Back
+                } else {
+                    // Facing West (-X, Face 1)
+                    frontFace = 1;
+                    leftFace  = 5; // -Z (South) is Left
+                    rightFace = 4; // +Z (North) is Right
+                    backFace  = 0; // +X (East) is Back
+                }
             } else {
-                primaryHorizontalFace = ( camForward.z > 0.0f ) ? 4 : 5; // +Z (North, Face 4) or -Z (South, Face 5)
+                if ( camForward.z > 0.0f ) {
+                    // Facing North (+Z, Face 4)
+                    frontFace = 4;
+                    leftFace  = 1; // -X (West) is Left
+                    rightFace = 0; // +X (East) is Right
+                    backFace  = 5; // -Z (South) is Back
+                } else {
+                    // Facing South (-Z, Face 5)
+                    frontFace = 5;
+                    leftFace  = 0; // +X (East) is Left
+                    rightFace = 1; // -X (West) is Right
+                    backFace  = 4; // +Z (North) is Back
+                }
             }
         }
 
         static int s_lastPrimaryFace = -1;
-        bool faceChanged = ( primaryHorizontalFace != s_lastPrimaryFace );
-        s_lastPrimaryFace = primaryHorizontalFace;
+        bool faceChanged = ( frontFace != s_lastPrimaryFace );
+        s_lastPrimaryFace = frontFace;
 
         // Camera movement detection (translation > 2cm per frame or view quadrant change)
         bool isCameraMoving = ( distSq >= 4.0f );
         static int s_motionCooldown = 10;
         if ( isCameraMoving || faceChanged ) {
-            s_motionCooldown = 10; // Keep full 60 FPS 2-face cadence for 10 frames to settle all faces
+            s_motionCooldown = 10; // Keep full motion cadence for 10 frames to settle all faces
         } else if ( s_motionCooldown > 0 ) {
             s_motionCooldown--;
         }
@@ -11206,29 +11236,31 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
             // Player is standing still looking in the same direction. Surrounding geometry is completely static.
             // Throttle cubemap rendering to 1 face every 5 frames for sky, clouds and sun lighting (80-90% savings!).
             if ( ( m_WorldCubemapFrameCounter % 5 ) == 0 ) {
-                // On the 5th frame, update either Zenith (+Y, Face 2) or primary forward face
-                int idleFace = ( ( m_WorldCubemapFrameCounter / 5 ) % 2 == 0 ) ? 2 : primaryHorizontalFace;
+                int idleFace = ( ( m_WorldCubemapFrameCounter / 5 ) % 2 == 0 ) ? 2 : frontFace;
                 RenderDynamicWorldCubemapFace( idleFace, sky );
             }
         } else {
-            // Active motion: Option A full 2-face cadence at 60 FPS!
-            // 1. Primary forward face rendered every single frame (60 FPS) to eliminate all puddle reflection stutter.
-            RenderDynamicWorldCubemapFace( primaryHorizontalFace, sky );
-
-            // 2. Secondary face: Zenith (+Y, Face 2) on even frames (30 FPS), and one rotating background face on odd frames.
-            if ( ( m_WorldCubemapFrameCounter % 2 ) == 0 ) {
+            // Active motion cadence: Exactly 2 faces per frame (peak frame time stays completely flat!).
+            // 30 FPS target for Front, Zenith, Left, and Right faces.
+            // Back face updates periodically (7.5 FPS) as it is rarely visible in forward puddle reflections.
+            // Cycle modulo 8:
+            // - Even frames (0, 2, 4, 6): Front face + Zenith (+Y, Face 2) -> guaranteed 30 FPS!
+            // - Odd frames (1, 3, 5): Left face + Right face -> high responsive coverage for camera panning!
+            // - Odd frame (7): Back face + alternating side face (Left on even 8-cycles, Right on odd 8-cycles)
+            const unsigned int cycle = ( m_WorldCubemapFrameCounter % 8 );
+            if ( ( cycle % 2 ) == 0 ) {
+                // 30 FPS: Front + Zenith (+Y)
+                RenderDynamicWorldCubemapFace( frontFace, sky );
                 RenderDynamicWorldCubemapFace( 2, sky );
+            } else if ( cycle != 7 ) {
+                // ~26 FPS: Left + Right
+                RenderDynamicWorldCubemapFace( leftFace, sky );
+                RenderDynamicWorldCubemapFace( rightFace, sky );
             } else {
-                int bgFaces[3];
-                int bgCount = 0;
-                const int allHorizFaces[4] = { 4, 0, 5, 1 };
-                for ( int f : allHorizFaces ) {
-                    if ( f != primaryHorizontalFace ) {
-                        bgFaces[bgCount++] = f;
-                    }
-                }
-                int bgIndex = ( ( m_WorldCubemapFrameCounter / 2 ) % 3 );
-                RenderDynamicWorldCubemapFace( bgFaces[bgIndex], sky );
+                // ~7.5 FPS: Back face + one side face
+                int sideFace = ( ( m_WorldCubemapFrameCounter / 8 ) % 2 == 0 ) ? leftFace : rightFace;
+                RenderDynamicWorldCubemapFace( backFace, sky );
+                RenderDynamicWorldCubemapFace( sideFace, sky );
             }
         }
     }
