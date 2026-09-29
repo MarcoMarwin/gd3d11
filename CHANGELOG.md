@@ -1,3 +1,14 @@
+## Build 254
+- **Pfützen & Geometrie-Cubemap: Wiederherstellung der Build-247-Architektur (`D3D11GraphicsEngine.cpp`, `PS_PFX_WetGroundSSR.hlsl`):**
+  - *Cubemap-Ursprung & Verankerung:* In `CalculateDynamicWorldCubemapOrigin()` wird die Geometrie-Cubemap wieder am Spieler auf Knie-/Hüfthöhe verankert (`playerPos + (0, 80cm, 0)`), bei Kameradistanzen $> 25\,\text{m}$ (Freecam/Marvin F6) folgt sie direkt der Kamera.
+  - *Cubemap-Auflösung & Performance:* Zurückgesetzt auf 64×64 (`cubeResolution = 64` für TextureCube und Tiefenpuffer).
+  - *Option-A-Kadenz:* In `RenderDynamicWorldCubemap()` wurde die Kadenz auf Option A zurückgesetzt (Blickrichtung 60 FPS, Zenit 30 FPS, rotierende Hintergrund-Faces 10 FPS, Stillstands-Drosselung auf 1 Face alle 5 Frames).
+  - *Parallaxe & Fallback-Gating:* In `PS_PFX_WetGroundSSR.hlsl` arbeitet die Parallaxe wieder mit `proxyRadius = 3500.0f` und `smoothstep(400.0f, 1500.0f, cameraDist) * 0.75f`. Die Abtastung erfolgt mit Mip-Level 1.5. Das selektive Fallback-Gating (`missingScreenReflection * effectiveCubeTarget * outdoorSkyWeight * effectiveLeakAttenuation`) stellt sicher, dass kein Fehleinblendungseffekt von Himmel auf verdeckte Geometrie entsteht.
+  - *Pfützen-Form:* Rausch- und Formberechnung der Pfützen (`CalculateRawPuddleShape`, `CalculatePuddleMask`) auf den Build-247-Algorithmus zurückgesetzt.
+- **Erhalt der SSR-Heldenreflexionen & 15 m bis 30 m Pfützenausblendung:**
+  - *SSR-Heldenreflexionen:* Die scharfe, fehlerfreie Heldenspiegelung aus Build 251 bleibt unverändert erhalten.
+  - *15–30 m Pfützenausblendung:* Das sanfte, kontinuierliche Ausblenden der Pfützen (`puddleDistanceFade`), die Kringel-Ausblendung und der Early-Out ab 30 m bleiben aktiv.
+
 ## Build 253
 - **Pfützen-SSR: Zoom-adaptives Parallax-Fading & abrisskantenfreie Einheitsnormalisierung (`PS_PFX_WetGroundSSR.hlsl`):**
   - *Zoom-adaptives Parallax-Fading (4 m bis 15 m):* Im Nahbereich ($0\text{--}4\,\text{m}$, First-Person sowie dichter Zoom) greift die volle Parallax-Kompensation ($0{,}75$), wodurch Gassenwände und Vordächer steil und blickwinkelgerecht abgetastet werden. Beim Herauszoomen der Kamera in die 3rd-Person blendet das Parallax-Gewicht stufenlos auf $0{,}0$ ab (`saturate(1.0f - smoothstep(400.0f, 1500.0f, cameraDist)) * 0.75f`). Der Abtaststrahl geht nahtlos in die reine, unverzerrte optische `rayDirection` über – das künstliche Hochbiegen der Reflexionsstrahlen in den Himmel bei 3rd-Person und Freecam ist restlos behoben.
