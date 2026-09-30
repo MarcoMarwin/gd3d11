@@ -1,6 +1,11 @@
 ## Build 256
-- **Korrekturpush (Behebung MSVC-Kompilierfehler C2664 in `D3D11PfxRenderer.cpp`):**
-  - *Typensichere DirectXMath-Konvertierung:* `XMStoreFloat3` erfordert als Zielparameter zwingend einen Zeiger auf `DirectX::XMFLOAT3*`. In `RenderWetGroundSSR()` wird das Ergebnis von `D3D11GraphicsEngine::CalculateDynamicWorldCubemapOrigin()` nun zunächst in eine lokale `XMFLOAT3 cubemapOrigin`-Variable gespeichert und anschließend dem `float3`-Member `cb.WG_CubemapOrigin` zugewiesen. Dies behebt den GitHub-Actions-Buildfehler `C2664: cannot convert argument 1 from 'float3 *' to 'DirectX::XMFLOAT3 *'` in allen Build-Konfigurationen (`Release_G1_AVX2` etc.).
+- **Vollständiger Revert auf Stand Build 254 (`ConstantBufferStructs.h`, `D3D11GraphicsEngine.h/.cpp`, `D3D11PfxRenderer.cpp`, `PS_PFX_WetGroundSSR.hlsl`):**
+  - *Wiederherstellung des 288-Byte-CBuffer-Layouts:* Entfernung von `WG_CubemapOrigin` und `WG_CubemapOriginPad` aus C++ und HLSL. `WetGroundSSRConstantBuffer` hat wieder exakt 288 Bytes (`static_assert` verifiziert).
+  - *Revert der Parallax- & SSR-Logik:* In `PS_PFX_WetGroundSSR.hlsl` wurden die Parallax-Berechnung und die Actor-Edge-Extrapolationen vollständig auf den bewährten Stand von Build 254 zurückgesetzt (`proxyRadius = 3500.0f`, `smoothstep(400.0f, 1500.0f, cameraDist) * 0.75f`).
+  - *Revert von `CalculateDynamicWorldCubemapOrigin`:* Wieder als interne statische Funktion in `D3D11GraphicsEngine.cpp`.
+  - *Live-Shader & Binaries:* Live-Shader `System\GD3D11\Shaders\PS_PFX_WetGroundSSR.hlsl` und alle DLLs in `System\GD3D11\Bin` auf Stand Build 254 wiederhergestellt.
+- **Korrekturpush (Zwischenstand vor Revert):**
+  - *Typensichere DirectXMath-Konvertierung:* Behebung von `C2664` in `D3D11PfxRenderer.cpp` (durch Revert nun obsolet).
 
 ## Build 255
 - **Pfützen-SSR: Dynamische Parallax-Kompensation des Helden-Kamera-Versatzes (`ConstantBufferStructs.h`, `D3D11GraphicsEngine.h/.cpp`, `D3D11PfxRenderer.cpp`, `PS_PFX_WetGroundSSR.hlsl`):**

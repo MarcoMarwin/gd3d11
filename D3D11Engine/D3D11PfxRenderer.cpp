@@ -119,10 +119,6 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
     auto& rainCamera = engine->Effects->GetRainShadowmapCameraRepl();
     XMStoreFloat4x4( &cb.WG_RainViewProj, XMLoadFloat4x4( &rainCamera.ProjectionReplacement ) * XMLoadFloat4x4( &rainCamera.ViewReplacement ) );
     cb.WG_CameraPosition = Engine::GAPI->GetCameraPosition();
-    XMFLOAT3 cubemapOrigin = {};
-    XMStoreFloat3( &cubemapOrigin, D3D11GraphicsEngine::CalculateDynamicWorldCubemapOrigin() );
-    cb.WG_CubemapOrigin = cubemapOrigin;
-    cb.WG_CubemapOriginPad = 0.0f;
     cb.WG_Wetness = Engine::GAPI->GetSceneWetness();
     const INT2 resolution = engine->GetResolution();
     cb.WG_InvResolution = float2( 1.0f / std::max( resolution.x, 1 ), 1.0f / std::max( resolution.y, 1 ) );

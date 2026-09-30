@@ -465,12 +465,9 @@ struct WetGroundSSRConstantBuffer {
     float WG_WetGroundRainImpactsStrength;
     float WG_PuddleAccumulation;
     float WG_ReflectionsEnabled;
-
-    float3 WG_CubemapOrigin;
-    float WG_CubemapOriginPad;
 };
 
-static_assert( sizeof(WetGroundSSRConstantBuffer) == 304, "WetGroundSSRConstantBuffer must be exactly 304 bytes" );
+static_assert( sizeof(WetGroundSSRConstantBuffer) == 288, "WetGroundSSRConstantBuffer must be exactly 288 bytes" );
 
 struct AtmosphereConstantBuffer {
     float AC_Kr4PI;
