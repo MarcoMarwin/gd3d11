@@ -763,6 +763,45 @@ float CalculateFootCavityOcclusion(float3 wsPosition, float3 geometricWSNormal)
     return saturate(totalOcclusion);
 }
 
+float3 GetCubemapCaptureCenter(float2 viewportSize)
+{
+    float3 camPos = WG_CameraPosition;
+
+    // In 3rd-person view, the player character occupies the central column of the screen.
+    // Probe 5 vertical points along X = 0.50 (from head to knees) for the actor material flag.
+    const float2 probeUVs[5] = {
+        float2(0.50f, 0.55f),
+        float2(0.50f, 0.48f),
+        float2(0.50f, 0.62f),
+        float2(0.50f, 0.42f),
+        float2(0.50f, 0.70f)
+    };
+
+    [unroll]
+    for (int i = 0; i < 5; ++i)
+    {
+        int2 probePixel = clamp(int2(probeUVs[i] * viewportSize), int2(0, 0), int2(viewportSize) - 1);
+        float matW = TX_Material.Load(int3(probePixel, 0)).w;
+        if (matW < 0.0f)
+        {
+            float probeDepth = TX_Depth.SampleLevel(SS_Linear, probeUVs[i], 0).r;
+            if (probeDepth > 1e-7f)
+            {
+                float3 probeWS = ReconstructWorldPosition(probeDepth, probeUVs[i]);
+                float dist = length(probeWS - camPos);
+                if (dist > 60.0f && dist < 2500.0f)
+                {
+                    // Reconstructed 3D position on the player's body.
+                    return probeWS;
+                }
+            }
+        }
+    }
+
+    // In 1st-person view or freecam, camera is the capture origin.
+    return camPos;
+}
+
 struct WetGroundReflectionTrace
 {
     float3 Color;
@@ -827,7 +866,7 @@ WetGroundReflectionTrace TraceWetGroundReflection(
             5,
             6.0f,
             traceThickness,
-            0.10f);
+            0.010f);
     }
 
     float3 localFallbackReflection = SampleRoughReflection(
@@ -891,12 +930,22 @@ WetGroundReflectionTrace TraceWetGroundReflection(
     if (trace.hit > 0.5f)
     {
         float2 reflectedUVCandidate = trace.hitUV + hitUVOffset;
+        int2 hitPixel = clamp(int2(reflectedUVCandidate * viewportSize), int2(0, 0), int2(viewportSize) - 1);
+        bool isActorHit = TX_Material.Load(int3(hitPixel, 0)).w < 0.0f;
 
-        // Suppress top-edge clamping artifacts:
-        // When geometry exits the top of the viewport (y near 0), rays hitting the screen boundary
-        // must not clamp and extrude the top texels into 1D vertical columns across the puddle.
+        // Suppress top-edge clamping artifacts on background geometry,
+        // but preserve actor/hero reflections right up to the topmost border:
         float topEdgeDistance = reflectedUVCandidate.y;
-        topEdgeFade = smoothstep(0.040f, 0.160f, topEdgeDistance);
+        float topEdgeFade;
+        if (isActorHit)
+        {
+            topEdgeFade = smoothstep(0.002f, 0.010f, topEdgeDistance);
+        }
+        else
+        {
+            topEdgeFade = smoothstep(0.040f, 0.160f, topEdgeDistance);
+        }
+
         if (topEdgeFade <= 0.001f)
         {
             trace.hit = 0.0f;
@@ -909,7 +958,8 @@ WetGroundReflectionTrace TraceWetGroundReflection(
 
         if (trace.hit > 0.5f)
         {
-            float reflectedScreenFade = SSRCore_CalculateEdgeFade(reflectedUVCandidate, 0.10f);
+            float edgeFadeWidth = isActorHit ? 0.010f : 0.10f;
+            float reflectedScreenFade = SSRCore_CalculateEdgeFade(reflectedUVCandidate, edgeFadeWidth);
             float2 reflectedUV = saturate(reflectedUVCandidate);
             float2 reflectedPixel = reflectedUV * viewportSize;
             float reflectedWetSSRBlock = DecodeWetSSRBlock(
@@ -955,21 +1005,24 @@ WetGroundReflectionTrace TraceWetGroundReflection(
     {
         float missingScreenReflection = 1.0f - screenSpaceConfidence;
 
-        // Parallax correction using virtual surrounding bounding proxy sphere:
-        // Ground-level puddle receivers sample the player-anchored cubemap.
-        // When camera is close, applies local parallax compensation.
-        // As camera zooms out in 3rd-person, parallax offset smoothly fades out
-        // to pure optical rayDirection, preventing the reflection from tilting into empty sky.
-        float3 P_rel = wsPosition - WG_CameraPosition;
-        float cameraDist = length(P_rel);
+        // Parallax correction using player-anchored capture origin:
+        // In 3rd-person view, the dynamic cubemap is rendered at the hero (not at the orbiting camera).
+        // Using (wsPosition - cubemapOrigin) properly accounts for the horizontal (X, Z) displacement
+        // between the camera and the hero, ensuring that reflected towers and buildings remain
+        // stably anchored beneath their real world counterparts when the camera rotates.
+        float3 cubemapOrigin = GetCubemapCaptureCenter(viewportSize);
+        float3 P_rel = wsPosition - cubemapOrigin;
+        float proxyRadius = max(length(P_rel) + 1500.0f, 4500.0f);
         float b = dot(P_rel, rayDirection);
-        float proxyRadius = 3500.0f;
         float c = dot(P_rel, P_rel) - proxyRadius * proxyRadius;
         float d = max(b * b - c, 0.0f);
         float tProxy = max(-b + sqrt(d), 0.0f);
         float3 parallaxHitPos = P_rel + rayDirection * tProxy;
-        float parallaxWeight = saturate(1.0f - smoothstep(400.0f, 1500.0f, cameraDist)) * 0.75f;
-        float3 cubeRayDir = normalize(lerp(rayDirection, parallaxHitPos, parallaxWeight));
+
+        // Upward sky-facing rays (zenith) have no local parallax and sample pure rayDirection;
+        // horizontal rays (towers, walls, horizon) receive full player-anchored parallax correction.
+        float skyZenithBlend = smoothstep(0.40f, 0.80f, rayDirection.y);
+        float3 cubeRayDir = normalize(lerp(parallaxHitPos, rayDirection, skyZenithBlend));
 
         float3 rawCubeReflection = max(
             TX_ReflectionCube.SampleLevel(SS_Cube, cubeRayDir, 1.5f).rgb,

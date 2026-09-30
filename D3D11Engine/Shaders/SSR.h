@@ -90,7 +90,7 @@ SSRTraceResult SSRCore_TraceWorldRay(
     float previousSceneZ = SSRCore_LoadSceneZ(depthTexture, previousUV, viewportSize, projectionZ, projectionW);
     float previousDelta = previousSceneZ > 0.0f ? previousClipW - previousSceneZ : -1.0f;
     float travelled = startOffset;
-    float stepThickness = jitterStrength > 0.001f ? max(thickness, stepLength * 0.85f) : thickness;
+    float stepThickness = max(thickness, stepLength * 0.85f);
 
     [loop]
     for (int stepIndex = 0; stepIndex < maxSteps; ++stepIndex) {
@@ -115,7 +115,8 @@ SSRTraceResult SSRCore_TraceWorldRay(
 
         float currentDelta = currentClipW - currentSceneZ;
         if (previousDelta < 0.0f && currentDelta >= 0.0f) {
-            if (currentSceneZ >= previousClipW - stepThickness) {
+            float minSegmentZ = min(previousClipW, currentClipW);
+            if (currentSceneZ >= minSegmentZ - stepThickness) {
                 float3 refinementLow = previousPosition;
                 float3 refinementHigh = currentPosition;
                 float2 refinedUV = currentUV;
@@ -205,7 +206,7 @@ SSRTraceResult SSRCore_TraceWorldRayIgnoreObjectEdges(
     float previousSceneZ = SSRCore_LoadSceneZ(depthTexture, previousUV, viewportSize, projectionZ, projectionW);
     float previousDelta = previousSceneZ > 0.0f ? previousClipW - previousSceneZ : -1.0f;
     float travelled = startOffset;
-    float stepThickness = jitterStrength > 0.001f ? max(thickness, stepLength * 0.85f) : thickness;
+    float stepThickness = max(thickness, stepLength * 0.85f);
 
     [loop]
     for (int stepIndex = 0; stepIndex < maxSteps; ++stepIndex) {
@@ -230,7 +231,8 @@ SSRTraceResult SSRCore_TraceWorldRayIgnoreObjectEdges(
 
         float currentDelta = currentClipW - currentSceneZ;
         if (previousDelta < 0.0f && currentDelta >= 0.0f) {
-            if (currentSceneZ >= previousClipW - stepThickness) {
+            float minSegmentZ = min(previousClipW, currentClipW);
+            if (currentSceneZ >= minSegmentZ - stepThickness) {
                 float3 refinementLow = previousPosition;
                 float3 refinementHigh = currentPosition;
                 float2 refinedUV = currentUV;

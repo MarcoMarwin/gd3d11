@@ -1,3 +1,15 @@
+## Build 257
+- **SSR-Strahlenverfolgung für aufwärtsgerichtete Reflexionen (`D3D11Engine/Shaders/SSR.h`):**
+  - *Tiefenintervall-Fix für auf die Kamera zulaufende Strahlen:* Bei Third-Person-Blickwinkeln steil von oben nach unten laufen Reflexionsstrahlen vom Boden aufwärts in Richtung Kamera (`currentClipW < previousClipW`). Die Tiefenprüfung nutzt nun `minSegmentZ = min(previousClipW, currentClipW)`, wodurch das fälschliche Verwerfen von Treffern auf der Spielfigur behoben wird.
+  - *Lückenlose Kantenprüfung:* `stepThickness` schließt mit `max(thickness, stepLength * 0.85f)` Schrittintervalle ab und verhindert Abrisse an Konturen.
+- **Actor-Aware Pfützen-SSR & Randstauchungsschutz (`D3D11Engine/Shaders/PS_PFX_WetGroundSSR.hlsl`):**
+  - *Straffe Randbehandlung für Spielfiguren:* Bei Treffern auf Actors (`TX_Material.w < 0.0f`) wird der bisherige $16\,\%$-Randabfall auf $1{,}0\,\%$ gestrafft (`topEdgeFade = smoothstep(0.002f, 0.010f, topEdgeDistance)` und `edgeFadeWidth = 0.010f`). Der Körper der Spielfigur bleibt bis unmittelbar an den oberen Bildschirmrand vollflächig gespiegelt.
+  - *Physikalisch exaktes 3D-Raymarching:* Verzicht auf künstliche Zylinderklemmer oder 2D-Spaltenextrapolationen zur Vermeidung von Doppel- und Geisterreflexionen.
+- **Player-Anchored Parallax-Kompensation der Welt-Cubemap (`D3D11Engine/Shaders/PS_PFX_WetGroundSSR.hlsl`):**
+  - *Verankerung am tatsächlichen Cubemap-Zentrum des Helden:* In `GetCubemapCaptureCenter()` wird die exakte 3D-Weltposition des Spielers ermittelt. Die Parallaxe berechnet sich nun stabil relativ zum Cubemap-Aufnahmezentrum (`P_rel = wsPosition - cubemapOrigin`), statt zur orbitenden Kamera.
+  - *Beseitigung des seitlichen Wegschwimmens bei 3rd-Person-Kameradrehung:* Da Pfütze und Held in der 3D-Welt feststehen, bleibt `P_rel` beim Umkreisen der Kamera konstant. Der horizontale $X/Z$-Versatz zwischen Kamera und Held wird kompensiert, sodass sich gespiegelte Gebäude und Türme in Pfützen stabil und lotrecht unter ihren realen Gegenstücken befinden.
+  - *Stufenloser Zenit-Übergang:* Horizontale Strahlen erhalten volle Parallax-Korrektur, während steile Himmelsstrahlen ($R_y > 0{,}40$) sanft in die unendliche Himmelsrichtung übergehen.
+
 ## Build 256
 - **Vollständiger Revert auf Stand Build 254 (`ConstantBufferStructs.h`, `D3D11GraphicsEngine.h/.cpp`, `D3D11PfxRenderer.cpp`, `PS_PFX_WetGroundSSR.hlsl`):**
   - *Wiederherstellung des 288-Byte-CBuffer-Layouts:* Entfernung von `WG_CubemapOrigin` und `WG_CubemapOriginPad` aus C++ und HLSL. `WetGroundSSRConstantBuffer` hat wieder exakt 288 Bytes (`static_assert` verifiziert).
