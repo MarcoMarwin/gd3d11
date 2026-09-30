@@ -10723,7 +10723,7 @@ void D3D11GraphicsEngine::CreateDynamicWorldCubemapResources() {
 }
 
 /** Calculates projection origin for dynamic world cubemap:
- *  - Player near camera (<25m): Anchored at player position near ground (80cm above player origin, knee/hip level).
+ *  - Player near camera (<25m): Anchored at player position near ground (10cm above player origin, puddle surface level).
  *  - Freecam (MARVIN F6) / Detached camera (>25m from player): Follows the camera directly.
  */
 static XMVECTOR CalculateDynamicWorldCubemapOrigin() {
@@ -10733,7 +10733,7 @@ static XMVECTOR CalculateDynamicWorldCubemapOrigin() {
         float distToPlayerSq = XMVectorGetX( XMVector3LengthSq( camPos - playerPos ) );
         // 25 meters (2500 units): maximum 3rd-person zoom is ~12-15m, anything beyond is Freecam / detached camera
         if ( distToPlayerSq < 2500.0f * 2500.0f ) {
-            return XMVectorAdd( playerPos, XMVectorSet( 0.0f, 80.0f, 0.0f, 0.0f ) );
+            return XMVectorAdd( playerPos, XMVectorSet( 0.0f, 10.0f, 0.0f, 0.0f ) );
         }
     }
     return camPos;
@@ -10860,14 +10860,14 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
         XMVectorSet(  0.f,  1.f,  0.f, 0.f )  // -Z: Up
     };
 
-    // For ground-level puddle reflections, center cubemap projection at player knee/hip level (~80cm above feet).
+    // For ground-level puddle reflections, center cubemap projection at puddle surface level (~10cm above feet).
     // In Freecam mode (>25m from player), automatically centers at the detached camera.
     XMVECTOR p = CalculateDynamicWorldCubemapOrigin();
 
     XMVECTOR lookAt = XMVectorAdd( p, c_FaceLookDirs[face] );
     XMMATRIX crView = XMMatrixLookAtLH( p, lookAt, c_FaceUpDirs[face] );
     const float cubemapMaxRange = 25000.0f; // 250 meters for terrain, mountains, cliffs
-    XMMATRIX crProj = XMMatrixPerspectiveFovLH( XM_PIDIV2, 1.0f, 15.0f, cubemapMaxRange );
+    XMMATRIX crProj = XMMatrixPerspectiveFovLH( XM_PIDIV2, 1.0f, 40.0f, cubemapMaxRange );
 
     CameraReplacement cr;
     XMStoreFloat4x4( &cr.ViewReplacement, XMMatrixTranspose( crView ) );
@@ -11027,19 +11027,24 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
                 continue;
             }
 
-            // Small-VOB distance culling: on 64x64 cubemap, small props are sub-pixel beyond 12-35m
+            // Near-field clearance protection: ignore props within 1.3m of the capture origin
+            // (e.g. bushes, tall grass, stones at the player's feet) so they never block or tint the 360-degree cubemap camera.
+            // In screen-space, props this close to the hero are 100% reflected by SSR anyway.
+            if ( vobDistSq < 130.0f * 130.0f ) {
+                continue;
+            }
+
+            // Small-VOB distance culling:
+            // Market stalls, tables, counters, barrels and carts are preserved up to 35-45m across town squares.
             float extentX = vobInfo->LastRenderBBox.Max.x - vobInfo->LastRenderBBox.Min.x;
             float extentY = vobInfo->LastRenderBBox.Max.y - vobInfo->LastRenderBBox.Min.y;
             float extentZ = vobInfo->LastRenderBBox.Max.z - vobInfo->LastRenderBBox.Min.z;
             float maxExtent = std::max( extentX, std::max( extentY, extentZ ) );
-            if ( maxExtent < 100.0f && vobDistSq > 1200.0f * 1200.0f ) {
-                continue; // tiny props (cups, torches, small boxes < 1m) culled beyond 12m
+            if ( maxExtent < 50.0f && vobDistSq > 1500.0f * 1500.0f ) {
+                continue; // tiny clutter (cups, torches, small boxes < 0.5m) culled beyond 15m
             }
-            if ( maxExtent < 180.0f && vobDistSq > 2000.0f * 2000.0f ) {
-                continue; // small props (chairs, single barrels, small crates < 1.8m) culled beyond 20m
-            }
-            if ( maxExtent < 260.0f && vobDistSq > 3500.0f * 3500.0f ) {
-                continue; // medium props (benches, handcarts, single stalls < 2.6m) culled beyond 35m
+            if ( maxExtent < 180.0f && vobDistSq > 3500.0f * 3500.0f ) {
+                continue; // small props (chairs, single barrels, market tables < 1.8m) culled beyond 35m
             }
 
             vobInfo->UpdateVobConstantBuffer( cbInstance );

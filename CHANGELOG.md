@@ -1,3 +1,20 @@
+## Build 258
+- **Parallaxe-Distanzausblendung (10 m bis 20 m) (`D3D11Engine/Shaders/PS_PFX_WetGroundSSR.hlsl`):**
+  - *Stufenloser Übergang von SSR zu Cubemap:* Im Nahbereich ($0\text{--}10\,\text{m}$) gleicht die spieler-verankerte Parallaxe den horizontalen Kamera-Helden-Versatz präzise aus. Zwischen $10\,\text{m}$ und $20\,\text{m}$ wird die Parallaxe stufenlos auf die reine optische Reflexionsrichtung (`rayDirection`) übergeblendet (`parallaxDistFade = 1.0f - smoothstep(1000.0f, 2000.0f, receiverDist)`). Dadurch stimmen SSR und Cubemap im Übergangsbereich ($15\text{--}30\,\text{m}$) winkelgetreu exakt überein – es entsteht keinerlei optischer Bruch oder Abrisskante mehr.
+- **Pfützen-Reflexionen & Cubemap-Fallback (`D3D11Engine/Shaders/PS_PFX_WetGroundSSR.hlsl`):**
+  - *On-Screen-Himmel wieder entfernt:* Der scharfe Bildschirmspeicher-Himmel (`ComposeWetGroundSky`) in Pfützen wurde auf Benutzerwunsch wieder entfernt. Himmelsstrahlen in Pfützen werden weiterhin über die atmosphärische 3D-Cubemap mit sanfter Himmelshelligkeit und Regendunst abgebildet.
+  - *Horizontale Zylinder-Klemmung gegen Face-2-Zenitübergang:* Klemmung des Geometriestrahls auf `geometryRayDir.y = clamp(geometryRayDir.y, maxHorizComp * 0.02f, maxHorizComp * 0.96f)` garantiert, dass Umgebungsreflexionen auf den 4 aufrechten Zylinderflächen (0, 1, 4, 5) verbleiben. Türme und Gebäude bleiben bei voller 360°-Kameradrehung 100 % lotrecht ohne Bildsprünge oder 90°-Kippen.
+  - *2D 9-Punkt-Abtastcluster & stetiger Fallback:* Zuverlässige Erkennung des Helden in `GetCubemapCaptureCenter` mit stetigem 3rd-Person-Fallback auf $320\,\text{cm}$.
+- **Bodennahe Cubemap-Aufnahme & Nahfeldschutz (`D3D11Engine/D3D11GraphicsEngine.cpp`):**
+  - *Aufnahmehöhe auf 10 cm gesenkt:* In `CalculateDynamicWorldCubemapOrigin()` wird die Cubemap nun auf 10 cm über dem Boden (Pfützenoberflächenniveau) zentriert (`playerPos + (0, 10cm, 0)`), anstatt auf 30 cm bzw. 80 cm.
+  - *Nahfeld-Ausschluss (1,3 m Radius):* VOBs im Umkreis von $1{,}3\,\text{m}$ um den Helden (`vobDistSq < 130.0f * 130.0f`) werden bei der Cubemap-Aufnahme ignoriert. Dadurch können Büsche, hohes Gras oder Steine zu Füßen des Helden die 360°-Kamera nicht mehr verdecken oder tönen (im Nahbereich spiegelt SSR diese Objekte zu 100 %).
+  - *Near-Clipping-Plane:* Erhöht auf 40 cm (`XMMatrixPerspectiveFovLH( XM_PIDIV2, 1.0f, 40.0f, cubemapMaxRange )`).
+- **Marktstände & VOB-Reichweiten in der 3D-Welt-Cubemap (`D3D11Engine/D3D11GraphicsEngine.cpp`):**
+  - *Marktstände & Vordächer bis 65 m:* Größere Marktstände, Verkaufsstände, Wagen und Zeltüberdachungen ($\ge 1{,}8\,\text{m}$ Ausdehnung) bleiben bis zur vollen Cubemap-Reichweite von 65 m sichtbar.
+  - *Requisiten & Tische bis 35 m:* Markttische, Bänke, Fässer und Kisten ($< 1{,}8\,\text{m}$) bleiben bis 35 m erhalten (zuvor ab 20 m verworfen).
+  - *Kleinkram bis 15 m:* Kleinstobjekte ($< 50\,\text{cm}$) werden bis 15 m gezeichnet.
+
+
 ## Build 257
 - **SSR-Strahlenverfolgung für aufwärtsgerichtete Reflexionen (`D3D11Engine/Shaders/SSR.h`):**
   - *Tiefenintervall-Fix für auf die Kamera zulaufende Strahlen:* Bei Third-Person-Blickwinkeln steil von oben nach unten laufen Reflexionsstrahlen vom Boden aufwärts in Richtung Kamera (`currentClipW < previousClipW`). Die Tiefenprüfung nutzt nun `minSegmentZ = min(previousClipW, currentClipW)`, wodurch das fälschliche Verwerfen von Treffern auf der Spielfigur behoben wird.
