@@ -1,3 +1,7 @@
+## Build 256
+- **Korrekturpush (Behebung MSVC-Kompilierfehler C2664 in `D3D11PfxRenderer.cpp`):**
+  - *Typensichere DirectXMath-Konvertierung:* `XMStoreFloat3` erfordert als Zielparameter zwingend einen Zeiger auf `DirectX::XMFLOAT3*`. In `RenderWetGroundSSR()` wird das Ergebnis von `D3D11GraphicsEngine::CalculateDynamicWorldCubemapOrigin()` nun zunächst in eine lokale `XMFLOAT3 cubemapOrigin`-Variable gespeichert und anschließend dem `float3`-Member `cb.WG_CubemapOrigin` zugewiesen. Dies behebt den GitHub-Actions-Buildfehler `C2664: cannot convert argument 1 from 'float3 *' to 'DirectX::XMFLOAT3 *'` in allen Build-Konfigurationen (`Release_G1_AVX2` etc.).
+
 ## Build 255
 - **Pfützen-SSR: Dynamische Parallax-Kompensation des Helden-Kamera-Versatzes (`ConstantBufferStructs.h`, `D3D11GraphicsEngine.h/.cpp`, `D3D11PfxRenderer.cpp`, `PS_PFX_WetGroundSSR.hlsl`):**
   - *Parallax-Ray-Zentrierung am Cubemap-Ursprung:* In `PS_PFX_WetGroundSSR.hlsl` wird der Parallax-Treffpunktstrahl nun exakt relativ zum dynamischen Welt-Cubemap-Ursprung berechnet (`P_rel = wsPosition - cubemapOrigin`). Hierdurch wird in der Third-Person-Perspektive der horizontale und vertikale Abstand zwischen Kamera und Spieler ($3\text{--}6\,\text{m}$) vollautomatisch kompensiert. Nicht von SSR abgedeckte Geometrie (Dächer, Fassaden, Vorsprünge) wird aus der Geometrie-Cubemap blickwinkel- und fluchtungskonform gespiegelt.
