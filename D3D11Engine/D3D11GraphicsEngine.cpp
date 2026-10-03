@@ -249,7 +249,8 @@ namespace
         XMFLOAT3 WM_OceanWaterTint;
         float WM_IsWaterfall;
         float WM_CameraUnderwater;
-        XMFLOAT3 WM_Padding1;
+        float WM_AnimateWater;
+        XMFLOAT2 WM_Padding1;
     };
     static_assert( sizeof( WaterMaterialInfoConstantBuffer ) == 48 );
 
@@ -514,7 +515,9 @@ namespace
         wmcb.WM_IsWaterfall = IsWaterfallWaterTexture( texture ) ? 1.0f : 0.0f;
         // Used by ocean water; legacy water ignores it.
         wmcb.WM_CameraUnderwater = Engine::GAPI->IsUnderWater() ? 1.0f : 0.0f;
-        wmcb.WM_Padding1 = XMFLOAT3( 0.0f, 0.0f, 0.0f );
+        const auto& rendererSettings = Engine::GAPI->GetRendererState().RendererSettings;
+        wmcb.WM_AnimateWater = rendererSettings.GetEffectiveWaterAnimation() ? 1.0f : 0.0f;
+        wmcb.WM_Padding1 = XMFLOAT2( 0.0f, 0.0f );
     }
 
     void FillWaterDisplacementInfo( WaterDisplacementConstantBuffer& wdcb ) {

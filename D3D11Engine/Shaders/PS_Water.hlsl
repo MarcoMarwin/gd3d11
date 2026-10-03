@@ -32,7 +32,8 @@ cbuffer WaterMaterialInfo : register(b3)
     float3 WM_OceanWaterTint;
     float WM_IsWaterfall;
     float WM_CameraUnderwater;
-    float3 WM_Padding1;
+    float WM_AnimateWater;
+    float2 WM_Padding1;
 };
 
 cbuffer WaterDisplacementInfo : register(b4)
@@ -531,6 +532,165 @@ float ComputeWaterGlintVisibility(
         * shoreVisibility;
 }
 
+//--------------------------------------------------------------------------------------
+// Procedural Shore Foam (Brandungsschaum)
+//--------------------------------------------------------------------------------------
+static const float3 WATER_FOAM_ALBEDO = float3(0.92f, 0.95f, 0.97f);
+static const float WATER_FOAM_BUMP = 2.4f;
+static const float WATER_FOAM_FADE_DISTANCE = 16000.0f;
+
+// PCG2D (Jarzynski & Olano) in [0, 1)
+float2 WaterFoamHash(int2 cell)
+{
+    uint2 v = asuint(cell) * 1664525u + 1013904223u;
+    v.x += v.y * 1664525u;
+    v.y += v.x * 1664525u;
+    v ^= v >> 16u;
+    v.x += v.y * 1664525u;
+    v.y += v.x * 1664525u;
+    v ^= v >> 16u;
+    return float2(v >> 8u) * (1.0f / 16777216.0f);
+}
+
+float WaterFoamNoise(float2 p)
+{
+    float2 c = floor(p);
+    float2 f = p - c;
+    f = f * f * (3.0f - 2.0f * f);
+    int2 i = int2(c);
+    float a = WaterFoamHash(i).x;
+    float b = WaterFoamHash(i + int2(1, 0)).x;
+    float d = WaterFoamHash(i + int2(0, 1)).x;
+    float e = WaterFoamHash(i + int2(1, 1)).x;
+    return lerp(lerp(a, b, f.x), lerp(d, e, f.x), f.y);
+}
+
+// Bubble lace: cell ridges with gradient for bump relief
+float WaterFoamLace(float2 p, float time, float width, out float2 grad)
+{
+    float2 c = floor(p);
+    float2 f = p - c;
+    int2 i = int2(c);
+    float d1 = 8.0f;
+    float d2 = 8.0f;
+    float2 g1 = float2(0.0f, 0.0f);
+    float2 g2 = float2(0.0f, 0.0f);
+    [unroll]
+    for (int y = -1; y <= 1; ++y)
+    {
+        [unroll]
+        for (int x = -1; x <= 1; ++x)
+        {
+            float2 h = WaterFoamHash(i + int2(x, y));
+            float2 pt = float2(x, y) + 0.5f + 0.36f * sin(time * (0.7f + h.yx * 0.6f) + h * 6.2831853f) - f;
+            float w = lerp(0.65f, 1.35f, h.x);
+            float dist = dot(pt, pt) * w;
+            bool nearest = dist < d1;
+            bool second = dist < d2;
+            d2 = nearest ? d1 : (second ? dist : d2);
+            g2 = nearest ? g1 : (second ? pt * w : g2);
+            d1 = nearest ? dist : d1;
+            g1 = nearest ? pt * w : g1;
+        }
+    }
+    float f1 = max(sqrt(d1), 0.0001f);
+    float f2 = max(sqrt(d2), 0.0001f);
+    float u = saturate((f2 - f1) / width);
+    grad = -(6.0f * u * (1.0f - u) / width) * (g1 / f1 - g2 / f2);
+    return 1.0f - u * u * (3.0f - 2.0f * u);
+}
+
+struct WaterFoamSample
+{
+    float  opacity;
+    float  thickness;
+    float2 slope;
+    float  rim;
+};
+
+WaterFoamSample WaterFoamCover(float2 p, float amount, float time, float footprint, bool isOcean)
+{
+    WaterFoamSample foam = (WaterFoamSample)0;
+    if (amount <= 0.001f) return foam;
+
+    const float warpCell = 140.0f;
+    const float coarseCell = 90.0f;
+    const float mediumCell = 30.0f;
+    const float fineCell = 11.0f;
+    float coarseDetail = 1.0f - smoothstep(0.10f, 0.25f, footprint / coarseCell);
+    float mediumDetail = 1.0f - smoothstep(0.10f, 0.25f, footprint / mediumCell);
+    float fineDetail = 1.0f - smoothstep(0.10f, 0.25f, footprint / fineCell);
+
+    float coarse = 0.4f;
+    float medium = 0.4f;
+    float fine = 0.4f;
+    float2 coarseGrad = float2(0.0f, 0.0f);
+    float2 mediumGrad = float2(0.0f, 0.0f);
+    float2 fineGrad = float2(0.0f, 0.0f);
+    [branch] if (coarseDetail > 0.001f)
+    {
+        float2 warp = float2(WaterFoamNoise(p / warpCell + 11.3f), WaterFoamNoise(p / warpCell + 31.7f)) * 0.8f;
+        float width = lerp(0.22f, 0.52f, WaterFoamNoise(p / 300.0f - 7.1f));
+        coarse = lerp(0.4f, WaterFoamLace(p / coarseCell + warp, time * 0.35f, width, coarseGrad), coarseDetail);
+        coarseGrad *= coarseDetail / coarseCell;
+    }
+    [branch] if (mediumDetail > 0.001f)
+    {
+        medium = lerp(0.4f, WaterFoamLace(p / mediumCell + 17.3f, time * 0.7f, 0.40f, mediumGrad), mediumDetail);
+        mediumGrad *= mediumDetail / mediumCell;
+    }
+    [branch] if (fineDetail > 0.001f)
+    {
+        fine = lerp(0.4f, WaterFoamLace(p / fineCell - 41.9f, time * 1.3f, 0.45f, fineGrad), fineDetail);
+        fineGrad *= fineDetail / fineCell;
+    }
+    const float contrast = 1.15f;
+    float pattern = saturate((coarse * 0.5f + medium * 0.32f + fine * 0.18f - 0.4f) * contrast + 0.4f) * 0.85f + 0.15f;
+    float2 patternGrad = (coarseGrad * 0.5f + mediumGrad * 0.32f + fineGrad * 0.18f) * (contrast * 0.85f);
+    float detail = coarseDetail * 0.5f + mediumDetail * 0.32f + fineDetail * 0.18f;
+
+    float threshold = 1.0f - amount * 0.92f;
+    float softness = lerp(0.45f, 0.08f, detail);
+    float cover = smoothstep(threshold - softness, threshold + softness, pattern);
+    foam.opacity = cover * lerp(0.35f, 0.65f, amount) * lerp(0.55f, 0.90f, detail);
+    foam.thickness = saturate((pattern - threshold) * 2.5f);
+
+    float shoulder = max(softness * 2.5f, 0.16f);
+    float hu = saturate((pattern - threshold + shoulder) / (2.0f * shoulder));
+    foam.slope = patternGrad * (6.0f * hu * (1.0f - hu) / (2.0f * shoulder) + 0.8f * cover);
+    foam.rim = smoothstep(threshold - softness - 0.25f, threshold - softness, pattern) * (1.0f - cover) * detail * amount;
+    return foam;
+}
+
+float WaterBandFoamAmount(float2 posXZ, float depth, float time, bool isOcean, float isolated)
+{
+    float residueDepth = 24.0f;
+    float bandDepth    = 58.0f;
+    float bandSpacing  = 75.0f;
+    float bandRate     = 0.12f;
+
+    float patches = WaterFoamNoise(posXZ / 450.0f + time * 0.010f);
+    float stagger = WaterFoamNoise(posXZ / 1400.0f - time * 0.003f) * 1.5f;
+    float clumps  = WaterFoamNoise(posXZ / 120.0f + float2(time * 0.018f, -time * 0.012f));
+
+    // Dynamic wave swash bands - no static waterline, so rocks/piers never get a permanent bathtub ring
+    float phase = frac(depth / bandSpacing + time * bandRate + stagger);
+    float band = smoothstep(0.0f, 0.06f, phase) * (1.0f - smoothstep(0.06f, 0.38f, phase));
+    band *= (1.0f - smoothstep(bandDepth * 0.35f, bandDepth, depth)) * lerp(0.30f, 0.85f, patches);
+
+    // Natural trailing foam in the wake of the breaking wave crest
+    float residue = (1.0f - smoothstep(0.0f, residueDepth, depth)) * lerp(0.15f, 0.40f, patches) * smoothstep(0.02f, 0.25f, phase);
+    float swash = (residue + band) * lerp(0.60f, 1.20f, clumps) * (1.0f - isolated * 0.75f);
+    return saturate(swash);
+}
+
+float WaterFoamRelief(float3 n, float3 lightDir)
+{
+    float bumped = saturate((dot(n, lightDir) + 0.6f) / 1.6f);
+    float flat = max((lightDir.y + 0.6f) / 1.6f, 0.05f);
+    return clamp(bumped / flat, 0.5f, 1.5f);
+}
+
 struct PS_INPUT
 {
     float2 vTexcoord : TEXCOORD0;
@@ -705,6 +865,13 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             ds.x * smallWaveScale + waterRainNormalDistortion.x,
             ds.z * oceanNormalVerticalScale,
             ds.y * smallWaveScale + waterRainNormalDistortion.y));
+
+    // When Animate Water is active, blend 3D geometric Gerstner wave normals from vertex shader into shading normals
+    [branch] if (WM_AnimateWater > 0.5f && Input.vNormalWS.y < 0.999f)
+    {
+        wf = normalize(wf + float3(Input.vNormalWS.x * 2.0f, 0.0f, Input.vNormalWS.z * 2.0f));
+        ws = normalize(ws + float3(Input.vNormalWS.x * 1.5f, 0.0f, Input.vNormalWS.z * 1.5f));
+    }
     float3 sceneClean = TX_Scene.Sample(SS_Linear, screenUV).rgb;
     float3 sceneRefr = TX_Scene.Sample(SS_Linear, distUV).rgb;
     float ndv = saturate(dot(-viewDirection, wf));
@@ -1574,6 +1741,42 @@ PS_OUTPUT PSMain(PS_INPUT Input)
 
         finalColor = legacyFinalColor;
         maskOut = lerp(0.25f, 1.0f, step(0.5f, WM_DisableRainEffects));
+    }
+
+    // Procedural shore foam (Brandungsschaum), coupled directly to Animate Water and Ocean Water
+    [branch] if (WM_AnimateWater > 0.5f && WM_IsOceanWater > 0.5f && waterTopSide > 0.5f)
+    {
+        // Suppress foam at steep geometry (harbor quay walls, rock cliffs) and on wooden objects/piers:
+        // Foam physically only forms on gently sloping sand/pebble beaches.
+        float beachFactor = (1.0f - smoothstep(10.0f, 38.0f, shoreD)) * (1.0f - centerObjectMask);
+        float foamFade = (1.0f - smoothstep(WATER_FOAM_FADE_DISTANCE * 0.55f, WATER_FOAM_FADE_DISTANCE, waterViewDistance))
+            * smoothstep(0.60f, 0.78f, waterGeometryUp) * beachFactor;
+        float localDepth = (centerWorldWaterDepth > 0.001f && centerWorldWaterDepth < 5000.0f) ? centerWorldWaterDepth : min(waterThickness, 5000.0f);
+        const float maxFoamDepth = 65.0f;
+        [branch] if (foamFade > 0.001f && localDepth < maxFoamDepth)
+        {
+            float footprint = max(fwidth(Input.vWorldPosition.x), fwidth(Input.vWorldPosition.z));
+            float2 foamXZ = Input.vWorldPosition.xz + ds.xy * 14.0f;
+            float foamAmount = WaterBandFoamAmount(Input.vWorldPosition.xz, localDepth, RI_Time, true, 0.0f);
+            [branch] if (foamAmount > 0.005f)
+            {
+                WaterFoamSample foam = WaterFoamCover(foamXZ, foamAmount, RI_Time, footprint, true);
+                float3 foamNormal = normalize(float3(-foam.slope.x * WATER_FOAM_BUMP, 1.0f, -foam.slope.y * WATER_FOAM_BUMP));
+                float3 sunDir = normalize(AC_LightPos.xyz);
+                float relief = lerp(WaterFoamRelief(foamNormal, sunDir), WaterFoamRelief(foamNormal, -sunDir), nightAmount);
+                relief = lerp(1.0f, relief, lerp(0.9f, 0.35f, rainAmount));
+                float3 waterHue = min(finalColor / max(dot(finalColor, WATER_LUMA_WEIGHTS), 0.02f), 2.0f);
+                float3 body = lerp(lerp(1.0f, waterHue, 0.35f) * 0.80f, lerp(1.0f, waterHue, 0.12f), foam.thickness);
+                float3 sunTint = lerp(float3(1.0f, 0.80f, 0.62f), float3(1.0f, 1.0f, 1.0f), saturate(AC_LightPos.y * 3.0f));
+                float3 dayFoam = ApplyAtmosphericScatteringGround(Input.vWorldPosition, WATER_FOAM_ALBEDO * sunTint * lerp(0.58f, 1.0f, saturate(AC_LightPos.y * 2.0f)));
+                dayFoam = lerp(dayFoam, dot(dayFoam, WATER_LUMA_WEIGHTS).xxx * 0.85f, rainAmount * 0.5f);
+                float3 nightFoam = WATER_FOAM_ALBEDO * (float3(0.035f, 0.045f, 0.07f) + cube * 0.12f);
+                float3 foamLight = lerp(dayFoam, max(nightFoam, sceneClean * 1.35f), nightAmount);
+                float sparkle = pow(saturate(dot(reflect(viewDirection, foamNormal), sunDir)), 60.0f) * 0.20f * saturate(AC_LightPos.y * 3.0f) * foam.thickness;
+                float3 foamColor = foamLight * relief * body + sparkle;
+                finalColor = lerp(finalColor, foamColor, foam.opacity * foamFade);
+            }
+        }
     }
 
     // Ripples must not emit light. They should only perturb the existing water

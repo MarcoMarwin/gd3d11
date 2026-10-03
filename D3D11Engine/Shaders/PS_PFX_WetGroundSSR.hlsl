@@ -876,11 +876,13 @@ WetGroundReflectionTrace TraceWetGroundReflection(
     if (maxTraceSteps <= 0)
     {
         trace = SSRCore_MissResult();
+        trace.isOffScreen = 1.0f;
     }
     else
     {
         trace = SSRCore_TraceWorldRay(
             TX_Depth,
+            TX_Material,
             wsPosition + reflectionNormal * 4.0f,
             rayDirection,
             WG_ViewProj,
@@ -892,16 +894,18 @@ WetGroundReflectionTrace TraceWetGroundReflection(
             5,
             6.0f,
             traceThickness,
-            0.010f);
+            0.010f,
+            0.0f);
     }
 
-    float3 localFallbackReflection = SampleRoughReflection(
-        uv,
-        roughDistortion,
-        fallbackRoughness);
-    localFallbackReflection = ApplyWetGroundRainHaze(localFallbackReflection, depth, uv);
-
     float validSkyFallback = step(0.001f, trace.skyWeight);
+    if (trace.edgeOcclusionWeight > 0.001f)
+    {
+        // Verriegelung: Statische Geometrieverdeckungen (Wände, Klippen, Dächer, Bäume)
+        // dürfen niemals Himmel als Fallback auslösen!
+        validSkyFallback = 0.0f;
+    }
+
     float2 reflectedSkyUV = saturate(trace.skyUV + skyUVOffset);
     float3 skyFallbackReflection = ComposeWetGroundSky(reflectedSkyUV);
     float skyGeometryProximity = 0.0f;
@@ -935,102 +939,114 @@ WetGroundReflectionTrace TraceWetGroundReflection(
         }
         skyGeometryProximity = smoothstep(1.0f, 4.0f, geometryProbeCount);
     }
-    float edgeOcclusionFactor = saturate(trace.edgeOcclusionWeight * 1.6f);
-    float skyLeakAttenuation = (1.0f
-        - skyGeometryProximity * saturate(puddleSkyLeakSuppression) * 0.88f)
-        * (1.0f - edgeOcclusionFactor * 0.95f);
+    // Sky leak attenuation schützt überdachte/schattige Bereiche vor falschem Himmelsdurchschlag:
+    float skyLeakAttenuation = 1.0f
+        - skyGeometryProximity * saturate(puddleSkyLeakSuppression) * 0.88f;
     float stableSkyMix = validSkyFallback
         * smoothstep(0.18f, 0.82f, trace.skyWeight)
         * saturate(skyReflectionWeight)
         * skyLeakAttenuation;
-    float3 fallbackReflection = lerp(
-        localFallbackReflection,
-        skyFallbackReflection,
-        stableSkyMix);
 
     float contactObjectDamping = 1.0f;
     float stableFallbackWeight = saturate(fallbackVisibilityWeight);
     float screenSpaceConfidence = 0.0f;
-    float3 screenSpaceReflection = fallbackReflection;
+    float3 screenSpaceReflection = surfaceColor;
     float topEdgeFade = 0.0f;
     if (trace.hit > 0.5f)
     {
-        float2 reflectedUVCandidate = trace.hitUV + hitUVOffset;
-        int2 hitPixel = clamp(int2(reflectedUVCandidate * viewportSize), int2(0, 0), int2(viewportSize) - 1);
+        int2 hitPixel = clamp(int2(trace.hitUV * viewportSize), int2(0, 0), int2(viewportSize) - 1);
         bool isActorHit = TX_Material.Load(int3(hitPixel, 0)).w < 0.0f;
 
-        // Suppress top-edge clamping artifacts on background geometry,
-        // but preserve actor/hero reflections right up to the topmost border:
-        float topEdgeDistance = reflectedUVCandidate.y;
-        float topEdgeFade;
+        // Keine 2D-Texturverzerrung für Spielfiguren/NPCs,
+        // um Randabrisse und Pixel-Zerstückelung durch Wellenversatz zu verhindern:
+        float2 reflectedUVCandidate = trace.hitUV + (isActorHit ? float2(0.0f, 0.0f) : hitUVOffset * 0.25f);
+
+        // Stufenlose Bildrand-Ausblendung & Geometrie-Grenzbehandlung:
+        // Geometrie direkt an den Bildschirmrändern darf nicht als SSR-Reflexion gewertet werden
+        // (Confidence = 0.0), da sonst festgeklemmte Randzeilen vertikale Streifen in Pfützen
+        // ziehen und eine harte Kante zur Cubemap entsteht. Stattdessen wird zur Bildgrenze hin
+        // stufenlos und vollkommen nahtlos in die 3D-Welt-Cubemap übergeblendet.
+        float2 borderDist = min(reflectedUVCandidate, 1.0f - reflectedUVCandidate);
+        float edgeConfidence = 1.0f;
         if (isActorHit)
         {
-            topEdgeFade = smoothstep(0.002f, 0.010f, topEdgeDistance);
+            // Spielfiguren/Held: Bleiben bis unmittelbar vor den Rand voll erhalten
+            float actorTopFade = smoothstep(0.002f, 0.012f, reflectedUVCandidate.y);
+            float actorSideFade = smoothstep(0.002f, 0.012f, borderDist.x);
+            edgeConfidence = actorTopFade * actorSideFade;
         }
         else
         {
-            topEdgeFade = smoothstep(0.040f, 0.160f, topEdgeDistance);
+            // Statische Geometrie (Häuser, Dächer, Klippen, Kisten, Wände):
+            // Direkt am Rand (y <= 0.020 oder borderDist.x <= 0.020) ist die Confidence exakt 0.0f.
+            // Über einen breiten, sanften Übergangsfächer blendet der Strahl in die 3D-Cubemap über:
+            float topFade = smoothstep(0.020f, 0.160f, reflectedUVCandidate.y);
+            float sideFade = smoothstep(0.020f, 0.120f, borderDist.x);
+            float bottomFade = smoothstep(0.015f, 0.080f, 1.0f - reflectedUVCandidate.y);
+            edgeConfidence = topFade * sideFade * bottomFade;
         }
 
-        if (topEdgeFade <= 0.001f)
+        float2 reflectedUV = saturate(reflectedUVCandidate);
+        float2 reflectedPixel = reflectedUV * viewportSize;
+        float reflectedWetSSRBlock = DecodeWetSSRBlock(
+            SampleWetSSRBlockMask(reflectedPixel));
+        if (reflectedWetSSRBlock <= 0.001f)
         {
-            trace.hit = 0.0f;
-            trace.confidence = 0.0f;
-        }
-        else
-        {
-            trace.confidence *= topEdgeFade;
-        }
-
-        if (trace.hit > 0.5f)
-        {
-            float edgeFadeWidth = isActorHit ? 0.010f : 0.10f;
-            float reflectedScreenFade = SSRCore_CalculateEdgeFade(reflectedUVCandidate, edgeFadeWidth);
-            float2 reflectedUV = saturate(reflectedUVCandidate);
-            float2 reflectedPixel = reflectedUV * viewportSize;
-            float reflectedWetSSRBlock = DecodeWetSSRBlock(
-                SampleWetSSRBlockMask(reflectedPixel));
-            if (reflectedWetSSRBlock <= 0.001f)
+            float3 directReflection = TX_Scene.SampleLevel(SS_Linear, reflectedUV, 0).rgb;
+            float3 roughReflection = SampleRoughReflection(
+                reflectedUV,
+                isActorHit ? (roughDistortion * 0.20f) : roughDistortion,
+                hitRoughness);
+            float reflectedDepth = TX_Depth.SampleLevel(SS_Linear, reflectedUV, 0).r;
+            float reflectedDistanceWeight = 0.0f;
+            if (reflectedDepth > 1e-7f)
             {
-                float3 directReflection = TX_Scene.SampleLevel(SS_Linear, reflectedUV, 0).rgb;
-                float3 roughReflection = SampleRoughReflection(
-                    reflectedUV,
-                    roughDistortion,
-                    hitRoughness);
-                float reflectedDepth = TX_Depth.SampleLevel(SS_Linear, reflectedUV, 0).r;
-                float reflectedDistanceWeight = 0.0f;
-                if (reflectedDepth > 1e-7f)
-                {
-                    float3 reflectedWSPosition = ReconstructWorldPosition(
-                        reflectedDepth,
-                        reflectedUV);
-                    reflectedDistanceWeight = saturate(
-                        length(reflectedWSPosition - WG_CameraPosition)
-                        / max(WG_FogRange, 1.0f));
-                }
-                float directColorWeight = directColorWeightBase * lerp(
-                    1.0f,
-                    0.22f,
-                    smoothstep(0.12f, 0.72f, reflectedDistanceWeight));
-                screenSpaceReflection = lerp(
-                    roughReflection,
-                    directReflection,
-                    directColorWeight);
-                screenSpaceReflection = ApplyWetGroundRainHaze(
-                    screenSpaceReflection,
+                float3 reflectedWSPosition = ReconstructWorldPosition(
                     reflectedDepth,
                     reflectedUV);
-                screenSpaceConfidence = saturate(
-                    trace.confidence * reflectedScreenFade * ssrBlendWeight);
-                trace.confidence *= ssrBlendWeight;
+                reflectedDistanceWeight = saturate(
+                    length(reflectedWSPosition - WG_CameraPosition)
+                    / max(WG_FogRange, 1.0f));
             }
+            float directColorWeight = directColorWeightBase * lerp(
+                1.0f,
+                0.22f,
+                smoothstep(0.12f, 0.72f, reflectedDistanceWeight));
+            screenSpaceReflection = lerp(
+                roughReflection,
+                directReflection,
+                directColorWeight);
+            screenSpaceReflection = ApplyWetGroundRainHaze(
+                screenSpaceReflection,
+                reflectedDepth,
+                reflectedUV);
+
+            // Subpixel-Kantenglättung für Figuren-Silhouetten:
+            // Prüft 4-Kreuz-Nachbarn im Materialpuffer, um an den Rändern der Spielfigur
+            // einen sanften stufenlosen Übergang zu erzeugen statt harter 1-Pixel-Treppen:
+            float actorSilhouetteWeight = 1.0f;
+            if (isActorHit)
+            {
+                float actorNeighbors = 0.0f;
+                actorNeighbors += (TX_Material.Load(int3(hitPixel + int2(1, 0), 0)).w < 0.0f) ? 1.0f : 0.0f;
+                actorNeighbors += (TX_Material.Load(int3(hitPixel + int2(-1, 0), 0)).w < 0.0f) ? 1.0f : 0.0f;
+                actorNeighbors += (TX_Material.Load(int3(hitPixel + int2(0, 1), 0)).w < 0.0f) ? 1.0f : 0.0f;
+                actorNeighbors += (TX_Material.Load(int3(hitPixel + int2(0, -1), 0)).w < 0.0f) ? 1.0f : 0.0f;
+                actorSilhouetteWeight = smoothstep(0.10f, 0.90f, actorNeighbors * 0.25f);
+            }
+
+            screenSpaceConfidence = saturate(
+                trace.confidence * edgeConfidence * ssrBlendWeight * actorSilhouetteWeight);
+            trace.confidence *= ssrBlendWeight;
         }
     }
 
-    if (stableFallbackWeight > 0.0f)
+    float3 atmosphericCubeReflection = surfaceColor;
+    float outdoorSkyWeight = 0.0f;
+    bool needCubemap = (trace.isOffScreen > 0.5f || (trace.hit > 0.5f && screenSpaceConfidence < 0.999f && stableSkyMix <= 0.001f))
+        && trace.edgeOcclusionWeight <= 0.001f && stableFallbackWeight > 0.0f;
+    if (needCubemap)
     {
-        float missingScreenReflection = 1.0f - screenSpaceConfidence;
-
         // Parallax correction using player-anchored capture origin:
         // In 3rd-person view, the dynamic cubemap is rendered at the hero (not at the orbiting camera).
         // Using (wsPosition - cubemapOrigin) properly accounts for the horizontal (X, Z) displacement
@@ -1045,12 +1061,7 @@ WetGroundReflectionTrace TraceWetGroundReflection(
         float tProxy = max(-b + sqrt(d), 0.0f);
         float3 parallaxHitPos = P_rel + rayDirection * tProxy;
 
-        // For world scenery (towers, houses, castle walls, mountains), clamp vertical pitch so the
-        // major axis is guaranteed to be horizontal (X or Z). In DirectX cubemaps, if |Y| > max(|X|, |Z|),
-        // the GPU switches to Face 2 (+Y zenith ceiling), which projects scenery rotated 90 degrees sideways!
-        // Clamping geometryRayDir.y to <= 0.96 * max(|X|, |Z|) mathematically guarantees that scenery is
-        // always sampled from the 4 upright cylinder faces (0, 1, 4, 5), completely eliminating any
-        // jumping, 90-degree sideways rotation, or mirroring during 360-degree camera rotation.
+        // Horizontale Zylinder-Klemmung gegen Face-2-Zenitübergang:
         float maxHorizComp = max(abs(parallaxHitPos.x), abs(parallaxHitPos.z));
         float3 geometryRayDir = parallaxHitPos;
         if (maxHorizComp > 1e-4f)
@@ -1059,15 +1070,11 @@ WetGroundReflectionTrace TraceWetGroundReflection(
         }
 
         // Parallax distance fading (10m to 20m):
-        // In the near-field (0-10m), player-anchored parallax eliminates camera-hero displacement.
-        // Beyond 10m to 20m, parallax smoothly blends to the pure optical rayDirection.
-        // This ensures a seamless handover from SSR to Cubemap between 15m and 30m without angular tear-off.
         float parallaxDistFade = 1.0f - smoothstep(1000.0f, 2000.0f, receiverDist);
         float3 normalizedParallaxDir = normalize(geometryRayDir);
         float3 blendedRayDir = normalize(lerp(rayDirection, normalizedParallaxDir, parallaxDistFade));
 
-        // Only steep upward rays looking almost straight down at the ground (zenith sky) transition
-        // smoothly into the true sky zenith (+Y face).
+        // Steile Himmelsstrahlen gehen sanft in den Zenit über:
         float skyZenithBlend = smoothstep(0.70f, 0.96f, rayDirection.y);
         float3 cubeRayDir = normalize(lerp(blendedRayDir, rayDirection, skyZenithBlend));
 
@@ -1075,54 +1082,63 @@ WetGroundReflectionTrace TraceWetGroundReflection(
             TX_ReflectionCube.SampleLevel(SS_Cube, cubeRayDir, 1.5f).rgb,
             0.0f);
 
-        // Dynamic Sky Cubemap provides real-time 360-degree sky radiance for all
-        // times of day, night, and weather. Apply rain haze during storm/fog.
-        float3 atmosphericCubeReflection = lerp(
+        atmosphericCubeReflection = lerp(
             rawCubeReflection,
             max(rawCubeReflection * 0.72f, WG_RainFogColor * 0.50f),
             saturate(WG_RainFXWeight) * 0.30f);
 
-        // In outdoor areas, the 360-degree world cubemap provides real mountain,
-        // horizon, and atmospheric radiance for off-screen geometry rays as well
-        // as sky-facing rays.
-        float skyTargetWeight = validSkyFallback * smoothstep(0.10f, 0.65f, trace.skyWeight);
-        float raySkyFacing = smoothstep(0.015f, 0.22f, rayDirection.y);
-        float offscreenRayWeight = saturate(missingScreenReflection * (1.0f - trace.confidence)) * raySkyFacing;
-        float effectiveCubeTarget = max(skyTargetWeight, offscreenRayWeight * 0.95f);
         float rainExposureGround = GetRainExposure(wsPosition, reflectionNormal);
-        float outdoorSkyWeight = smoothstep(0.35f, 0.85f, rainExposureGround);
-
-        // Off-screen rays exiting through the top of the screen transition into the 3D world cubemap.
-        // While sky-leak attenuation prevents false bright sky on indoor/sheltered edges,
-        // in outdoor areas (governed by outdoorSkyWeight), off-screen rays must freely blend
-        // with the 3D cubemap to replace truncated screen geometry without vertical clamping streaks.
-        float offscreenLeakBypass = saturate(offscreenRayWeight * (1.0f - topEdgeFade));
-        float effectiveLeakAttenuation = lerp(skyLeakAttenuation, 1.0f, offscreenLeakBypass);
-
-        float cubeFallbackMix = stableFallbackWeight
-            * missingScreenReflection
-            * effectiveCubeTarget
-            * outdoorSkyWeight
-            * effectiveLeakAttenuation
-            * contactObjectDamping;
-
-        fallbackReflection = lerp(
-            fallbackReflection,
-            atmosphericCubeReflection,
-            cubeFallbackMix);
+        outdoorSkyWeight = smoothstep(0.35f, 0.85f, rainExposureGround);
     }
 
-    float stableScreenSpaceMix = smoothstep(
-        0.04f,
-        0.92f,
-        screenSpaceConfidence);
-    result.Color = lerp(
-        fallbackReflection,
-        screenSpaceReflection,
-        stableScreenSpaceMix);
-    result.Weight = max(
-        max(screenSpaceConfidence, stableSkyMix),
-        stableFallbackWeight) * contactObjectDamping;
+    // =========================================================================
+    // 4-FÄLLE-SYSTEM DER PFÜTZENREFLEXIONEN
+    // =========================================================================
+    [branch]
+    if (trace.hit > 0.5f)
+    {
+        // Fall 1 – Screen-Space Geometrie-Hit:
+        // Reflektiert sichtbare Geometrie direkt aus dem Bildschirmspeicher (TX_Scene).
+        // Stufenlose Bildrand-Überblendung: Fädelt bei abnehmender screenSpaceConfidence
+        // (an Bildschirmrändern und Silhouetten) vollkommen stufenlos in die 3D-Welt-Cubemap über.
+        float3 edgeFallback = atmosphericCubeReflection;
+        float edgeFallbackWeight = stableFallbackWeight;
+        if (stableSkyMix > 0.001f)
+        {
+            edgeFallback = skyFallbackReflection;
+            edgeFallbackWeight = stableSkyMix;
+        }
+
+        result.Color = lerp(edgeFallback, screenSpaceReflection, screenSpaceConfidence);
+        result.Weight = lerp(edgeFallbackWeight, 1.0f, screenSpaceConfidence) * contactObjectDamping;
+    }
+    else if (stableSkyMix > 0.001f)
+    {
+        // Fall 2 – Screen-Space Himmelstreffer:
+        // Trifft der Strahl innerhalb des Bildes auf echten Himmel (sceneZ == 0),
+        // wird der echte Bildschirmspeicher-Himmel über ComposeWetGroundSky reflektiert.
+        // Wichtig: Ist durch validSkyFallback = 0.0f bei trace.edgeOcclusionWeight > 0.001f
+        // für statische Geometrie strikt verriegelt – Geometrieverdeckungen können niemals Himmel als Fallback auslösen!
+        result.Color = skyFallbackReflection;
+        result.Weight = stableSkyMix * contactObjectDamping;
+    }
+    else if (trace.isOffScreen > 0.5f && trace.edgeOcclusionWeight <= 0.001f && stableFallbackWeight > 0.0f)
+    {
+        // Fall 3 – Off-Screen-Strahlen:
+        // Strahlen, die oben oder seitlich aus dem sichtbaren Bild laufen, werden von der
+        // 3D-Geometrie-Cubemap mit spielerverankerter X/Z-Parallaxe übernommen.
+        result.Color = atmosphericCubeReflection;
+        result.Weight = stableFallbackWeight * contactObjectDamping;
+    }
+    else
+    {
+        // Fall 4 – In-Screen Miss:
+        // Weder Sky noch Cubemap! Die Pfütze zeigt dort rein das nasse Wasser bzw. den ungestörten nassen Boden.
+        // Alle Himmelslecks, weißen Ränder und Streifen vor Wänden oder unter Bäumen sind damit physikalisch ausgeschlossen.
+        result.Color = surfaceColor;
+        result.Weight = 0.0f;
+    }
+
     return result;
 }
 float4 PSMain(PS_INPUT input) : SV_TARGET
@@ -1141,6 +1157,15 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
         int2(1.0f / WG_InvResolution) - 1);
     if (TX_Material.Load(int3(receiverPixel, 0)).w < 0.0f)
         return float4(sceneColor, 1.0f);
+
+    int2 maxReceiverPixel = int2(1.0f / WG_InvResolution) - 1;
+    float actorTaps = 0.0f;
+    actorTaps += (TX_Material.Load(int3(clamp(receiverPixel + int2(-1,  0), int2(0, 0), maxReceiverPixel), 0)).w < 0.0f ? 1.0f : 0.0f);
+    actorTaps += (TX_Material.Load(int3(clamp(receiverPixel + int2( 1,  0), int2(0, 0), maxReceiverPixel), 0)).w < 0.0f ? 1.0f : 0.0f);
+    actorTaps += (TX_Material.Load(int3(clamp(receiverPixel + int2( 0, -1), int2(0, 0), maxReceiverPixel), 0)).w < 0.0f ? 1.0f : 0.0f);
+    actorTaps += (TX_Material.Load(int3(clamp(receiverPixel + int2( 0,  1), int2(0, 0), maxReceiverPixel), 0)).w < 0.0f ? 1.0f : 0.0f);
+    float actorEdgeFactor = 1.0f - actorTaps * 0.22f;
+
 
     float3 wsPosition = ReconstructWorldPosition(depth, uv);
     float pixelCameraDist = length(wsPosition - WG_CameraPosition);
@@ -1382,5 +1407,6 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
             puddleReflectedColor,
             puddleReflectionBlend);
     }
-    return float4(composedColor, 1.0f);
+    float3 finalColor = lerp(sceneColor, composedColor, actorEdgeFactor);
+    return float4(finalColor, 1.0f);
 }

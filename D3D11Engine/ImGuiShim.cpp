@@ -73,10 +73,11 @@ namespace {
                 }
             }
         }
-        const float monitorDpiScale = std::clamp(
-            ImGui_ImplWin32_GetDpiScaleForHwnd( window ), 0.5f, 4.0f );
+        // Keep the settings UI at a stable physical size matching the 1080p design baseline.
+        // clientWidth and clientHeight already represent physical render pixels, which inherently
+        // scales for 4K / High-DPI displays without multiplying by Windows desktop DPI scale.
         uiScale = std::max( 0.01f,
-            std::min( clientWidth / 1920.0f, clientHeight / 1080.0f ) * monitorDpiScale );
+            std::min( clientWidth / 1920.0f, clientHeight / 1080.0f ) );
 
         if ( cursorPos ) {
             if ( !GetCursorPos( cursorPos ) || !ScreenToClient( window, cursorPos ) ) {

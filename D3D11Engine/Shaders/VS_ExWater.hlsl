@@ -71,44 +71,53 @@ float gerWave(inout Wave w, float2 d, float amplitude, float2 pos, float speed, 
     return a * cos(x);
 }
 
-Wave wave(float3 pos, float minLength, const float waveSpeed, const float amplitude)
+Wave wave(float3 pos, float minLength, const float waveSpeed, const float amplitude, float viewDistance)
 {
-    const int iterations = 10;
-    const float dragMult = 0.48;
+    const float dragMult = 0.48f;
 
-    float wx = 1.0;
-    float wsum = 0.0;
-    [unroll] for (int j = 0; j < iterations; j++)
+    // Distanz-LOD für maximale Performance-Schonung:
+    // Nahbereich (< 25m): 10 Iterationen für maximale Detailtiefe.
+    // Mittelbereich (25m - 60m): 5 Iterationen.
+    // Fernbereich (> 60m): 2 Iterationen für langwellige Dünung.
+    int iterations = 10;
+    if (viewDistance > 6000.0f)
+        iterations = 2;
+    else if (viewDistance > 2500.0f)
+        iterations = 5;
+
+    float wx = 1.0f;
+    float wsum = 0.0f;
+    [loop] for (int j = 0; j < iterations; j++)
     {
         wsum += wx;
-        wx *= 0.8;
+        wx *= 0.8f;
     }
 
     Wave w;
-    w.offset = float3(0, 0, 0);
-    w.normal = float3(0, 1, 0);
-    w.tangent = float3(1, 0, 0);
-    w.binormal = float3(0, 0, 1);
+    w.offset = float3(0.0f, 0.0f, 0.0f);
+    w.normal = float3(0.0f, 1.0f, 0.0f);
+    w.tangent = float3(1.0f, 0.0f, 0.0f);
+    w.binormal = float3(0.0f, 0.0f, 1.0f);
 
-    float freq = 0.6 * 0.005;
-    float speed = 2.0;
-    float iter = 0.0;
-    float weight = 1.0;
+    float freq = 0.6f * 0.005f;
+    float speed = 2.0f;
+    float iter = 0.0f;
+    float weight = 1.0f;
 
-    for (int i = 0; i < iterations; i++)
+    [loop] for (int i = 0; i < iterations; i++)
     {
-        if (freq * minLength > 2.0)
+        if (freq * minLength > 2.0f)
             continue;
 
         float2 dir = float2(cos(iter), sin(iter));
-        float res = gerWave(w, dir, weight * amplitude / wsum, pos.xz, speed * waveSpeed, freq);
+        float res = gerWave(w, dir, weight * amplitude / max(wsum, 0.0001f), pos.xz, speed * waveSpeed, freq);
 
         pos.xz += res * weight * dir * dragMult;
 
-        iter += 12.0;
-        weight *= 0.8;
-        freq *= 1.18;
-        speed *= 1.07;
+        iter += 12.0f;
+        weight *= 0.8f;
+        freq *= 1.18f;
+        speed *= 1.07f;
     }
 
     w.normal = normalize(cross(w.binormal, w.tangent));
@@ -119,23 +128,25 @@ VS_OUTPUT VSMain( VS_INPUT Input )
 {
 	VS_OUTPUT Output;
 	
-	
 	float3 positionWorld = Input.vPosition;
 	float2 texAniMap = Input.vTex2 * M_TotalTime;
 	texAniMap -= floor( texAniMap );
     
+    float3 finalNormalWS = Input.vNormal;
 #if SHD_WATERANI
     const float waveMaxAmplitude = Input.vDiffuse.z;
-    if (waveMaxAmplitude > 0)
+    if (waveMaxAmplitude > 0 && M_WaterWaveTime > 0.0f)
     {
-        Wave w = wave(positionWorld, 0.0, Input.vDiffuse.w * 25.5f, waveMaxAmplitude * 1275.f);
+        float viewDist = length(mul(float4(positionWorld, 1), frame.M_View));
+        Wave w = wave(positionWorld, 0.0f, Input.vDiffuse.w * 25.5f, waveMaxAmplitude * 1275.0f, viewDist);
         positionWorld += w.offset;
+        finalNormalWS = w.normal;
     }
 #endif
 	Output.vPosition = mul( float4(positionWorld,1), frame.M_ViewProj);
 	Output.vTexcoord = Input.vTex1 + texAniMap;
 	Output.vDiffuse  = Input.vDiffuse;
-    Output.vNormalWS = Input.vNormal;
+    Output.vNormalWS = finalNormalWS;
 	Output.vWorldPosition = positionWorld;
 	Output.vTexcoord2.x = mul(float4(positionWorld,1), frame.M_View).z;
 	Output.vTexcoord2.y = length(mul(float4(positionWorld,1), frame.M_View));
