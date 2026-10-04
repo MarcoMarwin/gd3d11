@@ -304,11 +304,17 @@ static void CalculateCascadeMatrices(
                 sceneMaxZ = std::max( sceneMaxZ, z );
             }
 
-            // Pushes the near plane further back if the scene geometry requires it
-            orthoNear = std::min( orthoNear, sceneMinZ - 100.0f );
+            // Pushes the near plane further back if the scene geometry requires it, but never behind the light (min 1.0f)
+            if ( sceneMinZ > 0.0f ) {
+                orthoNear = std::min( orthoNear, std::max( 1.0f, sceneMinZ - 100.0f ) );
+            }
+            orthoNear = std::max( 1.0f, orthoNear );
 
-            // Tighten Far Plane so we don't shoot miles past the level boundaries when looking down
-            orthoFar = std::min( orthoFar, sceneMaxZ + 500.0f );
+            // Tighten Far Plane so we don't shoot miles past the level boundaries, but never clip receiver geometry
+            if ( sceneMaxZ > maxLightZ + 500.0f ) {
+                orthoFar = std::min( orthoFar, sceneMaxZ + 500.0f );
+            }
+            orthoFar = std::max( orthoFar, maxLightZ + 1000.0f );
         }
     }
 
@@ -961,11 +967,11 @@ XRESULT D3D11ShadowMap::PrepareRender()
         ctx.cameraPosition = m_WorldShadowPos;
         ctx.stage = RenderStage::STAGE_DRAW_SHADOWS;
         const auto& rs = Engine::GAPI->GetRendererState().RendererSettings;
-        const float shadowDistance = 8000.0f
-            + (12000.0f * std::max( 0.1f, rs.WorldShadowRangeScale ));
-        ctx.drawDistances.OutdoorVobs = std::max( 20000.0f, shadowDistance );
-        ctx.drawDistances.OutdoorVobsSmall = std::max( 20000.0f, shadowDistance );
-        ctx.drawDistances.IndoorVobs = std::max( 20000.0f, shadowDistance );
+        const float shadowDistance = 12000.0f
+            + (16000.0f * std::max( 0.1f, rs.WorldShadowRangeScale ));
+        ctx.drawDistances.OutdoorVobs = std::max( 24000.0f, shadowDistance );
+        ctx.drawDistances.OutdoorVobsSmall = std::max( 24000.0f, shadowDistance );
+        ctx.drawDistances.IndoorVobs = std::max( 24000.0f, shadowDistance );
         ctx.drawDistances.VisualFX = 0.0f;
         ctx.drawDistancesSq.OutdoorVobs = ctx.drawDistances.OutdoorVobs * ctx.drawDistances.OutdoorVobs;
         ctx.drawDistancesSq.OutdoorVobsSmall = ctx.drawDistances.OutdoorVobsSmall * ctx.drawDistances.OutdoorVobsSmall;

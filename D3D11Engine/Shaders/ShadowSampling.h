@@ -713,6 +713,12 @@ float ComputeCascadedShadowValueSoft(float3 wsPosition, float3 wsNormal,
                 shadow = lerp(shadow, shadowNext, selectedBlendFactor);
             }
         }
+        else if (selectedCascade == cascadeCount - 1 && selectedBlendFactor > 0.0f)
+        {
+            // At the outer boundary of the outermost cascade, smoothly blend the shadow
+            // out into unshadowed sunlight (1.0). This eliminates the sharp cutoff line.
+            shadow = lerp(shadow, 1.0f, selectedBlendFactor);
+        }
 
     }
 

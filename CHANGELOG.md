@@ -1,3 +1,15 @@
+## Build 264
+- **CSM-Schattenreichweite & Stufenloser Kaskaden-Auslauf (`D3D11Engine/Shaders/ShadowSampling.h`, `D3D11Engine/D3D11ShadowMap.cpp`):**
+  - *Stufenloser Schatten-Fadeout an der Reichweitengrenze (`ShadowSampling.h`):*
+    - Bisher wurde der Rand-Blending-Faktor `selectedBlendFactor` in der letzten Kaskade (`selectedCascade == cascadeCount - 1`) ignoriert, wodurch Schatten an der Reichweitengrenze (z. B. 120 m / 240 m) mit einer harten, unschönen Schnittlinie schlagartig aufhörten.
+    - Neu implementiert: Sanfter Übergang `lerp(shadow, 1.0f, selectedBlendFactor)` am äußeren Rand der Fernkaskade. Schatten laufen im Randbereich stufenlos und organisch in das unbeschattete Sonnenlicht aus; die harte Schnittkante in der Ferne ist vollständig beseitigt.
+  - *Behebung des negativen Near-Plane-Kollapses in Z-Bounds (`D3D11ShadowMap.cpp`):*
+    - Die World-Root-Bounding-Box des BSP-Baums erstreckt sich hunderte Meter hinter die Lichtkamera, wodurch `sceneMinZ` negativ wurde und `orthoNear` ins Negative riss.
+    - `orthoNear` wird nun strikt auf `std::max(1.0f, ...)` abgesichert, sodass die gesamte Tiefe des D3D11-Tiefenpuffers der sichtbaren Geometrie zugutekommt (massiver Gewinn an Tiefenpräzision, kein Z-Fighting / Shadow Acne).
+    - `orthoFar` wird zusätzlich gegen versehentliches Beschneiden von Receiver-Geometrie geschützt (`std::max(orthoFar, maxLightZ + 1000.0f)`).
+  - *Erweiterte Caster-Sammeldistanz bei flachem Sonnenstand (`D3D11ShadowMap.cpp`):*
+    - `OutdoorVobs`-Distanzpuffer von 200 m auf 280 m angehoben (`12000.0f + 16000.0f * scale`), damit hohe Objekte (Türme, Mühlen, Bäume) bei tiefstehender Morgen- und Abendsonne ihre langen Schatten vollständig bis zum Spieler werfen, ohne vorzeitig aus der Render-Queue entfernt zu werden.
+
 ## Build 263
 - **Stufenlose Schaumkrone & Beseitigung der Schnittlinie auf Wellenhöhepunkten (`PS_Water.hlsl`):**
   - *Zyklische Kamm-Distanz statt Phasensprung:*
