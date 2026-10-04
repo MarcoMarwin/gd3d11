@@ -1,3 +1,21 @@
+## Build 263
+- **Stufenlose Schaumkrone & Beseitigung der Schnittlinie auf Wellenhöhepunkten (`PS_Water.hlsl`):**
+  - *Zyklische Kamm-Distanz statt Phasensprung:*
+    - Bisher kletterte der Schaumkronen-Term `cap` (`smoothstep(0.94f, 1.0f, surf.cycle)`) bis zum Scheitelpunkt der Welle (`surf.cycle = 1.0`) auf $100\,\%$, stürzte dann aber am Phasensprung von $1{,}0$ auf $0{,}0$ schlagartig auf $0\,\%$ ab, was zu einer geraden Schnittlinie auf den Wellenkämmen führte.
+    - Neu implementiert: Zyklische Kamm-Distanz `min(surf.cycle, 1.0f - surf.cycle)` mit multi-skalarer Rauschmodulation (`WaterFoamNoise`).
+    - Der Schaum läuft nun symmetrisch und stufenlos über die Vorder- und Rückseite des Kamms aus (`smoothstep(0.065f, 0.010f, crestDist)`), wodurch jegliche Kantenbildung oder Phasensprünge physikalisch und mathematisch unmöglich sind.
+- **Wetterabhängige Nachthimmel-Leuchtkraft & Kontrast in der Geometrie-Cubemap (`PS_SkyCubemap.hlsl`, `PS_PFX_WetGroundSSR.hlsl`):**
+  - *Aufhellung der nächtlichen Wolkendecke während Regens (`PS_SkyCubemap.hlsl`):*
+    - Während es regnet (`rainclouds.dds` aktiv), wird die Leuchtkraft der nächtlichen Wolkendecke in der Cubemap (`nightCloud`) substanziell angehoben (`lerp(float3(0.048f, 0.068f, 0.105f), float3(0.145f, 0.180f, 0.255f), structure)`), gekoppelt mit Mondlicht-Skalierung (`AC_MoonVisibility * 0.25f`).
+    - Dadurch spiegelt die Pfützenoberfläche während des Regens eine diffuse, helle Himmelsdecke wider, die sich mit hohem Kontrast von den dunklen Gebäude- und Fels-Silhouetten abhebt.
+  - *Authentischer tiefer Nachthimmel nach dem Regen (`PS_SkyCubemap.hlsl`):*
+    - Bei klarem Himmel nach dem Regen verzieht sich die Wolkendecke; der leere Nachthimmel wird nicht künstlich aufgehellt, sondern bleibt tiefdunkel wie in Gothic gewohnt.
+  - *Dynamische Kopplung der Nachtabdunklung an die Regenintensität (`PS_PFX_WetGroundSSR.hlsl`):*
+    - `targetDimming` wird kontinuierlich per `lerp(0.50f, 0.85f, rainWeight)` geregelt:
+      - *Bei Regen (`rainWeight -> 1`):* Himmelsleuchten bleibt erhalten (`0.85`), damit die Reflexion der dichten Wolkendecke klar hervortritt.
+      - *Nach dem Regen (`rainWeight -> 0`):* Die Pfütze blendet nahtlos zurück auf die bewährte tiefdunkle Nachttonung (`0.50`), passend zum dunklen, klaren Nachthimmel.
+    - Die Dunsteinmischung (`nightHazeAmount`) passt sich gleichermaßen an (`lerp(0.35f, 0.20f, rainWeight)`).
+
 ## Build 262
 - **Geometrie-Cubemap an Kameraposition & vollständige Parallaxen-Entfernung (`D3D11Engine/Shaders/PS_PFX_WetGroundSSR.hlsl`, `D3D11Engine/D3D11GraphicsEngine.cpp`):**
   - *Vollständige Entfernung der Parallaxen-Korrektur:*

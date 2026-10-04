@@ -119,9 +119,11 @@ float4 RenderRainCloudDeck(float3 worldPosition)
 
     float dayWeight = saturate(AC_LightPos.y * 4.0f + 0.10f);
     float3 dayCloud = lerp(float3(0.24f, 0.25f, 0.25f), float3(0.46f, 0.47f, 0.47f), structure) * lerp(0.88f, 1.06f, relief);
-    float3 nightCloud = lerp(float3(0.012f, 0.017f, 0.027f), float3(0.070f, 0.088f, 0.120f), structure);
+    // Nächtliche Wolkendecke: Aufgehellt für natürliche nächtliche Himmelsleuchtkraft (Mond-/Nachtatmosphäre),
+    // damit in Pfützen-Reflexionen ein klarer Kontrast zwischen hellem Nachthimmel und dunkler Geometrie entsteht:
+    float3 nightCloud = lerp(float3(0.048f, 0.068f, 0.105f), float3(0.145f, 0.180f, 0.255f), structure);
     float3 cloudColor = lerp(nightCloud, dayCloud, dayWeight);
-    cloudColor += float3(0.10f, 0.13f, 0.19f) * AC_MoonVisibility * structure * 0.035f;
+    cloudColor += float3(0.12f, 0.16f, 0.25f) * AC_MoonVisibility * (0.35f + structure * 0.65f);
 
     float opacity = saturate((0.98f + structure * 0.02f) * horizonMask);
     return float4(cloudColor, opacity);

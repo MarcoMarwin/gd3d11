@@ -802,11 +802,18 @@ float3 SamplePuddleWorldCubemap(float3 rayDirection)
         cubeColor *= nightCoolingFilter;
 
         // Nächtliche Dunstfarbe (abgestimmt auf Renderer nightRainVeilColor: 0.12, 0.18, 0.27):
+        // Bei Regen subtiler Dunst (0.20), nach dem Regen geheimnisvoller Bodendunst (0.35):
         float3 nightVeilHaze = float3(0.045f, 0.065f, 0.100f);
-        cubeColor = lerp(cubeColor, max(cubeColor * 0.85f, nightVeilHaze), nightWeight * 0.40f);
+        float nightHazeAmount = nightWeight * lerp(0.35f, 0.20f, rainWeight);
+        cubeColor = lerp(cubeColor, max(cubeColor * 0.85f, nightVeilHaze), nightHazeAmount);
 
-        // Nachtabdunklung:
-        float nightDimming = lerp(1.0f, 0.50f, nightWeight);
+        // Wetterabhängige Nachtabdunklung:
+        // - Während es regnet (rainWeight -> 1, rainclouds.dds aktiv): Wolkendecke leuchtet diffus
+        //   und erzeugt in Pfützen klaren Kontrast gegen dunkle Gebäude-/Baum-Silhouetten (0.85).
+        // - Nach dem Regen (rainWeight -> 0, Wolkendecke verzieht sich): Der Nachthimmel ist sehr dunkel;
+        //   Pfützen kehren nahtlos zum tiefen, dunklen Nacht-Look zurück (0.50), passend zum dunklen Gothic-Himmel.
+        float targetDimming = lerp(0.50f, 0.85f, rainWeight);
+        float nightDimming = lerp(1.0f, targetDimming, nightWeight);
         cubeColor *= nightDimming;
     }
 
