@@ -1,3 +1,8 @@
+## Build 266 (Korrekturpush)
+- **Korrektur Syntaxfehler in Wasserschaum-Shader (`PS_Water.hlsl`):**
+  - *Wiederherstellung der `trail`-Variable:*
+    - In `WaterSurfFoamAmount()` wurde die Berechnung von `trail` (`front * exp(-surf.age / (isOcean ? 3.2f : 1.4f)) * surf.breaking * surf.strength * 0.62f`) wiederhergestellt. Diese war bei der Überarbeitung der Schaumkrone in Build 263 versehentlich entfallen und führte beim Kompilieren von `PS_Water.hlsl` zum Compilerfehler `error X3004: undeclared identifier 'trail'`.
+
 ## Build 265
 - **Schatten-Indexbuffer-Deduplizierung & 32-Bit-VAS-Optimierung (`D3D11Engine/D3D11VertexBuffer.cpp`):**
   - *Vermeidung redundanter Schatten-Indexpuffer:*

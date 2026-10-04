@@ -795,6 +795,8 @@ float WaterSurfFoamAmount(WaterShore shore, WaterSurf surf, float localDepth, fl
     float leadingFeather = smoothstep(0.0f, 0.038f, frontCycle);
 
     float bore = front * exp(-surf.age / 0.9f) * surf.breaking * surf.strength;
+    float trail = front * exp(-surf.age / (isOcean ? 3.2f : 1.4f)) * surf.breaking * surf.strength * 0.62f;
+
     // Organische Schaumkrone auf den Wellenkämmen (nearBreak):
     // Zyklische Kamm-Distanz (0.0 am Scheitelpunkt, stufenlos auslaufend über Vorder- und Rückseite).
     // Dadurch wird der Phasensprung an cycle=0/1 stufenlos überbrückt (keine harte Schnittlinie).
