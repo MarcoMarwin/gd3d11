@@ -73,11 +73,13 @@ namespace {
                 }
             }
         }
-        // Keep the settings UI at a stable physical size matching the 1080p design baseline.
+        // Keep the settings UI at a stable physical size matching the 1080p design baseline,
+        // scaled by a 1.25x comfort factor for optimal readability across all resolutions.
         // clientWidth and clientHeight already represent physical render pixels, which inherently
         // scales for 4K / High-DPI displays without multiplying by Windows desktop DPI scale.
+        constexpr float f11BaseScale = 1.25f;
         uiScale = std::max( 0.01f,
-            std::min( clientWidth / 1920.0f, clientHeight / 1080.0f ) );
+            std::min( clientWidth / 1920.0f, clientHeight / 1080.0f ) * f11BaseScale );
 
         if ( cursorPos ) {
             if ( !GetCursorPos( cursorPos ) || !ScreenToClient( window, cursorPos ) ) {
@@ -1334,11 +1336,11 @@ void ImGuiShim::RenderSettingsWindow()
 
             ImGui::BeginDisabled( !settings.AdvancedPerformanceOptions );
             if ( beginAdvancedTable( "##AdvancedAdditionalEffects" ) ) {
-            advancedRow( Tr( "Animate water", u8"Wasser animieren" ) );
+            advancedRow( Tr( "Water waves", u8"Wasserwellen" ) );
             MenuCheckbox( "##AdvancedAnimateWater", &settings.AdvancedWaterAnimation );
             ImGui::SetItemTooltip( "%s", Tr(
-                "Animates large water surfaces.",
-                u8"Animiert gro\u00DFe Wasserfl\u00E4chen." ) );
+                "Simulates 3D waves and coastal surf with foam.",
+                u8"Simuliert 3D-Wellen und K\u00FCstenbrandung mit Schaum." ) );
 
             bool enhancedNightPresentation = settings.AdvancedNightEnhance;
             advancedRow( Tr( "Atmospheric night", u8"Atmosph\u00E4rische Nacht" ) );

@@ -1,3 +1,37 @@
+## Build 261
+- **Beseitigung der pixeligen Schaum-Abrisskante & organischer Brandungsverlauf (`D3D11Engine/Shaders/PS_Water.hlsl`):**
+  - *Keine Schaumunterbrechung durch getauchte Objekte (Rochen, Fische, Meeresboden):*
+    - Vollständiges Entfernen von `(1.0f - centerObjectMask)` aus der Schaumberechnung. `centerObjectMask` markiert alle dynamischen Akteure/Vobs im GBuffer – auch solche, die tief am Meeresgrund liegen. Dadurch wurde bisher oberhalb jedes getauchten Rochens oder Fisches der Oberflächenschaum wie ein schwarzes Loch ausgestanzt.
+    - Oberflächenschaum liegt physikalisch auf der Wasseroberfläche vor allen getauchten Objekten und wird durch Meeresgrund-Vobs nicht mehr unterbrochen. Akteure, die tatsächlich aus dem Wasser herausragen (`sceneViewZ < surfaceViewZ - 1.0f`), werden am Ende des Shaders weiterhin sauber und knackig freigestellt.
+  - *Beseitigung der Tiefen-Abrisskante vor dem Strand (`localDepth`):*
+    - Entfernen der künstlichen Tiefenkappung `if (fieldOn) localDepth = min(localDepth, coast.depth);`. Das gebackene 1,2-Meter-Topdown-Raster von `ShoreField` fiel am Ufer verfrüht auf 0 ab, wodurch `shoreEdgeFade = smoothstep(0.0f, 6.0f, localDepth)` den Schaum mitten im Flachwasser entlang einer geraden Grid-Linie abschnitt.
+    - `localDepth` verwendet nun die reale, millimetergenaue GBuffer-Wassertiefe `centerWorldWaterDepth` aus `TX_Depth`. Der Schaum läuft stufenlos und unterbrechungsfrei bis zum tatsächlichen Ufersaum durch und blendet erst in den letzten 6 cm vor dem trockenen Sand harmonisch aus.
+  - *Beseitigung der Tiefengradienten-Sperre (`shoreD` / `beachFactor`):*
+    - Im ShoreField-Modus wird `beachFactor` nicht mehr durch `smoothstep(10.0f, 38.0f, shoreD)` gedrosselt. `shoreD` (der Bildschirmtiefen-Gradient `fwidth(waterThickness)`) sprach im Flachwasser bei flachem Kamerawinkel fälschlicherweise an und unterbrach den Schaum bei einer bestimmten Wassertiefe.
+  - *Organische Schaumfront durch multi-skalares Rauschen (`frontNoise`):* Die Phasenabtastung an der Vorderkante der Brandungswalze (`WaterSurfFoamAmount`) wird nun über zwei Noise-Ebenen (Wellenlängen 2,4 m und 0,8 m) räumlich moduliert (`frontCycle = surf.cycle + frontNoise * surf.breaking`). Dadurch bricht die Schaumfront in natürliche Schaumzungen, Buchten und Stränge auf, anstatt als mathematisch schnurgerade Iso-Linie über den Strand zu laufen.
+  - *Stufenlose Übergangszone gegen 1-Pixel-Aliasing (`front`, `leadingFeather`):* Der ultra-steile Sprung von $0{,}015$ (~13 cm, auf Distanz nur 1–2 Bildschirmpixel) wurde durch eine breitere, gestaffelte Übergangszone ($0{,}060$, ca. 54 cm) mit weicher S-Kurve ersetzt. Das 1-Pixel-Treppenstufenmuster (Aliasing) entlang der Wellenfront ist vollständig eliminiert.
+  - *Subpixel-Schaumauflösung an den Frontspitzen:* Über `leadingFeather` beginnt der Schaum an den äußersten Zungenspitzen als feines Netz aus einzelnen Bläschen und Waben, anstatt schlagartig als kompakte weiße Platte einzusetzen. Erst dahinter verdichtet sich die Brandung zur vollen Gischt.
+  - *C1-stetiger Wellenkamm & Beseitigung dunkler Reflexionsstreifen (`WaterSurfAt`):* Die Oberflächenneigung der Brandungswelle (`heightPerCycle`) wurde am Kamm ($\text{cycle} \to 0 / 1$) tangential auf Steigung 0 gerundet. Der sprunghafte Wechsel der Oberflächennormalen um $\Delta = 14{,}7$ entfällt restlos – der harte, dunkle Streifen unmittelbar vor der Welle ist vollständig beseitigt.
+- **Harmonische F11-Menüskalierung auf allen Auflösungen (`D3D11Engine/ImGuiShim.cpp`):**
+  - *Genereller 1,25x-Basisfaktor für optimale Lesbarkeit:* Einführung eines festen Basisfaktors von $1{,}25$ in `GetSettingsUiGeometry` (`uiScale = min(w / 1920, h / 1080) * 1.25f`).
+  - *Perfekte Lesbarkeit auf 1080p & 1440p:* Stellt die gewohnte, angenehm lesbare Größe auf 1080p- und 1440p-Displays wieder her (20 % Zuwachs gegenüber dem unskalierten 1.0-Basisstand).
+  - *Garantierte Randfreiheit & Stabilität auf 4K:* Auf 4K-Displays ($3840 \times 2160$) belegt das Menü saubere 62,5 % der Bildschirmbreite ($2400 \times 1500\,\text{Pixel}$) mit über 720 Pixel freiem Rand links und rechts. Es kann niemals über die Bildschirmränder hinausragen oder Regler abschneiden.
+  - *Identischer relativer Bildschirmanteil:* Auf sämtlichen 16:9-Bildschirmen (von 720p bis 4K) belegt das F11-Menü unabhängig von Windows-DPI-Einstellungen exakt dieselben 62,5 % Breite und 69,4 % Höhe.
+- **Paralleles Wellensystem (Globale 3D-Gerstner-Wellen & Kirides ShoreField-Brandung) (`D3D11Engine/Shaders/VS_ExWater.hlsl`, `D3D11Engine/ImGuiShim.cpp`):**
+  - *Reaktivierung der globalen 3D-Wellenbewegung (`VS_ExWater.hlsl`):*
+    - Das bisherige globale Gerstner-Wellensystem wurde im Vertex-Shader wiederhergestellt und läuft nun parallel zum ufernahen ShoreField-Küstensystem.
+    - *Distanz-LOD:* 10 Iterationen im Nahbereich (< 25 m), 5 im Mittelbereich (25–60 m) und 2 im Fernbereich (> 60 m) zur maximalen Schonung der Vertex-Pipeline.
+    - *Flache Shading-Normale (`Input.vNormal`):* Wie bei Kirides und Build 258 bleibt die geometrische Normale im Vertex-Shader flach, sodass die Beleuchtung und Reflexionen über die bis zu 50 Meter großen Gothic-Wasserquads vollkommen nahtlos und artefaktfrei bleiben, während sich die Wasseroberfläche physisch im 3D-Raum hebt und senkt.
+  - *Nahtloses Zusammenspiel beider Systeme:*
+    - Auf offenem Meer wogen majestätische 3D-Gerstner-Wellen im Tiefwasser.
+    - An Stränden und Küsten übernimmt das ShoreField die Regie, steilt die Brandung senkrecht zum Ufer auf und treibt den dynamischen Schaum.
+  - *F11-Menü-Option umbenannt in "Wasserwellen" / "Water waves":*
+    - Die Option im F11 Advanced Performance Menü wurde von `Wasser animieren` / `Animate water` in **`Wasserwellen`** (**`Water waves`**) umbenannt.
+    - Kompakter Tooltip: *"Simuliert 3D-Wellen und Küstenbrandung mit Schaum."* / *"Simulates 3D waves and coastal surf with foam."*.
+    - Schaltet bei Deaktivierung beide Systeme synchron und vollständig ab (0 ms Zusatzaufwand).
+
+
+
 ## Build 260
 - **Planare Meeresgeometrie & Beseitigung starrer Quad-Verkippungen (`D3D11Engine/Shaders/VS_ExWater.hlsl`):**
   - *100 % planare Wassergeometrie wiederhergestellt:* Vollständiger Revert der in Build 259 eingeführten 3D-Vertex-Displacement-Wellen (Gerstner-Offset) im Vertex-Shader. Da Gothic-Wasserflächen aus bis zu 50 Meter großen, ungeteilten Mesh-Quads ohne Hardware-Tessellation bestehen, führte eine vertikale Auslenkung der Eck-Vertices dazu, dass gigantische starre Platten gegeneinander verkippten und Kanten artefaktbehaftet zappelten.

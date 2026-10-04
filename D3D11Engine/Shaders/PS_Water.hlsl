@@ -766,9 +766,12 @@ WaterSurf WaterSurfAt(WaterShore shore, float2 xz, float time, bool isOcean)
     // Swell: crest at cycle 0, a gentle back and a steep shoreward face. It grows in the shallows and flattens once
     // broken; its set modulation is smooth in the phase, so the slope has no seam where the wave index changes.
     float swellSet = 0.72f + 0.28f * sin(phase * 1.18f + 1.0f);
-    float back = saturate(1.0f - surf.cycle / 0.55f);
-    float face = saturate((surf.cycle - 0.82f) / 0.18f);
-    float heightPerCycle = -2.0f * back / 0.55f + 2.0f * face / 0.18f;
+    // Stufenlos gerundeter Wellenkamm: Die steile Front rundet sich zum Kamm hin sanft ab,
+    // der sanfte Rücken schließt tangential bei Steigung 0 an.
+    // Dadurch entfällt der Normalensprung an cycle=0 / 1 vollständig (kein harter dunkler Streifen).
+    float faceWeight = smoothstep(0.82f, 0.95f, surf.cycle) * (1.0f - smoothstep(0.97f, 1.0f, surf.cycle));
+    float backWeight = smoothstep(0.0f, 0.06f, surf.cycle) * saturate(1.0f - surf.cycle / 0.55f);
+    float heightPerCycle = -2.0f * backWeight / 0.55f + 2.0f * faceWeight / 0.18f;
     // CRITICAL: Swell only grows in shallow water (< 700 units = 7m). On deep ocean, amplitude == 0!
     float amplitude = isOcean ? 22.0f * swellSet * smoothstep(700.0f, 160.0f, shore.depth) * (1.0f - 0.65f * surf.breaking) : 0.0f;
     surf.swellSlope = shore.seaward * (amplitude * heightPerCycle / wavelength * shore.coherence);
@@ -780,7 +783,17 @@ WaterSurf WaterSurfAt(WaterShore shore, float2 xz, float time, bool isOcean)
 // (localDepth < 6 cm), so no narrow foam seam / bathtub ring is formed along the shore edge or around objects.
 float WaterSurfFoamAmount(WaterShore shore, WaterSurf surf, float localDepth, float2 xz, float time, bool isOcean, out float aeration)
 {
-    float front = smoothstep(0.0f, 0.015f, surf.cycle);   // the bore's sharp shoreward edge
+    // Organische Schaumfront: Frontlinie mit multi-skalarem Rauschen modulieren, damit natürliche
+    // Schaumzungen und Buchten entstehen und keine mathematisch schnurgerade Abrisskante im Bild steht.
+    float frontNoise = (WaterFoamNoise(xz / 240.0f + float2(time * 0.025f, -time * 0.018f)) - 0.5f) * 0.038f
+                     + (WaterFoamNoise(xz / 80.0f  - float2(time * 0.040f,  time * 0.030f)) - 0.5f) * 0.016f;
+    float frontCycle = surf.cycle + frontNoise * surf.breaking;
+
+    // Weiche, stufenlose Übergangszone an der Vorderkante:
+    // Breiter als 1 Pixel, damit keine Treppung (Aliasing) entsteht.
+    float front = smoothstep(0.0f, 0.060f, frontCycle);
+    float leadingFeather = smoothstep(0.0f, 0.038f, frontCycle);
+
     float bore = front * exp(-surf.age / 0.9f) * surf.breaking * surf.strength;
     float trail = front * exp(-surf.age / (isOcean ? 3.2f : 1.4f)) * surf.breaking * surf.strength * 0.62f;
     float cap = smoothstep(0.94f, 1.0f, surf.cycle) * surf.nearBreak * surf.strength * 0.55f;
@@ -806,9 +819,9 @@ float WaterSurfFoamAmount(WaterShore shore, WaterSurf surf, float localDepth, fl
               * 0.30f * smoothstep(2600.0f, 600.0f, shore.distance) * (1.0f - surf.breaking) * shore.coherence;
     }
 
-    aeration = saturate(bore * 1.2f + trail * 0.6f);
+    aeration = saturate(bore * 1.2f + trail * 0.6f) * leadingFeather;
     float loose = (trail + residue + cap + drift) * lerp(0.65f, 1.25f, clumps);
-    return saturate(bore + loose) * shoreEdgeFade;
+    return saturate(bore * leadingFeather + loose) * shoreEdgeFade;
 }
 
 struct PS_INPUT
@@ -1877,15 +1890,18 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     // Procedural shore foam (Brandungsschaum), coupled directly to Animate Water and Ocean Water
     [branch] if (WM_AnimateWater > 0.5f && WM_IsOceanWater > 0.5f && waterTopSide > 0.5f)
     {
-        // Suppress foam at steep geometry (harbor quay walls, rock cliffs) and on wooden objects/piers:
-        // Foam physically only forms on gently sloping sand/pebble beaches.
-        float beachFactor = (1.0f - smoothstep(10.0f, 38.0f, shoreD)) * (1.0f - centerObjectMask);
+        // Foam physically only forms on horizontal water surfaces:
+        // Submerged objects (rays, fish, seabed rocks) must NOT suppress surface foam.
+        // Foreground actors sticking out of the water are restored cleanly at the end of PSMain.
+        float legacyBeachFactor = fieldOn ? 1.0f : (1.0f - smoothstep(10.0f, 38.0f, shoreD));
         float foamFade = (1.0f - smoothstep(WATER_FOAM_FADE_DISTANCE * 0.55f, WATER_FOAM_FADE_DISTANCE, waterViewDistance))
-            * smoothstep(0.60f, 0.78f, waterGeometryUp) * beachFactor;
-        float localDepth = (centerWorldWaterDepth > 0.001f && centerWorldWaterDepth < 5000.0f) ? centerWorldWaterDepth : min(waterThickness, 5000.0f);
-        if (fieldOn) localDepth = min(localDepth, coast.depth);
+            * smoothstep(0.60f, 0.78f, waterGeometryUp) * legacyBeachFactor;
 
-        bool nearShore = fieldOn ? (coast.distance < 2600.0f || coast.depth < 120.0f) : (localDepth < 65.0f);
+        // Physical per-pixel water depth from the GBuffer depth buffer:
+        // Follows the real irregular terrain smoothly without coarse grid drop-offs or premature cutoffs.
+        float localDepth = (centerWorldWaterDepth > 0.001f && centerWorldWaterDepth < 5000.0f) ? centerWorldWaterDepth : min(waterThickness, 5000.0f);
+
+        bool nearShore = fieldOn ? (coast.distance < 2600.0f || coast.depth < 160.0f || localDepth < 160.0f) : (localDepth < 65.0f);
         [branch] if (foamFade > 0.001f && nearShore)
         {
             float footprint = max(fwidth(Input.vWorldPosition.x), fwidth(Input.vWorldPosition.z));
@@ -1896,7 +1912,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             {
                 foamAmount = WaterSurfFoamAmount(coast, surf, localDepth, Input.vWorldPosition.xz, RI_Time, true, aeration);
                 // The bore carries the foam up the shore; the backwash stretches it along the shore normal
-                foamXZ += coast.seaward * (surf.carried - coast.distance * (1.0f - 1.0f / max(surf.stretch, 0.001f)));
+                foamXZ += coast.seaward * (surf.carried - max(coast.distance, 0.0f) * (1.0f - 1.0f / max(surf.stretch, 0.001f)));
             }
             else
             {
