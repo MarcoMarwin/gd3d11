@@ -17,6 +17,7 @@
 #include "GMesh.h"
 #include "GSky.h"
 #include "RenderToTextureBuffer.h"
+#include "ShoreField.h"
 #include "zCParticleFX.h"
 #include "zCDecal.h"
 #include "zCMaterial.h"
@@ -250,9 +251,11 @@ namespace
         float WM_IsWaterfall;
         float WM_CameraUnderwater;
         float WM_AnimateWater;
-        XMFLOAT2 WM_Padding1;
+        float WM_ShoreFieldState;
+        float WM_CoveragePass;
+        XMFLOAT4 WM_ShoreFieldMapping;
     };
-    static_assert( sizeof( WaterMaterialInfoConstantBuffer ) == 48 );
+    static_assert( sizeof( WaterMaterialInfoConstantBuffer ) == 64 );
 
     struct WaterDisplacementConstantBuffer {
         XMFLOAT4 WD_Wakes[40];       // world X/Z, velocity X/Z
@@ -517,7 +520,14 @@ namespace
         wmcb.WM_CameraUnderwater = Engine::GAPI->IsUnderWater() ? 1.0f : 0.0f;
         const auto& rendererSettings = Engine::GAPI->GetRendererState().RendererSettings;
         wmcb.WM_AnimateWater = rendererSettings.GetEffectiveWaterAnimation() ? 1.0f : 0.0f;
-        wmcb.WM_Padding1 = XMFLOAT2( 0.0f, 0.0f );
+        wmcb.WM_CoveragePass = 0.0f;
+        if ( ShoreField* shoreField = Engine::GAPI->GetShoreField() ) {
+            wmcb.WM_ShoreFieldState = wmcb.WM_AnimateWater;
+            wmcb.WM_ShoreFieldMapping = shoreField->GetMapping();
+        } else {
+            wmcb.WM_ShoreFieldState = 0.0f;
+            wmcb.WM_ShoreFieldMapping = XMFLOAT4( 0.0f, 0.0f, 0.0f, 0.0f );
+        }
     }
 
     void FillWaterDisplacementInfo( WaterDisplacementConstantBuffer& wdcb ) {
@@ -5572,7 +5582,9 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
                 if ( auto s = Engine::GAPI ? Engine::GAPI->GetSky() : nullptr ) {
                     s->RenderSky();
                     RenderDynamicSkyCubemap();
-                    RenderDynamicWorldCubemap();
+                    if ( AreRainPuddlesActive() ) {
+                        RenderDynamicWorldCubemap();
+                    }
                 }
             };
         } );
@@ -7310,9 +7322,9 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
             if ( ActivePS ) {
                 ActivePS->Apply();
                 WaterMaterialInfoConstantBuffer coverageCB = {};
-                // WM_Padding1.x is a runtime-only coverage-pass flag. The
+                // WM_CoveragePass is a runtime-only coverage-pass flag. The
                 // pixel shader returns before reading scene resources.
-                coverageCB.WM_Padding1.x = 1.0f;
+                coverageCB.WM_CoveragePass = 1.0f;
                 ActivePS->GetBuffer( "WaterMaterialInfo" ).Update( &coverageCB ).Bind();
             }
         } else {
@@ -7390,6 +7402,13 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
         GetContext()->PSSetShaderResources( 3, 1, &reflectionCubeSrv );
         GetContext()->PSSetShaderResources( 6, 1, &lowCloudLayerSRV );
 
+        if ( ShoreField* shoreField = Engine::GAPI->GetShoreField() ) {
+            shoreField->GetTexture()->BindToPixelShader( 9 );
+        } else {
+            ID3D11ShaderResourceView* nullSRV = nullptr;
+            GetContext()->PSSetShaderResources( 9, 1, &nullSRV );
+        }
+
         if ( !FeatureLevel10Compatibility ) {
             // MDI path: one MDI call per texture batch
             for ( const auto& batch : waterBatches ) {
@@ -7424,7 +7443,7 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
         }
     }
 
-    GetContext()->PSSetShaderResources( 0, 9, s_nullSRVs );
+    GetContext()->PSSetShaderResources( 0, 10, s_nullSRVs );
 
     GetContext()->OMSetRenderTargets( 1, HDRBackBuffer->GetRenderTargetView().GetAddressOf(),
         DepthStencilBuffer->GetDepthStencilView().Get() );
@@ -10370,9 +10389,11 @@ XRESULT D3D11GraphicsEngine::DrawSky() {
     }
     sky->RenderSky();
 
-    // Render dynamic 360-degree sky cubemap (water) and dynamic world cubemap (puddles in rain)
+    // Render dynamic 360-degree sky cubemap (water) and dynamic world cubemap (strictly for puddles in rain)
     RenderDynamicSkyCubemap();
-    RenderDynamicWorldCubemap();
+    if ( AreRainPuddlesActive() ) {
+        RenderDynamicWorldCubemap();
+    }
 
     auto& rendererState = Engine::GAPI->GetRendererState();
     if ( !rendererState.RendererSettings.AtmosphericScattering ) {
@@ -10673,7 +10694,7 @@ void D3D11GraphicsEngine::RenderDynamicSkyCubemap() {
 /** Initializes resources for the dynamic 3D world geometry cubemap (used strictly for puddles during rain) */
 void D3D11GraphicsEngine::CreateDynamicWorldCubemapResources() {
     HRESULT hr = S_OK;
-    const UINT cubeResolution = 64;
+    const UINT cubeResolution = 128;
     DynamicWorldCubemap = std::make_unique<RenderToTextureBuffer>(
         GetDevice().Get(),
         cubeResolution,
@@ -10688,7 +10709,7 @@ void D3D11GraphicsEngine::CreateDynamicWorldCubemapResources() {
 
     if ( SUCCEEDED( hr ) && DynamicWorldCubemap && DynamicWorldCubemap->GetShaderResView() ) {
         SetDebugName( DynamicWorldCubemap->GetTexture().Get(), "Dynamic World Cubemap" );
-        LogInfo() << "Dynamic World Cubemap initialized (64x64 R11G11B10_FLOAT TextureCube).";
+        LogInfo() << "Dynamic World Cubemap initialized (128x128 R11G11B10_FLOAT TextureCube).";
 
         const float blackColor[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
         for ( int face = 0; face < 6; ++face ) {
@@ -10714,7 +10735,7 @@ void D3D11GraphicsEngine::CreateDynamicWorldCubemapResources() {
 
     if ( SUCCEEDED( hrDepth ) && DynamicWorldDepthBuffer && DynamicWorldDepthBuffer->GetDepthStencilView() ) {
         SetDebugName( DynamicWorldDepthBuffer->GetTexture().Get(), "Dynamic World Cubemap Depth" );
-        LogInfo() << "Dynamic World Cubemap Depth Buffer initialized (64x64 D32_FLOAT).";
+        LogInfo() << "Dynamic World Cubemap Depth Buffer initialized (128x128 D32_FLOAT).";
     } else {
         LogError() << "Failed to create Dynamic World Cubemap Depth Buffer!";
     }
@@ -11098,6 +11119,18 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
     Engine::GAPI->SetWorldViewTransform( prevTransformWorld, prevTransformView );
 }
 
+/** Returns true strictly when procedural rain puddles are formed, enabled, and visible */
+bool D3D11GraphicsEngine::AreRainPuddlesActive() const {
+    if ( !Engine::GAPI )
+        return false;
+
+    const auto& rendererState = Engine::GAPI->GetRendererState();
+    const float puddleAccum = Engine::GAPI->GetPuddleAccumulation();
+    return ( puddleAccum > 0.18f )
+        && rendererState.RendererSettings.EnableRain
+        && rendererState.RendererSettings.GetEffectiveRainPuddles();
+}
+
 /** Renders the real-time dynamic 3D world geometry cubemap (used strictly for puddles during rain) */
 void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
     if ( Engine::IsShuttingDown() || !DynamicWorldCubemap || !Context )
@@ -11107,17 +11140,9 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
     if ( !sky )
         return;
 
-    auto& rendererState = Engine::GAPI->GetRendererState();
-
-    // Strict gating: ONLY compute world cubemap when puddles are physically formed and visible!
-    // Procedural puddles form only after accumulation exceeds the 0.18 threshold in PS_PFX_WetGroundSSR.hlsl.
-    // When dry, before puddles form, or after puddles completely dry up: 0% CPU/GPU overhead, 0 draw calls.
-    const float puddleAccum = Engine::GAPI->GetPuddleAccumulation();
-    const bool puddlesVisible = ( puddleAccum > 0.18f );
-    const bool puddlesActive = puddlesVisible
-        && rendererState.RendererSettings.EnableRain
-        && rendererState.RendererSettings.GetEffectiveRainPuddles();
-    if ( !puddlesActive ) {
+    // Strict gating: Geometrie-Cubemap ist NUR aktiv, wenn Pfützen aktiv sind!
+    // Wenn trocken, vor Pfützenbildung oder nach Abtrocknen: 0% CPU/GPU-Overhead, 0 Draw-Calls.
+    if ( !AreRainPuddlesActive() ) {
         m_WorldCubemapWasActive = false;
         return;
     }
@@ -11152,86 +11177,10 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
     ID3D11ShaderResourceView* nullSRVs16[16] = {};
     Context->PSSetShaderResources( 0, 16, nullSRVs16 );
 
-    // Detect cubemap translation (anchored to player position or freecam)
-    XMVECTOR cubemapOrigin = CalculateDynamicWorldCubemapOrigin();
-    XMVECTOR lastCamPos = XMLoadFloat3( &m_LastWorldCubemapCamPos );
-    float distSq = XMVectorGetX( XMVector3LengthSq( cubemapOrigin - lastCamPos ) );
-
-    // Detect significant translation (>25m jump) to refresh all faces
-    if ( distSq > 2500.0f * 2500.0f ) {
-        m_WorldCubemapNeedsFullUpdate = true;
-    }
-
-    XMStoreFloat3( &m_LastWorldCubemapCamPos, cubemapOrigin );
-
-    // If initial activation or teleport, refresh all 5 relevant faces (skip face 3 = ground)
-    if ( m_WorldCubemapNeedsFullUpdate ) {
-        for ( int face = 0; face < 6; ++face ) {
-            if ( face == 3 ) continue;
-            RenderDynamicWorldCubemapFace( face, sky );
-        }
-        m_WorldCubemapNeedsFullUpdate = false;
-        m_ActiveWorldCubemapFace = 0;
-    } else {
-        // Option A with Hebel 1: 2 faces per frame during motion + Stillstands-Drosselung (Camera Idle Throttling).
-        // Puddles reflect horizontally towards where the camera looks, and vertically upwards into the sky/zenith (+Y, Face 2).
-        int primaryHorizontalFace = 4; // default +Z (North)
-        if ( Engine::GAPI ) {
-            XMMATRIX viewMat = Engine::GAPI->GetViewMatrixXM();
-            XMMATRIX invView = XMMatrixInverse( nullptr, viewMat );
-            XMVECTOR camForwardXm = XMVector3Normalize( invView.r[2] );
-            XMFLOAT3 camForward;
-            XMStoreFloat3( &camForward, camForwardXm );
-
-            if ( std::abs( camForward.x ) > std::abs( camForward.z ) ) {
-                primaryHorizontalFace = ( camForward.x > 0.0f ) ? 0 : 1; // +X (East, Face 0) or -X (West, Face 1)
-            } else {
-                primaryHorizontalFace = ( camForward.z > 0.0f ) ? 4 : 5; // +Z (North, Face 4) or -Z (South, Face 5)
-            }
-        }
-
-        static int s_lastPrimaryFace = -1;
-        bool faceChanged = ( primaryHorizontalFace != s_lastPrimaryFace );
-        s_lastPrimaryFace = primaryHorizontalFace;
-
-        // Camera movement detection (translation > 2cm per frame or view quadrant change)
-        bool isCameraMoving = ( distSq >= 4.0f );
-        static int s_motionCooldown = 10;
-        if ( isCameraMoving || faceChanged ) {
-            s_motionCooldown = 10; // Keep full 60 FPS 2-face cadence for 10 frames to settle all faces
-        } else if ( s_motionCooldown > 0 ) {
-            s_motionCooldown--;
-        }
-
-        if ( !isCameraMoving && s_motionCooldown == 0 ) {
-            // Player is standing still looking in the same direction. Surrounding geometry is completely static.
-            // Throttle cubemap rendering to 1 face every 5 frames for sky, clouds and sun lighting (80-90% savings!).
-            if ( ( m_WorldCubemapFrameCounter % 5 ) == 0 ) {
-                // On the 5th frame, update either Zenith (+Y, Face 2) or primary forward face
-                int idleFace = ( ( m_WorldCubemapFrameCounter / 5 ) % 2 == 0 ) ? 2 : primaryHorizontalFace;
-                RenderDynamicWorldCubemapFace( idleFace, sky );
-            }
-        } else {
-            // Active motion: Option A full 2-face cadence at 60 FPS!
-            // 1. Primary forward face rendered every single frame (60 FPS) to eliminate all puddle reflection stutter.
-            RenderDynamicWorldCubemapFace( primaryHorizontalFace, sky );
-
-            // 2. Secondary face: Zenith (+Y, Face 2) on even frames (30 FPS), and one rotating background face on odd frames.
-            if ( ( m_WorldCubemapFrameCounter % 2 ) == 0 ) {
-                RenderDynamicWorldCubemapFace( 2, sky );
-            } else {
-                int bgFaces[3];
-                int bgCount = 0;
-                const int allHorizFaces[4] = { 4, 0, 5, 1 };
-                for ( int f : allHorizFaces ) {
-                    if ( f != primaryHorizontalFace ) {
-                        bgFaces[bgCount++] = f;
-                    }
-                }
-                int bgIndex = ( ( m_WorldCubemapFrameCounter / 2 ) % 3 );
-                RenderDynamicWorldCubemapFace( bgFaces[bgIndex], sky );
-            }
-        }
+    // Alle Seiten bis auf die Unterseite (Face 3, -Y, Boden) jedes Frame aktualisieren:
+    for ( int face = 0; face < 6; ++face ) {
+        if ( face == 3 ) continue; // Unterseite (-Y, Boden) auslassen
+        RenderDynamicWorldCubemapFace( face, sky );
     }
 
     // Clean up texture bindings to prevent hazards

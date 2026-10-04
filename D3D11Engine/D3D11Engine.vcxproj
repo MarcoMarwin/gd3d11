@@ -925,6 +925,7 @@ copy "$(OutDir)$(TargetName).pdb" "$(G1_SYSTEM_PATH)\ddraw.pdb"</Command>
     <ClInclude Include="ISceneRenderer.h" />
     <ClInclude Include="D3D11LegacyDeferredShading.h" />
     <ClInclude Include="D3D11Texture.h" />
+    <ClInclude Include="ShoreField.h" />
     <ClInclude Include="D3D11TemporalState.h" />
     <ClInclude Include="D3D11Upscaling.h" />
     <ClInclude Include="D3D11VertexBuffer.h" />
@@ -1170,6 +1171,7 @@ copy "$(OutDir)$(TargetName).pdb" "$(G1_SYSTEM_PATH)\ddraw.pdb"</Command>
     <ClCompile Include="D3D11ForwardPlusRenderer.cpp" />
     <ClCompile Include="D3D11LegacyDeferredShading.cpp" />
     <ClCompile Include="D3D11Texture.cpp" />
+    <ClCompile Include="ShoreField.cpp" />
     <ClCompile Include="D3D11TemporalState.cpp" />
     <ClCompile Include="D3D11Upscaling.cpp" />
     <ClCompile Include="D3D11VertexBuffer.cpp" />

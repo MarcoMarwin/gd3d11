@@ -547,6 +547,7 @@ public:
     void CreateDynamicWorldCubemapResources();
     void RenderDynamicWorldCubemap();
     void RenderDynamicWorldCubemapFace( int face, GSky* sky );
+    bool AreRainPuddlesActive() const;
 private:
     struct FrameGeometryCache;
 

@@ -19,6 +19,7 @@ const float INDOOR_LIGHT_DISTANCE_SCALE_FACTOR = 0.5f;
 class zCFlash;
 class zCBspBase;
 class zCModelPrototype;
+class ShoreField;
 struct ScreenSpaceLine;
 struct LineVertex;
 
@@ -455,6 +456,9 @@ public:
     /** Returns the loaded sections */
     std::map<int, std::map<int, WorldMeshSectionInfo>>& GetWorldSections();
 
+    /** Returns the baked shoreline field for coastal waves and foam */
+    ShoreField* GetShoreField();
+
     /** Returns the wrapped world mesh */
     MeshInfo* GetWrappedWorldMesh();
 
@@ -888,6 +892,8 @@ private:
     std::vector<WorldMeshSectionInfo*> WorldSectionBVHSections;
     bool WorldSectionBVHValid = false;
     MeshInfo* WrappedWorldMesh;
+    std::unique_ptr<ShoreField> ShoreFieldData;
+    bool ShoreFieldBaked = false;
 
     /** List of vobs with skeletal meshes (Having a zCModel-Visual) */
     std::vector<SkeletalVobInfo*> SkeletalMeshVobs;

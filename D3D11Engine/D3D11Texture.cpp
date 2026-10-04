@@ -65,6 +65,8 @@ XRESULT D3D11Texture::Init( INT2 size, ETextureFormat format, UINT mipMapCount, 
     initialData.pSysMem = data;
     if ( format == ETextureFormat::TF_B8G8R8A8 ) {
         initialData.SysMemPitch = size.x * 4;
+    } else if ( format == ETextureFormat::TF_R16G16B16A16_FLOAT ) {
+        initialData.SysMemPitch = size.x * 8;
     }
 
     LE( engine->GetDevice()->CreateTexture2D( &textureDesc, data ? &initialData : nullptr, Texture.ReleaseAndGetAddressOf() ) );
@@ -276,6 +278,8 @@ UINT D3D11Texture::GetRowPitchBytes( int mip ) {
     } else if ( TextureFormat == DXGI_FORMAT_BC1_UNORM || TextureFormat == DXGI_FORMAT_BC2_UNORM ||
         TextureFormat == DXGI_FORMAT_BC3_UNORM ) {
         return Toolbox::GetDDSRowPitchSize( px, TextureFormat == DXGI_FORMAT_BC1_UNORM );
+    } else if ( TextureFormat == DXGI_FORMAT_R16G16B16A16_FLOAT ) {
+        return px * 8;
     } else { // Use B8G8R8A8
         return px * 4;
     }
@@ -295,6 +299,8 @@ UINT D3D11Texture::GetSizeInBytes( int mip ) {
     } else if ( TextureFormat == DXGI_FORMAT_BC1_UNORM || TextureFormat == DXGI_FORMAT_BC2_UNORM ||
         TextureFormat == DXGI_FORMAT_BC3_UNORM ) {
         return Toolbox::GetDDSStorageRequirements( px, py, TextureFormat == DXGI_FORMAT_BC1_UNORM );
+    } else if ( TextureFormat == DXGI_FORMAT_R16G16B16A16_FLOAT ) {
+        return px * py * 8;
     } else { // Use B8G8R8A8
         return px * py * 4;
     }

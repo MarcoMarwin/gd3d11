@@ -4,6 +4,7 @@
 #include <sstream>
 #include "pch.h"
 #include "GothicAPI.h"
+#include "ShoreField.h"
 #include "Engine.h"
 #include "BaseGraphicsEngine.h"
 #include "zCPolygon.h"
@@ -1574,6 +1575,8 @@ void GothicAPI::ResetWorld() {
     ResetVobs();
     ClearWorldSectionBVH();
     WorldSections.clear();
+    ShoreFieldData.reset();
+    ShoreFieldBaked = false;
 
     SAFE_DELETE( WrappedWorldMesh );
 
@@ -1782,6 +1785,7 @@ void GothicAPI::OnGeometryLoaded( zCBspTree* tree ) {
     }
 #endif
     BuildWorldSectionBVH();
+    GetShoreField();
     LogInfo() << "Done extracting world!";
 }
 
@@ -4607,6 +4611,15 @@ void GothicAPI::ResetViewTransform() {
 /** Returns the wrapped world mesh */
 MeshInfo* GothicAPI::GetWrappedWorldMesh() {
     return WrappedWorldMesh;
+}
+
+/** Returns the baked shoreline field for coastal waves and foam */
+ShoreField* GothicAPI::GetShoreField() {
+    if ( !ShoreFieldBaked ) {
+        ShoreFieldBaked = true;
+        ShoreFieldData = ShoreField::Bake( WorldSections );
+    }
+    return ShoreFieldData.get();
 }
 
 /** Returns the loaded sections */

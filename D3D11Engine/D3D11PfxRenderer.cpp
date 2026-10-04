@@ -164,8 +164,7 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
     context->PSSetShaderResources( 6, 1, &materialSRV );
     context->PSSetShaderResources( 7, 1, &lowCloudLayerSRV );
 
-    const bool worldCubemapActive = rendererSettings.GetEffectiveRainPuddles()
-        && ( Engine::GAPI->GetPuddleAccumulation() > 0.18f );
+    const bool worldCubemapActive = engine->AreRainPuddlesActive();
     ID3D11ShaderResourceView* reflectionCubeSRV = ( worldCubemapActive && engine->DynamicWorldCubemap && engine->DynamicWorldCubemap->GetShaderResView() )
         ? engine->DynamicWorldCubemap->GetShaderResView().Get()
         : nullptr;

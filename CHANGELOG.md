@@ -1,3 +1,54 @@
+## Build 260
+- **Planare Meeresgeometrie & Beseitigung starrer Quad-Verkippungen (`D3D11Engine/Shaders/VS_ExWater.hlsl`):**
+  - *100 % planare Wassergeometrie wiederhergestellt:* Vollständiger Revert der in Build 259 eingeführten 3D-Vertex-Displacement-Wellen (Gerstner-Offset) im Vertex-Shader. Da Gothic-Wasserflächen aus bis zu 50 Meter großen, ungeteilten Mesh-Quads ohne Hardware-Tessellation bestehen, führte eine vertikale Auslenkung der Eck-Vertices dazu, dass gigantische starre Platten gegeneinander verkippten und Kanten artefaktbehaftet zappelten.
+  - Das Meer bleibt geometrisch 100 % planar und ruhig, wie es für die Engine-Struktur erforderlich ist.
+- **Kirides ShoreField-Architektur für küstennahen Brandungsswell (`D3D11Engine/ShoreField.h`, `D3D11Engine/ShoreField.cpp`, `D3D11Engine/GothicAPI.h`, `D3D11Engine/GothicAPI.cpp`, `D3D11Engine/D3D11Texture.h`, `D3D11Engine/D3D11Texture.cpp`, `D3D11Engine/D3D11GraphicsEngine.cpp`):**
+  - *2D-Küsten-Distanzfeld beim Weltladen:* Implementierung von `ShoreField::Bake()`. Aus den extrahierten Welt-Mesh-Sektionen wird einmalig beim Betreten einer Welt ein 2D-Küstenfeld rasterisiert und per Felzenszwalb-Huttenlocher Distanztransformation in eine RGBA16F-Textur gebacken.
+  - *RGBA16F-Kanalbelegung:* $X$ = vorzeichenbehafteter Strandabstand (in Welteinheiten, negativ am Strand/Land), $Y$ = Wassertiefe, $Z, W$ = seewärts gerichteter Ufernormalen-Vektor (dessen Länge in Buchten oder Flussmündungen sinkt).
+  - *Textur-Engine-Erweiterung (`D3D11Texture.h/.cpp`):* Hinzufügen von `TF_R16G16B16A16_FLOAT` (`DXGI_FORMAT_R16G16B16A16_FLOAT`) mit korrekter 8-Byte-Pitch- und Größenspeicherung.
+  - *Pipeline-Anbindung (`D3D11GraphicsEngine.cpp`):* Konstantenpuffer `WaterMaterialInfo` sauber auf 64 Byte erweitert (`WM_ShoreFieldState`, `WM_ShoreFieldMapping`). `ShoreField`-Textur wird im Pixel-Shader an Slot `t9` gebunden; sauberes Unbinden nach dem Wasser-Pass mit 10 Null-SRVs.
+- **Flachwasser-Swell & optische Wellenneigung (`D3D11Engine/Shaders/PS_Water.hlsl`):**
+  - *Physikalische Brandungswellen:* Über `WaterReadShore` und `WaterSurfAt` laufen Brandungswellen physikalisch exakt senkrecht auf die Küstenkontur zu (`shore.seaward`), phasenversetzt und mit variabler Wellenserie (`waveSet`).
+  - *Strikte Flachwasser-Begrenzung (Shoaling):* Die Swell-Amplitude wächst physikalisch ausschließlich im Flachwasser heran (`smoothstep(700.0f, 160.0f, shore.depth)`). Auf dem tiefen offenen Meer ($> 7\,\text{m}$ Wassertiefe) ist die Amplitude exakt $0{,}0$ – das offene Meer bleibt absolut ungestört und spiegelt Himmel und Inseln perfekt spiegelglatt.
+  - *Per-Pixel Oberflächenneigung (`surf.swellSlope`):* Im seichten Uferbereich wird die steile seewärtige Wellenfront auf die Shading-Normalen (`wf`, `ws`) aufgerechnet. Dadurch entsteht die plastische optische 3D-Wellenwirkung der Brandung an Stränden vollkommen ohne Geometrieverzerrung.
+- **Wellengetriebener Schaum ohne Badewannenrand (`D3D11Engine/Shaders/PS_Water.hlsl`):**
+  - *Dynamischer Brandungsschaum:* Schaumbildung wird durch brechende Wellenkämme getrieben (`bore`, `trail`, `surf.carried`). Brechende Wellen schieben den Schaum mit ihrer Brandungswalze uferwärts.
+  - *Vollständige Beseitigung der statischen Uferschaumkante:* Der statische `waterline`-Term aus Kirides' Originalcode (der eine permanente ~9 cm dicke starre Schaumkante an jedes Ufer zeichnete) wurde restlos entfernt.
+  - *Stufenlose Ufersaum-Ausblendung:* Über `shoreEdgeFade = smoothstep(0.0f, 6.0f, localDepth)` blendet der Schaum uferwärts kontinuierlich auf $0{,}0$ aus, sobald die Wassertiefe unter 6 cm sinkt. Dadurch entsteht kein Seifenschaumsaum oder Badewannenrand an der Trockengrenze.
+  - *Schutz vertikaler Strukturen:* Kaimauern, Klippen und Holzstege bleiben über den `beachFactor` und die Uferkoherenz frei von unpassendem Meeresbrandschaum.
+- **Bereinigung der Pfützenarchitektur, Beseitigung von Artefakten & saubere Silhouettenglättung (`D3D11Engine/Shaders/SSR.h`, `D3D11Engine/Shaders/PS_PFX_WetGroundSSR.hlsl`):**
+  - *Vollständige Beseitigung schwarzer Randpunkte auf Spielfigur/Akteuren (`PS_PFX_WetGroundSSR.hlsl`):*
+    - *Figurenpixel 100 % unberührt:* Frühere Versionen mischten auf Figurenpixeln (`isCenterActor == true`) benachbarte `TX_Scene`-Werte ein. Da `TX_Scene` vor dem WetGround-Pass noch das unbeleuchtete, dunkle Trockenpflaster enthielt, führte dies zu hässlichen schwarzen Schmutzpunkten entlang des Heldenarms.
+    - Wiederherstellung des sofortigen Early-Outs für alle Figurenpixel: `if (TX_Material.Load(...).w < 0.0f) return float4(sceneColor, 1.0f);`. Der Held und alle NPCs bleiben zu 100 % unberührt in nativer Schärfe ohne Schmutzsäume oder Verfärbungen.
+    - *Silhouettenglättung rein auf der Pfützenseite:* Weiche Kantenüberblendung greift ausschließlich auf der Pfützen- und Bodenflächenseite (`!isCenterActor`), und nur bei aktiver Reflexion (`puddleReflectionBlend > 0.005f || materialReflectionBlend > 0.005f`): Die helle Pfützenkante blendet mit sanfter Subpixel-Abdeckung in die beleuchtete Spielfigurenfarbe über. Treppenstufen werden stufenlos geglättet, ohne die Figur anzutasten.
+  - *Beseitigung horizontaler Jalousie- & Rillen-Streifen (`SSR.h`):*
+    - Vollständiges Entfernen der Normalen-Maps-Stichproben (`TX_Normals`, `WG_InvView`, `DecodeNormalGBuffer`) und des `isGroundSurface`-Hacks aus `SSRCore_TraceWorldRay`.
+    - Auf Kopfsteinpflaster führte das Abtasten von Fugen-Normalen ($Y < 0{,}35$) dazu, dass Strahlen in Mörtelfugen fälschlicherweise abbrachen (schwarzer Boden) und auf Steinmitten durchliefen (helle Cubemap), was alternierende 1-Pixel-Streifenmuster erzeugte.
+    - Ohne Normalen-Maps läuft der Raymarcher physikalisch sauber und stufenlos über das Pflaster.
+  - *Vollständige Bereinigung der Pfützenreflexionen & reine Geometrie-Cubemap (`PS_PFX_WetGroundSSR.hlsl`, `SSR.h`, `D3D11Engine/D3D11GraphicsEngine.h`, `D3D11Engine/D3D11GraphicsEngine.cpp`, `D3D11Engine/D3D11PfxRenderer.cpp`):*
+    - *Kein SSR mehr in Pfützen:* Sämtliche SSR-Tracer-Schleifen (`PUDDLE_SSR_TRACE_STEPS`, `adaptivePuddleSteps`) für Pfützen wurden restlos entfernt. Pfützen nutzen kein SSR mehr. Dadurch entfallen alle Schnittkanten zwischen SSR und Cubemap, Artefakte an Kopfsteinpflasterrillen und Fehltreffer auf dem Boden vor der Pfütze vollständig.
+    - *100 % reine dynamische 3D-Welt-Cubemap für Pfützen (`SamplePuddleWorldCubemap`):* Pfützen spiegeln ausschließlich die dynamische 3D-Welt-Geometrie-Cubemap mit spielerverankerter X/Z-Parallaxenkorrektur, horizontaler Zylinder-Klemmung und sanftem Zenitübergang. Jede Pfütze zeigt über die gesamte Fläche ein absolut homogenes, klares und artefaktfreies 360°-Spiegelbild der Spielwelt.
+    - *Cubemap-Auflösung auf 128x128 umgestellt (`D3D11GraphicsEngine.cpp`):*
+      - Die Textur- und Tiefenpuffer der dynamischen Welt-Cubemap wurden von 64x64 auf **128x128** (`R11G11B10_FLOAT` bzw. `D32_FLOAT`) hochskaliert.
+      - Dadurch spiegeln Pfützen feinere Umgebungsdetails, Gebäude und Baumkronen gestochen scharf und ohne Treppung wider.
+    - *Aktualisierung aller aktiven Seiten jedes Frame (`D3D11GraphicsEngine.cpp`):*
+      - Alle 5 relevanten Seiten (Face 0: +X, Face 1: -X, Face 2: +Y/Zenith, Face 4: +Z, Face 5: -Z) werden nun in jedem Frame vollkommen stufenlos und ohne Rotationsverzögerung neu gerendert.
+      - Die Unterseite (Face 3: -Y, Boden) wird weiterhin ausgelassen, da Pfützen niemals nach unten in den Boden blicken.
+    - *Sättigungsregelung nach Regenende (`PS_PFX_WetGroundSSR.hlsl`):*
+      - Bei aktivem Regen bleibt die Sättigung der Cubemap zu 100 % erhalten.
+      - Sobald der Regen aufhört (`WG_RainFXWeight \to 0`), werden die Farben der Cubemap stufenlos auf 70 % entsättigt (`postRainSaturation = lerp(0.70f, 1.0f, rainWeight)`). Dadurch wirken Pfützen bei aufklarendem Himmel dezent und natürlich und stechen nicht grell hervor.
+    - *Nachtabdunklung für harmonische Dunkelheit (`PS_PFX_WetGroundSSR.hlsl`):*
+      - Über `GetAmbientNightWeight()` wird die Cubemap-Reflexion in der Nacht stufenlos auf 55 % abgedunkelt (`nightDimming = lerp(1.0f, 0.55f, nightWeight)`). Pfützen leuchten bei Nacht nicht mehr unnatürlich hell, sondern fügen sich perfekt in die düstere Gothic-Nachtatmosphäre ein.
+    - *SSR strikt auf nasse Bodenmaterialien beschränkt (`TraceWetMaterialSSR`):* Poröse, raue Bodenmaterialien (nasser Fels, Pflaster) nutzen weiterhin reines Screen-Space-Tracing ohne Cubemap-Hintergrundlecks.
+    - *Geometrie-Cubemap strikt nur aktiv, wenn Pfützen aktiv sind (`AreRainPuddlesActive()`):*
+      - Die zentrale Methode `AreRainPuddlesActive()` bündelt die Prüfung auf aktiven Regen (`EnableRain`), aktivierte Pfützen (`GetEffectiveRainPuddles()`) und Pfützenbildung (`PuddleAccumulation > 0.18f`).
+      - Bei trockenem Wetter, vor Pfützenbildung, nach dem Abtrocknen oder bei im F11-Menü deaktivierten Pfützen wird `RenderDynamicWorldCubemap()` vollständig übersprungen (0 % CPU/GPU-Overhead, 0 Draw-Calls) und im Pixel-Shader bleibt Slot `t8` ungebunden (`nullptr`).
+    - *Vollständige Bereinigung von `SSR.h`:*
+      - Entfernung der redundanten zweiten `SSRCore_TraceWorldRay`-Überladung mit `materialTexture`, die ausschließlich für frühere Pfützen-Fallbackversuche existierte.
+      - Bereinigung von `SSRTraceResult` und `SSRCore_MissResult` um alle veralteten Pfützen-Felder (`skyUV`, `skyWeight`, `isOffScreen`).
+      - Schlanke, performante und robuste SSR-Kernfunktion ohne Ballast.
+    - *Umfassende Code-Bereinigung in `PS_PFX_WetGroundSSR.hlsl`:* `ComposeWetGroundSky` sowie alle ungenutzten Fallback-Parameter und Altlasten wurden restlos aus dem WetGround-Shader entfernt.
+
 ## Build 259
 - **3D-Wellenanimation (Gerstner-LOD) & Prozeduraler Brandungsschaum (`D3D11Engine/D3D11GraphicsEngine.cpp`, `D3D11Engine/Shaders/VS_ExWater.hlsl`, `D3D11Engine/Shaders/PS_Water.hlsl`):**
   - *Koppelung an F11-Menü „Animate water“:*
