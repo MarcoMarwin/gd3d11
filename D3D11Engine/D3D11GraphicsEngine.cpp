@@ -10694,7 +10694,7 @@ void D3D11GraphicsEngine::RenderDynamicSkyCubemap() {
 /** Initializes resources for the dynamic 3D world geometry cubemap (used strictly for puddles during rain) */
 void D3D11GraphicsEngine::CreateDynamicWorldCubemapResources() {
     HRESULT hr = S_OK;
-    const UINT cubeResolution = 128;
+    const UINT cubeResolution = 64;
     DynamicWorldCubemap = std::make_unique<RenderToTextureBuffer>(
         GetDevice().Get(),
         cubeResolution,
@@ -10709,7 +10709,7 @@ void D3D11GraphicsEngine::CreateDynamicWorldCubemapResources() {
 
     if ( SUCCEEDED( hr ) && DynamicWorldCubemap && DynamicWorldCubemap->GetShaderResView() ) {
         SetDebugName( DynamicWorldCubemap->GetTexture().Get(), "Dynamic World Cubemap" );
-        LogInfo() << "Dynamic World Cubemap initialized (128x128 R11G11B10_FLOAT TextureCube).";
+        LogInfo() << "Dynamic World Cubemap initialized (64x64 R11G11B10_FLOAT TextureCube).";
 
         const float blackColor[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
         for ( int face = 0; face < 6; ++face ) {
@@ -10735,7 +10735,7 @@ void D3D11GraphicsEngine::CreateDynamicWorldCubemapResources() {
 
     if ( SUCCEEDED( hrDepth ) && DynamicWorldDepthBuffer && DynamicWorldDepthBuffer->GetDepthStencilView() ) {
         SetDebugName( DynamicWorldDepthBuffer->GetTexture().Get(), "Dynamic World Cubemap Depth" );
-        LogInfo() << "Dynamic World Cubemap Depth Buffer initialized (128x128 D32_FLOAT).";
+        LogInfo() << "Dynamic World Cubemap Depth Buffer initialized (64x64 D32_FLOAT).";
     } else {
         LogError() << "Failed to create Dynamic World Cubemap Depth Buffer!";
     }
@@ -10744,10 +10744,23 @@ void D3D11GraphicsEngine::CreateDynamicWorldCubemapResources() {
     m_WorldCubemapWasActive = false;
     m_WorldCubemapFrameCounter = 0;
     m_LastWorldCubemapCamPos = { 0.0f, 0.0f, 0.0f };
-    m_WorldCubemapLastRainWeight = 0.0f;
-    m_WorldCubemapLastMasterTime = 0.0f;
-    m_WorldCubemapStationaryFrameTimer = 0;
-    m_WorldCubemapStationaryRefreshFace = -1;
+}
+
+/** Calculates projection origin for dynamic world cubemap:
+ *  - Player near camera (<25m): Anchored at player position near ground (10cm above player origin, puddle surface level).
+ *  - Freecam (MARVIN F6) / Detached camera (>25m from player): Follows the camera directly.
+ */
+static XMVECTOR CalculateDynamicWorldCubemapOrigin() {
+    XMVECTOR camPos = Engine::GAPI->GetCameraPositionXM();
+    if ( zCVob* player = Engine::GAPI->GetPlayerVob() ) {
+        XMVECTOR playerPos = player->GetPositionWorldXM();
+        float distToPlayerSq = XMVectorGetX( XMVector3LengthSq( camPos - playerPos ) );
+        // 25 meters (2500 units): maximum 3rd-person zoom is ~12-15m, anything beyond is Freecam / detached camera
+        if ( distToPlayerSq < 2500.0f * 2500.0f ) {
+            return XMVectorAdd( playerPos, XMVectorSet( 0.0f, 10.0f, 0.0f, 0.0f ) );
+        }
+    }
+    return camPos;
 }
 
 /** Renders a single world cubemap face for puddles: sky background followed by surrounding 3D world geometry */
@@ -10871,8 +10884,9 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
         XMVectorSet(  0.f,  1.f,  0.f, 0.f )  // -Z: Up
     };
 
-    // The world cubemap origin is centered directly at camera position:
-    XMVECTOR p = Engine::GAPI->GetCameraPositionXM();
+    // For ground-level puddle reflections, center cubemap projection at puddle surface level (~10cm above feet).
+    // In Freecam mode (>25m from player), automatically centers at the detached camera.
+    XMVECTOR p = CalculateDynamicWorldCubemapOrigin();
 
     XMVECTOR lookAt = XMVectorAdd( p, c_FaceLookDirs[face] );
     XMMATRIX crView = XMMatrixLookAtLH( p, lookAt, c_FaceUpDirs[face] );
@@ -11139,133 +11153,92 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
         m_WorldCubemapWasActive = true;
     }
 
-    // Kamera-Positionsprüfung (Bewegung vs. Stillstand):
-    XMVECTOR curCamPos = Engine::GAPI->GetCameraPositionXM();
+    m_WorldCubemapFrameCounter++;
+
+    // Detect cubemap translation (anchored to player position or freecam)
+    XMVECTOR cubemapOrigin = CalculateDynamicWorldCubemapOrigin();
     XMVECTOR lastCamPos = XMLoadFloat3( &m_LastWorldCubemapCamPos );
-    float moveDistSq = XMVectorGetX( XMVector3LengthSq( curCamPos - lastCamPos ) );
+    float distSq = XMVectorGetX( XMVector3LengthSq( cubemapOrigin - lastCamPos ) );
 
-    // Schwellenwert: 2 cm Bewegung (reine Rotation der Kamera lässt Position unverändert)
-    const bool isCameraMoving = (moveDistSq > 4.0f);
-
-    float curRain = Engine::GAPI->GetRainFXWeight();
-    float curMasterTime = 0.0f;
-    if ( oCGame* game = oCGame::GetGame() ) {
-        if ( zCWorld* w = game->_zCSession_world ) {
-            if ( auto* sc = w->GetSkyControllerOutdoor() ) {
-                curMasterTime = sc->GetMasterTime();
-            }
-        }
+    // Detect significant translation (>25m jump) to refresh all faces
+    if ( distSq > 2500.0f * 2500.0f ) {
+        m_WorldCubemapNeedsFullUpdate = true;
     }
+
+    XMStoreFloat3( &m_LastWorldCubemapCamPos, cubemapOrigin );
 
     // Gesammelte Liste der in diesem Frame zu rendernden Faces:
     int facesToRender[5];
     int numFacesToRender = 0;
 
     if ( m_WorldCubemapNeedsFullUpdate ) {
-        // Initiale Komplettaktualisierung aller 5 aktiven Faces (Face 3, -Y Boden entfällt)
-        m_WorldCubemapNeedsFullUpdate = false;
-        XMStoreFloat3( &m_LastWorldCubemapCamPos, curCamPos );
-        m_WorldCubemapLastRainWeight = curRain;
-        m_WorldCubemapLastMasterTime = curMasterTime;
-        m_WorldCubemapStationaryFrameTimer = 0;
-        m_WorldCubemapStationaryRefreshFace = -1;
-
+        // Initiale Komplettaktualisierung aller 5 aktiven Faces (Face 3, -Y Boden entfaellt)
         facesToRender[0] = 0;
         facesToRender[1] = 1;
         facesToRender[2] = 2;
         facesToRender[3] = 4;
         facesToRender[4] = 5;
         numFacesToRender = 5;
-    }
-    else if ( !isCameraMoving ) {
-        // Kamera steht still (Rotation ist erlaubt):
-        // Geometrie-Cubemap einfrieren! Nicht jedes Frame aktualisieren.
-        // Nur gelegentlich aktualisieren wegen Wetter (Regenänderung) oder Tag/Nacht (Zeitfortschritt)
-        bool weatherChanged = fabsf( curRain - m_WorldCubemapLastRainWeight ) > 0.04f;
-        bool timeChanged = fabsf( curMasterTime - m_WorldCubemapLastMasterTime ) > 0.005f; // ~7 Ingame-Minuten
-        m_WorldCubemapStationaryFrameTimer++;
-        bool periodicHeartbeat = (m_WorldCubemapStationaryFrameTimer >= 180); // alle ~3 Sekunden bei 60 fps
+        m_WorldCubemapNeedsFullUpdate = false;
+    } else {
+        // Option A: 2 Faces pro Frame waehrend Bewegung + Stillstands-Drosselung (Camera Idle Throttling).
+        // Pfuetzen spiegeln horizontal in die Kamerablickrichtung und vertikal aufwaerts in den Himmel (+Y, Face 2).
+        int primaryHorizontalFace = 4; // default +Z (North)
+        if ( Engine::GAPI ) {
+            XMMATRIX viewMat = Engine::GAPI->GetViewMatrixXM();
+            XMMATRIX invView = XMMatrixInverse( nullptr, viewMat );
+            XMVECTOR camForwardXm = XMVector3Normalize( invView.r[2] );
+            XMFLOAT3 camForward;
+            XMStoreFloat3( &camForward, camForwardXm );
 
-        if ( m_WorldCubemapStationaryRefreshFace < 0 && (weatherChanged || timeChanged || periodicHeartbeat) ) {
-            m_WorldCubemapStationaryRefreshFace = 0;
-            m_WorldCubemapLastRainWeight = curRain;
-            m_WorldCubemapLastMasterTime = curMasterTime;
-            m_WorldCubemapStationaryFrameTimer = 0;
-        }
-
-        if ( m_WorldCubemapStationaryRefreshFace >= 0 ) {
-            // Gestaffelte Aktualisierung (1 Face pro Frame) während des Stand-Refreshes:
-            static const int c_StationaryFaces[5] = { 0, 1, 2, 4, 5 };
-            facesToRender[numFacesToRender++] = c_StationaryFaces[m_WorldCubemapStationaryRefreshFace];
-            m_WorldCubemapStationaryRefreshFace++;
-            if ( m_WorldCubemapStationaryRefreshFace >= 5 ) {
-                m_WorldCubemapStationaryRefreshFace = -1; // Refresh abgeschlossen, wieder komplett eingefroren
+            if ( std::abs( camForward.x ) > std::abs( camForward.z ) ) {
+                primaryHorizontalFace = ( camForward.x > 0.0f ) ? 0 : 1; // +X (East, Face 0) or -X (West, Face 1)
+            } else {
+                primaryHorizontalFace = ( camForward.z > 0.0f ) ? 4 : 5; // +Z (North, Face 4) or -Z (South, Face 5)
             }
         }
-        else {
-            // Vollständig eingefroren: 0 Faces rendern, sofort beenden!
-            return;
-        }
-    }
-    else {
-        // Kamera bewegt sich:
-        XMStoreFloat3( &m_LastWorldCubemapCamPos, curCamPos );
-        m_WorldCubemapStationaryFrameTimer = 0;
-        m_WorldCubemapStationaryRefreshFace = -1;
-        m_WorldCubemapFrameCounter++;
 
-        // 1. Blickrichtung der Kamera in der horizontalen XZ-Ebene ermitteln:
-        XMMATRIX view = Engine::GAPI->GetViewMatrixXM();
-        XMMATRIX invView = XMMatrixInverse( nullptr, view );
-        XMVECTOR camForward = invView.r[2];
-        XMVECTOR camForwardH = XMVectorSet( XMVectorGetX( camForward ), 0.0f, XMVectorGetZ( camForward ), 0.0f );
-        float lenSq = XMVectorGetX( XMVector3LengthSq( camForwardH ) );
-        if ( lenSq > 1e-6f ) {
-            camForwardH = XMVector3Normalize( camForwardH );
+        static int s_lastPrimaryFace = -1;
+        bool faceChanged = ( primaryHorizontalFace != s_lastPrimaryFace );
+        s_lastPrimaryFace = primaryHorizontalFace;
+
+        // Bewegungserkennung (Translation > 2cm pro Frame oder Richtungswechsel)
+        bool isCameraMoving = ( distSq >= 4.0f );
+        static int s_motionCooldown = 10;
+        if ( isCameraMoving || faceChanged ) {
+            s_motionCooldown = 10; // Volle 60 FPS 2-Face-Kadenz fuer 10 Frames halten
+        } else if ( s_motionCooldown > 0 ) {
+            s_motionCooldown--;
+        }
+
+        if ( !isCameraMoving && s_motionCooldown == 0 ) {
+            // Spieler steht still in konstanter Blickrichtung: Umgebungsgeometrie ist statisch.
+            // Cubemap-Aktualisierung auf 1 Face alle 5 Frames drosseln fuer dynamischen Himmel, Wolken und Sonne:
+            if ( ( m_WorldCubemapFrameCounter % 5 ) == 0 ) {
+                int idleFace = ( ( m_WorldCubemapFrameCounter / 5 ) % 2 == 0 ) ? 2 : primaryHorizontalFace;
+                facesToRender[numFacesToRender++] = idleFace;
+            }
         } else {
-            camForwardH = XMVectorSet( 0.0f, 0.0f, 1.0f, 0.0f );
-        }
+            // Aktive Bewegung: Option A volle 2-Face-Kadenz bei 60 FPS!
+            // 1. Primaeres Front-Face jedes einzelne Frame (60 FPS) fuer ruckelfreie Pfuetzenreflexionen:
+            facesToRender[numFacesToRender++] = primaryHorizontalFace;
 
-        // Die 4 horizontalen Cubemap-Faces: 0 (+X), 1 (-X), 4 (+Z), 5 (-Z):
-        static const int c_HorizFaces[4] = { 0, 1, 4, 5 };
-        static const XMVECTOR c_HorizDirs[4] = {
-            XMVectorSet(  1.0f, 0.0f,  0.0f, 0.0f ), // +X
-            XMVectorSet( -1.0f, 0.0f,  0.0f, 0.0f ), // -X
-            XMVectorSet(  0.0f, 0.0f,  1.0f, 0.0f ), // +Z
-            XMVectorSet(  0.0f, 0.0f, -1.0f, 0.0f )  // -Z
-        };
-
-        int frontIndex = 0;
-        float maxDot = -2.0f;
-        for ( int i = 0; i < 4; ++i ) {
-            float d = XMVectorGetX( XMVector3Dot( c_HorizDirs[i], camForwardH ) );
-            if ( d > maxDot ) {
-                maxDot = d;
-                frontIndex = i;
+            // 2. Sekundaeres Face: Zenit (+Y, Face 2) auf geraden Frames (30 FPS), rotierendes Hintergrund-Face auf ungeraden:
+            if ( ( m_WorldCubemapFrameCounter % 2 ) == 0 ) {
+                facesToRender[numFacesToRender++] = 2;
+            } else {
+                int bgFaces[3];
+                int bgCount = 0;
+                const int allHorizFaces[4] = { 4, 0, 5, 1 };
+                for ( int f : allHorizFaces ) {
+                    if ( f != primaryHorizontalFace ) {
+                        bgFaces[bgCount++] = f;
+                    }
+                }
+                int bgIndex = ( ( m_WorldCubemapFrameCounter / 2 ) % 3 );
+                facesToRender[numFacesToRender++] = bgFaces[bgIndex];
             }
         }
-        int frontFace = c_HorizFaces[frontIndex];
-
-        // Die übrigen 3 horizontalen Faces (links, rechts, hinten):
-        int otherHorizFaces[3];
-        int otherCount = 0;
-        for ( int i = 0; i < 4; ++i ) {
-            if ( i != frontIndex ) {
-                otherHorizFaces[otherCount++] = c_HorizFaces[i];
-            }
-        }
-
-        // Taktung gemäß Vorgabe:
-        // - Obere Cubemap (Face 2, +Y) alle 2 Frames (auf geraden Frames):
-        // - Front (kamerazugewandt) alle 2 Frames (auf ungeraden Frames):
-        if ( (m_WorldCubemapFrameCounter % 2) == 0 ) {
-            facesToRender[numFacesToRender++] = 2; // Obere Cubemap (+Y)
-        } else {
-            facesToRender[numFacesToRender++] = frontFace; // Front (kamerazugewandt)
-        }
-
-        // - Links, Rechts, Hinten (kameraabgewandt) alle 3 Frames (gestaffelt über Modulo 3):
-        facesToRender[numFacesToRender++] = otherHorizFaces[m_WorldCubemapFrameCounter % 3];
     }
 
     if ( numFacesToRender == 0 )

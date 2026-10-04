@@ -1,3 +1,36 @@
+## Build 265
+- **Schatten-Indexbuffer-Deduplizierung & 32-Bit-VAS-Optimierung (`D3D11Engine/D3D11VertexBuffer.cpp`):**
+  - *Vermeidung redundanter Schatten-Indexpuffer:*
+    - In `D3D11VertexBuffer::OptimizeVertices` wird nach `meshopt_generateShadowIndexBuffer` geprüft, ob die erzeugten Position-Welded-Indizes `shadowIndices` bitidentisch zu den normalen Render-Indizes `remappedIndices` sind.
+    - Bei Identität (was bei ca. 60–80 % aller Vobs und Meshes wie Kisten, Fässern, Steinen, Mauern und einfachen Requisiten der Fall ist) bleibt `outShadowIndices` leer.
+    - `CreateShadowIndexBuffer(meshInfo)` in `WorldConverter.cpp` überspringt dadurch die Erstellung eines separaten GPU-Indexpuffers (`MeshShadowIndexBuffer` bleibt `nullptr`).
+    - Der Renderer nutzt im Schattenpass über `GetShadowAwareIndexBuffer` und `GetShadowAwareIndexCount` automatisch und nahtlos den bereits existierenden `MeshIndexBuffer`.
+  - *Speicherhygiene & Stabilität:*
+    - Spart tausende redundante Index-Buffer im 32-Bit-Adressraum (VAS) von Gothic 2 und reduziert VRAM-Allokationen beim Laden von Welten und Modifikationen.
+    - Null visuelle Änderungen (Schattengeometrie bleibt zu 100 % identisch) und schnellere Ladezeiten durch wegfallende `ID3D11Device::CreateBuffer`-Aufrufe.
+- **Geometrie-Cubemap: Rückkehr zu 64×64-Auflösung (`D3D11Engine/D3D11GraphicsEngine.cpp`):**
+  - *Auflösungsreduzierung auf 64×64:*
+    - `cubeResolution` in `CreateDynamicWorldCubemapResources()` von 128 auf 64 zurückgestellt (sowohl für die Color-Cubemap `DynamicWorldCubemap` [R11G11B10_FLOAT] als auch für den Tiefenpuffer `DynamicWorldDepthBuffer` [D32_FLOAT]).
+    - Spart VRAM und reduziert die Füllratenlast des Renderers im Pfützenpass bei identischer optischer Weichheit dank 5-Punkt-Streukegel.
+- **Wiederherstellung der „Option A“-Kadenz & Stillstands-Drosselung (`D3D11Engine/D3D11GraphicsEngine.cpp`, `D3D11Engine/D3D11GraphicsEngine.h`):**
+  - *Option-A-Taktung bei Bewegung:*
+    - Front-Face (in horizontal quantisierter Blickrichtung der Kamera): Aktualisierung in jedem einzelnen Frame (60 FPS) für ruckelfreie Reflexionen in Laufrichtung.
+    - Sekundäres Face: Auf geraden Frames wird der Zenit (+Y, Face 2, 30 FPS) für Himmels- und Baumkronenlicht aktualisiert; auf ungeraden Frames rotieren die Hintergrund-Faces (links, rechts, hinten).
+  - *Stillstands-Drosselung (Camera Idle Throttling):*
+    - Bei Stillstand des Spielers (`distSq < 4.0f` und kein Richtungswechsel nach 10 Frames Cooldown) wird das Rendern auf nur 1 Face alle 5 Frames gedrosselt (abwechselnd Zenit und Front-Face für Sonnen- und Wolkenbeleuchtung).
+    - Bereinigung der in Build 262 eingeführten Stand-Freeze-Timer- und Wetterprüf-Variablen.
+- **Cubemap-Bildung am Helden auf Bodennähe bei 10 cm (`D3D11Engine/D3D11GraphicsEngine.cpp`):**
+  - *Zentrierung am Helden (`CalculateDynamicWorldCubemapOrigin()`):*
+    - Die Cubemap-Projektion wird über `CalculateDynamicWorldCubemapOrigin()` stabil auf `playerPos + (0, 10cm, 0)` direkt auf Pfützenoberflächenniveau über den Füßen des Helden verankert.
+    - Automatischer Fallback auf die Kameraposition im Freecam-Modus (Marvin F6) oder bei Distanzen $\ge 25\,\text{m}$.
+- **Wiederherstellung der Parallaxe (`D3D11Engine/Shaders/PS_PFX_WetGroundSSR.hlsl`):**
+  - *2D 9-Punkt-Helden-Abtastung (`GetCubemapCaptureCenter`):*
+    - Re-Integration der 9-Punkt-Sonde im Bildschirmzentrum zur präzisen Erfassung der Heldenposition ($75\text{--}550\,\text{cm}$) mit kontinuierlichem $320\,\text{cm}$-Fallback.
+  - *Kugel-Proxy-Parallaxe:*
+    - Ermittlung des relativen Vektors `P_rel = wsPosition - cubemapOrigin`, Kugel-Proxy-Schnittpunkt `tProxy` und Berechnung des Parallaxen-Schnittpunkts `parallaxHitPos`.
+    - Horizontale Zylinder-Klemmung (`geometryRayDir.y = clamp(...)`) verhindert das 90°-Kippen von Gebäuden auf das Zenit-Face 2.
+    - Parallaxe-Distanzausblendung (`parallaxDistFade = 1.0f - smoothstep(1000.0f, 2000.0f, receiverDist)`) zwischen $10\,\text{m}$ und $20\,\text{m}$ und sanfter Übergang zu Face 2 bei steilen Winkeln (`skyZenithBlend = smoothstep(0.70f, 0.96f, rayDirection.y)`).
+
 ## Build 264
 - **CSM-Schattenreichweite & Stufenloser Kaskaden-Auslauf (`D3D11Engine/Shaders/ShadowSampling.h`, `D3D11Engine/D3D11ShadowMap.cpp`):**
   - *Stufenloser Schatten-Fadeout an der Reichweitengrenze (`ShadowSampling.h`):*

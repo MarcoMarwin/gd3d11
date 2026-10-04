@@ -341,11 +341,18 @@ XRESULT D3D11VertexBuffer::OptimizeVertices( VERTEX_INDEX* indices, byte* vertic
             sizeof( float ) * 3,
             stride );
 
-        outShadowIndices->resize( numIndices );
-        if ( !ConvertIndicesToVertexIndex( shadowIndices, outShadowIndices->data(), outShadowIndices->size() ) ) {
-            LogError() << "OptimizeVertices: shadow index exceeds VERTEX_INDEX range";
+        if ( shadowIndices == remappedIndices ) {
+            // Shadow index list matches the render index list byte-for-byte.
+            // Leave outShadowIndices empty so CreateShadowIndexBuffer skips allocating
+            // a redundant GPU buffer, and shadow passes fall back to MeshIndexBuffer.
             outShadowIndices->clear();
-            return XR_FAILED;
+        } else {
+            outShadowIndices->resize( numIndices );
+            if ( !ConvertIndicesToVertexIndex( shadowIndices, outShadowIndices->data(), outShadowIndices->size() ) ) {
+                LogError() << "OptimizeVertices: shadow index exceeds VERTEX_INDEX range";
+                outShadowIndices->clear();
+                return XR_FAILED;
+            }
         }
     }
 

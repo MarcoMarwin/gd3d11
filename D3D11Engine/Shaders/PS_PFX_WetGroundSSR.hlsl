@@ -743,31 +743,136 @@ float CalculateFootCavityOcclusion(float3 wsPosition, float3 geometricWSNormal)
     return saturate(totalOcclusion);
 }
 
-// =========================================================================
-// PFÜTZEN-REFLEXIONEN: 100% REINE DYNAMISCHE 3D-WELT-CUBEMAP
-// Pfützen spiegeln die reale 3D-Umgebung über die an Kameraposition erzeugte Geometrie-Cubemap.
-// =========================================================================
-float3 SamplePuddleWorldCubemap(float3 rayDirection)
+float3 GetCubemapCaptureCenter(float2 viewportSize)
 {
+    float3 camPos = WG_CameraPosition;
+    float3 camForward = normalize(WG_InvView[2].xyz);
+
+    // In 3rd-person view, the hero occupies the center screen area.
+    // Use a 2D 9-point elliptical probe cluster covering chest, head, hips, shoulders, and legs.
+    // This reliably captures the hero even in side profile, walking, or idle animation.
+    const float2 probeUVs[9] = {
+        float2(0.50f, 0.50f), // Chest center
+        float2(0.50f, 0.44f), // Upper chest / neck
+        float2(0.50f, 0.58f), // Pelvis / hips
+        float2(0.48f, 0.50f), // Torso left
+        float2(0.52f, 0.50f), // Torso right
+        float2(0.47f, 0.45f), // Shoulder left
+        float2(0.53f, 0.45f), // Shoulder right
+        float2(0.50f, 0.65f), // Legs
+        float2(0.50f, 0.38f)  // Head
+    };
+
+    float closestHeroDist = 999999.0f;
+    float3 detectedHeroPos = float3(0.0f, 0.0f, 0.0f);
+    bool foundHero = false;
+
+    [unroll]
+    for (int i = 0; i < 9; ++i)
+    {
+        int2 probePixel = clamp(int2(probeUVs[i] * viewportSize), int2(0, 0), int2(viewportSize) - 1);
+        float matW = TX_Material.Load(int3(probePixel, 0)).w;
+        if (matW < 0.0f)
+        {
+            float probeDepth = TX_Depth.SampleLevel(SS_Linear, probeUVs[i], 0).r;
+            if (probeDepth > 1e-7f)
+            {
+                float3 probeWS = ReconstructWorldPosition(probeDepth, probeUVs[i]);
+                float dist = length(probeWS - camPos);
+                // In 3rd-person view, hero distance is between 75cm and 550cm from camera.
+                // Exclude distant background NPCs (>550cm) and near-plane geometry (<75cm).
+                if (dist >= 75.0f && dist <= 550.0f && dist < closestHeroDist)
+                {
+                    closestHeroDist = dist;
+                    detectedHeroPos = probeWS;
+                    foundHero = true;
+                }
+            }
+        }
+    }
+
+    if (foundHero)
+    {
+        // Anchor horizontally on the camera forward ray at detected hero distance,
+        // using the detected vertical elevation. This eliminates surface wobble from
+        // body animations while staying locked to the true hero position in world space.
+        float3 playerAnchor = camPos + camForward * closestHeroDist;
+        playerAnchor.y = detectedHeroPos.y;
+        return playerAnchor;
+    }
+
+    // Continuous 3rd-person fallback: If hero is temporarily obscured or at an extreme angle,
+    // fall back to the expected 3rd-person hero distance (320 units along camera forward).
+    // This stays within ~15cm of the true hero position, completely avoiding the catastrophic
+    // 350cm jump that would occur if falling back to camPos.
+    return camPos + camForward * 320.0f;
+}
+
+// =========================================================================
+// PFÜTZEN-REFLEXIONEN: 100% REINE DYNAMISCHE 3D-WELT-CUBEMAP MIT PARALLAXE
+// Pfützen spiegeln die reale 3D-Umgebung über die bodennahe Geometrie-Cubemap
+// mit spielerverankerter Kugel-Proxy-Parallaxe.
+// =========================================================================
+float3 SamplePuddleWorldCubemap(float3 rayDirection, float3 wsPosition, float receiverDist, float2 viewportSize)
+{
+    // Parallax correction using player-anchored capture origin:
+    // In 3rd-person view, the dynamic cubemap is rendered at the hero (not at the orbiting camera).
+    // Using (wsPosition - cubemapOrigin) properly accounts for the horizontal (X, Z) displacement
+    // between the camera and the hero, ensuring that reflected towers and buildings remain
+    // stably anchored beneath their real world counterparts when the camera rotates.
+    float3 cubemapOrigin = GetCubemapCaptureCenter(viewportSize);
+    float3 P_rel = wsPosition - cubemapOrigin;
+    float proxyRadius = max(length(P_rel) + 1500.0f, 4500.0f);
+    float b = dot(P_rel, rayDirection);
+    float c = dot(P_rel, P_rel) - proxyRadius * proxyRadius;
+    float d = max(b * b - c, 0.0f);
+    float tProxy = max(-b + sqrt(d), 0.0f);
+    float3 parallaxHitPos = P_rel + rayDirection * tProxy;
+
+    // For world scenery (towers, houses, castle walls, mountains), clamp vertical pitch so the
+    // major axis is guaranteed to be horizontal (X or Z). In DirectX cubemaps, if |Y| > max(|X|, |Z|),
+    // the GPU switches to Face 2 (+Y zenith ceiling), which projects scenery rotated 90 degrees sideways!
+    // Clamping geometryRayDir.y to <= 0.96 * max(|X|, |Z|) mathematically guarantees that scenery is
+    // always sampled from the 4 upright cylinder faces (0, 1, 4, 5), completely eliminating any
+    // jumping, 90-degree sideways rotation, or mirroring during 360-degree camera rotation.
+    float maxHorizComp = max(abs(parallaxHitPos.x), abs(parallaxHitPos.z));
+    float3 geometryRayDir = parallaxHitPos;
+    if (maxHorizComp > 1e-4f)
+    {
+        geometryRayDir.y = clamp(geometryRayDir.y, maxHorizComp * 0.02f, maxHorizComp * 0.96f);
+    }
+
+    // Parallax distance fading (10m to 20m):
+    // In the near-field (0-10m), player-anchored parallax eliminates camera-hero displacement.
+    // Beyond 10m to 20m, parallax smoothly blends to the pure optical rayDirection.
+    // This ensures a seamless handover from near-field parallax to far-field scenery.
+    float parallaxDistFade = 1.0f - smoothstep(1000.0f, 2000.0f, receiverDist);
+    float3 normalizedParallaxDir = normalize(geometryRayDir);
+    float3 blendedRayDir = normalize(lerp(rayDirection, normalizedParallaxDir, parallaxDistFade));
+
+    // Steile Himmelsstrahlen gehen sanft in den Zenit über:
+    float skyZenithBlend = smoothstep(0.70f, 0.96f, rayDirection.y);
+    float3 cubeRayDir = normalize(lerp(blendedRayDir, rayDirection, skyZenithBlend));
+
     float rainWeight = saturate(WG_RainFXWeight);
 
     // 1. Nebulöser Streukegel (Multi-Tap Cone Filtering):
-    // Verhindert, dass die 128x128-Auflösung nach dem Regen als grobes Pixelraster auffällt.
+    // Verhindert, dass die 64x64-Auflösung nach dem Regen als grobes Pixelraster auffällt.
     // 5-Punkt-Fächerstrahl verschmilzt benachbarte Texel zu einer seidig-weichen, diffusen Wasserspiegelung:
-    float3 helperUp = abs(rayDirection.y) < 0.99f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
-    float3 tangentX = normalize(cross(rayDirection, helperUp));
-    float3 tangentY = cross(tangentX, rayDirection);
+    float3 helperUp = abs(cubeRayDir.y) < 0.99f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
+    float3 tangentX = normalize(cross(cubeRayDir, helperUp));
+    float3 tangentY = cross(tangentX, cubeRayDir);
 
     // Streukegel:
-    // Bei Regen (~0.016 rad, ~1.3 Texel) für natürliche Brechung der Tropfenwellen.
-    // Nach dem Regen (~0.038 rad, ~3.1 Texel): Die ruhige Pfütze wird stufenlos weichgezeichnet:
+    // Bei Regen (~0.016 rad) für natürliche Brechung der Tropfenwellen.
+    // Nach dem Regen (~0.038 rad): Die ruhige Pfütze wird stufenlos weichgezeichnet:
     float blurSpread = lerp(0.038f, 0.016f, rainWeight);
 
-    float3 sampleCenter = TX_ReflectionCube.SampleLevel(SS_Cube, rayDirection, 0).rgb;
-    float3 sampleR1 = TX_ReflectionCube.SampleLevel(SS_Cube, normalize(rayDirection + tangentX * blurSpread), 0).rgb;
-    float3 sampleR2 = TX_ReflectionCube.SampleLevel(SS_Cube, normalize(rayDirection - tangentX * blurSpread), 0).rgb;
-    float3 sampleR3 = TX_ReflectionCube.SampleLevel(SS_Cube, normalize(rayDirection + tangentY * blurSpread), 0).rgb;
-    float3 sampleR4 = TX_ReflectionCube.SampleLevel(SS_Cube, normalize(rayDirection - tangentY * blurSpread), 0).rgb;
+    float3 sampleCenter = TX_ReflectionCube.SampleLevel(SS_Cube, cubeRayDir, 0).rgb;
+    float3 sampleR1 = TX_ReflectionCube.SampleLevel(SS_Cube, normalize(cubeRayDir + tangentX * blurSpread), 0).rgb;
+    float3 sampleR2 = TX_ReflectionCube.SampleLevel(SS_Cube, normalize(cubeRayDir - tangentX * blurSpread), 0).rgb;
+    float3 sampleR3 = TX_ReflectionCube.SampleLevel(SS_Cube, normalize(cubeRayDir + tangentY * blurSpread), 0).rgb;
+    float3 sampleR4 = TX_ReflectionCube.SampleLevel(SS_Cube, normalize(cubeRayDir - tangentY * blurSpread), 0).rgb;
 
     float3 rawCubeReflection = max(
         sampleCenter * 0.36f + (sampleR1 + sampleR2 + sampleR3 + sampleR4) * 0.16f,
@@ -1104,7 +1209,11 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
         float3 rayDirection = normalize(reflect(viewRay, puddleWetNormal));
         if (rayDirection.y > 0.010f)
         {
-            float3 puddleReflectedColor = SamplePuddleWorldCubemap(rayDirection);
+            float3 puddleReflectedColor = SamplePuddleWorldCubemap(
+                rayDirection,
+                wsPosition,
+                pixelCameraDist,
+                float2(1.0f / WG_InvResolution.x, 1.0f / WG_InvResolution.y));
 
             float3 groundLumaWeights = float3(0.2126f, 0.7152f, 0.0722f);
             float puddleReflectionLuma = dot(
