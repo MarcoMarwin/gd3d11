@@ -427,23 +427,6 @@ float CalculatePuddleBoundaryMask(
         0.82f + boundaryFeather,
         neighborhoodEligibility);
 }
-float3 SampleRoughReflection(float2 uv, float2 distortion, float roughness)
-{
-    float controlledRoughness = saturate(roughness);
-    float distortionVariation = saturate(length(distortion) * 0.85f);
-    float roughSpread = lerp(1.10f, 3.20f, controlledRoughness)
-        * lerp(0.90f, 1.30f, distortionVariation);
-    float2 spread = WG_InvResolution * roughSpread
-        + abs(distortion) * lerp(0.00110f, 0.00340f, controlledRoughness);
-    float centerWeight = lerp(0.66f, 0.44f, controlledRoughness);
-    float sideWeight = (1.0f - centerWeight) * 0.25f;
-    float3 color = TX_Scene.SampleLevel(SS_Linear, uv, 0).rgb * centerWeight;
-    color += TX_Scene.SampleLevel(SS_Linear, uv + float2(spread.x, 0.0f), 0).rgb * sideWeight;
-    color += TX_Scene.SampleLevel(SS_Linear, uv - float2(spread.x, 0.0f), 0).rgb * sideWeight;
-    color += TX_Scene.SampleLevel(SS_Linear, uv + float2(0.0f, spread.y), 0).rgb * sideWeight;
-    color += TX_Scene.SampleLevel(SS_Linear, uv - float2(0.0f, spread.y), 0).rgb * sideWeight;
-    return color;
-}
 
 float SampleWetSSRBlockMask(float2 pixelPosition)
 {
@@ -702,8 +685,8 @@ float CalculatePuddleSurfaceSupport(
 }
 
 // Calculate micro-cavity contact occlusion directly underneath hovering actor feet
-// and dynamic objects (2 to 10 cm above ground). Prevents tearing, sky leaks through
-// the hover gap, and anchors the character naturally to the ground.
+// and dynamic objects (2 to 10 cm above ground). Prevents tearing and anchors the character
+// naturally to the ground with subtle contact shadow.
 float CalculateFootCavityOcclusion(float3 wsPosition, float3 geometricWSNormal)
 {
     if (geometricWSNormal.y < 0.60f)
@@ -760,129 +743,72 @@ float CalculateFootCavityOcclusion(float3 wsPosition, float3 geometricWSNormal)
     return saturate(totalOcclusion);
 }
 
-float3 GetCubemapCaptureCenter(float2 viewportSize)
-{
-    float3 camPos = WG_CameraPosition;
-    float3 camForward = normalize(WG_InvView[2].xyz);
-
-    // In 3rd-person view, the hero occupies the center screen area.
-    // Use a 2D 9-point elliptical probe cluster covering chest, head, hips, shoulders, and legs.
-    // This reliably captures the hero even in side profile, walking, or idle animation.
-    const float2 probeUVs[9] = {
-        float2(0.50f, 0.50f), // Chest center
-        float2(0.50f, 0.44f), // Upper chest / neck
-        float2(0.50f, 0.58f), // Pelvis / hips
-        float2(0.48f, 0.50f), // Torso left
-        float2(0.52f, 0.50f), // Torso right
-        float2(0.47f, 0.45f), // Shoulder left
-        float2(0.53f, 0.45f), // Shoulder right
-        float2(0.50f, 0.65f), // Legs
-        float2(0.50f, 0.38f)  // Head
-    };
-
-    float closestHeroDist = 999999.0f;
-    float3 detectedHeroPos = float3(0.0f, 0.0f, 0.0f);
-    bool foundHero = false;
-
-    [unroll]
-    for (int i = 0; i < 9; ++i)
-    {
-        int2 probePixel = clamp(int2(probeUVs[i] * viewportSize), int2(0, 0), int2(viewportSize) - 1);
-        float matW = TX_Material.Load(int3(probePixel, 0)).w;
-        if (matW < 0.0f)
-        {
-            float probeDepth = TX_Depth.SampleLevel(SS_Linear, probeUVs[i], 0).r;
-            if (probeDepth > 1e-7f)
-            {
-                float3 probeWS = ReconstructWorldPosition(probeDepth, probeUVs[i]);
-                float dist = length(probeWS - camPos);
-                // In 3rd-person view, hero distance is between 75cm and 550cm from camera.
-                // Exclude distant background NPCs (>550cm) and near-plane geometry (<75cm).
-                if (dist >= 75.0f && dist <= 550.0f && dist < closestHeroDist)
-                {
-                    closestHeroDist = dist;
-                    detectedHeroPos = probeWS;
-                    foundHero = true;
-                }
-            }
-        }
-    }
-
-    if (foundHero)
-    {
-        // Anchor horizontally on the camera forward ray at detected hero distance,
-        // using the detected vertical elevation. This eliminates surface wobble from
-        // body animations while staying locked to the true hero position in world space.
-        float3 playerAnchor = camPos + camForward * closestHeroDist;
-        playerAnchor.y = detectedHeroPos.y;
-        return playerAnchor;
-    }
-
-    // Continuous 3rd-person fallback: If hero is temporarily obscured or at an extreme angle,
-    // fall back to the expected 3rd-person hero distance (320 units along camera forward).
-    // This stays within ~15cm of the true hero position, completely avoiding the catastrophic
-    // 350cm jump that would occur if falling back to camPos.
-    return camPos + camForward * 320.0f;
-}
-
 // =========================================================================
 // PFÜTZEN-REFLEXIONEN: 100% REINE DYNAMISCHE 3D-WELT-CUBEMAP
-// Pfützen zeigen keinen SSR mehr. Sie spiegeln vollkommen stufenlos und
-// artefaktfrei die reale 3D-Umgebung über die spielerverankerte Geometrie-Cubemap.
+// Pfützen spiegeln die reale 3D-Umgebung über die an Kameraposition erzeugte Geometrie-Cubemap.
 // =========================================================================
-float3 SamplePuddleWorldCubemap(
-    float3 wsPosition,
-    float3 rayDirection,
-    float receiverDist,
-    float2 viewportSize)
+float3 SamplePuddleWorldCubemap(float3 rayDirection)
 {
-    // Parallax correction using player-anchored capture origin:
-    float3 cubemapOrigin = GetCubemapCaptureCenter(viewportSize);
-    float3 P_rel = wsPosition - cubemapOrigin;
-    float proxyRadius = max(length(P_rel) + 1500.0f, 4500.0f);
-    float b = dot(P_rel, rayDirection);
-    float c = dot(P_rel, P_rel) - proxyRadius * proxyRadius;
-    float d = max(b * b - c, 0.0f);
-    float tProxy = max(-b + sqrt(d), 0.0f);
-    float3 parallaxHitPos = P_rel + rayDirection * tProxy;
+    float rainWeight = saturate(WG_RainFXWeight);
 
-    // Horizontale Zylinder-Klemmung gegen Face-2-Zenitübergang:
-    float maxHorizComp = max(abs(parallaxHitPos.x), abs(parallaxHitPos.z));
-    float3 geometryRayDir = parallaxHitPos;
-    if (maxHorizComp > 1e-4f)
-    {
-        geometryRayDir.y = clamp(geometryRayDir.y, maxHorizComp * 0.02f, maxHorizComp * 0.96f);
-    }
+    // 1. Nebulöser Streukegel (Multi-Tap Cone Filtering):
+    // Verhindert, dass die 128x128-Auflösung nach dem Regen als grobes Pixelraster auffällt.
+    // 5-Punkt-Fächerstrahl verschmilzt benachbarte Texel zu einer seidig-weichen, diffusen Wasserspiegelung:
+    float3 helperUp = abs(rayDirection.y) < 0.99f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
+    float3 tangentX = normalize(cross(rayDirection, helperUp));
+    float3 tangentY = cross(tangentX, rayDirection);
 
-    // Parallax distance fading (10m to 20m):
-    float parallaxDistFade = 1.0f - smoothstep(1000.0f, 2000.0f, receiverDist);
-    float3 normalizedParallaxDir = normalize(geometryRayDir);
-    float3 blendedRayDir = normalize(lerp(rayDirection, normalizedParallaxDir, parallaxDistFade));
+    // Streukegel:
+    // Bei Regen (~0.016 rad, ~1.3 Texel) für natürliche Brechung der Tropfenwellen.
+    // Nach dem Regen (~0.038 rad, ~3.1 Texel): Die ruhige Pfütze wird stufenlos weichgezeichnet:
+    float blurSpread = lerp(0.038f, 0.016f, rainWeight);
 
-    // Steile Himmelsstrahlen gehen sanft in den Zenit über:
-    float skyZenithBlend = smoothstep(0.70f, 0.96f, rayDirection.y);
-    float3 cubeRayDir = normalize(lerp(blendedRayDir, rayDirection, skyZenithBlend));
+    float3 sampleCenter = TX_ReflectionCube.SampleLevel(SS_Cube, rayDirection, 0).rgb;
+    float3 sampleR1 = TX_ReflectionCube.SampleLevel(SS_Cube, normalize(rayDirection + tangentX * blurSpread), 0).rgb;
+    float3 sampleR2 = TX_ReflectionCube.SampleLevel(SS_Cube, normalize(rayDirection - tangentX * blurSpread), 0).rgb;
+    float3 sampleR3 = TX_ReflectionCube.SampleLevel(SS_Cube, normalize(rayDirection + tangentY * blurSpread), 0).rgb;
+    float3 sampleR4 = TX_ReflectionCube.SampleLevel(SS_Cube, normalize(rayDirection - tangentY * blurSpread), 0).rgb;
 
     float3 rawCubeReflection = max(
-        TX_ReflectionCube.SampleLevel(SS_Cube, cubeRayDir, 1.5f).rgb,
+        sampleCenter * 0.36f + (sampleR1 + sampleR2 + sampleR3 + sampleR4) * 0.16f,
         0.0f);
 
+    // 2. Wassertrübung & atmosphärischer Bodendunst (Nebulöser Schleier):
+    // Pfützen enthalten Bodensedimente und Schwebeteilchen; ein Mindestschleier bricht harte Kanten:
+    float turbidityAmount = lerp(0.24f, 0.32f, rainWeight);
+    float3 hazeColor = lerp(WG_RainFogColor * 0.50f, float3(0.08f, 0.10f, 0.13f), 0.35f);
     float3 cubeColor = lerp(
         rawCubeReflection,
-        max(rawCubeReflection * 0.72f, WG_RainFogColor * 0.50f),
-        saturate(WG_RainFXWeight) * 0.30f);
+        max(rawCubeReflection * 0.70f, hazeColor),
+        turbidityAmount);
 
-    // Farbsättigung: Bei Regen passt die Sättigung (100%).
-    // Wenn der Regen aufhört (WG_RainFXWeight sinkt gegen 0), wird die Cubemap dezent entsättigt:
+    // 3. Farbsättigung: Bei Regen volle Sättigung (100%).
+    // Nach dem Regen (WG_RainFXWeight sinkt gegen 0) dezent entsättigen:
     float cubeLuma = dot(cubeColor, float3(0.2126f, 0.7152f, 0.0722f));
-    float rainWeight = saturate(WG_RainFXWeight);
-    float postRainSaturation = lerp(0.70f, 1.0f, rainWeight);
+    float postRainSaturation = lerp(0.68f, 1.0f, rainWeight);
     cubeColor = lerp(float3(cubeLuma, cubeLuma, cubeLuma), cubeColor, postRainSaturation);
 
-    // Nachtabdunklung: Bei Nacht ist die Cubemap sonst zu hell:
+    // 4. Nachtdarstellung der Geometrie-Cubemap (kühler, atmosphärisch abgestimmt auf Gothic-Renderer):
+    // Bei Nacht muss die Cubemap die kühle, bläuliche Nachtbeleuchtung (Mondlicht) der Welt widerspiegeln:
     float nightWeight = GetAmbientNightWeight();
-    float nightDimming = lerp(1.0f, 0.55f, nightWeight);
-    cubeColor *= nightDimming;
+    if (nightWeight > 0.001f)
+    {
+        // Kühle Nachtton-Transformation (Renderer-Standard: R 0.50, G 0.65, B 1.00):
+        // Eliminiert warme Gelb-/Brauntöne der Welttexturen in der Cubemap:
+        cubeColor = ApplyAmbientNightTint(cubeColor, nightWeight * 0.85f);
+
+        // Kühle Farbbalance: Dämpft Rot/Grün und akzentuiert das kühle Gothic-Mondlicht (Blau/Cyan):
+        float3 nightCoolingFilter = lerp(float3(1.0f, 1.0f, 1.0f), float3(0.68f, 0.82f, 1.12f), nightWeight);
+        cubeColor *= nightCoolingFilter;
+
+        // Nächtliche Dunstfarbe (abgestimmt auf Renderer nightRainVeilColor: 0.12, 0.18, 0.27):
+        float3 nightVeilHaze = float3(0.045f, 0.065f, 0.100f);
+        cubeColor = lerp(cubeColor, max(cubeColor * 0.85f, nightVeilHaze), nightWeight * 0.40f);
+
+        // Nachtabdunklung:
+        float nightDimming = lerp(1.0f, 0.50f, nightWeight);
+        cubeColor *= nightDimming;
+    }
 
     return cubeColor;
 }
@@ -977,48 +903,6 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     if (TX_Material.Load(int3(receiverPixel, 0)).w < 0.0f)
         return float4(sceneColor, 1.0f);
 
-    int2 maxPixel = int2(1.0f / WG_InvResolution) - 1;
-
-    // Akteur-Nachbarpruefung fuer die Pfuetzen-/Bodenflaechenseite:
-    // Ermittelt, ob dieser Pfuetzenpixel direkt an die Silhouette eines im Vordergrund stehenden Akteurs grenzt:
-    int2 nL = clamp(receiverPixel + int2(-1,  0), int2(0, 0), maxPixel);
-    int2 nR = clamp(receiverPixel + int2( 1,  0), int2(0, 0), maxPixel);
-    int2 nU = clamp(receiverPixel + int2( 0, -1), int2(0, 0), maxPixel);
-    int2 nD = clamp(receiverPixel + int2( 0,  1), int2(0, 0), maxPixel);
-
-    bool actorL = TX_Material.Load(int3(nL, 0)).w < 0.0f;
-    bool actorR = TX_Material.Load(int3(nR, 0)).w < 0.0f;
-    bool actorU = TX_Material.Load(int3(nU, 0)).w < 0.0f;
-    bool actorD = TX_Material.Load(int3(nD, 0)).w < 0.0f;
-
-    float actorNeighborCount = 0.0f;
-    float3 heroEdgeColor = float3(0.0f, 0.0f, 0.0f);
-    float centerLinearZ = 1.0f / max(depth, 1e-6f);
-    if (actorL)
-    {
-        float nZ = 1.0f / max(TX_Depth.Load(int3(nL, 0)).r, 1e-6f);
-        if (nZ <= centerLinearZ + 30.0f) { heroEdgeColor += TX_Scene.Load(int3(nL, 0)).rgb; actorNeighborCount += 1.0f; }
-    }
-    if (actorR)
-    {
-        float nZ = 1.0f / max(TX_Depth.Load(int3(nR, 0)).r, 1e-6f);
-        if (nZ <= centerLinearZ + 30.0f) { heroEdgeColor += TX_Scene.Load(int3(nR, 0)).rgb; actorNeighborCount += 1.0f; }
-    }
-    if (actorU)
-    {
-        float nZ = 1.0f / max(TX_Depth.Load(int3(nU, 0)).r, 1e-6f);
-        if (nZ <= centerLinearZ + 30.0f) { heroEdgeColor += TX_Scene.Load(int3(nU, 0)).rgb; actorNeighborCount += 1.0f; }
-    }
-    if (actorD)
-    {
-        float nZ = 1.0f / max(TX_Depth.Load(int3(nD, 0)).r, 1e-6f);
-        if (nZ <= centerLinearZ + 30.0f) { heroEdgeColor += TX_Scene.Load(int3(nD, 0)).rgb; actorNeighborCount += 1.0f; }
-    }
-    if (actorNeighborCount > 0.0f)
-    {
-        heroEdgeColor /= actorNeighborCount;
-    }
-
     float3 wsPosition = ReconstructWorldPosition(depth, uv);
     float pixelCameraDist = length(wsPosition - WG_CameraPosition);
     float3 sourceWSNormal = DecodeWorldNormalPixel(receiverPixel);
@@ -1084,15 +968,7 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
         (saturate(rainImpactBaseMask + puddleWetMask * (1.0f - rainImpactBaseMask))
         * rainAmount * smoothstep(0.05f, 0.45f, WG_Wetness) * rainImpactDistFade);
     if (max(wetMask, rainImpactVisibility) <= 0.01f)
-    {
-        if (actorNeighborCount > 0.0f)
-        {
-            float edgeCoverage = actorNeighborCount * 0.16f;
-            float3 smoothedGround = lerp(sceneColor, heroEdgeColor, saturate(edgeCoverage));
-            return float4(smoothedGround, 1.0f);
-        }
         return float4(sceneColor, 1.0f);
-    }
 
     float2 wetUV = wsPosition.xz / 1100.0f;
     float animationTime = fmod(max(WG_Time, 0.0f), 256.0f);
@@ -1157,8 +1033,7 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     // Gothic characters lack IK and hover 2 to 5 cm above ground without a sole in the G-buffer.
     // Detect hovering actor feet directly above the ground receiver and anchor them with natural
     // cavity contact shadow instead of tearing or pulling distant background through the hover gap.
-    float footCavityOcclusion = CalculateFootCavityOcclusion(wsPosition, geometricWSNormal);
-    float footCavityPresence = saturate(footCavityOcclusion);
+    float footCavityPresence = CalculateFootCavityOcclusion(wsPosition, geometricWSNormal);
     surfaceColor = lerp(surfaceColor, surfaceColor * 0.65f, footCavityPresence * 0.75f);
 
     float materialMicrostructure = lerp(0.115f, 0.045f, puddleMask);
@@ -1172,10 +1047,19 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
         ringVisibility * lerp(0.38f, 0.32f, puddleMask) +
         centralImpactVisibility * lerp(0.42f, 0.18f, puddleMask));
     float2 rainNormalDistortion = rippleDistortion * ringNormalStrength * (1.0f + ringShapeStrength);
+
+    // Organische Oberflächenspannung nach dem Regen:
+    // Auch wenn keine Tropfen mehr fallen, bleibt eine hauchzarte Mikro-Wellung auf der Pfütze,
+    // damit das Wasser nicht wie eine tote, starre Fotoplatte wirkt:
+    float postRainWaveTime = animationTime * 0.45f;
+    float2 microTensionDistortion = float2(
+        sin(wetUV.x * 52.0f + postRainWaveTime) * 0.55f + cos(wetUV.y * 41.0f - postRainWaveTime * 0.70f) * 0.45f,
+        cos(wetUV.x * 43.0f - postRainWaveTime * 0.80f) * 0.50f + sin(wetUV.y * 57.0f + postRainWaveTime) * 0.50f
+    ) * 0.0040f * lerp(1.0f, 0.25f, rainAmount);
+
     float3 puddleWetNormal = normalize(
-        puddlePlaneNormal + float3(rainNormalDistortion.x, 0.0f, rainNormalDistortion.y));
-    float2 reflectionRippleOffset = rippleDistortion * float2(0.0040f, 0.0040f);
-    float puddleTraceMask = saturate(puddleWetMask * slopeWaterFade) * (1.0f - smoothstep(0.70f, 0.98f, footCavityPresence));
+        puddlePlaneNormal + float3(rainNormalDistortion.x + microTensionDistortion.x, 0.0f, rainNormalDistortion.y + microTensionDistortion.y));
+    float puddleTraceMask = saturate(puddleWetMask * slopeWaterFade);
     // Pfützen sind spiegelglattes Wasser und dürfen absolut KEINE raue Boden-SSR-Streuung aufweisen:
     float materialTraceMask = (puddleTraceMask > 0.01f || puddleMask > 0.01f) ? 0.0f :
         saturate(materialWetMask) * (1.0f - smoothstep(0.70f, 0.98f, footCavityPresence));
@@ -1211,14 +1095,9 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     if (puddleTraceMask > 0.001f)
     {
         float3 rayDirection = normalize(reflect(viewRay, puddleWetNormal));
-        if (rayDirection.y > 0.015f)
+        if (rayDirection.y > 0.010f)
         {
-            float2 viewportSize = 1.0f / max(WG_InvResolution, float2(1e-6f, 1e-6f));
-            float3 puddleReflectedColor = SamplePuddleWorldCubemap(
-                wsPosition,
-                rayDirection,
-                pixelCameraDist,
-                viewportSize);
+            float3 puddleReflectedColor = SamplePuddleWorldCubemap(rayDirection);
 
             float3 groundLumaWeights = float3(0.2126f, 0.7152f, 0.0722f);
             float puddleReflectionLuma = dot(
@@ -1242,23 +1121,13 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
             puddleReflectionBlend = saturate(
                 puddleWetMask * slopeWaterFade
                 * lerp(0.11f, 0.22f, puddleFresnel) * WG_Strength * 4.10f
-                * max(WG_PuddleReflectionsStrength, 0.0f))
-                * (1.0f - footCavityPresence * 0.95f);
+                * max(WG_PuddleReflectionsStrength, 0.0f));
+
             composedColor = lerp(
                 composedColor,
                 puddleReflectedColor,
                 puddleReflectionBlend);
         }
-    }
-
-    // Bilaterale Subpixel-Glättung der Pfützen- und Bodenkante zur Spielfigur/Akteuren hin:
-    // Puddle-Pixel, die direkt an die Silhouette der Spielfigur grenzen, blenden die exakte
-    // beleuchtete Figurenfarbe (TX_Scene) mit sanfter Subpixel-Abdeckung ein.
-    // Dadurch wird die harte 1-Pixel-Treppenstufe zwischen heller Pfütze und Figur nahtlos aufgelöst.
-    if ((puddleReflectionBlend > 0.005f || materialReflectionBlend > 0.005f) && actorNeighborCount > 0.0f)
-    {
-        float edgeCoverage = actorNeighborCount * 0.18f;
-        composedColor = lerp(composedColor, heroEdgeColor, saturate(edgeCoverage));
     }
 
     return float4(composedColor, 1.0f);

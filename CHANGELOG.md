@@ -1,3 +1,51 @@
+## Build 262
+- **Geometrie-Cubemap an Kameraposition & vollständige Parallaxen-Entfernung (`D3D11Engine/Shaders/PS_PFX_WetGroundSSR.hlsl`, `D3D11Engine/D3D11GraphicsEngine.cpp`):**
+  - *Vollständige Entfernung der Parallaxen-Korrektur:*
+    - Parallaxen-Code (`GetCubemapCaptureCenter`, `proxyRadius`, `tProxy`, `parallaxHitPos`, `geometryRayDir`, `parallaxDistFade`, `blendedRayDir`) restlos aus `PS_PFX_WetGroundSSR.hlsl` entfernt.
+    - Die dynamische 3D-Welt-Cubemap für Pfützen wird im Pixel-Shader nun direkt und unkorrigiert mit dem Reflexionsvektor `reflect(viewRay, puddleWetNormal)` abgetastet. Dadurch entfallen alle GBuffer-Suchschleifen nach der Spielfigur sowie jegliche Parallaxen-Verzerrungen oder Kantenbrüche.
+  - *Zentrierung direkt an der Kameraposition (`D3D11GraphicsEngine.cpp`):*
+    - Die Geometrie-Cubemap wird nun exakt an der Kameraposition gebildet (`Engine::GAPI->GetCameraPositionXM()`).
+    - Keine Verankerung mehr an den Füßen des Spielers oder 10 cm über dem Boden; `CalculateDynamicWorldCubemapOrigin()` wurde vollständig entfernt.
+- **Bewegungsabhängige Face-Taktung & Stand-Freeze (`D3D11Engine/D3D11GraphicsEngine.h`, `D3D11Engine/D3D11GraphicsEngine.cpp`):**
+  - *Taktung bei Kamerabewegung (strikte Lastverteilung auf 2 Faces pro Frame):*
+    - *Obere Cubemap (Face 2, +Y):* Wird alle 2 Frames (auf geraden Frames) aktualisiert.
+    - *Front-Cubemap (kamerazugewandt):* Die der aktuellen horizontalen Blickrichtung am nächsten liegende Seite wird alle 2 Frames (auf ungeraden Frames) aktualisiert.
+    - *Links, Rechts, Hinten (kameraabgewandt):* Die übrigen drei horizontalen Seiten werden gestaffelt alle 3 Frames aktualisiert.
+    - Unterseite (Face 3, -Y Boden) bleibt permanent ausgespart.
+    - Dadurch werden bei Bewegung pro Frame exakt 2 Faces gerendert (eine 60 % Reduktion der Last gegenüber vorher 5 Faces pro Frame).
+  - *Vollständiges Einfrieren bei Stillstand (Stand-Freeze):*
+    - Steht die Kamera still (Bewegung $\le 2\,\text{cm}$), wird die Geometrie-Cubemap komplett eingefroren (0 Faces / 0 Draw-Calls pro Frame).
+    - Kamera-Rotationen (Umschauen im Stand) lösen keine Neu-Berechnung aus, da die 360°-Umgebung um diesen Standpunkt bereits vollständig gerendert ist.
+    - *Seltene Aktualisierung bei Umweltänderungen:* Nur wenn sich das Wetter ändert (Regenintensität $\Delta > 0{,}04$), die Tageszeit spürbar voranschreitet ($\Delta > 7\,\text{Ingame-Minuten}$) oder nach einem 3-Sekunden-Puls wird die Cubemap im Stand sanft und gestaffelt (1 Face pro Frame über 5 Frames) aktualisiert und friert danach sofort wieder ein.
+- **Code-Bereinigung (`D3D11Engine/Shaders/PS_PFX_WetGroundSSR.hlsl`, `D3D11Engine/D3D11GraphicsEngine.h`, `D3D11Engine/D3D11GraphicsEngine.cpp`):**
+  - *Entfernung toter Hilfsfunktionen und ungenutzter Variablen:*
+    - `SampleRoughReflection` (altes raues Screen-Space-Sampling vor Umstellung auf reine Cubemap-Reflexionen) sowie die ungenutzte Variable `reflectionRippleOffset` vollständig aus dem Pixel-Shader entfernt.
+    - Das obsolete Klassenmitglied `m_ActiveWorldCubemapFace` (Überbleibsel des alten 1-Face-pro-Frame Round-Robin-Verfahrens) aus `D3D11GraphicsEngine.h` und `D3D11GraphicsEngine.cpp` restlos entfernt.
+- **Vollständige Entfernung von SSR in Pfützen & reine 100% Geometrie-Cubemap (`D3D11Engine/Shaders/PS_PFX_WetGroundSSR.hlsl`):**
+  - *Rigorose und restlose Entfernung aller SSR-Logiken in Pfützen:*
+    - Die experimentellen Screen-Space-Raymarching-Routinen für Pfützen (`TracePuddleActorSSR`, `struct PuddleActorReflectionTrace`, `PUDDLE_ACTOR_SSR_MAX_STEPS`) wurden vollständig und rückstandslos aus dem Shader entfernt.
+    - Pfützen führen keinerlei Screen-Space-Tracing mehr durch – weder für statische Geometrie noch für dynamische Akteure, Vobs oder Gegenstände.
+  - *100% saubere, ununterbrochene Geometrie-Cubemap-Reflexionen:*
+    - Pfützen reflektieren ausnahmslos zu 100 % die dynamische 3D-Welt-Geometrie-Cubemap (`SamplePuddleWorldCubemap`).
+    - Keine Screen-Space-Artefakte, keine Bildrand-Abrisse, keine perspektivischen Lücken, keine Verdeckungs-Cutoffs und keine Mehrfachspiegelungen mehr in Pfützen.
+    - Die Reflexionen für nasses Stein- und Bodenmaterial (`TraceWetMaterialSSR`) bleiben für nasse Oberflächen außerhalb von Pfützen wie gewohnt erhalten.
+- **Nebulöse Pfützen-Reflexionen & Beseitigung von Pixeligkeit nach dem Regen (`D3D11Engine/Shaders/PS_PFX_WetGroundSSR.hlsl`):**
+  - *5-Punkt-Fächerfilterung (Multi-Tap Cone Blur) für seidige Wasserspiegelungen:*
+    - Anstelle eines harten Einzelstrahls tastet `SamplePuddleWorldCubemap` einen orthogonalen 5-Punkt-Fächerkegel (Zentrum + 4 orthogonale Strahlen) in die Cubemap ab.
+    - Der Streukegel passt sich dynamisch an das Wetter an: Bei Regen dezent ($\approx 0{,}016\,\text{rad}$), nach dem Regen bei stiller Wasseroberfläche sanft erweitert ($\approx 0{,}038\,\text{rad}$).
+    - Die 128x128-Auflösung der Cubemap verschmilzt dadurch stufenlos zu einer seidig-weichen, diffusen Wasserspiegelung ohne jedes sichtbare Pixel- oder Blockraster.
+  - *Dauerhafte Wassertrübung & feuchter Bodendunst (Sedimentschleier):*
+    - Pfützen behalten auch nach dem Regen eine natürliche atmosphärische Grundtrübung (Sedimente / Verdunstungsdunst) bei. Harte Kontrastkanten der Welttexturen werden stimmungsvoll gebrochen, wodurch das Wasser tief, organisch und geheimnisvoll wirkt.
+  - *Post-Rain Mikro-Oberflächenspannung:*
+    - Auch nach Abklingen der Regentropfeneinschläge bleibt eine hauchzarte, langsame prozedurale Mikro-Wellung ($\text{Amplitude} \approx 0{,}004$) auf der Pfütze aktiv. Das Spiegelbild wirkt dadurch lebendig und niemals wie eine tote Fotoplatte.
+- **Kühle Nachtdarstellung der Geometrie-Cubemap (`D3D11Engine/Shaders/PS_PFX_WetGroundSSR.hlsl`):**
+  - *Abgleich mit der nächtlichen Farb- und Beleuchtungsarchitektur des Renderers:*
+    - Warme Tages- und Gelbtöne der Welttexturen in der Cubemap werden nachts über die renderer-eigene Farbverschiebung `ApplyAmbientNightTint` ($R \times 0{,}50, G \times 0{,}65, B \times 1{,}00$) in das kühle Gothic-Mondlicht transformiert.
+    - Zusätzlicher kühler Farbfilter ($0{,}68, 0{,}82, 1{,}12$) dämpft verbleibende Rot-/Grünanteile und akzentuiert das nächtliche Himmelsblau.
+    - Einbindung des nächtlichen Dunstschleiers (analog zu `nightRainVeilColor` im Renderer) sowie gezielte Nachtabdunklung, sodass sich Pfützen nachts nahtlos und harmonisch in die dunkle, kühle Gothic-Welt einfügen.
+
+
+
 ## Build 261
 - **Beseitigung der pixeligen Schaum-Abrisskante & organischer Brandungsverlauf (`D3D11Engine/Shaders/PS_Water.hlsl`):**
   - *Keine Schaumunterbrechung durch getauchte Objekte (Rochen, Fische, Meeresboden):*

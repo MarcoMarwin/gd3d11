@@ -539,11 +539,14 @@ public:
     /** Dynamic World/Geometry Cubemap (strictly for puddles/WetGround SSR during rain) */
     std::unique_ptr<RenderToTextureBuffer> DynamicWorldCubemap;
     std::unique_ptr<RenderToDepthStencilBuffer> DynamicWorldDepthBuffer;
-    int m_ActiveWorldCubemapFace = 0;
     bool m_WorldCubemapNeedsFullUpdate = true;
     bool m_WorldCubemapWasActive = false;
     uint32_t m_WorldCubemapFrameCounter = 0;
     DirectX::XMFLOAT3 m_LastWorldCubemapCamPos = { 0.0f, 0.0f, 0.0f };
+    float m_WorldCubemapLastRainWeight = 0.0f;
+    float m_WorldCubemapLastMasterTime = 0.0f;
+    int m_WorldCubemapStationaryFrameTimer = 0;
+    int m_WorldCubemapStationaryRefreshFace = -1;
     void CreateDynamicWorldCubemapResources();
     void RenderDynamicWorldCubemap();
     void RenderDynamicWorldCubemapFace( int face, GSky* sky );
