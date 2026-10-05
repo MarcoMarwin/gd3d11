@@ -543,6 +543,10 @@ public:
     bool m_WorldCubemapWasActive = false;
     uint32_t m_WorldCubemapFrameCounter = 0;
     DirectX::XMFLOAT3 m_LastWorldCubemapCamPos = { 0.0f, 0.0f, 0.0f };
+    DirectX::XMFLOAT3 m_WorldCubemapCaptureOrigin = { 0.0f, 0.0f, 0.0f };
+    bool m_WorldCubemapOriginInitialized = false;
+    int m_LastPrimaryHorizontalFace = 4;
+    DirectX::XMFLOAT3 GetDynamicWorldCubemapCaptureOrigin() const;
     void CreateDynamicWorldCubemapResources();
     void RenderDynamicWorldCubemap();
     void RenderDynamicWorldCubemapFace( int face, GSky* sky );

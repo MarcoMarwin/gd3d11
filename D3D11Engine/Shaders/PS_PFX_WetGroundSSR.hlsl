@@ -29,6 +29,9 @@ cbuffer WetGroundSSRConstantBuffer : register(b0)
     float WG_WetGroundRainImpactsStrength;
     float WG_PuddleAccumulation;
     float WG_ReflectionsEnabled;
+
+    float3 WG_CubemapCaptureOrigin;
+    float WG_CubemapCaptureRadius;
 };
 
 SamplerState SS_Linear : register(s0);
@@ -816,13 +819,14 @@ float3 GetCubemapCaptureCenter(float2 viewportSize)
 float3 SamplePuddleWorldCubemap(float3 rayDirection, float3 wsPosition, float receiverDist, float2 viewportSize)
 {
     // Parallax correction using player-anchored capture origin:
-    // In 3rd-person view, the dynamic cubemap is rendered at the hero (not at the orbiting camera).
-    // Using (wsPosition - cubemapOrigin) properly accounts for the horizontal (X, Z) displacement
-    // between the camera and the hero, ensuring that reflected towers and buildings remain
-    // stably anchored beneath their real world counterparts when the camera rotates.
-    float3 cubemapOrigin = GetCubemapCaptureCenter(viewportSize);
+    // Uses the exact world coordinates where the cubemap was captured (WG_CubemapCaptureOrigin).
+    // The GPU shader parallax continuously glides the reflection across every pixel and frame in 60+ FPS,
+    // completely eliminating popping and jumps when walking across the world.
+    float3 cubemapOrigin = (WG_CubemapCaptureRadius > 100.0f)
+        ? WG_CubemapCaptureOrigin
+        : GetCubemapCaptureCenter(viewportSize);
     float3 P_rel = wsPosition - cubemapOrigin;
-    float proxyRadius = max(length(P_rel) + 1500.0f, 4500.0f);
+    float proxyRadius = max(length(P_rel) + 2500.0f, max(WG_CubemapCaptureRadius, 8500.0f));
     float b = dot(P_rel, rayDirection);
     float c = dot(P_rel, P_rel) - proxyRadius * proxyRadius;
     float d = max(b * b - c, 0.0f);

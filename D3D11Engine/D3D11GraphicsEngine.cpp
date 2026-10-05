@@ -10744,6 +10744,16 @@ void D3D11GraphicsEngine::CreateDynamicWorldCubemapResources() {
     m_WorldCubemapWasActive = false;
     m_WorldCubemapFrameCounter = 0;
     m_LastWorldCubemapCamPos = { 0.0f, 0.0f, 0.0f };
+    m_WorldCubemapCaptureOrigin = { 0.0f, 0.0f, 0.0f };
+    m_WorldCubemapOriginInitialized = false;
+    m_LastPrimaryHorizontalFace = 4;
+}
+
+DirectX::XMFLOAT3 D3D11GraphicsEngine::GetDynamicWorldCubemapCaptureOrigin() const {
+    if ( m_WorldCubemapOriginInitialized ) {
+        return m_WorldCubemapCaptureOrigin;
+    }
+    return m_LastWorldCubemapCamPos;
 }
 
 /** Calculates projection origin for dynamic world cubemap:
@@ -10884,9 +10894,11 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
         XMVectorSet(  0.f,  1.f,  0.f, 0.f )  // -Z: Up
     };
 
-    // For ground-level puddle reflections, center cubemap projection at puddle surface level (~10cm above feet).
+    // For ground-level puddle reflections, center cubemap projection at stable captured origin (~10cm above feet).
     // In Freecam mode (>25m from player), automatically centers at the detached camera.
-    XMVECTOR p = CalculateDynamicWorldCubemapOrigin();
+    XMVECTOR p = m_WorldCubemapOriginInitialized
+        ? XMLoadFloat3( &m_WorldCubemapCaptureOrigin )
+        : CalculateDynamicWorldCubemapOrigin();
 
     XMVECTOR lookAt = XMVectorAdd( p, c_FaceLookDirs[face] );
     XMMATRIX crView = XMMatrixLookAtLH( p, lookAt, c_FaceUpDirs[face] );
@@ -11024,8 +11036,8 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
         }
     }
 
-    // B: Render Static VOBs within sections (houses, huts, towers, walls, trees up to 65m)
-    const float cubemapVobRange = 6500.0f; // 65 meters (optimized for 64x64 cubemap, down from 100m)
+    // B: Render Static VOBs within sections (houses, huts, towers, walls, trees up to 35m)
+    const float cubemapVobRange = 3500.0f; // 35 meters (optimized for 64x64 cubemap, down from 65m)
     const float cubemapRangeSq = cubemapVobRange * cubemapVobRange;
 
     for ( auto* section : sections ) {
@@ -11059,16 +11071,15 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
             }
 
             // Small-VOB distance culling:
-            // Market stalls, tables, counters, barrels and carts are preserved up to 35-45m across town squares.
+            // Props < 1.5m (chairs, single barrels, small market tables, crates) are culled beyond 10m.
+            // In a 64x64 cubemap with cone blur, props this small beyond 10m are sub-pixel and invisible.
+            // Preserves large structures: walls, houses, huts, towers, large trees, roofs.
             float extentX = vobInfo->LastRenderBBox.Max.x - vobInfo->LastRenderBBox.Min.x;
             float extentY = vobInfo->LastRenderBBox.Max.y - vobInfo->LastRenderBBox.Min.y;
             float extentZ = vobInfo->LastRenderBBox.Max.z - vobInfo->LastRenderBBox.Min.z;
             float maxExtent = std::max( extentX, std::max( extentY, extentZ ) );
-            if ( maxExtent < 50.0f && vobDistSq > 1500.0f * 1500.0f ) {
-                continue; // tiny clutter (cups, torches, small boxes < 0.5m) culled beyond 15m
-            }
-            if ( maxExtent < 180.0f && vobDistSq > 3500.0f * 3500.0f ) {
-                continue; // small props (chairs, single barrels, market tables < 1.8m) culled beyond 35m
+            if ( maxExtent < 150.0f && vobDistSq > 1000.0f * 1000.0f ) {
+                continue; // props < 1.5m culled beyond 10m
             }
 
             vobInfo->UpdateVobConstantBuffer( cbInstance );
@@ -11155,17 +11166,26 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
 
     m_WorldCubemapFrameCounter++;
 
-    // Detect cubemap translation (anchored to player position or freecam)
-    XMVECTOR cubemapOrigin = CalculateDynamicWorldCubemapOrigin();
-    XMVECTOR lastCamPos = XMLoadFloat3( &m_LastWorldCubemapCamPos );
-    float distSq = XMVectorGetX( XMVector3LengthSq( cubemapOrigin - lastCamPos ) );
+    // Calculate raw target origin (anchored to player position + 10cm or freecam)
+    XMVECTOR rawOrigin = CalculateDynamicWorldCubemapOrigin();
+    XMVECTOR captureOriginXm = XMLoadFloat3( &m_WorldCubemapCaptureOrigin );
+    float distFromCaptureSq = XMVectorGetX( XMVector3LengthSq( rawOrigin - captureOriginXm ) );
 
-    // Detect significant translation (>25m jump) to refresh all faces
-    if ( distSq > 2500.0f * 2500.0f ) {
+    // Detect significant translation (>25m jump, e.g. teleport or freecam detach) or initial state
+    if ( distFromCaptureSq > 2500.0f * 2500.0f || !m_WorldCubemapOriginInitialized ) {
         m_WorldCubemapNeedsFullUpdate = true;
+        m_WorldCubemapOriginInitialized = true;
+        XMStoreFloat3( &m_WorldCubemapCaptureOrigin, rawOrigin );
+    } else if ( distFromCaptureSq > 150.0f * 150.0f ) {
+        // 1.5m Hysteresis grid: Player moved >1.5m from previous capture origin.
+        // Update capture origin. The GPU shader parallax smoothly glides intermediate frames.
+        XMStoreFloat3( &m_WorldCubemapCaptureOrigin, rawOrigin );
     }
 
-    XMStoreFloat3( &m_LastWorldCubemapCamPos, cubemapOrigin );
+    // Motion detection: micro-movements of raw origin (>2cm per frame)
+    XMVECTOR lastCamPos = XMLoadFloat3( &m_LastWorldCubemapCamPos );
+    float distSq = XMVectorGetX( XMVector3LengthSq( rawOrigin - lastCamPos ) );
+    XMStoreFloat3( &m_LastWorldCubemapCamPos, rawOrigin );
 
     // Gesammelte Liste der in diesem Frame zu rendernden Faces:
     int facesToRender[5];
@@ -11181,7 +11201,7 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
         numFacesToRender = 5;
         m_WorldCubemapNeedsFullUpdate = false;
     } else {
-        // Option A: 2 Faces pro Frame waehrend Bewegung + Stillstands-Drosselung (Camera Idle Throttling).
+        // Maximal 1 Face pro Frame waehrend Bewegung + Stillstands-Drosselung (Camera Idle Throttling).
         // Pfuetzen spiegeln horizontal in die Kamerablickrichtung und vertikal aufwaerts in den Himmel (+Y, Face 2).
         int primaryHorizontalFace = 4; // default +Z (North)
         if ( Engine::GAPI ) {
@@ -11191,11 +11211,27 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
             XMFLOAT3 camForward;
             XMStoreFloat3( &camForward, camForwardXm );
 
-            if ( std::abs( camForward.x ) > std::abs( camForward.z ) ) {
-                primaryHorizontalFace = ( camForward.x > 0.0f ) ? 0 : 1; // +X (East, Face 0) or -X (West, Face 1)
-            } else {
-                primaryHorizontalFace = ( camForward.z > 0.0f ) ? 4 : 5; // +Z (North, Face 4) or -Z (South, Face 5)
+            // Winkel-Hysterese (Totband) zur Vermeidung von nervösem Face-Flipping an 45°-Grenzen:
+            float currentStrength = 0.0f;
+            switch ( m_LastPrimaryHorizontalFace ) {
+                case 0: currentStrength = camForward.x; break;  // +X
+                case 1: currentStrength = -camForward.x; break; // -X
+                case 4: currentStrength = camForward.z; break;  // +Z
+                case 5: currentStrength = -camForward.z; break; // -Z
+                default: m_LastPrimaryHorizontalFace = 4; currentStrength = camForward.z; break;
             }
+
+            int bestFace = 4;
+            float bestStrength = camForward.z;
+            if ( camForward.x > bestStrength ) { bestFace = 0; bestStrength = camForward.x; }
+            if ( -camForward.x > bestStrength ) { bestFace = 1; bestStrength = -camForward.x; }
+            if ( -camForward.z > bestStrength ) { bestFace = 5; bestStrength = -camForward.z; }
+
+            // Umschalten erst, wenn der neue Quadrant die bisherige Richtung um ein Totband von 0.15 uebertrifft:
+            if ( bestFace != m_LastPrimaryHorizontalFace && ( bestStrength > currentStrength + 0.15f || currentStrength <= 0.0f ) ) {
+                m_LastPrimaryHorizontalFace = bestFace;
+            }
+            primaryHorizontalFace = m_LastPrimaryHorizontalFace;
         }
 
         static int s_lastPrimaryFace = -1;
@@ -11206,7 +11242,7 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
         bool isCameraMoving = ( distSq >= 4.0f );
         static int s_motionCooldown = 10;
         if ( isCameraMoving || faceChanged ) {
-            s_motionCooldown = 10; // Volle 60 FPS 2-Face-Kadenz fuer 10 Frames halten
+            s_motionCooldown = 10; // Volle 1-Face-Kadenz fuer 10 Frames halten
         } else if ( s_motionCooldown > 0 ) {
             s_motionCooldown--;
         }
@@ -11215,17 +11251,33 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
             // Spieler steht still in konstanter Blickrichtung: Umgebungsgeometrie ist statisch.
             // Cubemap-Aktualisierung auf 1 Face alle 5 Frames drosseln fuer dynamischen Himmel, Wolken und Sonne:
             if ( ( m_WorldCubemapFrameCounter % 5 ) == 0 ) {
-                int idleFace = ( ( m_WorldCubemapFrameCounter / 5 ) % 2 == 0 ) ? 2 : primaryHorizontalFace;
+                int idleStep = static_cast<int>( m_WorldCubemapFrameCounter / 5 );
+                int idleFace;
+                if ( ( idleStep % 2 ) == 0 ) {
+                    idleFace = 2; // Zenit (+Y, Himmel/Wolken/Sonne)
+                } else if ( ( idleStep % 4 ) == 1 ) {
+                    idleFace = primaryHorizontalFace; // Front
+                } else {
+                    int bgFaces[3];
+                    int bgCount = 0;
+                    const int allHorizFaces[4] = { 4, 0, 5, 1 };
+                    for ( int f : allHorizFaces ) {
+                        if ( f != primaryHorizontalFace ) {
+                            bgFaces[bgCount++] = f;
+                        }
+                    }
+                    idleFace = bgFaces[( idleStep / 4 ) % 3]; // Rotierendes Hintergrund-Face
+                }
                 facesToRender[numFacesToRender++] = idleFace;
             }
         } else {
-            // Aktive Bewegung: Option A volle 2-Face-Kadenz bei 60 FPS!
-            // 1. Primaeres Front-Face jedes einzelne Frame (60 FPS) fuer ruckelfreie Pfuetzenreflexionen:
-            facesToRender[numFacesToRender++] = primaryHorizontalFace;
-
-            // 2. Sekundaeres Face: Zenit (+Y, Face 2) auf geraden Frames (30 FPS), rotierendes Hintergrund-Face auf ungeraden:
+            // Aktive Bewegung: Streng maximal 1 Face pro Frame (50% Performance-Ersparnis gegenueber 2 Faces)!
+            // Gerade Frames (30 FPS bei 60 Hz): Primaeres Front-Face fuer das Haupt-Blickfeld.
+            // Ungerade Frames: Alternierend Zenit (+Y, Face 2, 15 FPS) und rotierendes Hintergrund-Face (5 FPS).
             if ( ( m_WorldCubemapFrameCounter % 2 ) == 0 ) {
-                facesToRender[numFacesToRender++] = 2;
+                facesToRender[numFacesToRender++] = primaryHorizontalFace;
+            } else if ( ( ( m_WorldCubemapFrameCounter / 2 ) % 2 ) == 0 ) {
+                facesToRender[numFacesToRender++] = 2; // Zenit (+Y, Himmel)
             } else {
                 int bgFaces[3];
                 int bgCount = 0;
@@ -11235,7 +11287,7 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
                         bgFaces[bgCount++] = f;
                     }
                 }
-                int bgIndex = ( ( m_WorldCubemapFrameCounter / 2 ) % 3 );
+                int bgIndex = ( ( m_WorldCubemapFrameCounter / 4 ) % 3 );
                 facesToRender[numFacesToRender++] = bgFaces[bgIndex];
             }
         }

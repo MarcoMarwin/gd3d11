@@ -140,6 +140,8 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
     cb.WG_WetGroundRainImpactsStrength = 1.0f;
     cb.WG_PuddleAccumulation = rainPuddlesEnabled ? Engine::GAPI->GetPuddleAccumulation() : 0.0f;
     cb.WG_ReflectionsEnabled = 1.0f;
+    cb.WG_CubemapCaptureOrigin = engine->GetDynamicWorldCubemapCaptureOrigin();
+    cb.WG_CubemapCaptureRadius = 8500.0f;
     ps->GetBuffer( "WetGroundSSRConstantBuffer" ).Update( &cb ).Bind();
 
     if ( GSky* sky = Engine::GAPI->GetSky() )

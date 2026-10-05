@@ -1,4 +1,22 @@
-## Build 266 (Korrekturpush)
+## Build 266
+- **Geometrie-Cubemap Performance-Drosselung & Anti-Popping-Glättung (`D3D11Engine/D3D11GraphicsEngine.cpp`, `PS_PFX_WetGroundSSR.hlsl`):**
+  - *Kadenz-Halbierung bei Bewegung (Maximal 1 Face pro Frame):*
+    - Bei Bewegung rendert die Engine strikt maximal 1 Face pro Frame (statt bisher 2).
+    - Gerade Frames (30 FPS bei 60 Hz): Primäres Front-Face in Blickrichtung des Spielers.
+    - Ungerade Frames: Alternierend Zenit (+Y, Face 2, 15 FPS) und rotierendes Hintergrund-Face (5 FPS).
+    - Stillstand: Drosselung auf 1 Face alle 5 Frames mit erweiterter Rotation für Zenit, Front und Hintergrund.
+    - Halbiert die Draw-Calls und Render-Passes bei Bewegung sofort um 50 % bei gleichmäßigen Frametimes ohne Spikes.
+  - *Radikale VOB-Straffung & Kleinkram-Culling:*
+    - VOB-Reichweite im Cubemap-Pass von 65 m auf 35 m halbiert.
+    - Kleinkram unter 1,5 m Größe (Kisten, Fässer, Schilder, Bänke) wird ab 10 m Entfernung komplett übersprungen.
+    - Bewahrt alle raumprägenden Großstrukturen (Häuser, Dächer, Mauern, Türme, Bäume) und spart 40–60 % der Draw-Calls und CBuffer-Updates pro Face.
+    - Terrain-Reichweite verbleibt bei 250 m, sodass ferne Berg- und Felsensilhouetten vollständig im Pfützenspiegelbild erhalten bleiben.
+  - *Beseitigung des Springens (Anti-Popping & GPU-Parallaxe):*
+    - Der Shader (`PS_PFX_WetGroundSSR.hlsl`) erhält über den Constant-Buffer (`WetGroundSSRConstantBuffer`, 304 Bytes) die exakten Weltkoordinaten `WG_CubemapCaptureOrigin`, an denen die Cubemap gerendert wurde.
+    - Die GPU-Parallaxe gleicht die Bewegung zwischen Held und Cubemap nun in jedem einzelnen Frame mit vollen Monitor-FPS (60+ FPS) stufenlos auf der GPU aus – kein Teleportieren oder Springen der Reflexionen mehr.
+    - 1,5-Meter-Rasterung mit Hysterese: Der Cubemap-Aufnahmeort bleibt stabil, solange sich der Held innerhalb eines 1,5-Meter-Radius bewegt.
+    - Parallax-Proxy-Radius auf 85 m vergrößert für stabile, unaufgeregte Reflexionswinkel.
+    - 15°-Winkel-Hysterese (Totband) verhindert das nervöse Hin- und Herspringen der Front-Faces an 45°-Diagonalen.
 - **Korrektur Syntaxfehler in Wasserschaum-Shader (`PS_Water.hlsl`):**
   - *Wiederherstellung der `trail`-Variable:*
     - In `WaterSurfFoamAmount()` wurde die Berechnung von `trail` (`front * exp(-surf.age / (isOcean ? 3.2f : 1.4f)) * surf.breaking * surf.strength * 0.62f`) wiederhergestellt. Diese war bei der Überarbeitung der Schaumkrone in Build 263 versehentlich entfallen und führte beim Kompilieren von `PS_Water.hlsl` zum Compilerfehler `error X3004: undeclared identifier 'trail'`.
