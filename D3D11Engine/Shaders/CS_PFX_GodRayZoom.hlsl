@@ -306,8 +306,12 @@ void CSVolumetric( uint3 DTid : SV_DispatchThreadID )
         : normalize( ReconstructVSPositionFromDepthReverseZInfinite( 1.0f, uv, GRV_ProjParams.xy ) ) * GRV_MaxDistance;
     float viewDistance = min( length( viewPosition ), GRV_MaxDistance );
     float3 viewDirectionWS = normalize( mul( float4( normalize( viewPosition ), 0.0f ), GRV_InvView ).xyz );
-    const uint sampleCount = 64;
-    float stepLength = viewDistance / sampleCount;
+    // Adaptive sample budget: scale steps smoothly with view distance.
+    // Close geometry (interiors, close walls, caves <= 8m) uses 16 steps,
+    // scaling up to the full 64 steps for open landscapes (>= 60m) and sky.
+    float distanceFactor = saturate( (viewDistance - 800.0f) / 5200.0f );
+    uint sampleCount = (uint)clamp( round( lerp( 16.0f, 64.0f, distanceFactor ) ), 16.0f, 64.0f );
+    float stepLength = viewDistance / max( float( sampleCount ), 1.0f );
     float jitter = GRV_Noise( DTid.xy );
     float transmittance = 1.0f;
     float scattering = 0.0f;

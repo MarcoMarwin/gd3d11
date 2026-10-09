@@ -1049,6 +1049,24 @@ static const uint PUDDLE_TRACE_OFFSCREEN = 2;
 static const uint PUDDLE_TRACE_SKY = 3;
 static const uint PUDDLE_TRACE_UNKNOWN = 4;
 static const uint PUDDLE_TRACE_OCCLUDED = 5;
+static const uint PUDDLE_TRACE_CHARACTER_OCCLUDED = 6;
+
+// Renderer class partition: ordinary VOBs are above -0.5, water is -0.25.
+// Keep this threshold isolated for verification against the current G-buffer writer.
+bool IsPuddleCharacterPixel(int2 pixel)
+{
+    return TX_Material.Load(int3(pixel, 0)).w < -0.5f;
+}
+
+uint ClassifyPuddleOccluder(int2 pixel)
+{
+    // Water/exclusion masks take priority: never fill an excluded water hit.
+    if (DecodeWetSSRBlock(SampleWetSSRBlockMask(pixel)) > 0.001f)
+        return PUDDLE_TRACE_OCCLUDED;
+    return IsPuddleCharacterPixel(pixel)
+        ? PUDDLE_TRACE_CHARACTER_OCCLUDED : PUDDLE_TRACE_OCCLUDED;
+}
+
 struct PuddleRayResult
 {
     float hit;
@@ -1108,7 +1126,15 @@ PuddleRayResult TracePuddleClassifiedRay(
     if (h.status == SSR_TRACE_GEOMETRY) result.status = PUDDLE_TRACE_GEOMETRY;
     else if (h.status == SSR_TRACE_SKY) result.status = PUDDLE_TRACE_SKY;
     else if (h.status == SSR_TRACE_OFFSCREEN) result.status = PUDDLE_TRACE_OFFSCREEN;
-    else if (h.status == SSR_TRACE_OCCLUDED) result.status = PUDDLE_TRACE_OCCLUDED;
+    else if (h.status == SSR_TRACE_OCCLUDED)
+    {
+        result.status = PUDDLE_TRACE_OCCLUDED;
+        if (h.blockerValid > 0.5f && all(h.blockerUV >= 0.0f) && all(h.blockerUV < 1.0f))
+        {
+            int2 blockerPixel = int2(h.blockerUV * viewportSize);
+            result.status = ClassifyPuddleOccluder(blockerPixel);
+        }
+    }
     else if (h.status == SSR_TRACE_MISS) result.status = PUDDLE_TRACE_MISS;
     else result.status = PUDDLE_TRACE_UNKNOWN;
 
@@ -1163,7 +1189,13 @@ PuddleGeometrySSRTrace TracePuddleGeometrySSR(
     // Reject self hits and depth discontinuities instead of replacing them
     // with cubemap geometry. Include the world-space pixel footprint.
     float tolerance = max(26.0f, min(pixelFootprint * 2.0f, 52.0f));
-    if (alongRay <= 6.0f || perpendicularError > tolerance) { result.Status = PUDDLE_TRACE_OCCLUDED; return result; }
+    // Preserve near-origin/self-hit rejection; do not replace contact geometry.
+    if (alongRay <= 6.0f) { result.Status = PUDDLE_TRACE_OCCLUDED; return result; }
+    if (perpendicularError > tolerance)
+    {
+        result.Status = ClassifyPuddleOccluder(pixel);
+        return result;
+    }
     result.Color = ApplyWetGroundRainHaze(
         TX_Scene.Load(int3(pixel, 0)).rgb, depth, pixelUV);
     result.Weight = saturate(trace.confidence);
@@ -1402,12 +1434,19 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
                 if (puddleSSR.Status == PUDDLE_TRACE_SKY) debugColor = float3(0.0f, 1.0f, 1.0f);
                 if (puddleSSR.Status == PUDDLE_TRACE_UNKNOWN) debugColor = float3(1.0f, 0.0f, 1.0f);
                 if (puddleSSR.Status == PUDDLE_TRACE_OCCLUDED) debugColor = float3(1.0f, 0.4f, 0.0f);
+                if (puddleSSR.Status == PUDDLE_TRACE_CHARACTER_OCCLUDED) debugColor = float3(1.0f, 1.0f, 0.0f);
                 return float4(debugColor, 1.0f);
 #endif
                 if (puddleSSR.Weight > 0.001f)
                 {
                     puddleReflectedColor = puddleSSR.Color;
                     puddleSourceWeight = puddleSSR.Weight;
+                }
+                else if (puddleSSR.Status == PUDDLE_TRACE_CHARACTER_OCCLUDED)
+                {
+                    puddleReflectedColor = SamplePuddleWorldCubemap(
+                        rayDirection, wsPosition, pixelCameraDist, 1.0f / WG_InvResolution);
+                    puddleSourceWeight = 1.0f;
                 }
                 else if (puddleSSR.OffscreenWeight > 0.001f)
                 {

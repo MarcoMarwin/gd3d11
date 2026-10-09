@@ -1070,7 +1070,10 @@ XRESULT D3D11ShadowMap::PrepareRender()
         const float casterMinTexels = std::clamp(
             settings.ShadowCasterMinTexels, 0.0f, 16.0f );
         for ( int cascadeIdx = 0; cascadeIdx < numCascades; ++cascadeIdx ) {
-            const float minVobSize = m_CascadeTexelWorld[cascadeIdx] * casterMinTexels;
+            float minVobSize = m_CascadeTexelWorld[cascadeIdx] * casterMinTexels;
+            if ( cascadeIdx >= 2 ) {
+                minVobSize = std::max( minVobSize, 150.0f );
+            }
             auto& cascadeVobs = m_RenderQueues[cascadeIdx]->GetVobs();
             cascadeVobs.erase( std::remove_if( cascadeVobs.begin(), cascadeVobs.end(),
                 [minVobSize]( const VobInfo* vob ) {

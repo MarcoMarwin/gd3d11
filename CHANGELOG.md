@@ -1,3 +1,26 @@
+## Build 268
+- **Adaptives Sample-Budget für volumetrisches Licht (`D3D11Engine/Shaders/CS_PFX_GodRayZoom.hlsl`):**
+  - *Distanzabhängige Schrittskalierung in `CSVolumetric`:*
+    - Ersetzung der starren 64-Schritte-Schleife durch ein dynamisches, entfernungsabhängiges Sample-Budget (`viewDistance`).
+    - Nahbereich und Innenräume ($\le 8$ m, Höhlen, Zimmer, Mauern): Skaliert auf 16 Schritte herunter und spart **50–70 % der teuren CSM-Schattenkartentests** pro Pixel.
+    - Freies Feld und Horizont ($\ge 60$ m): Erhält die vollen 64 Schritte und die gewohnte, feine Lichtstrahl-Optik zu 100 %.
+    - Nahtlose mathematische Integration in das Exponential-Absorptionsgesetz und vollständige Kompatibilität mit der temporalen Reprojektion (`CSTemporal`).
+- **Kleinkram-Caster-Filterung in CSM-Kaskade 2 (`D3D11Engine/D3D11ShadowMap.cpp`):**
+  - *Fernkaskaden-Entlastung:*
+    - In der äußersten Sonnenkaskade (Kaskade 2, deckt Entfernungen von ~50 m bis zu mehreren hundert Metern ab) wird kleiner Zierrat unter 1,5 m Größe (`minVobSize = 150.0f`) aus der Caster-Warteschlange gefiltert.
+    - Kleinkram ist in Kaskade 2 im Schattenwurf ohnehin sub-pixelig oder extrem weichgezeichnet, fraß aber unnötig CPU-Traversierungszeit und Draw-Calls.
+    - Raumprägende Großobjekte (Gebäude, Mauern, Türme, Bäume, Felsen) und nahe Kaskaden (0 und 1) bleiben vollständig unangetastet.
+- **Gezielter Figuren-Verdeckungsfallback für Pfützen-Reflexionen (`D3D11Engine/Shaders/SSR.h`, `D3D11Engine/Shaders/PS_PFX_WetGroundSSR.hlsl`):**
+  - *Pixelgenaue Blocker-Erfassung im Hi-Z-Suchkern (`SSR.h`):*
+    - Erfassung der Mip-0-Tiefenkoordinaten (`blockerUV`, `blockerValid`) bei echter Geometrieverdeckung (`rayMin > sceneZ + thickness`).
+  - *Chirurgische Klassifikation (`PS_PFX_WetGroundSSR.hlsl`):*
+    - `ClassifyPuddleOccluder`: Ausschluss von Wasserflächen (`DecodeWetSSRBlock`), eindeutige G-Buffer-Figurenkennung (`TX_Material.w < -0.5f`) trennt Charaktere von statischer Weltgeometrie.
+    - Abdeckung beider Verwerfungspfade: Mip-0-Raymarch-Okklusion sowie Kantensprung-Ablehnung (`perpendicularError > tolerance`).
+    - Nahtlose Einspeisung der spielerverankerten 3D-Welt-Cubemap (`SamplePuddleWorldCubemap`) mit vollem Quellgewicht ausschließlich bei `PUDDLE_TRACE_CHARACTER_OCCLUDED`.
+    - Echte Figuren-SSR-Spiegelungen (Stiefel, Beine), statische Wände/Felsen, unvollständige Strahlen (`UNKNOWN`) und reguläre Misses (`MISS`) bleiben zu 100 % in ihrem bisherigen physikalischen Verhalten erhalten.
+- **Shader-Synchronisation:**
+  - `CS_PFX_GodRayZoom.hlsl`, `SSR.h` und `PS_PFX_WetGroundSSR.hlsl` bitidentisch zwischen Source-Tree und `system/GD3D11/Shaders/` synchronisiert.
+
 ## Build 267
 - **Globales Hi-Z (Hierarchical-Z) SSR-System für Wasser & nassen Boden (`D3D11Engine/D3D11GraphicsEngine.cpp`, `D3D11PfxRenderer.cpp/.h`, `SSR.h`, `PS_Water.hlsl`, `PS_PFX_WetGroundSSR.hlsl`):**
   - *Zentraler Tiefenpyramiden-Pass (`BuildSceneDepthHierarchy`):*
@@ -1786,3 +1809,4 @@
 - Korrekturpush: Blue-Noise Sky-Dithering hinzugefügt, um Farb-Banding am Himmel im R11G11B10-Modus (Non-HDR) zu beseitigen; Ozean-Reflexionen intern auf natürliches Maß gedämpft (F11 Slider bleibt default 1.0); leichtes Aufhellen tiefer Ozeanbereiche; Wasser-Wakes um weiche dritte Welle ergänzt.
 - Korrekturpush: Wasser-Wakes wurden komplett von überlagernden Ringen (Ring-Stacking) befreit. Ein Schwimmer erzeugt stattdessen ein kompaktes analytisches Strömungsfeld mit zwei divergenten V-Armen, was unrealistische Wellen-Artefakte eliminiert; künstliches Restlicht (Wake-Tint bei Nacht) komplett gestrichen. Ozean-Spiegelungen (Cubemap) übernehmen nun weniger Bodentextur. Ufer-Übergang ins tiefe Wasser wurde stark verlängert für organischeres Aussehen. Standard-Schatten (Medium-Preset) zur Performance-Sicherung auf 1024x1024 (inkl. PCSS) umgestellt.
 - Korrekturpush: Wasser-Wakes reagieren bei langsamer Schwimm-Bewegung nun früher; FSR3-Reactive-Mask für Wakes verstärkt (reduziert Ghosting). Legacy-Wasser (Gothic-Standardwasser) erbt nun die physikalisch stabilere Cubemap/SSR-Fallbacks des neuen Ozean-Wassers am fernen Horizont. Himmel, Sonne und Wolken sind nun auch im Legacy-Wasser von unter Wasser sichtbar. SkyCubemap.dds aktualisiert.
+

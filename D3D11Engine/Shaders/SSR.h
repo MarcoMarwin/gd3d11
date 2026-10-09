@@ -182,6 +182,8 @@ struct SSRHierarchicalTraceResult {
     float confidence;
     float offscreenWeight;
     int status;
+    float2 blockerUV;
+    float blockerValid;
 };
 
 inline bool SSRCore_ClipPlane(float p0, float p1, inout float t) {
@@ -209,6 +211,8 @@ SSRHierarchicalTraceResult SSRCore_TraceHierarchicalRay(
     result.confidence = 0.0f;
     result.offscreenWeight = 0.0f;
     result.status = SSR_TRACE_UNKNOWN;
+    result.blockerUV = float2(0.0f, 0.0f);
+    result.blockerValid = 0.0f;
 
     uint hierarchyWidth = 0, hierarchyHeight = 0, mipCount = 0;
     depthHierarchy.GetDimensions(0, hierarchyWidth, hierarchyHeight, mipCount);
@@ -306,6 +310,9 @@ SSRHierarchicalTraceResult SSRCore_TraceHierarchicalRay(
             float rayMin = min(rayZ0, rayZ1), rayMax = max(rayZ0, rayZ1);
             if (rayMin > sceneZ + thickness)
             {
+                // Only this mip-0 depth-confirmed occlusion publishes a blocker.
+                result.blockerUV = (float2(cell) + 0.5f) / viewportSize;
+                result.blockerValid = 1.0f;
                 result.status = SSR_TRACE_OCCLUDED;
                 return result;
             }
