@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "ShaderIDs.h"
 #include "TexturePool.h"
+#include <vector>
 
 class D3D11PFX_FSR3;
 class D3D11PFX_CAS;
@@ -126,9 +127,15 @@ public:
     D3D11PFX_CAS* GetCAS() { return PFX_CAS.get(); }
     D3D11PFX_FSR3* GetFSR3() { return PFX_FSR3.get(); }
 
+    bool BuildSceneDepthHierarchy( ID3D11ShaderResourceView* depthSRV );
+    bool BuildWetGroundDepthHierarchy( ID3D11ShaderResourceView* depthSRV ) { return BuildSceneDepthHierarchy( depthSRV ); }
+    ID3D11ShaderResourceView* GetSceneDepthHierarchySRV() const { return m_WetDepthHierarchySRV.Get(); }
+    void ReleaseSceneDepthHierarchy();
+
     void OnEndFrame() {
         m_texturePool->GiveTick();
         m_depthStencilPool->GiveTick();
+        m_DepthHierarchyBuiltThisFrame = false;
         FreeResources();
     }
 
@@ -138,6 +145,20 @@ public:
     TexturePool* GetTexturePool() { return m_texturePool.get(); }
     DepthStencilPool* GetDepthStencilPool() { return m_depthStencilPool.get(); }
 private:
+    void ReleaseWetGroundDepthHierarchy() { ReleaseSceneDepthHierarchy(); }
+    bool m_DepthHierarchyBuiltThisFrame = false;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> m_WetDepthHierarchy;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> m_WetDepthHierarchySRV;
+    std::vector<Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>> m_WetDepthMipSRVs;
+    std::vector<Microsoft::WRL::ComPtr<ID3D11RenderTargetView>> m_WetDepthMipRTVs;
+    Microsoft::WRL::ComPtr<ID3D11VertexShader> m_WetDepthVS;
+    Microsoft::WRL::ComPtr<ID3D11PixelShader> m_WetDepthCopyPS;
+    Microsoft::WRL::ComPtr<ID3D11PixelShader> m_WetDepthReducePS;
+    Microsoft::WRL::ComPtr<ID3D11BlendState> m_WetDepthBlendState;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilState> m_WetDepthDepthState;
+    Microsoft::WRL::ComPtr<ID3D11RasterizerState> m_WetDepthRasterState;
+    UINT m_WetDepthWidth = 0;
+    UINT m_WetDepthHeight = 0;
     ID3D11BlendState* GetFogCompositionBlendState();
 
     /** Blur effect referenced here because it's often needed by PFX */

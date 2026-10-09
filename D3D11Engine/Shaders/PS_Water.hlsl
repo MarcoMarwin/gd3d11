@@ -65,6 +65,7 @@ Texture2D TX_Scene : register(t5);
 Texture2D TX_LowClouds : register(t6);
 Texture2D TX_MaterialClass : register(t7);
 Texture2D TX_WaterCoverage : register(t8);
+Texture2D<float> TX_DepthHierarchy : register(t10);
 
 static const float WATER_DEEP_WATER_DEPTH = 100.0f;
 static const float WATER_SHORE_RING_RADIUS = 75.0f;
@@ -1142,32 +1143,72 @@ PS_OUTPUT PSMain(PS_INPUT Input)
 
     if (ssrActive)
     {
-        trace = SSRCore_TraceWorldRay(
-            TX_Depth, Input.vWorldPosition, geoDir, RI_ViewProj, RI_ViewportSize,
-            RI_Projection._43, RI_Projection._33,
-            30000.0f, 24, 5, 2.0f, 350.0f, 0.001f);
+        uint hWidth = 0, hHeight = 0, hMips = 0;
+        TX_DepthHierarchy.GetDimensions(0, hWidth, hHeight, hMips);
+        if (hWidth > 0 && hHeight > 0 && hMips > 0)
+        {
+            // Hierarchical-Z raymarching with conservative DDA cell stepping
+            // workBudget of 48 steps is sufficient to cross the screen in multi-pixel mips
+            SSRHierarchicalTraceResult hTrace = SSRCore_TraceHierarchicalRay(
+                TX_DepthHierarchy, TX_Depth, Input.vWorldPosition, geoDir,
+                RI_ViewProj, RI_ViewportSize,
+                RI_Projection._43, RI_Projection._33,
+                48, 2.0f, 350.0f, 0.02f);
 
-        if (trace.hit > 0.5f && trace.confidence > 0.0f)
-        {
-            geoValid = 1.0f;
-            geoColor = TX_Scene.SampleLevel(SS_Linear, trace.hitUV, 0).rgb;
-            geoSceneZ = abs(LinearizeWaterDepth(TX_Depth.SampleLevel(SS_Linear, trace.hitUV, 0).r));
-            geoWorld = Input.vWorldPosition + geoDir * geoSceneZ;
-            ssrConfidence = saturate(trace.confidence);
+            if (hTrace.status == SSR_TRACE_GEOMETRY && hTrace.hit > 0.5f && hTrace.confidence > 0.0f)
+            {
+                geoValid = 1.0f;
+                geoColor = TX_Scene.SampleLevel(SS_Linear, hTrace.hitUV, 0).rgb;
+                geoSceneZ = abs(LinearizeWaterDepth(TX_Depth.SampleLevel(SS_Linear, hTrace.hitUV, 0).r));
+                geoWorld = Input.vWorldPosition + geoDir * geoSceneZ;
+                ssrConfidence = saturate(hTrace.confidence);
+            }
+            else if (hTrace.status == SSR_TRACE_SKY)
+            {
+                geoColor = skyReflection;
+                ssrConfidence = 0.0f; // Sky is not solid geometry; retain sun glints and sky blending
+            }
+            else if (hTrace.status == SSR_TRACE_OFFSCREEN)
+            {
+                float3 offscreenColor = lerp(geometryMissFallback, skyReflection, isUpwardSkyRay);
+                geoColor = lerp(geometryMissFallback, offscreenColor, saturate(hTrace.offscreenWeight));
+            }
+            else if (hTrace.status == SSR_TRACE_OCCLUDED)
+            {
+                trace.edgeOcclusionWeight = 1.0f; // Attenuate sky cubemap fallback under docks/bridges
+                geoColor = geometryMissFallback;
+            }
+            else // SSR_TRACE_MISS or UNKNOWN
+            {
+                geoColor = geometryMissFallback;
+            }
         }
-        else if (trace.edgeOcclusionWeight > 0.001f)
+        else
         {
-            // Geometry miss where ray went behind foreground occluder (bridge, pier, dock, cliff)
-            // Extrude the edge color of that occluding geometry instead of leaking bright sky cubemap.
-            float3 edgeColor = TX_Scene.SampleLevel(SS_Linear, trace.edgeHitUV, 0).rgb;
-            float edgeFade = saturate(trace.edgeOcclusionWeight * 1.5f);
-            geoColor = lerp(geometryMissFallback, edgeColor, edgeFade);
-        }
-        else if (isUpwardSkyRay < 0.5f)
-        {
-            // Flat ray that missed geometry without edge occlusion:
-            // Strictly retain dark geometry miss fallback (sceneRefr * 0.40f), never sky!
-            geoColor = geometryMissFallback;
+            // Fallback: Linear raymarching when depth hierarchy is unavailable
+            trace = SSRCore_TraceWorldRay(
+                TX_Depth, Input.vWorldPosition, geoDir, RI_ViewProj, RI_ViewportSize,
+                RI_Projection._43, RI_Projection._33,
+                30000.0f, 24, 5, 2.0f, 350.0f, 0.001f);
+
+            if (trace.hit > 0.5f && trace.confidence > 0.0f)
+            {
+                geoValid = 1.0f;
+                geoColor = TX_Scene.SampleLevel(SS_Linear, trace.hitUV, 0).rgb;
+                geoSceneZ = abs(LinearizeWaterDepth(TX_Depth.SampleLevel(SS_Linear, trace.hitUV, 0).r));
+                geoWorld = Input.vWorldPosition + geoDir * geoSceneZ;
+                ssrConfidence = saturate(trace.confidence);
+            }
+            else if (trace.edgeOcclusionWeight > 0.001f)
+            {
+                float3 edgeColor = TX_Scene.SampleLevel(SS_Linear, trace.edgeHitUV, 0).rgb;
+                float edgeFade = saturate(trace.edgeOcclusionWeight * 1.5f);
+                geoColor = lerp(geometryMissFallback, edgeColor, edgeFade);
+            }
+            else if (isUpwardSkyRay < 0.5f)
+            {
+                geoColor = geometryMissFallback;
+            }
         }
     }
 

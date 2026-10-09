@@ -1,4 +1,8 @@
 #include "pch.h"
+#include <d3dcompiler.h>
+#include <cstring>
+#include <vector>
+#pragma comment(lib, "d3dcompiler.lib")
 #include "D3D11PfxRenderer.h"
 #include "RenderToTextureBuffer.h"
 #include "Engine.h"
@@ -54,6 +58,7 @@ D3D11PfxRenderer::D3D11PfxRenderer() {
 
 D3D11PfxRenderer::~D3D11PfxRenderer()
 {
+    ReleaseWetGroundDepthHierarchy();
     FX_Blur.reset();
     FX_HeightFog.reset();
     FX_DistanceBlur.reset();
@@ -100,12 +105,236 @@ XRESULT D3D11PfxRenderer::RenderDepthOfField( ID3D11ShaderResourceView* backbuff
     return FX_DepthOfField->Render( backbuffer, waterMaskSRV, specularSRV );
 }
 
+
+void D3D11PfxRenderer::ReleaseSceneDepthHierarchy() {
+    m_WetDepthMipRTVs.clear();
+    m_WetDepthMipSRVs.clear();
+    m_WetDepthHierarchySRV.Reset();
+    m_WetDepthHierarchy.Reset();
+    m_WetDepthWidth = m_WetDepthHeight = 0;
+    m_DepthHierarchyBuiltThisFrame = false;
+}
+
+bool D3D11PfxRenderer::BuildSceneDepthHierarchy(ID3D11ShaderResourceView* depthSRV) {
+    if (m_DepthHierarchyBuiltThisFrame && m_WetDepthHierarchySRV) return true;
+    auto* engine = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
+    if (!engine || !depthSRV) return false;
+    auto& device = engine->GetDevice();
+    auto& context = engine->GetContext();
+    Microsoft::WRL::ComPtr<ID3D11Resource> resource;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> source;
+    depthSRV->GetResource(resource.GetAddressOf());
+    if (!resource || FAILED(resource.As(&source))) return false;
+    D3D11_TEXTURE2D_DESC sourceDesc = {};
+    source->GetDesc(&sourceDesc);
+    D3D11_SHADER_RESOURCE_VIEW_DESC sourceView = {};
+    depthSRV->GetDesc(&sourceView);
+    if (sourceView.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D
+        || sourceDesc.SampleDesc.Count != 1 || sourceDesc.ArraySize != 1) return false;
+    const UINT sourceWidth = std::max(1u, sourceDesc.Width >> sourceView.Texture2D.MostDetailedMip);
+    const UINT sourceHeight = std::max(1u, sourceDesc.Height >> sourceView.Texture2D.MostDetailedMip);
+    if (sourceWidth == 0 || sourceHeight == 0) return false;
+    UINT width = 1, height = 1;
+    while (width < sourceWidth) width <<= 1;
+    while (height < sourceHeight) height <<= 1;
+    // Power-of-two padding prevents dropping odd edge rows/columns during reduction.
+    if (!m_WetDepthVS || !m_WetDepthCopyPS || !m_WetDepthReducePS) {
+        static const char code[] = R"HLSL(
+Texture2D<float> Source : register(t0);
+float4 FullscreenVertex(uint id : SV_VertexID) : SV_POSITION {
+    float2 uv = float2((id << 1) & 2, id & 2);
+    return float4(uv * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f), 0.0f, 1.0f);
+}
+float CopyDepth(float4 position : SV_POSITION) : SV_TARGET {
+    uint width, height; Source.GetDimensions(width, height);
+    int2 pixel = int2(position.xy);
+    if (any(pixel >= int2(width, height))) return 0.0f;
+    float depth = Source.Load(int3(pixel, 0));
+    return depth;
+}
+float ReduceDepth(float4 position : SV_POSITION) : SV_TARGET {
+    uint width, height; Source.GetDimensions(width, height);
+    int2 p = int2(position.xy) * 2;
+    int2 limit = int2(width, height) - 1;
+    float a = Source.Load(int3(min(p, limit), 0));
+    float b = Source.Load(int3(min(p + int2(1, 0), limit), 0));
+    float c = Source.Load(int3(min(p + int2(0, 1), limit), 0));
+    float d = Source.Load(int3(min(p + int2(1, 1), limit), 0));
+    return max(max(a, b), max(c, d));
+}
+)HLSL";
+        const char* profile = device->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_0 ? "ps_5_0" : "ps_4_0";
+        const char* entries[2] = { "CopyDepth", "ReduceDepth" };
+        Microsoft::WRL::ComPtr<ID3D11PixelShader> compiled[2];
+        for (UINT i = 0; i < 2; ++i) {
+            Microsoft::WRL::ComPtr<ID3DBlob> blob, errors;
+            HRESULT hr = D3DCompile(code, std::strlen(code), "WetGroundDepthHierarchy", nullptr, nullptr,
+                entries[i], profile, D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3,
+                0, blob.GetAddressOf(), errors.GetAddressOf());
+            if (FAILED(hr)) {
+                LogError() << "Wet-ground Hi-Z shader compilation failed: "
+                    << (errors ? static_cast<const char*>(errors->GetBufferPointer()) : "no diagnostics");
+                return false;
+            }
+            if (FAILED(device->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(),
+                nullptr, compiled[i].GetAddressOf()))) return false;
+        }
+        Microsoft::WRL::ComPtr<ID3DBlob> vertexBlob, vertexErrors;
+        const char* vertexProfile = device->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_0 ? "vs_5_0" : "vs_4_0";
+        if (FAILED(D3DCompile(code, std::strlen(code), "WetGroundDepthHierarchy", nullptr, nullptr,
+            "FullscreenVertex", vertexProfile, D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3,
+            0, vertexBlob.GetAddressOf(), vertexErrors.GetAddressOf()))
+            || FAILED(device->CreateVertexShader(vertexBlob->GetBufferPointer(), vertexBlob->GetBufferSize(),
+                nullptr, m_WetDepthVS.ReleaseAndGetAddressOf()))) {
+            LogError() << "Wet-ground Hi-Z fullscreen vertex shader creation failed.";
+            return false;
+        }
+        m_WetDepthCopyPS = compiled[0];
+        m_WetDepthReducePS = compiled[1];
+    }
+    if (!m_WetDepthHierarchy || width != m_WetDepthWidth || height != m_WetDepthHeight) {
+        ReleaseWetGroundDepthHierarchy();
+        D3D11_TEXTURE2D_DESC desc = {};
+        desc.Width = width; desc.Height = height;
+        desc.MipLevels = 0; desc.ArraySize = 1;
+        desc.Format = DXGI_FORMAT_R32_FLOAT;
+        desc.SampleDesc.Count = 1;
+        desc.Usage = D3D11_USAGE_DEFAULT;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+        if (FAILED(device->CreateTexture2D(&desc, nullptr, m_WetDepthHierarchy.GetAddressOf()))) return false;
+        m_WetDepthHierarchy->GetDesc(&desc);
+        D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
+        srvDesc.Format = desc.Format;
+        srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        srvDesc.Texture2D.MipLevels = desc.MipLevels;
+        if (FAILED(device->CreateShaderResourceView(m_WetDepthHierarchy.Get(), &srvDesc,
+            m_WetDepthHierarchySRV.GetAddressOf()))) { ReleaseWetGroundDepthHierarchy(); return false; }
+        for (UINT mip = 0; mip < desc.MipLevels; ++mip) {
+            srvDesc.Texture2D.MostDetailedMip = mip;
+            srvDesc.Texture2D.MipLevels = 1;
+            Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> srv;
+            Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+            D3D11_RENDER_TARGET_VIEW_DESC rtvDesc = {};
+            rtvDesc.Format = desc.Format;
+            rtvDesc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+            rtvDesc.Texture2D.MipSlice = mip;
+            if (FAILED(device->CreateShaderResourceView(m_WetDepthHierarchy.Get(), &srvDesc, srv.GetAddressOf()))
+                || FAILED(device->CreateRenderTargetView(m_WetDepthHierarchy.Get(), &rtvDesc, rtv.GetAddressOf()))) {
+                ReleaseWetGroundDepthHierarchy(); return false;
+            }
+            m_WetDepthMipSRVs.push_back(srv);
+            m_WetDepthMipRTVs.push_back(rtv);
+        }
+        m_WetDepthWidth = width; m_WetDepthHeight = height;
+    }
+    // Cache immutable states; no per-frame state allocation.
+    if (!m_WetDepthBlendState || !m_WetDepthDepthState || !m_WetDepthRasterState) {
+        D3D11_BLEND_DESC bd = {};
+        bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+        bd.RenderTarget[0].SrcBlend = bd.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+        bd.RenderTarget[0].DestBlend = bd.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO;
+        bd.RenderTarget[0].BlendOp = bd.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+        D3D11_DEPTH_STENCIL_DESC dd = {}; dd.DepthFunc = D3D11_COMPARISON_ALWAYS;
+        dd.StencilReadMask = dd.StencilWriteMask = 0xff;
+        dd.FrontFace.StencilFunc = dd.BackFace.StencilFunc = D3D11_COMPARISON_ALWAYS;
+        dd.FrontFace.StencilFailOp = dd.FrontFace.StencilDepthFailOp = dd.FrontFace.StencilPassOp = D3D11_STENCIL_OP_KEEP;
+        dd.BackFace = dd.FrontFace;
+        D3D11_RASTERIZER_DESC rd = {}; rd.FillMode = D3D11_FILL_SOLID;
+        rd.CullMode = D3D11_CULL_NONE; rd.DepthClipEnable = TRUE;
+        if (FAILED(device->CreateBlendState(&bd, m_WetDepthBlendState.ReleaseAndGetAddressOf()))
+            || FAILED(device->CreateDepthStencilState(&dd, m_WetDepthDepthState.ReleaseAndGetAddressOf()))
+            || FAILED(device->CreateRasterizerState(&rd, m_WetDepthRasterState.ReleaseAndGetAddressOf()))) return false;
+    }
+    ID3D11RenderTargetView* oldRTVs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilView> oldDSV;
+    context->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, oldRTVs, oldDSV.GetAddressOf());
+    Microsoft::WRL::ComPtr<ID3D11PixelShader> oldPS;
+    Microsoft::WRL::ComPtr<ID3D11VertexShader> oldVS;
+    context->PSGetShader(oldPS.GetAddressOf(), nullptr, nullptr);
+    context->VSGetShader(oldVS.GetAddressOf(), nullptr, nullptr);
+    Microsoft::WRL::ComPtr<ID3D11GeometryShader> oldGS;
+    Microsoft::WRL::ComPtr<ID3D11HullShader> oldHS;
+    Microsoft::WRL::ComPtr<ID3D11DomainShader> oldDS;
+    Microsoft::WRL::ComPtr<ID3D11InputLayout> oldLayout;
+    context->GSGetShader(oldGS.GetAddressOf(), nullptr, nullptr);
+    context->HSGetShader(oldHS.GetAddressOf(), nullptr, nullptr);
+    context->DSGetShader(oldDS.GetAddressOf(), nullptr, nullptr);
+    context->IAGetInputLayout(oldLayout.GetAddressOf());
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> oldSRV0, oldSRV9;
+    context->PSGetShaderResources(0, 1, oldSRV0.GetAddressOf());
+    context->PSGetShaderResources(9, 1, oldSRV9.GetAddressOf());
+    Microsoft::WRL::ComPtr<ID3D11BlendState> oldBlend;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilState> oldDepth;
+    Microsoft::WRL::ComPtr<ID3D11RasterizerState> oldRaster;
+    FLOAT factors[4] = {}; UINT sampleMask = 0, stencilRef = 0;
+    context->OMGetBlendState(oldBlend.GetAddressOf(), factors, &sampleMask);
+    context->OMGetDepthStencilState(oldDepth.GetAddressOf(), &stencilRef);
+    context->RSGetState(oldRaster.GetAddressOf());
+    D3D11_VIEWPORT oldVP[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE] = {};
+    UINT vpCount = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+    context->RSGetViewports(&vpCount, oldVP);
+    D3D11_PRIMITIVE_TOPOLOGY oldTopology;
+    context->IAGetPrimitiveTopology(&oldTopology);
+    ID3D11ShaderResourceView* nullSRV = nullptr;
+    context->PSSetShaderResources(0, 1, &nullSRV);
+    context->PSSetShaderResources(9, 1, &nullSRV);
+    context->OMSetRenderTargets(0, nullptr, nullptr);
+    const FLOAT zero[4] = {};
+    context->OMSetBlendState(m_WetDepthBlendState.Get(), zero, 0xffffffff);
+    context->OMSetDepthStencilState(m_WetDepthDepthState.Get(), 0);
+    context->RSSetState(m_WetDepthRasterState.Get());
+    context->VSSetShader(m_WetDepthVS.Get(), nullptr, 0);
+    context->IASetInputLayout(nullptr);
+    context->GSSetShader(nullptr, nullptr, 0);
+    context->HSSetShader(nullptr, nullptr, 0);
+    context->DSSetShader(nullptr, nullptr, 0);
+    context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    for (UINT mip = 0; mip < UINT(m_WetDepthMipRTVs.size()); ++mip) {
+        context->PSSetShaderResources(0, 1, &nullSRV);
+        context->OMSetRenderTargets(0, nullptr, nullptr);
+        ID3D11RenderTargetView* target = m_WetDepthMipRTVs[mip].Get();
+        context->OMSetRenderTargets(1, &target, nullptr);
+        ID3D11ShaderResourceView* input = mip ? m_WetDepthMipSRVs[mip - 1].Get() : depthSRV;
+        context->PSSetShaderResources(0, 1, &input);
+        context->PSSetShader(mip ? m_WetDepthReducePS.Get() : m_WetDepthCopyPS.Get(), nullptr, 0);
+        D3D11_VIEWPORT vp = {};
+        vp.Width = float(std::max(1u, width >> mip));
+        vp.Height = float(std::max(1u, height >> mip));
+        vp.MaxDepth = 1.0f;
+        context->RSSetViewports(1, &vp);
+        context->Draw(3, 0);
+    }
+    context->PSSetShaderResources(0, 1, &nullSRV);
+    context->OMSetRenderTargets(0, nullptr, nullptr);
+    context->PSSetShader(oldPS.Get(), nullptr, 0);
+    context->VSSetShader(oldVS.Get(), nullptr, 0);
+    context->GSSetShader(oldGS.Get(), nullptr, 0);
+    context->HSSetShader(oldHS.Get(), nullptr, 0);
+    context->DSSetShader(oldDS.Get(), nullptr, 0);
+    context->IASetInputLayout(oldLayout.Get());
+    context->OMSetBlendState(oldBlend.Get(), factors, sampleMask);
+    context->OMSetDepthStencilState(oldDepth.Get(), stencilRef);
+    context->RSSetState(oldRaster.Get());
+    context->RSSetViewports(vpCount, oldVP);
+    context->IASetPrimitiveTopology(oldTopology);
+    context->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, oldRTVs, oldDSV.Get());
+    for (auto* target : oldRTVs) if (target) target->Release();
+    ID3D11ShaderResourceView* restored0 = oldSRV0.Get();
+    ID3D11ShaderResourceView* restored9 = oldSRV9.Get();
+    context->PSSetShaderResources(0, 1, &restored0);
+    context->PSSetShaderResources(9, 1, &restored9);
+    m_DepthHierarchyBuiltThisFrame = true;
+    return true;
+}
+
 XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV, ID3D11ShaderResourceView* sceneSRV, ID3D11ShaderResourceView* depthSRV, ID3D11ShaderResourceView* normalsSRV, ID3D11ShaderResourceView* waterMaskSRV, ID3D11ShaderResourceView* materialSRV, ID3D11ShaderResourceView* lowCloudLayerSRV ) {
     auto* engine = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
     auto& context = engine->GetContext();
     auto* rainShadow = engine->Effects ? engine->Effects->GetRainShadowmap() : nullptr;
     auto* shadowMaps = engine->GetShadowMaps();
     if ( !outputRTV || !sceneSRV || !depthSRV || !normalsSRV || !waterMaskSRV || !materialSRV || !rainShadow || !shadowMaps ) { return XR_FAILED; }
+    const bool depthHierarchyNeeded = Engine::GAPI->GetSceneWetness() > 0.001f;
+    const bool depthHierarchyReady = depthHierarchyNeeded && BuildSceneDepthHierarchy(depthSRV);
     auto ps = engine->GetShaderManager().GetPShader( PShaderID::PS_PFX_WetGroundSSR );
     auto vs = engine->GetShaderManager().GetVShader( VShaderID::VS_PFX );
     ps->Apply();
@@ -154,6 +383,8 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
     Microsoft::WRL::ComPtr<ID3D11SamplerState> previousSampler0;
     Microsoft::WRL::ComPtr<ID3D11SamplerState> previousSampler1;
     Microsoft::WRL::ComPtr<ID3D11SamplerState> previousSampler2;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> previousHierarchyResource;
+    context->PSGetShaderResources(9, 1, previousHierarchyResource.GetAddressOf());
     context->OMGetRenderTargets( 1, previousRTV.GetAddressOf(), previousDSV.GetAddressOf() );
     context->PSGetSamplers( 0, 1, previousSampler0.GetAddressOf() );
     context->PSGetSamplers( 1, 1, previousSampler1.GetAddressOf() );
@@ -171,6 +402,8 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
         ? engine->DynamicWorldCubemap->GetShaderResView().Get()
         : nullptr;
     context->PSSetShaderResources( 8, 1, &reflectionCubeSRV );
+    ID3D11ShaderResourceView* depthHierarchySRV = depthHierarchyReady ? m_WetDepthHierarchySRV.Get() : nullptr;
+    context->PSSetShaderResources(9, 1, &depthHierarchySRV);
     ID3D11SamplerState* samplers[3] = { engine->GetClampSamplerState(), shadowMaps->GetShadowmapSampler(), engine->GetCubeSamplerState() };
     context->PSSetSamplers( 0, 3, samplers );
     engine->SetDefaultStates();
@@ -184,8 +417,10 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
     engine->SetViewport( ViewportInfo( 0, 0, resolution ) );
     DrawFullScreenQuad();
 
-    ID3D11ShaderResourceView* nullResources[9] = {};
-    context->PSSetShaderResources( 0, 9, nullResources );
+    ID3D11ShaderResourceView* nullResources[10] = {};
+    context->PSSetShaderResources( 0, 10, nullResources );
+    ID3D11ShaderResourceView* restoredHierarchyResource = previousHierarchyResource.Get();
+    context->PSSetShaderResources(9, 1, &restoredHierarchyResource);
     ID3D11SamplerState* restoredSamplers[3] = { previousSampler0.Get(), previousSampler1.Get(), previousSampler2.Get() };
     context->PSSetSamplers( 0, 3, restoredSamplers );
     context->OMSetRenderTargets( 1, previousRTV.GetAddressOf(), previousDSV.Get() );
@@ -372,6 +607,7 @@ XRESULT D3D11PfxRenderer::OnResize( const INT2& newResolution ) {
 
 
     if ( PFX_FSR3 ) PFX_FSR3->Destroy();
+    ReleaseWetGroundDepthHierarchy();
     m_texturePool->Clear(); // textures will be created on demand
     if ( !FeatureLevel10Compatibility ) {
         FX_SMAA->OnResize( newResolution );

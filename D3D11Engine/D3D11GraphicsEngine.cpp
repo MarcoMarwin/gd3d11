@@ -829,6 +829,7 @@ D3D11GraphicsEngine::~D3D11GraphicsEngine() {
     ShadowMaps.reset();
     DynamicSkyCubemap.reset();
     DynamicWorldCubemap.reset();
+    PendingWorldCubemap.reset();
     DynamicWorldDepthBuffer.reset();
     ReflectionCube.Reset();
     GothicDepthBufferStateInfo::DeleteCachedObjects();
@@ -7205,6 +7206,11 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
         GetResolution() );
     CopyDepthStencil();
 
+    const auto& rendererSettings = Engine::GAPI->GetRendererState().RendererSettings;
+    if ( rendererSettings.EnableSSR && PfxRenderer && DepthStencilBufferCopy ) {
+        PfxRenderer->BuildSceneDepthHierarchy( DepthStencilBufferCopy->GetShaderResView().Get() );
+    }
+
     XMMATRIX view = Engine::GAPI->GetViewMatrixXM();
     Engine::GAPI->SetViewTransformXM( view );  // Update view transform
 
@@ -7214,7 +7220,6 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
     SetupVS_ExMeshDrawCall();
     SetupVS_ExConstantBuffer();
 
-    const auto& rendererSettings = Engine::GAPI->GetRendererState().RendererSettings;
     const float totalTime = Engine::GAPI->GetTotalTime();
     WaterAnimationTimeConstantBuffer waterTimes = {};
     // M_TotalTime keeps the existing UV animation alive. Only the vertex-wave
@@ -7409,6 +7414,9 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
             GetContext()->PSSetShaderResources( 9, 1, &nullSRV );
         }
 
+        ID3D11ShaderResourceView* depthHierarchySRV = GetSceneDepthHierarchySRV();
+        GetContext()->PSSetShaderResources( 10, 1, &depthHierarchySRV );
+
         if ( !FeatureLevel10Compatibility ) {
             // MDI path: one MDI call per texture batch
             for ( const auto& batch : waterBatches ) {
@@ -7443,7 +7451,7 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
         }
     }
 
-    GetContext()->PSSetShaderResources( 0, 10, s_nullSRVs );
+    GetContext()->PSSetShaderResources( 0, 11, s_nullSRVs );
 
     GetContext()->OMSetRenderTargets( 1, HDRBackBuffer->GetRenderTargetView().GetAddressOf(),
         DepthStencilBuffer->GetDepthStencilView().Get() );
@@ -10722,6 +10730,32 @@ void D3D11GraphicsEngine::CreateDynamicWorldCubemapResources() {
         LogError() << "Failed to create Dynamic World Cubemap resources!";
     }
 
+    // Same format and resolution as the published cube. Never expose a
+    // partially captured cube with a new origin to the puddle shader.
+    HRESULT hrPending = S_OK;
+    PendingWorldCubemap = std::make_unique<RenderToTextureBuffer>(
+        GetDevice().Get(), cubeResolution, cubeResolution,
+        DXGI_FORMAT_R11G11B10_FLOAT, &hrPending,
+        DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN, 1, 6,
+        D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE );
+    if ( FAILED( hrPending ) || !PendingWorldCubemap
+        || !PendingWorldCubemap->GetShaderResView() ) {
+        PendingWorldCubemap.reset();
+        LogError() << "Failed to create pending world cubemap.";
+    } else {
+        SetDebugName( PendingWorldCubemap->GetTexture().Get(), "Pending World Cubemap" );
+        const float blackColor[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+        for ( int face = 0; face < 6; ++face ) {
+            if ( PendingWorldCubemap->GetRTVCubemapFace( face ) ) {
+                GetContext()->ClearRenderTargetView(
+                    PendingWorldCubemap->GetRTVCubemapFace( face ).Get(), blackColor );
+            }
+        }
+    }
+    m_WorldCubemapCapturePending = false;
+    m_PendingWorldCubemapFaceCount = 0;
+    m_PendingWorldCubemapOrigin = { 0.0f, 0.0f, 0.0f };
+
     HRESULT hrDepth = S_OK;
     DynamicWorldDepthBuffer = std::make_unique<RenderToDepthStencilBuffer>(
         GetDevice().Get(),
@@ -10774,18 +10808,23 @@ static XMVECTOR CalculateDynamicWorldCubemapOrigin() {
 }
 
 /** Renders a single world cubemap face for puddles: sky background followed by surrounding 3D world geometry */
-void D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
+bool D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
     if ( face < 0 || face >= 6 || !DynamicWorldCubemap || !Context || !sky )
-        return;
+        return false;
 
     // Face 3 is -Y (ground beneath feet): flat puddles never sample downward into ground
     if ( face == 3 )
-        return;
+        return false;
 
+    RenderToTextureBuffer* captureTarget = m_WorldCubemapCapturePending
+        ? PendingWorldCubemap.get() : DynamicWorldCubemap.get();
+    if ( !captureTarget || !captureTarget->GetRTVCubemapFace( face )
+        || !DynamicWorldDepthBuffer || !DynamicWorldDepthBuffer->GetDepthStencilView() )
+        return false;
     auto psSkyCube = GetShaderManager().GetPShader( PShaderID::PS_SkyCubemap );
     auto vsPfx = GetShaderManager().GetVShader( VShaderID::VS_PFX );
     if ( !psSkyCube || !vsPfx )
-        return;
+        return false;
 
     auto& rendererState = Engine::GAPI->GetRendererState();
 
@@ -10793,8 +10832,8 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
     // 1. Render Sky & Atmosphere background into world cubemap face
     // ------------------------------------------------------------------
     D3D11_VIEWPORT vp = {};
-    vp.Width = static_cast<float>( DynamicWorldCubemap->GetSizeX() );
-    vp.Height = static_cast<float>( DynamicWorldCubemap->GetSizeY() );
+    vp.Width = static_cast<float>( captureTarget->GetSizeX() );
+    vp.Height = static_cast<float>( captureTarget->GetSizeY() );
     vp.MinDepth = 0.0f;
     vp.MaxDepth = 1.0f;
     Context->RSSetViewports( 1, &vp );
@@ -10846,7 +10885,7 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
     SkyCubemapFaceData faceData = { face, { 0.0f, 0.0f, 0.0f } };
     psSkyCube->GetBuffer( "SkyCubemapFaceBuffer" ).Update( &faceData ).Bind();
 
-    Context->OMSetRenderTargets( 1, DynamicWorldCubemap->GetRTVCubemapFace( face ).GetAddressOf(), nullptr );
+    Context->OMSetRenderTargets( 1, captureTarget->GetRTVCubemapFace( face ).GetAddressOf(), nullptr );
     Context->Draw( 3, 0 );
 
     ID3D11ShaderResourceView* nullSRVs[4]{};
@@ -10858,7 +10897,7 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
     if ( !DynamicWorldDepthBuffer ) {
         ID3D11RenderTargetView* nullRTV = nullptr;
         Context->OMSetRenderTargets( 1, &nullRTV, nullptr );
-        return;
+        return false;
     }
 
     auto psSimpleFF = GetShaderManager().GetPShader( PShaderID::PS_Simple_FF );
@@ -10866,14 +10905,14 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
     if ( !psSimpleFF || !vsEx ) {
         ID3D11RenderTargetView* nullRTV = nullptr;
         Context->OMSetRenderTargets( 1, &nullRTV, nullptr );
-        return;
+        return false;
     }
 
     // Clear depth buffer for this cubemap face
     Context->ClearDepthStencilView( DynamicWorldDepthBuffer->GetDepthStencilView().Get(), D3D11_CLEAR_DEPTH, 1.0f, 0 );
 
     // Bind cubemap face color target and depth buffer
-    Context->OMSetRenderTargets( 1, DynamicWorldCubemap->GetRTVCubemapFace( face ).GetAddressOf(),
+    Context->OMSetRenderTargets( 1, captureTarget->GetRTVCubemapFace( face ).GetAddressOf(),
         DynamicWorldDepthBuffer->GetDepthStencilView().Get() );
 
     // DirectX Cubemap face direction conventions:
@@ -10896,9 +10935,11 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
 
     // For ground-level puddle reflections, center cubemap projection at stable captured origin (~10cm above feet).
     // In Freecam mode (>25m from player), automatically centers at the detached camera.
-    XMVECTOR p = m_WorldCubemapOriginInitialized
-        ? XMLoadFloat3( &m_WorldCubemapCaptureOrigin )
-        : CalculateDynamicWorldCubemapOrigin();
+    XMVECTOR p = m_WorldCubemapCapturePending
+        ? XMLoadFloat3( &m_PendingWorldCubemapOrigin )
+        : ( m_WorldCubemapOriginInitialized
+            ? XMLoadFloat3( &m_WorldCubemapCaptureOrigin )
+            : CalculateDynamicWorldCubemapOrigin() );
 
     XMVECTOR lookAt = XMVectorAdd( p, c_FaceLookDirs[face] );
     XMMATRIX crView = XMMatrixLookAtLH( p, lookAt, c_FaceUpDirs[face] );
@@ -10915,7 +10956,7 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
     if ( !cr.frustum.IsValid() ) {
         ID3D11RenderTargetView* nullRTV = nullptr;
         Context->OMSetRenderTargets( 1, &nullRTV, nullptr );
-        return;
+        return false;
     }
 
     CameraReplacement* prevCameraReplacement = Engine::GAPI->GetCameraReplacementPtr();
@@ -11128,6 +11169,7 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
 
     Engine::GAPI->SetCameraReplacementPtr( prevCameraReplacement );
     Engine::GAPI->SetWorldViewTransform( prevTransformWorld, prevTransformView );
+    return true;
 }
 
 /** Returns true strictly when procedural rain puddles are formed, enabled, and visible */
@@ -11144,7 +11186,7 @@ bool D3D11GraphicsEngine::AreRainPuddlesActive() const {
 
 /** Renders the real-time dynamic 3D world geometry cubemap (used strictly for puddles during rain) */
 void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
-    if ( Engine::IsShuttingDown() || !DynamicWorldCubemap || !Context )
+    if ( Engine::IsShuttingDown() || !DynamicWorldCubemap || !PendingWorldCubemap || !Context )
         return;
 
     auto sky = Engine::GAPI ? Engine::GAPI->GetSky() : nullptr;
@@ -11155,6 +11197,8 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
     // Wenn trocken, vor Pfützenbildung oder nach Abtrocknen: 0% CPU/GPU-Overhead, 0 Draw-Calls.
     if ( !AreRainPuddlesActive() ) {
         m_WorldCubemapWasActive = false;
+        m_WorldCubemapCapturePending = false;
+        m_PendingWorldCubemapFaceCount = 0;
         return;
     }
 
@@ -11170,17 +11214,20 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
     XMVECTOR rawOrigin = CalculateDynamicWorldCubemapOrigin();
     XMVECTOR captureOriginXm = XMLoadFloat3( &m_WorldCubemapCaptureOrigin );
     float distFromCaptureSq = XMVectorGetX( XMVector3LengthSq( rawOrigin - captureOriginXm ) );
-
-    // Detect significant translation (>25m jump, e.g. teleport or freecam detach) or initial state
-    if ( distFromCaptureSq > 2500.0f * 2500.0f || !m_WorldCubemapOriginInitialized ) {
+    const XMVECTOR restartOrigin = m_WorldCubemapCapturePending
+        ? XMLoadFloat3( &m_PendingWorldCubemapOrigin ) : captureOriginXm;
+    const bool largeJump = XMVectorGetX( XMVector3LengthSq( rawOrigin - restartOrigin ) )
+        > 2500.0f * 2500.0f;
+    if ( largeJump || !m_WorldCubemapOriginInitialized ) {
         m_WorldCubemapNeedsFullUpdate = true;
-        m_WorldCubemapOriginInitialized = true;
-        XMStoreFloat3( &m_WorldCubemapCaptureOrigin, rawOrigin );
-    } else if ( distFromCaptureSq > 150.0f * 150.0f ) {
-        // 1.5m Hysteresis grid: Player moved >1.5m from previous capture origin.
-        // Update capture origin. The GPU shader parallax smoothly glides intermediate frames.
-        XMStoreFloat3( &m_WorldCubemapCaptureOrigin, rawOrigin );
     }
+    if ( m_WorldCubemapNeedsFullUpdate
+        || ( !m_WorldCubemapCapturePending && distFromCaptureSq > 150.0f * 150.0f ) ) {
+        XMStoreFloat3( &m_PendingWorldCubemapOrigin, rawOrigin );
+        m_WorldCubemapCapturePending = true;
+        m_PendingWorldCubemapFaceCount = 0;
+    }
+    const bool fullRefresh = m_WorldCubemapNeedsFullUpdate;
 
     // Motion detection: micro-movements of raw origin (>2cm per frame)
     XMVECTOR lastCamPos = XMLoadFloat3( &m_LastWorldCubemapCamPos );
@@ -11293,6 +11340,14 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
         }
     }
 
+    // Translation captures use one frozen origin and cover every active face.
+    // Keep the original front/zenith/idle scheduler for same-origin refreshes.
+    if ( m_WorldCubemapCapturePending && !fullRefresh ) {
+        static const int captureFaces[5] = { 0, 1, 2, 4, 5 };
+        facesToRender[0] = captureFaces[m_PendingWorldCubemapFaceCount];
+        numFacesToRender = 1;
+    }
+
     if ( numFacesToRender == 0 )
         return;
 
@@ -11318,11 +11373,25 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
 
     // Scheduled Faces rendern:
     for ( int i = 0; i < numFacesToRender; ++i ) {
-        RenderDynamicWorldCubemapFace( facesToRender[i], sky );
+        if ( !RenderDynamicWorldCubemapFace( facesToRender[i], sky ) ) {
+            m_WorldCubemapNeedsFullUpdate = true;
+            break;
+        }
+        if ( m_WorldCubemapCapturePending ) {
+            ++m_PendingWorldCubemapFaceCount;
+        }
     }
 
     // Clean up texture bindings to prevent hazards
     Context->PSSetShaderResources( 0, 16, nullSRVs16 );
+
+    if ( m_WorldCubemapCapturePending && m_PendingWorldCubemapFaceCount == 5 ) {
+        DynamicWorldCubemap.swap( PendingWorldCubemap );
+        m_WorldCubemapCaptureOrigin = m_PendingWorldCubemapOrigin;
+        m_WorldCubemapOriginInitialized = true;
+        m_WorldCubemapCapturePending = false;
+        m_PendingWorldCubemapFaceCount = 0;
+    }
 
     // Restore render target(s) and depth stencil
     Context->OMSetRenderTargets( D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, oldRTVs, oldDSV );
@@ -11369,6 +11438,10 @@ XRESULT D3D11GraphicsEngine::ReloadShaders( ShaderCategory categories ) {
 /** Returns the line renderer object */
 BaseLineRenderer* D3D11GraphicsEngine::GetLineRenderer() {
     return LineRenderer.get();
+}
+
+ID3D11ShaderResourceView* D3D11GraphicsEngine::GetSceneDepthHierarchySRV() const {
+    return PfxRenderer ? PfxRenderer->GetSceneDepthHierarchySRV() : nullptr;
 }
 
 /** Renders the shadowmaps for a pointlight */

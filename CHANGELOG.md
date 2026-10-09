@@ -1,3 +1,21 @@
+## Build 267
+- **Globales Hi-Z (Hierarchical-Z) SSR-System für Wasser & nassen Boden (`D3D11Engine/D3D11GraphicsEngine.cpp`, `D3D11PfxRenderer.cpp/.h`, `SSR.h`, `PS_Water.hlsl`, `PS_PFX_WetGroundSSR.hlsl`):**
+  - *Zentraler Tiefenpyramiden-Pass (`BuildSceneDepthHierarchy`):*
+    - Die Erzeugung der konservativen Reversed-Z-Tiefenpyramide wurde aus der lokalen Regenpfützen-Logik in einen zentralen, wiederverwendbaren Engine-Pass überführt.
+    - Frame-Caching (`m_DepthHierarchyBuiltThisFrame`): Die Pyramide wird maximal 1x pro Frame berechnet. Alle nachfolgenden Passes (Wasser -> Nassboden/Pfützen) greifen mit 0 ms Zusatzaufwand auf dieselbe Hierarchie zu.
+    - Fallback-Sicherheit: Fällt die Pyramide aus oder ist der Buffer nicht gebunden, fallen alle Shader nahtlos und crashfrei auf lineares SSR zurück.
+  - *Hi-Z Wasser-Reflexionen (`PS_Water.hlsl`):*
+    - Beseitigung der starren 24-Schritte-Schleife mit 12,5 m Sprungdistanz.
+    - Neuer hierarchischer DDA-Raymarcher mit 48 Schritten: Weite, leere Wasserflächen werden in 2-3 Mip-Sprüngen übersprungen; nahe Schwimmer (Held, NPCs), Schiffe, Hafenmauern und Stege werden randscharf auf Pixelebene getroffen.
+    - Präzise Miss-Klassifikation: Aufwärts gerichtete Strahlen spiegeln Himmel (`SSR_TRACE_SKY`); verdeckte Geometrie und interne Misses nutzen saubere Wasserrefraktion/Grundton statt Himmelslöchern.
+  - *Vereinheitlichtes Nassboden- & Pfützen-SSR (`PS_PFX_WetGroundSSR.hlsl`):*
+    - `TraceWetMaterialSSR` (nasses Pflaster/Fels) und `TracePuddleGeometrySSR` (Pfützen) teilen sich die globale Hierarchie und den gemeinsamen Tracer in `SSR.h`.
+    - Das Schrittbudget für Pfützen wurde von ungemessenen 384 Schritten auf stabile 48-64 Schritte gestrafft, was Frametime-Spikes zuverlässig verhindert.
+    - Scharfe Spielfiguren- & NPC-Reflexionen im Nahbereich mit sanftem Auslauf direkt aus `TX_Scene`.
+    - Unangetastete 3D-Welt-Cubemap als stabiles Fundament mit GPU-Parallaxe und artefaktfreiem Blend-Verhalten ohne Himmelslecks oder Gating-Sprünge.
+  - *Shader-Synchronisation:*
+    - `SSR.h`, `PS_Water.hlsl` und `PS_PFX_WetGroundSSR.hlsl` bitidentisch zwischen Source-Tree und `System/GD3D11/Shaders/` synchronisiert.
+
 ## Build 266
 - **Geometrie-Cubemap Performance-Drosselung & Anti-Popping-Glättung (`D3D11Engine/D3D11GraphicsEngine.cpp`, `PS_PFX_WetGroundSSR.hlsl`):**
   - *Kadenz-Halbierung bei Bewegung (Maximal 1 Face pro Frame):*

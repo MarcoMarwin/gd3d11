@@ -410,6 +410,7 @@ public:
     std::unique_ptr<D3D11Effect> Effects;
 
     D3D11PfxRenderer* GetPfxRenderer() const { return PfxRenderer.get(); }
+    ID3D11ShaderResourceView* GetSceneDepthHierarchySRV() const;
     D3D11Texture* GetDistortionTexture() const { return DistortionTexture.get(); }
     D3D11Texture* GetBlueNoiseTexture() const { return BlueNoiseTexture.get(); }
     D3D11Texture* GetWhiteTexture() const { return WhiteTexture.get(); }
@@ -538,6 +539,10 @@ public:
 
     /** Dynamic World/Geometry Cubemap (strictly for puddles/WetGround SSR during rain) */
     std::unique_ptr<RenderToTextureBuffer> DynamicWorldCubemap;
+    std::unique_ptr<RenderToTextureBuffer> PendingWorldCubemap;
+    DirectX::XMFLOAT3 m_PendingWorldCubemapOrigin = { 0.0f, 0.0f, 0.0f };
+    bool m_WorldCubemapCapturePending = false;
+    unsigned int m_PendingWorldCubemapFaceCount = 0;
     std::unique_ptr<RenderToDepthStencilBuffer> DynamicWorldDepthBuffer;
     bool m_WorldCubemapNeedsFullUpdate = true;
     bool m_WorldCubemapWasActive = false;
@@ -549,7 +554,7 @@ public:
     DirectX::XMFLOAT3 GetDynamicWorldCubemapCaptureOrigin() const;
     void CreateDynamicWorldCubemapResources();
     void RenderDynamicWorldCubemap();
-    void RenderDynamicWorldCubemapFace( int face, GSky* sky );
+    bool RenderDynamicWorldCubemapFace( int face, GSky* sky );
     bool AreRainPuddlesActive() const;
 private:
     struct FrameGeometryCache;
