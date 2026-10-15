@@ -7550,10 +7550,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
                         continue;
                     }
 
-                    const int alphaFunc = meshInfoByKey->first.Material ? meshInfoByKey->first.Material->GetAlphaFunc() : zMAT_ALPHA_FUNC_NONE;
-                    const bool materialAlphaTest = meshInfoByKey->first.Material && (meshInfoByKey->first.Material->HasAlphaTest()
-                        || (alphaFunc == zMAT_ALPHA_FUNC_MAT_DEFAULT && meshInfoByKey->first.Material->GetTexture()->HasAlphaChannel()));
-                    if ( materialAlphaTest && meshInfoByKey->first.Material->GetTexture()->HasAlphaChannel() ) {
+                    if ( meshInfoByKey->first.Material->HasAlphaTest() || meshInfoByKey->first.Material->GetTexture()->HasAlphaChannel() ) {
                         if ( alphaRef > 0.0f && meshInfoByKey->first.Material->GetTexture()->CacheIn( 0.6f ) == zRES_CACHED_IN ) {
                             void* engineTex = meshInfoByKey->first.Material->GetTexture()->GetSurface()->GetEngineTexture();
                             if ( lastTex != engineTex ) {
@@ -7615,10 +7612,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
                         bool isAlpha = false;
                         // Bind texture
                         if ( meshInfoByKey->first.Material && meshInfoByKey->first.Material->GetTexture() ) {
-                            const int alphaFunc = meshInfoByKey->first.Material->GetAlphaFunc();
-                            const bool materialAlphaTest = meshInfoByKey->first.Material->HasAlphaTest()
-                                || (alphaFunc == zMAT_ALPHA_FUNC_MAT_DEFAULT && meshInfoByKey->first.Material->GetTexture()->HasAlphaChannel());
-                            if ( materialAlphaTest && meshInfoByKey->first.Material->GetTexture()->HasAlphaChannel() ) {
+                            if ( meshInfoByKey->first.Material->HasAlphaTest() || meshInfoByKey->first.Material->GetTexture()->HasAlphaChannel() ) {
                                 if ( alphaRef > 0.0f &&
                                     meshInfoByKey->first.Material->GetTexture()->CacheIn( 0.6f ) ==
                                     zRES_CACHED_IN ) {
@@ -7731,10 +7725,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
             for ( auto const& materialMesh : vobInfo->VisualInfo->Meshes ) {
                 bool isAlpha = false;
                 if ( materialMesh.first && materialMesh.first->GetTexture() ) {
-                    const int alphaFunc = materialMesh.first->GetAlphaFunc();
-                    const bool materialAlphaTest = materialMesh.first->HasAlphaTest()
-                        || (alphaFunc == zMAT_ALPHA_FUNC_MAT_DEFAULT && materialMesh.first->GetTexture()->HasAlphaChannel());
-                    if ( materialAlphaTest && materialMesh.first->GetTexture()->HasAlphaChannel()
+                    if ( materialMesh.first->GetTexture()->HasAlphaChannel()
                         && materialMesh.first->GetTexture()->CacheIn( 0.6f ) == zRES_CACHED_IN && alphaRef > 0.0f ) {
                         isAlpha = true;
                         if ( !linearDepth && lastBoundTexture == nullptr ) {
@@ -7971,10 +7962,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
                         continue;
                     }
 
-                    const int alphaFunc = meshInfoByKey->first.Material ? meshInfoByKey->first.Material->GetAlphaFunc() : zMAT_ALPHA_FUNC_NONE;
-                    const bool materialAlphaTest = meshInfoByKey->first.Material && (meshInfoByKey->first.Material->HasAlphaTest()
-                        || (alphaFunc == zMAT_ALPHA_FUNC_MAT_DEFAULT && meshInfoByKey->first.Material->GetTexture() && meshInfoByKey->first.Material->GetTexture()->HasAlphaChannel()));
-                    if ( materialAlphaTest && meshInfoByKey->first.Material->GetTexture() && meshInfoByKey->first.Material->GetTexture()->HasAlphaChannel() ) {
+                    if ( meshInfoByKey->first.Material->HasAlphaTest() || (meshInfoByKey->first.Material->GetTexture() && meshInfoByKey->first.Material->GetTexture()->HasAlphaChannel()) ) {
                         if ( alphaRef > 0.0f && meshInfoByKey->first.Material->GetTexture()->CacheIn(
                             0.6f ) == zRES_CACHED_IN ) {
                             lastTex = meshInfoByKey->first.Material->GetTexture()->GetSurface()->GetEngineTexture();
@@ -8035,10 +8023,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
                         bool isAlpha = false;
                         // Bind texture
                         if ( meshInfoByKey->first.Material && meshInfoByKey->first.Material->GetTexture() ) {
-                            const int alphaFunc = meshInfoByKey->first.Material->GetAlphaFunc();
-                            const bool materialAlphaTest = meshInfoByKey->first.Material->HasAlphaTest()
-                                || (alphaFunc == zMAT_ALPHA_FUNC_MAT_DEFAULT && meshInfoByKey->first.Material->GetTexture()->HasAlphaChannel());
-                            if ( materialAlphaTest && meshInfoByKey->first.Material->GetTexture()->HasAlphaChannel() ) {
+                            if ( meshInfoByKey->first.Material->HasAlphaTest() || meshInfoByKey->first.Material->GetTexture()->HasAlphaChannel() ) {
                                 if ( alphaRef > 0.0f &&
                                     meshInfoByKey->first.Material->GetTexture()->CacheIn( 0.6f ) ==
                                     zRES_CACHED_IN ) {
@@ -8153,10 +8138,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
             for ( auto const& materialMesh : vobInfo->VisualInfo->Meshes ) {
                 bool isAlpha = false;
                 if ( materialMesh.first && materialMesh.first->GetTexture() ) {
-                    const int alphaFunc = materialMesh.first->GetAlphaFunc();
-                    const bool materialAlphaTest = materialMesh.first->HasAlphaTest()
-                        || (alphaFunc == zMAT_ALPHA_FUNC_MAT_DEFAULT && materialMesh.first->GetTexture()->HasAlphaChannel());
-                    if ( materialAlphaTest && materialMesh.first->GetTexture()->HasAlphaChannel()
+                    if ( materialMesh.first->GetTexture()->HasAlphaChannel()
                         && materialMesh.first->GetTexture()->CacheIn( 0.6f ) == zRES_CACHED_IN && alphaRef > 0.0f ) {
                         isAlpha = true;
                         if ( !linearDepth && lastBoundTexture == nullptr ) {
@@ -8379,9 +8361,7 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh_Indirect(
                     continue;
 
                 zCTexture* tex = material->GetTexture();
-                const bool materialAlphaTest = material->HasAlphaTest()
-                    || (alphaFunc == zMAT_ALPHA_FUNC_MAT_DEFAULT && tex && tex->HasAlphaChannel());
-                const bool alphaTest = materialAlphaTest && tex && tex->HasAlphaChannel() && alphaRef > 0.0f;
+                const bool alphaTest = tex && tex->HasAlphaChannel() && alphaRef > 0.0f;
                 if ( alphaTest && tex->CacheIn( 0.6f ) != zRES_CACHED_IN )
                     continue;
                 appendCaster( mesh, tex, alphaTest );
@@ -8510,9 +8490,7 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh(
                     continue;
 
                 zCTexture* tex = material->GetTexture();
-                const bool materialAlphaTest = material->HasAlphaTest()
-                    || (alphaFunc == zMAT_ALPHA_FUNC_MAT_DEFAULT && tex && tex->HasAlphaChannel());
-                const bool alphaTest = materialAlphaTest && tex && tex->HasAlphaChannel() && alphaRef > 0.0f;
+                const bool alphaTest = tex && tex->HasAlphaChannel() && alphaRef > 0.0f;
                 if ( alphaTest && tex->CacheIn( 0.6f ) != zRES_CACHED_IN )
                     continue;
                 appendCaster( meshPair.second, tex, alphaTest );
@@ -8991,12 +8969,9 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
                 continue;
             }
 
-            const int alphaFunc = meshKey.Material ? meshKey.Material->GetAlphaFunc() : zMAT_ALPHA_FUNC_NONE;
-            const bool materialAlphaTest = meshKey.Material && (meshKey.Material->HasAlphaTest()
-                || (alphaFunc == zMAT_ALPHA_FUNC_MAT_DEFAULT && tx && tx->HasAlphaChannel()));
-            const bool requiresAlphaTesting = alphaRef > 0.0f && tx && tx->HasAlphaChannel() && materialAlphaTest;
-            const bool isAlpha = indoorWindowGlass || requiresAlphaTesting;
-            const bool bindTexture = isAlpha || (tx && colorWritesEnabled);
+            bool bindTexture = tx
+                && (indoorWindowGlass || tx->HasAlphaChannel() || colorWritesEnabled || meshKey.Material->HasAlphaTest());
+            const bool isAlpha = bindTexture;
 
             // Bind texture
             if ( bindTexture ) {

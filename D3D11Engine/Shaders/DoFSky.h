@@ -90,7 +90,7 @@ float4 DoFUpsampleBlur( Texture2D blurTex, SamplerState ss, float2 uv, bool skyP
     float4 isSky = step( DOF_SKY_ALPHA_MIN, a );
 
     float4 w = skyPixel
-        ? bilinear * lerp( smoothstep( 0.0f, 1.0f, saturate( a ) ), a - DOF_SKY_ALPHA_BASE, isSky )
+        ? bilinear * ( isSky > 0.5f ? saturate( a - DOF_SKY_ALPHA_BASE ) : 0.0f )
         : bilinear * lerp( 1.0f, 1e-3f, isSky ); // sky texels only as a fallback for thin geometry
     float wSum = dot( w, 1.0f );
     if ( wSum <= 0.0f )

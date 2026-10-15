@@ -1,4 +1,4 @@
-﻿#include "pch.h"
+#include "pch.h"
 #include "D3D11PFX_DepthOfField.h"
 #include "Engine.h"
 #include "D3D11GraphicsEngine.h"
@@ -320,8 +320,8 @@ XRESULT D3D11PFX_DepthOfField::Render( ID3D11ShaderResourceView* backbuffer, ID3
     // --- Pass 1: Half-res bokeh blur ---
     const INT2 res = resolution;
     const INT2 halfResolution( std::max( 1, res.x / 2 ), std::max( 1, res.y / 2 ) );
-    DXGI_FORMAT bbufferFormat = engine->GetBackBufferFormat();
-    auto halfBuffer = FxRenderer->GetTexturePool()->Acquire( TexturePool::Description{ halfResolution.x, halfResolution.y, bbufferFormat } );
+    const DXGI_FORMAT halfFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    auto halfBuffer = FxRenderer->GetTexturePool()->Acquire( TexturePool::Description{ halfResolution.x, halfResolution.y, halfFormat } );
     if ( !halfBuffer || !halfBuffer->GetRenderTargetView().Get() || !halfBuffer->GetShaderResView().Get() ) {
         engine->GetContext()->RSSetViewports( 1, &oldVP );
         engine->GetContext()->OMSetRenderTargets( 1, oldRTV.GetAddressOf(), oldDSV.Get() );
@@ -444,8 +444,8 @@ XRESULT D3D11PFX_DepthOfField::RenderCS( ID3D11ShaderResourceView* backbuffer, I
 
     // --- Pass 1: Half-res bokeh blur ---
     const INT2 halfResolution( std::max( 1, res.x / 2 ), std::max( 1, res.y / 2 ) );
-    DXGI_FORMAT bbufferFormat = engine->GetBackBufferFormat();
-    auto halfBuffer = FxRenderer->GetTexturePool()->Acquire( TexturePool::Description{ halfResolution.x, halfResolution.y, bbufferFormat, D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE } );
+    const DXGI_FORMAT halfFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    auto halfBuffer = FxRenderer->GetTexturePool()->Acquire( TexturePool::Description{ halfResolution.x, halfResolution.y, halfFormat, D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE } );
     auto blurCS = engine->GetShaderManager().GetCShader( rendererSettings.DoFGaussBlur ? CShaderID::CS_PFX_DoF_Gauss : CShaderID::CS_PFX_DoF );
     if ( !blurCS || !halfBuffer || !halfBuffer->GetUnorderedAccessView().Get() || !halfBuffer->GetShaderResView().Get() ) {
         context->CSSetShader( nullptr, nullptr, 0 );
@@ -474,6 +474,7 @@ XRESULT D3D11PFX_DepthOfField::RenderCS( ID3D11ShaderResourceView* backbuffer, I
     context->CSSetShaderResources( 0, 5, nullSRVs );
 
     // --- Pass 2: Full-res composite ---
+    const DXGI_FORMAT bbufferFormat = engine->GetBackBufferFormat();
     auto compositeBuffer = FxRenderer->GetTexturePool()->Acquire( TexturePool::Description{ res.x, res.y, bbufferFormat, D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE } );
     auto compositeCS = engine->GetShaderManager().GetCShader( CShaderID::CS_PFX_DoF_Composite );
     if ( !compositeCS || !compositeBuffer || !compositeBuffer->GetUnorderedAccessView().Get() || !compositeBuffer->GetShaderResView().Get() ) {

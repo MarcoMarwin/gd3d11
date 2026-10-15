@@ -129,6 +129,7 @@ void CSMain( uint3 DTid : SV_DispatchThreadID )
     TX_Depth.GetDimensions( depthSize.x, depthSize.y );
     float2 dtexel = 1.0f / depthSize;
 
+    // Bilinear depth sample matches Kirides reference and provides smooth sub-pixel anti-aliasing along silhouettes
     float depthC = TX_Depth.SampleLevel( SS_Linear, texcoord, 0 ).r;
 
     // Sky: never blurred itself, only covered by the spill of nearby blurred geometry.

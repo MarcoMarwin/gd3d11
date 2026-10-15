@@ -1,3 +1,28 @@
+## Build 270
+- **Korrektur des Schatten-Renderings für Alpha- und Vegetationsflächen (`D3D11Engine/D3D11GraphicsEngine.cpp`):**
+  - *Behebung der soliden Schattenvierecke / harten Quad-Schatten bei Gras, Laub und VOB-Pflanzen:*
+    - In Build 269 führte eine zu strikte Prüfung des ZenGin-Materialstatus (`material->HasAlphaTest() || (alphaFunc == zMAT_ALPHA_FUNC_MAT_DEFAULT && tex->HasAlphaChannel())`) dazu, dass viele Vegetations-, Gras- und Alphatest-Objekte fälschlicherweise als opaque Geometrie eingestuft wurden.
+    - Ursache: In Gothic 2 besitzen ZenGin-Materialien für Gras, Laub und VOB-Foliage fast durchgängig `alphaFunc == zMAT_ALPHA_FUNC_NONE`, während die Schnittmaske rein über den Textur-Alphakanal mit `alphaRef > 0.0f` definiert wird.
+    - Dadurch wurde der Pixel-Shader im Schattenpass ungebunden (`Context->PSSetShader(nullptr, nullptr, 0)`), wodurch der Hardware-Rasterizer das vollständige Polygon-Rechteck in die Schattenkarte eintrug, statt die transparenten Bereiche auszusparen.
+  - *Wiederherstellung des fehlerfreien Scherenschnitt-Schattenwurfs:*
+    - Die Prüfung wurde an allen 9 Renderpfaden (CSM Kaskaden, World Around, World Around Layered, World Shadow, Direct/Indirect World Mesh Shadow Passes) restauriert: Besitzt die gebundene Textur einen Alphakanal (`tx->HasAlphaChannel() && alphaRef > 0.0f`) oder fordert das Material explizit Alphatest, bindet die Pipeline zuverlässig den Pixel-Shader und führt den Alpha-Clip durch.
+    - Gras, Baumkronen, Blattwerk und Zäune werfen wieder detailgetreue Schattenkonturen; opake Geometrie (Häuser, Mauern, Felsen, Terrain) ohne Alphakanal nutzt weiterhin performant den hardwarebeschleunigten Fast-Depth-Pfad.
+- **Wiederherstellung der weichen Bokeh-Himmelsübergänge im Depth of Field (`D3D11PFX_DepthOfField.cpp`, `DoFSky.h`, `CS_PFX_DoF.hlsl`, `PS_PFX_DoF.hlsl`, `CS_PFX_DoF_Composite.hlsl`, `PS_PFX_DoF_Composite.hlsl`):**
+  - *Beseitigung des dunklen Schatten-/Halo-Bandes am Himmelsrand:*
+    - In Kirides' `DoFUpsampleBlur` griff für Himmels-Pixel (`skyPixel == true`) bei Nachbar-Texeln mit `isSky == 0` fälschlicherweise `smoothstep(0.0f, 1.0f, saturate(a))`. Bei Hintergrundgeometrie (Berge mit CoC 1.0) oder Texturen ohne Alphakanal (`a == 1.0f`) führte dies dazu, dass Geometrie-Texel mit vollem Gewicht 1.0 in den Himmels-Spill eingesaugt wurden und der Composite-Pass die dunkle Geometriefarbe mit 100 % Deckkraft in den blauen Himmel zeichnete.
+    - Präzisierung der Gewichtung in `DoFSky.h`: Himmels-Pixel gewichten ausschließlich echte Himmels-Texel mit berechnetem Bokeh-Spill (`isSky > 0.5f ? saturate(a - DOF_SKY_ALPHA_BASE) : 0.0f`), während Geometrie-Texel strikt ignoriert werden. Dadurch bleibt der freie Himmel stets absolut sauber, ohne jegliche Halo-, Schmutz- oder Dunkelränder.
+  - *Weiche Kantenüberblendung nach Kirides-Vorbild im Composite-Pass:*
+    - Im Composite-Pass wird die Tiefe am Horizont nun wieder bilinear abgetastet (`TX_Depth.Sample(SS_Linear, ...)`), was exakt wie bei Kirides eine kontinuierliche Subpixel-Glättung der Horizontkontur gewährleistet.
+  - *Nahtloses Zusammenfließen von Geometrieblurs und Himmel:*
+    - In der 48-Tap-Spiral-Unschärfe (`CS_PFX_DoF.hlsl` / `PS_PFX_DoF.hlsl`) werden Himmels-Samples als unendliche Hintergrunddistanz (`1e6f`, CoC = 1.0f, wie bei Kirides) gewertet. Das Himmelslicht fließt weich in den Rand der unscharfen Berg- und Baumkronen-Silhouetten ein, sodass die Kanten optisch natürlich zerfließen.
+- **F11-Menü: Dynamische Button-Skalierung für „Erweitert ...“ (`D3D11Engine/ImGuiShim.cpp`):**
+  - *Behebung abgeschnittener Beschriftungen in Polnisch und Russisch:*
+    - Der Button „Erweitert ...“ / „Advanced ...“ besaß bisher eine fest verdrahtete Breite von 125 Pixeln (`advancedButtonWidth = 125.0f`).
+    - Längere Übersetzungen wie Polnisch (`Zaawansowane ...`) und Russisch (`Дополнительно...`) überstiegen diese Grenze, wodurch Dear ImGui den Text am rechten Buttonrand abschnitt.
+    - Gleichzeitig wurde der Versions-Header von `"D3D11-Version 18.0"` auf das kompakte `"v18.0"` gestrafft, was im Kopfbereich über 80 Pixel zusätzlichen Freiraum schafft.
+    - Die Buttonbreite wird nun dynamisch anhand der tatsächlichen Textbreite inklusive Frame-Padding berechnet (`std::max( 125.0f, advancedButtonTextWidth + style.FramePadding.x * 2.0f + 8.0f )`) und harmonisch zentriert im Freiraum zwischen Sprach-Auswahl und Versionsanzeige platziert.
+    - Alle Sprachen (Englisch, Deutsch, Polnisch, Russisch) werden vollständig, ohne Textkürzung und ohne Überlappung dargestellt.
+
 ## Build 269
 - **Asynchrones Doppel-Puffer-Logging (`D3D11Engine/Logging.h`, `D3D11Engine/Logging.cpp`, `D3D11Engine/Logger.h`, `D3D11Engine/DLLMain.cpp`, `D3D11Engine/Engine.cpp`):**
   - *Beseitigung von Disk-I/O-Stuttern auf dem Renderthread:*

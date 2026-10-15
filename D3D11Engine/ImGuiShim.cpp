@@ -1196,7 +1196,7 @@ void ImGuiShim::RenderSettingsWindow()
             }
         }
 
-        const std::string versionText = std::string( Tr( "D3D11 Version ", u8"D3D11-Version ", u8"Wersja D3D11 ", u8"\u0412\u0435\u0440\u0441\u0438\u044F D3D11 " ) ) + VERSION_NUMBER;
+        const std::string versionText = std::string( "v" ) + VERSION_NUMBER;
         const ImVec2 versionTextSize = ImGui::CalcTextSize( versionText.c_str() );
 
         const float topHeaderGap = style.ItemSpacing.x;
@@ -1270,14 +1270,21 @@ void ImGuiShim::RenderSettingsWindow()
             0.0f, ImGui::GetWindowContentRegionMax().x - f11CloseButtonSize );
         const float f11VersionStartX = std::max(
             0.0f, f11CloseButtonX - topHeaderGap - versionTextSize.x );
-        const char* advancedButtonText = Tr( "Advanced ...", u8"Erweitert ...", u8"Zaawansowane...", u8"\u0414\u043E\u043F\u043E\u043B\u043D\u0438\u0442\u0435\u043B\u044C\u043D\u043E..." );
-        const float advancedButtonWidth = 125.0f;
+        const char* advancedButtonText = Tr(
+            "Advanced ...",
+            u8"Erweitert ...",
+            u8"Zaawansowane ...",
+            u8"\u0414\u043E\u043F\u043E\u043B\u043D\u0438\u0442\u0435\u043B\u044C\u043D\u043E..." );
+        const float advancedButtonTextWidth = ImGui::CalcTextSize( advancedButtonText ).x;
+        const float advancedButtonWidth = std::max(
+            125.0f, advancedButtonTextWidth + style.FramePadding.x * 2.0f + 8.0f );
         const float languageComboEndX = ImGui::GetItemRectMax().x;
         const float languageComboEndLocalX = languageComboEndX - ImGui::GetWindowPos().x;
-        const float advancedButtonX = std::max(
-            languageComboEndLocalX,
-            languageComboEndLocalX
-                + ( f11VersionStartX - languageComboEndLocalX - advancedButtonWidth ) * 0.5f );
+        const float advancedButtonStartX = languageComboEndLocalX + topHeaderGap;
+        const float advancedButtonMaxX = f11VersionStartX - topHeaderGap;
+        const float advancedButtonAvailableWidth = std::max( 0.0f, advancedButtonMaxX - advancedButtonStartX );
+        const float advancedButtonX = advancedButtonStartX
+            + std::max( 0.0f, ( advancedButtonAvailableWidth - advancedButtonWidth ) * 0.5f );
         ImGui::SameLine( 0.0f, 0.0f );
         ImGui::SetCursorPosX( advancedButtonX );
         if ( ImGui::Button( advancedButtonText, ImVec2( advancedButtonWidth, 0.0f ) ) ) {

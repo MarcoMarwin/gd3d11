@@ -167,7 +167,7 @@ void CSMain( uint3 DTid : SV_DispatchThreadID )
         float sampleDepth = TX_Depth.SampleLevel( SS_Linear, sampleUV, 0 ).r;
 
         float r2 = dot( offset, offset );
-        float weight = IsSkyDepth( sampleDepth ) ? 0.0f : exp( -r2 * 3.0f );
+        float weight = exp( -r2 * 3.0f );
 
         colorAccum += sampleColor * weight;
         weightAccum += weight;
@@ -186,11 +186,9 @@ void CSMain( uint3 DTid : SV_DispatchThreadID )
 
         float3 sampleColor = TX_Scene.SampleLevel( SS_Linear, sampleUV, 0 ).rgb;
         float sampleDepth = TX_Depth.SampleLevel( SS_Linear, sampleUV, 0 ).r;
-        if ( IsSkyDepth( sampleDepth ) )
-            continue;
-
-        float sampleLinear = CameraDistanceFromDepth( sampleDepth, sampleUV );
-        float sampleCoC = ComputeCoC( sampleLinear, focusDepth, sampleUV );
+        const bool isSkySample = IsSkyDepth( sampleDepth );
+        float sampleLinear = isSkySample ? 1e6f : CameraDistanceFromDepth( sampleDepth, sampleUV );
+        float sampleCoC = isSkySample ? 1.0f : ComputeCoC( sampleLinear, focusDepth, sampleUV );
 
         float weight = ( sampleCoC >= length( offset ) * centerCoC ) ? 1.0f : sampleCoC;
 
