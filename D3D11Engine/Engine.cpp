@@ -71,6 +71,7 @@ namespace Engine {
         if ( Engine::WorkerThreadPool ) {
             Engine::WorkerThreadPool->shutdown();
         }
+        Logging::Flush();
     }
 
 };

@@ -583,6 +583,7 @@ BOOL WINAPI DllMain( HINSTANCE hInst, DWORD reason, LPVOID lpvReserved ) {
         }
 
         LogInfo() << "DDRAW Proxy DLL signing off.\n";
+        Logging::Shutdown();
     }
     return TRUE;
 }

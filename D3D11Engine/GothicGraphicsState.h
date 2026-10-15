@@ -551,6 +551,8 @@ struct GothicRendererSettings {
     enum E_D3D11Language {
         D3D11_LANGUAGE_ENGLISH = 0,
         D3D11_LANGUAGE_GERMAN = 1,
+        D3D11_LANGUAGE_POLISH = 2,
+        D3D11_LANGUAGE_RUSSIAN = 3,
     };
 
     // Runtime state only. UserSettings.ini persists AntiAliasingMode, from
@@ -1010,6 +1012,8 @@ struct GothicRendererSettings {
         switch ( language ) {
         case static_cast<int>( E_D3D11Language::D3D11_LANGUAGE_ENGLISH ):
         case static_cast<int>( E_D3D11Language::D3D11_LANGUAGE_GERMAN ):
+        case static_cast<int>( E_D3D11Language::D3D11_LANGUAGE_POLISH ):
+        case static_cast<int>( E_D3D11Language::D3D11_LANGUAGE_RUSSIAN ):
             return static_cast<E_D3D11Language>( language );
         default:
             return E_D3D11Language::D3D11_LANGUAGE_ENGLISH;

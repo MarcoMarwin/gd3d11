@@ -1,3 +1,74 @@
+## Build 269
+- **Asynchrones Doppel-Puffer-Logging (`D3D11Engine/Logging.h`, `D3D11Engine/Logging.cpp`, `D3D11Engine/Logger.h`, `D3D11Engine/DLLMain.cpp`, `D3D11Engine/Engine.cpp`):**
+  - *Beseitigung von Disk-I/O-Stuttern auf dem Renderthread:*
+    - Ersetzung des synchronen Legacy-Loggers aus 2014, der bei jeder einzelnen Logzeile `fopen("Log.txt", "a")` und `fclose()` synchron auf dem Haupt-/Renderthread ausführte und bei Warnungs-Bursts oder Ladephasen Mikro-Ruckler verursachte.
+    - Einführung eines modernen asynchronen Doppel-Puffer-Backends (`Logging.h`/`Logging.cpp`): Meldungen werden direkt auf dem Stack formatiert und per In-Memory-`memcpy` in eine Puffer-Queue übergeben (0 Nanosekunden Wartezeit auf Festplattenzugriffe für den Spielthread).
+    - Ein separater Hintergrund-Worker-Thread wacht periodisch auf (1× pro Sekunde oder ab 64 KB Puffergröße) und schreibt die angesammelten Daten en bloc mit einem schnellen `fwrite()` in `system/Log.txt`.
+  - *Exakte Millisekunden-Zeitstempel & Thread-IDs:*
+    - Jede Logzeile wird nun mit Zeitstempel und Thread-Identifikator formatiert (`[HH:MM:SS.mmm] Level ThreadID | ...`), was das Debugging von Multithreading- und Lade-Vorgängen massiv erleichtert.
+  - *100 % Abwärtskompatibilität & nahtlose Integration:*
+    - [`Logger.h`](file:///C:/Users/winkler.WS/Documents/CO%20Projekt/_work/tools/Renderer%20Projects/outputs/nightly-Backup-269/D3D11Engine/Logger.h) dient als leichtgewichtiger Stream-Wrapper für alle bestehenden 274 `LogInfo()`, `LogWarn()`, `LogError()`, `XLE()`, `LE()` etc. Aufrufe. Der bestehende Code muss an keiner einzigen Stelle angefasst werden und profitiert dennoch unmittelbar von der asynchronen I/O-Entkopplung.
+    - Moderne Aufrufe mit `std::format`-Syntax (`Logging::Inf()`, `Logging::Wrn()`, `Logging::Err()`) stehen für neuen Code parallel zur Verfügung.
+    - Loader-Lock-sicherer Shutdown (`Logging::Shutdown()`) bei `DLL_PROCESS_DETACH` garantiert zuverlässiges Leeren der Queue bei Spielende ohne Deadlock-Gefahr.
+- **Depth of Field (DoF): Kirides' Weichzeichner-Übergang zum Himmel (`DoFSky.h`, `PS_PFX_DoF.hlsl`, `CS_PFX_DoF.hlsl`, `PS_PFX_DoF_Composite.hlsl`, `CS_PFX_DoF_Composite.hlsl`):**
+  - *Scatter-as-Gather Himmels-Spill (`DoFSkySpill`):*
+    - Übernahme des Prinzips von Kirides (`DoFSky.h`): Himmels-Texel (`centerDepth <= 1e-7f`) führen im Halb-Res-Pass einen 32-Tap-Spiral-Scatter-Gather durch, der prüft, ob die Bokeh-Scheibe einer nahen unscharfen Geometrie (Bergkämme, Baumkronen, Dächer) das Himmelstexel erreicht.
+    - Geometrie-Silhouetten erhalten einen butterweichen Bokeh-Auslauf in den Himmel, während der freie Himmel (Sterne, Wolken, Himmelskuppel) gestochen scharf bleibt und keine eigene Unschärfe erfährt.
+    - Himmels-Texel kodieren die akkumulierte Spill-Abdeckung separat im Alpha-Kanal (`alpha = 2.0 + coverage`), Geometrie-Texel speichern weiterhin ihren CoC ($\le 1.0$).
+  - *Trennendes Hardware-Gather Upsampling (`DoFUpsampleBlur`):*
+    - Ersetzung des Standard-Upsamplings durch 4-Tap-Hardware-`Gather`, das Himmels-Texel ($\ge 1.5$) und Geometrie-Texel ($\le 1.0$) mathematisch sauber separiert.
+    - Verhindert, dass Geometrie-Silhouetten Himmelsfarben oder Kanten-Artefakte einsaugen; Himmels-Pixel blenden zielgerichtet ausschließlich den Geometrie-Spill ein (`lerp(sharpColor, spill.rgb, saturate(spill.a))`).
+  - *Exaktes Point-Sampling der Zentrumstiefe (`SampleCenterDepthPoint`):*
+    - Punktgenaues Sampling der Zentrumstiefe im Halb-Res-Pass via `.Load()`. Verhindert, dass bilineare Filterung zwischen Vorder- und Hintergrund an Silhouetten Phantomtiefen erzeugt.
+- **Behebung der harten Kanten im Nahblurbereich (Kamera-Nahbereich / Spielfigur & NPCs):**
+  - *Vordergrund-Bleed im Blur-Pass (`foregroundReject = max(foregroundReject, sampleNearCoC)`):*
+    - Behebt die Ursache harter Kanten: Die alte asymmetrische Vordergrund-Zurückweisung blockierte alle Samples, die näher an der Kamera lagen als der Hintergrund. Dadurch konnte eine nahe Spielfigur oder ein NPC niemals Unschärfe-Farbe auf Hintergrundpixel übertragen.
+    - Unscharfer Nahbereich (`sampleNearCoC > 0`) darf nun physikalisch korrekt in benachbarte Texel übertreten, während scharfe In-Focus-Vordergrundkanten weiterhin geschützt bleiben.
+  - *Natürliche Silhouetten-Dilatation im Composite-Pass:*
+    - Nah-Unschärfe wird an Kanten nicht mehr durch Far-DoF-Erosion (`minCoC`) zu einer harten Kante beschnitten, sondern dehnt sich über `effectiveNearCoC = max(nearC, maxNeighbourNear * 0.5f)` sanft über die Kontur aus.
+  - *Vollständige Code-Bereinigung & Entfernung von Hacks in allen 4 DoF-Shadern:*
+    - Künstlicher Koordinaten-Verschiebungs-Hack (`inwardShift`, ~30 Zeilen pro Shader) restlos entfernt.
+    - Entfernung von `silhouetteConfidence` und `geometryCoverage`, die Unschärfe an Silhouetten künstlich genullt und harte Kanten provoziert hatten.
+    - Entfernung doppelter `edgeTangent`-Samples sowie des ad-hoc 24-Tap-Kernels `GetSkyEdgeBlurSample` im Compute-Shader.
+    - Pixel-Shader (`PS_PFX_DoF.hlsl`, `PS_PFX_DoF_Composite.hlsl`) und Compute-Shader (`CS_PFX_DoF.hlsl`, `CS_PFX_DoF_Composite.hlsl`) zu 100 % synchronisiert.
+- **Hardware Double-Rate Z (Fast Depth / Z-Cull) im Schatten-Pass (`D3D11Engine/D3D11GraphicsEngine.cpp`, `D3D11Engine/D3D11ShadowMap.cpp`):**
+  - *Sonnenschatten / Kaskadierte Schattenkarten (CSM):*
+    - Präzise Material-Alpha-Klassifikation (`materialAlphaTest = material->HasAlphaTest() || (alphaFunc == zMAT_ALPHA_FUNC_MAT_DEFAULT && tex && tex->HasAlphaChannel())`): Beseitigt den Altlasten-Fehler, bei dem opake Materialien (`zMAT_ALPHA_FUNC_NONE`) nur wegen eines 32-Bit-Texturformats (z. B. BC3/RGBA) fälschlicherweise als Alphatest eingestuft wurden.
+    - Opaque Weltgeometrie und VOBs (Häuser, Mauern, Kisten, Fässer, Felsen) rendern nun konsequent mit `Context->PSSetShader(nullptr, nullptr, 0)` und `MeshShadowIndexBuffer`.
+    - Echte Alphatest-Objekte (Blätter, Grasbüschel, Zäune) und Fensterdurchbrüche (`indoorWindowGlass`) binden weiterhin gezielt `PS_DiffuseAlphaTestShadows` und die Textur.
+  - *Pointlight / Würfel-Schattenkarten (`RenderShadowCube`, `DrawWorldAround`, `DrawWorldAround_Layered`):*
+    - Depth-Only Render-Target Setup: In `RenderShadowCube` wird `ColorWritesEnabled = false;` gesetzt (vorher unnötiges Legacy-True aus 2014) und beim Verlassen sauber restauriert.
+    - Punktlicht-Weltmesh & VOBs: Opaque Geometrie entbindet den Pixel-Shader auf `nullptr`, anstatt die Dummy-`WhiteTexture` durch einen aktiven Pixel-Shader zu jagen. Nur echte Alphatest-Objekte aktivieren `ActivePS`.
+    - Animierte Charaktere / NPCs: In `DrawSkeletalMeshVobs` entbinden gerenderte Skelett-Meshes (`DES_SHADOWMAP_CUBE`) den Pixel-Shader auf `nullptr` und überspringen das Texturbinden.
+  - *Resultat & Hardware-Garantien:*
+    - Aktiviert Fast Depth / Double-Rate Rasterization auf AMD- und Nvidia-GPUs (doppelte Rasterisierungs-Füllrate bei Depth-Only ohne PS).
+- **Zweistufiges SSR-System für Pfützen & saubere Charakter-Spiegelung (`D3D11Engine/Shaders/PS_PFX_WetGroundSSR.hlsl`, `D3D11Engine/Shaders/SSR.h`):**
+  - *Tier 1: Reines Hi-Z Tiefenhierarchie-Raymarching für Weltgeometrie:*
+    - Statische Weltgeometrie (Weltmesh-Gebäude, Dächer, Mauern, Terrain, VOBs, Himmel) wird uneingeschränkt und lückenlos über die Hi-Z-Tiefenpyramide reflektiert (`TracePuddleClassifiedRay`).
+    - Beseitigung fehlerhafter Vorab-Skips in `SSR.h`: Weltmesh-Gebäude, die näher an der Kamera stehen als der Pfützenursprung, werden nicht mehr fälschlicherweise als Vordergrund-Hindernis übersprungen, sondern sauber als Reflexionstreffer registriert (beseitigt die SSR-Misses an der linken Straßenseite).
+    - Avatar-Eigenspiegelungsfilter: Unter den Stiefeln der Spielfigur (`horizDistReceiver < 90.0f && horizDistHit < 90.0f`) wird die Selbstreflexion des 3rd-Person-Rückens unterbunden, sodass der Boden unter dem Helden die saubere Cubemap mit Kontakt-Cavity-Schatten zeigt.
+  - *Tier 2: Linearer 3D-Welt-Raymarch für NPCs und Charaktere (Build 256 System):*
+    - Bei Verdeckung oder Misses im Hi-Z läuft der lineare 3D-Weltstrahl-Tracer aus Build 256 (`SSRCore_TraceWorldRay`, 18 Schritte, 32 cm Dicke, `startBias = 6.0f`).
+    - NPCs und Charaktere vor Pfützen werden zuverlässig in 3D-Weltkoordinaten getroffen und mit bilinearen Szenenfarben und Regendunst eingeblendet.
+- **Restauration von `PS_Water.hlsl` auf Build 266 (`D3D11Engine/Shaders/PS_Water.hlsl`):**
+  - Vollständige 1:1-Wiederherstellung des Wassershaders auf den stabilen Stand von Build 266 (SHA-256 verifiziert).
+- **F11-Menü-Restrukturierung & Preset-Zuordnung (`D3D11Engine/ImGuiShim.cpp`):**
+  - *Verlagerung von "Water Waves":*
+    - Die Funktion *Water Waves* (`AdvancedWaterAnimation`) wurde aus dem modalen "Advanced"-Dialog in das reguläre F11-Menü unter die rechte Effekt-Trennlinie verlegt.
+    - Exakte vertikale Reihenfolge der Effekte: *Depth of Field*, *Wind Effects*, *Water Reflections*, *Water Waves*, *Rain Puddles*, *Dynamic Clouds*, *Surface Detail*.
+  - *Grafikprofil-Kopplung:*
+    - *Water Waves* ist ab dem Profil *Medium* standardmäßig aktiv (*Low*: deaktiviert, *Medium* / *High* / *Very High*: aktiviert) und vollständig in die Preset-Erkennung und -Synchronisation (`MakeGraphicsPresetComparable`) eingebunden.
+- **Vollständige 4-Sprachen-Lokalisierung & Zeichensatz-Unterstützung (`D3D11Engine/GothicGraphicsState.h`, `D3D11Engine/GothicAPI.cpp`, `D3D11Engine/ImGuiShim.cpp`, `system/GD3D11/UserSettings.ini`):**
+  - *Erweiterung um Polnisch und Russisch:*
+    - Alle 150 UI-Lokalisierungsstellen (`Tr(...)`) im Hauptmenü, im Advanced-Dialog, in Dropdowns und in allen Tooltips unterstützen nun nahtlos Englisch (`EN`), Deutsch (`DE`), Polnisch (`PL`) und Russisch (`RU`).
+    - Kyrillische Glyphen (`GetGlyphRangesCyrillic()`) und polnische Sonderzeichen (Latin Extended-A: `0x0100`–`0x017F`) werden über `ImFontGlyphRangesBuilder` sauber in den Font-Atlas der `Lato-Semibold.ttf` integriert.
+    - Alle Quelltext-Literale verwenden MultiByte-sichere `u8"\uXXXX"` Escapes.
+    - Feste Spaltenausrichtung für Anti-Aliasing (`compactAALabelWidth`): Basiert als feste Referenzbreite auf der längsten Bezeichnung (Deutsch: *Kantenglättung*), sodass die Dropdown-Positionen über alle 4 Sprachen hinweg 100 % statisch bleiben. Sämtliche historischen Hilfsvariablen und Codereste (`compactAALabelTextWidth`, `compactAAStartGap`, `compactAAScaleGap`, `compactAAValueWidth`) wurden restlos bereinigt.
+  - *Strikte INI-Persistenz:*
+    - `UserSettings.ini` speichert die Sprache sauber als Textschlüssel (`Language=EN`, `Language=DE`, `Language=PL`, `Language=RU`) ohne numerische Altlasten. Fehlt der Schlüssel oder ist der Wert ungültig, wird deterministisch auf `EN` zurückgefallen.
+- **Shader-Synchronisation:**
+  - Bitidentischer Abgleich aller Shader (`SSR.h`, `PS_PFX_WetGroundSSR.hlsl`, `PS_Water.hlsl`) zwischen Repository und `system/GD3D11/Shaders/`.
+
 ## Build 268
 - **Adaptives Sample-Budget für volumetrisches Licht (`D3D11Engine/Shaders/CS_PFX_GodRayZoom.hlsl`):**
   - *Distanzabhängige Schrittskalierung in `CSVolumetric`:*

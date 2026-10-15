@@ -6,138 +6,65 @@
 #include <string>
 #include "Toolbox.h"
 #include <mutex>
+#include "Logging.h"
 
 #define USE_LOG
 
+inline const std::string& GetLogFilePath() {
+    return Logging::LogFilePath();
+}
 __declspec(selectany) std::string LOGFILE;
-
-#ifdef BLERGH__
-/** Checks for errors and logs them, HRESULT hr needs to be declared */
-#define LE(x) { hr = (x); if (FAILED(hr)){LogError() << #x << " failed: " << DXGetErrorDescription(hr); } }
-
-/** Returns hr if failed (HRESULT-function, hr needs to be declared)*/
-#define LE_R(x) { hr = (x); if (FAILED(hr)){LogError() << #x << " failed: " << DXGetErrorDescription(hr); return hr;} }
-
-/** Returns nothing if failed (void-function)*/
-#define LE_RV(x) { hr = (x); if (FAILED(hr)){LogError() << #x << " failed: " << DXGetErrorDescription(hr); return;} }
-
-/** Returns false if failed (bool-function) */
-#define LE_RB(x) { hr = (x); if (FAILED(hr)){LogError() << #x << " failed: " << DXGetErrorDescription(hr); return false;} }
-
-/** throws an exceptopn if failed (HRESULT-function) */
-#define LE_THROW(x) { hr = (x); if (FAILED(hr)){LogError() << #x << " failed: " << DXGetErrorDescription(hr); UT::ThrowIfFailed(hr);} }
-
-#define ErrorBox(Msg) MessageBox(nullptr,Msg,L"Error!",MB_OK|MB_ICONERROR|MB_TOPMOST)
-#define InfoBox(Msg) MessageBox(nullptr,Msg,L"Info!",MB_OK|MB_ICONASTERISK|MB_TOPMOST)
-#define WarnBox(Msg) MessageBox(nullptr,Msg,L"Warning!",MB_OK|MB_ICONEXCLAMATION|MB_TOPMOST)
-
-#else
 
 #define XLE(x) { XRESULT xr = (x); if (xr != XRESULT::XR_SUCCESS){ LogError() << #x << " failed with code: " << std::hex << xr << " (" + Toolbox::MakeErrorString(xr) + ")";}}
 
-/** Checks for errors and logs them, HRESULT hr needs to be declared */
 #define LE(x) { hr = (x); if (FAILED(hr)){LogError() << "failed with code: " << std::hex << hr << "!"; } }
-
-/** Returns hr if failed (HRESULT-function, hr needs to be declared)*/
 #define LE_R(x) { hr = (x); if (FAILED(hr)){LogError() << "failed with code: " << std::hex << hr << "!"; return hr;} }
-
-/** Returns nothing if failed (void-function)*/
 #define LE_RV(x) { hr = (x); if (FAILED(hr)){LogError() << "failed with code: " << std::hex << hr << "!"; return;} }
-
-/** Returns false if failed (bool-function) */
 #define LE_RB(x) { hr = (x); if (FAILED(hr)){LogError() << "failed with code: " << std::hex << hr << "!"; return false;} }
 
 #define ErrorBox(Msg) MessageBoxA(nullptr,Msg,"GD3D11: Error!",MB_OK|MB_ICONERROR|MB_TOPMOST)
 #define InfoBox(Msg) MessageBoxA(nullptr,Msg,"GD3D11: Info!",MB_OK|MB_ICONASTERISK|MB_TOPMOST)
 #define WarnBox(Msg) MessageBoxA(nullptr,Msg,"GD3D11: Warning!",MB_OK|MB_ICONEXCLAMATION|MB_TOPMOST)
 
-#endif
-
-/** Logging macros
-    Usage: LogInfo() << L"Loaded Texture: " << TextureName;
-    */
-
 #ifndef __FUNCSIG__
 #define __FUNCSIG__ __builtin_FUNCSIG()
 #endif
 
-#define LogInfo() Log("Info",__FILE__, __LINE__, __FUNCSIG__)
-#define LogWarn() Log("Warning",__FILE__, __LINE__, __FUNCSIG__, true)
-#define LogError() Log("Error",__FILE__, __LINE__, __FUNCSIG__, true)
+#define LogInfo() Log(Logging::Level::Info, __FILE__, __LINE__, __FUNCSIG__)
+#define LogWarn() Log(Logging::Level::Warn, __FILE__, __LINE__, __FUNCSIG__, true)
+#define LogError() Log(Logging::Level::Error, __FILE__, __LINE__, __FUNCSIG__, true)
 
-
-    /** Displays a messagebox and loggs its content */
-#define LogInfoBox() Log("Info",__FILE__, __LINE__, __FUNCSIG__, false, 1)
-#define LogWarnBox() Log("Warning",__FILE__, __LINE__, __FUNCSIG__, true, 2)
-#define LogErrorBox() Log("Error",__FILE__, __LINE__, __FUNCSIG__, true, 3)
-
-/** Stream logger */
-#ifdef USE_LOG
-
-namespace LogCache {
-    __declspec(selectany) std::vector<std::string> Cache;
-    __declspec(selectany) std::mutex LogMutex;
-    struct LogFlush {
-        ~LogFlush() {
-            LogMutex.lock();
-            Cache.push_back( "Flushed " + std::to_string( Cache.size() ) + " log messages at program termination!\n" );
-            FlushData();
-            LogMutex.unlock();
-        }
-
-        static void FlushData() {
-            FILE* f;
-            f = fopen( LOGFILE.c_str(), "a" );
-
-            // Write down all the data we have
-            for ( UINT i = 0; i < Cache.size(); i++ ) {
-                fputs( Cache[i].c_str(), f );
-
-            }
-
-            fclose( f );
-
-            // Clear the cache
-            Cache.clear();
-        }
-    };
-
-    __declspec(selectany) LogFlush fls; // This will be deleted by the CRT when the program ends, thus, calling the destructor, which flushes the remaining cache
-}
+#define LogInfoBox() Log(Logging::Level::Info, __FILE__, __LINE__, __FUNCSIG__, false, 1)
+#define LogWarnBox() Log(Logging::Level::Warn, __FILE__, __LINE__, __FUNCSIG__, true, 2)
+#define LogErrorBox() Log(Logging::Level::Error, __FILE__, __LINE__, __FUNCSIG__, true, 3)
 
 class Log {
 public:
-    Log( const char* Type, const  char* File, int Line, const  char* Function, bool bIncludeInfo = false, UINT MessageBox = 0 ) {
-        if ( bIncludeInfo ) {
-            Info << Type << ": [" << File << "(" << Line << "), " << Function << "]: ";
-        } else {
-            Info << Type << ": ";
-        }
+    Log( Logging::Level level, const char* file, int line, const char* function, bool bIncludeInfo = false, UINT messageBox = 0 )
+        : m_Level( level ), m_File( file ), m_Line( line ), m_Function( function ), m_IncludeInfo( bIncludeInfo ), m_MessageBoxStyle( messageBox )
+    {
+    }
 
-        MessageBoxStyle = MessageBox;
+    Log( const char* type, const char* file, int line, const char* function, bool bIncludeInfo = false, UINT messageBox = 0 )
+        : m_File( file ), m_Line( line ), m_Function( function ), m_IncludeInfo( bIncludeInfo ), m_MessageBoxStyle( messageBox )
+    {
+        if ( type && ( type[0] == 'E' || type[0] == 'e' ) ) m_Level = Logging::Level::Error;
+        else if ( type && ( type[0] == 'W' || type[0] == 'w' ) ) m_Level = Logging::Level::Warn;
+        else if ( type && ( type[0] == 'D' || type[0] == 'd' ) ) m_Level = Logging::Level::Debug;
+        else m_Level = Logging::Level::Info;
     }
 
     ~Log() {
         Flush();
     }
 
-    /** Clears the logfile */
     static void Clear() {
-        char path[MAX_PATH + 1];
-        GetModuleFileNameA( nullptr, path, MAX_PATH );
-        LOGFILE = std::string( path );
-        LOGFILE = LOGFILE.substr( 0, LOGFILE.find_last_of( '\\' ) + 1 );
-        LOGFILE += "Log.txt";
-
-        if (FILE* f = fopen( LOGFILE.c_str(), "w" )) {
-            (void)fclose( f );
-        }
+        Logging::ClearFile();
     }
 
 #pragma warning( push )
 #pragma warning( disable : 6392 )
 
-    /** STL stringstream feature */
     template< typename T >
     inline Log& operator << ( const T& obj ) {
         Message << obj;
@@ -154,11 +81,9 @@ public:
     inline Log& operator << ( const wchar_t* wide ) {
         char ansiStr[1024];
         auto len = wcstombs( ansiStr, wide, sizeof( ansiStr ) );
-
         Message << std::string_view( ansiStr, len );
         return *this;
     }
-
 
     inline Log& operator << ( std::ostream& (*fn)(std::ostream&) ) {
         Message << fn;
@@ -170,80 +95,19 @@ public:
         return *this;
     }
 
-#pragma warning( pop ) 
+#pragma warning( pop )
 
-    /** Called when the object is getting destroyed, which happens immediately if simply calling the constructor of this class */
     inline void Flush() {
-        FILE* f;
-        std::unique_lock<std::mutex> lock( LogCache::LogMutex );
-
-        f = fopen( LOGFILE.c_str(), "a" );
-
-        if ( f ) {
-
-            fputs( Info.str().c_str(), f );
-
-            fputs( Message.str().c_str(), f );
-            fputs( "\n", f );
-
-            fclose( f );
-        }
-
-        switch ( MessageBoxStyle ) {
-        case 1:
-            InfoBox( Message.str().c_str() );
-            break;
-
-        case 2:
-            WarnBox( Message.str().c_str() );
-            break;
-
-        case 3:
-            ErrorBox( Message.str().c_str() );
-            break;
-        }
+        std::string str = Message.str();
+        Logging::Detail::WriteRecordDirect( m_Level, m_File, m_Line, m_Function, str, m_MessageBoxStyle );
     }
 
 private:
-
-    std::stringstream Info; // Contains an information like "Info", "Warning" or "Error"
-    std::stringstream Message; // Text to write into the logfile
-    UINT MessageBoxStyle; // Style of the messagebox if needed
-
+    Logging::Level m_Level = Logging::Level::Info;
+    const char* m_File = nullptr;
+    int m_Line = 0;
+    const char* m_Function = nullptr;
+    bool m_IncludeInfo = false;
+    UINT m_MessageBoxStyle = 0;
+    std::stringstream Message;
 };
-#else
-
-class Log {
-public:
-    Log( const char* Type, const  char* File, int Line, const  char* Function, bool bIncludeInfo = false, UINT MessageBox = 0 ) {
-
-    }
-
-    ~Log() {
-
-    }
-
-    /** Clears the logfile */
-    static void Clear() {
-
-    }
-
-    /** STL stringstream feature */
-    template< typename T >
-    inline Log& operator << ( const T& obj ) {
-        return *this;
-    }
-
-    inline Log& operator << ( std::wostream& (*fn)(std::wostream&) ) {
-        return *this;
-    }
-
-    /** Called when the object is getting destroyed, which happens immediately if simply calling the constructor of this class */
-    inline void Flush() {
-
-    }
-
-private:
-};
-
-#endif

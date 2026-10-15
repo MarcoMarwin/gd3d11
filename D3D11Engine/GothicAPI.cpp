@@ -2026,6 +2026,7 @@ void GothicAPI::LoadRendererGlobalSettings( GothicRendererSettings& s, const cha
         s.GraphicsPreset = ds.GraphicsPreset;
         s.OutdoorSmallVobDrawRadius = ds.OutdoorSmallVobDrawRadius;
         s.SectionDrawRadius = ds.SectionDrawRadius;
+        s.GrassDetailsLevel = ds.GrassDetailsLevel;
         SyncGraphicsPresetSelection( s );
         SaveRendererGlobalSettings( s, iniFile );
         return;
@@ -2040,12 +2041,20 @@ void GothicAPI::LoadRendererGlobalSettings( GothicRendererSettings& s, const cha
 
     if ( !GMPModeActive ) {
         s.OutdoorSmallVobDrawRadius = std::clamp(
-            GetPrivateProfileFloatA( "General", "OutdoorSmallVobDrawRadius", ds.OutdoorSmallVobDrawRadius, ini ),
+            GetPrivateProfileFloatA( "General", "ObjectDrawDistance", ds.OutdoorSmallVobDrawRadius, ini ),
             2500.0f, 25000.0f );
         s.SectionDrawRadius = static_cast<decltype(s.SectionDrawRadius)>( std::clamp<int>(
-            GetPrivateProfileIntStrictA( "General", "SectionDrawRadius", ds.SectionDrawRadius, ini ),
+            GetPrivateProfileIntStrictA( "General", "WorldDrawDistance", ds.SectionDrawRadius, ini ),
             1, 10 ) );
     }
+
+    const int presetGrassDetails =
+        s.GraphicsPreset == GothicRendererSettings::GRAPHICS_LOW ? 2 : 4;
+    const int storedGrassDetails = GetPrivateProfileIntStrictA(
+        "General", "GrassDetails", presetGrassDetails, ini );
+    s.GrassDetailsLevel = storedGrassDetails >= 0 && storedGrassDetails <= 4
+        ? storedGrassDetails
+        : presetGrassDetails;
 
     // GraphicsPreset is derived metadata. Reconcile it with all individual
     // F11 values after loading the complete settings set.
@@ -2059,11 +2068,9 @@ void GothicAPI::SaveRendererGlobalSettings( const GothicRendererSettings& s, con
     const auto storedGraphicsPreset = GothicRendererSettings::GraphicsPresetOrDefault(
         static_cast<int>(s.GraphicsPreset) );
     WritePrivateProfileStringA( "General", "GraphicsPreset", std::to_string( static_cast<int>(storedGraphicsPreset) ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "General", "OutdoorSmallVobDrawRadius", std::to_string( s.OutdoorSmallVobDrawRadius ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "General", "SectionDrawRadius", std::to_string( s.SectionDrawRadius ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Display", "GrassDetails", std::to_string( s.GrassDetailsLevel ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Display", "VegetationCulling", nullptr, ini.c_str() );
-    WritePrivateProfileStringA( "Display", "VegetationCullingDensity", nullptr, ini.c_str() );
+    WritePrivateProfileStringA( "General", "WorldDrawDistance", std::to_string( s.SectionDrawRadius ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "General", "ObjectDrawDistance", float_to_string( s.OutdoorSmallVobDrawRadius, 6 ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "General", "GrassDetails", std::to_string( s.GrassDetailsLevel ).c_str(), ini.c_str() );
 }
 /** Goes through the given zCTree and registers all found vobs */
 void GothicAPI::TraverseVobTree( zCTree<zCVob>* tree ) {
@@ -7946,64 +7953,88 @@ XRESULT GothicAPI::SaveMenuSettings( const std::string& file ) {
     LogInfo() << "Saving menu settings to " << ini;
     GothicRendererSettings& s = RendererState.RendererSettings;
 
-    WritePrivateProfileStringA( "General", "ChangeToMode", std::to_string( s.ChangeWindowPreset ).c_str(), ini.c_str() );
-    const auto storedLanguage = GothicRendererSettings::D3D11LanguageOrDefault(
-        static_cast<int>( s.D3D11Language ) );
-    WritePrivateProfileStringA( "General", "D3D11Language", std::to_string(
-        static_cast<int>( storedLanguage ) ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "General", "EnableFog", std::to_string( s.DrawFog ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "General", "FogRange", float_to_string( s.FogRange , 2).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "General", "EnableHDR", std::to_string( s.EnableHDR ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "General", "EnableGodRays", std::to_string( s.AreGodRaysEnabled() ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "General", "GodRayStrength", float_to_string( s.GodRayStrength, 2 ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "General", "EnableDoF", std::to_string( s.EnableDoF ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "General", "DoFBokehRadius", float_to_string( s.DoFBokehRadius, 2 ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "General", "AllowNormalmaps", std::to_string( s.AllowNormalmaps ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "General", "EnableParallaxOcclusionMapping", std::to_string( s.EnableParallaxOcclusionMapping ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "General", "EnableSSR", std::to_string( s.EnableSSR ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "General", "SSRStrength", std::to_string( s.SSRStrength ).c_str(), ini.c_str() );
+    // Delete existing UserSettings.ini so obsolete sections and keys from previous versions are completely purged
+    if ( ini.find( "UserSettings.ini" ) != std::string::npos ) {
+        DeleteFileA( ini.c_str() );
+    }
 
-    /*
-    * F11 draw-distance settings are saved globally in UserSettings.ini
-    */
-
-    WritePrivateProfileStringA( "General", "FpsLimit", std::to_string( s.FpsLimit ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "General", "FpsLimitLastEnabled", std::to_string( s.FpsLimitLastEnabled ).c_str(), ini.c_str() );
-    
-    auto res = Engine::GraphicsEngine->GetBackbufferResolution();
-    WritePrivateProfileStringA( "Display", "TextureQuality", std::to_string(
+    // [General]
+    const auto storedGraphicsPreset = GothicRendererSettings::GraphicsPresetOrDefault(
+        static_cast<int>( s.GraphicsPreset ) );
+    WritePrivateProfileStringA( "General", "GraphicsPreset", std::to_string( static_cast<int>( storedGraphicsPreset ) ).c_str(), ini.c_str() );
+    const char* langStr = "EN";
+    if ( s.D3D11Language == GothicRendererSettings::E_D3D11Language::D3D11_LANGUAGE_GERMAN ) {
+        langStr = "DE";
+    } else if ( s.D3D11Language == GothicRendererSettings::E_D3D11Language::D3D11_LANGUAGE_POLISH ) {
+        langStr = "PL";
+    } else if ( s.D3D11Language == GothicRendererSettings::E_D3D11Language::D3D11_LANGUAGE_RUSSIAN ) {
+        langStr = "RU";
+    }
+    WritePrivateProfileStringA( "General", "Language", langStr, ini.c_str() );
+    WritePrivateProfileStringA( "General", "WorldDrawDistance", std::to_string( s.SectionDrawRadius ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "General", "ObjectDrawDistance", float_to_string( s.OutdoorSmallVobDrawRadius, 6 ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "General", "GrassDetails", std::to_string( s.GrassDetailsLevel ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "General", "TextureQuality", std::to_string(
         TextureQualityOrDefault( s.textureMaxSize ) ).c_str(), ini.c_str() );
+
+    // [Display]
+    auto res = Engine::GraphicsEngine ? Engine::GraphicsEngine->GetBackbufferResolution() : s.LoadedResolution;
+    if ( res.x <= 0 || res.y <= 0 ) {
+        RECT desktopRect;
+        GetClientRect( GetDesktopWindow(), &desktopRect );
+        res.x = desktopRect.right;
+        res.y = desktopRect.bottom;
+    }
     WritePrivateProfileStringA( "Display", "Width", std::to_string( res.x ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Display", "Height", std::to_string( res.y ).c_str(), ini.c_str() );
+    const int displayMode = ( s.ChangeWindowPreset == WINDOW_MODE_WINDOWED || ( s.ChangeWindowPreset == 0 && !s.StretchWindow ) ) ? 1 : 0;
+    WritePrivateProfileStringA( "Display", "DisplayMode", std::to_string( displayMode ).c_str(), ini.c_str() );
+    if ( zCOption::GetOptions() ) {
+        zSTRING section( "VIDEO" );
+        zSTRING defValue( displayMode == 1 ? "1" : "0" );
+        zCOption::GetOptions()->WriteString( section, "zStartupWindowed", defValue );
+    }
     WritePrivateProfileStringA( "Display", "ResolutionScale", std::to_string( s.ResolutionScalePercent ).c_str(), ini.c_str() );
+    const auto storedAntiAliasing = GothicRendererSettings::AntiAliasingModeOrDefault(
+        static_cast<int>( s.AntiAliasingMode ) );
+    WritePrivateProfileStringA( "Display", "AntiAliasing", std::to_string(
+        static_cast<int>( storedAntiAliasing ) ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Display", "VSync", std::to_string( s.EnableVSync ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Display", "DisplayContrast", std::to_string( s.GammaValue ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Display", "DisplayBrightness", std::to_string( s.BrightnessValue ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Display", "DisplayFlip", std::to_string( s.DisplayFlip ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Display", "LowLatency", std::to_string( s.LowLatency ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Display", "StretchWindow", std::to_string( s.StretchWindow ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Display", "Rain", std::to_string( s.EnableRain ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Display", "RainPuddles", std::to_string( s.RainPuddles ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Display", "DynamicClouds", std::to_string( s.EnableDynamicClouds ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Display", "FpsLimit", std::to_string( s.FpsLimit ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Display", "Contrast", float_to_string( s.GammaValue, 6 ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Display", "Brightness", float_to_string( s.BrightnessValue, 6 ).c_str(), ini.c_str() );
+
+    // [Effects]
+    WritePrivateProfileStringA( "Effects", "HDRTonemapping", std::to_string( s.EnableHDR ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "LightShafts", std::to_string( s.AreGodRaysEnabled() ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "LightShaftsStrength", float_to_string( s.GodRayStrength, 2 ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "DepthOfField", std::to_string( s.EnableDoF ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "DepthOfFieldStrength", float_to_string( s.DoFBokehRadius / 3.5f, 2 ).c_str(), ini.c_str() );
     const auto storedWindState = GothicRendererSettings::WindEffectsStateOrDefault(
         static_cast<int>( s.WindEffectsEnabled ) );
-    WritePrivateProfileStringA( "Display", "EnableWindEffects", std::to_string(
+    WritePrivateProfileStringA( "Effects", "WindEffects", std::to_string(
         storedWindState == GothicRendererSettings::EWindEffectsState::ENABLED ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Display", "WindEffectsStrength", float_to_string( s.WindEffectsStrength, 2 ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Display", "GrassDetails", std::to_string( s.GrassDetailsLevel ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Display", "VegetationCulling", nullptr, ini.c_str() );
-    WritePrivateProfileStringA( "Display", "VegetationCullingDensity", nullptr, ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "WindEffectsStrength", float_to_string( s.WindEffectsStrength, 2 ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "WaterReflections", std::to_string( s.EnableSSR ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "WaterReflectionsStrength", float_to_string( s.SSRStrength, 2 ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "WaterWaves", std::to_string( s.AdvancedWaterAnimation ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "RainRendering", std::to_string( s.EnableRain ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "RainPuddles", std::to_string( s.RainPuddles ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "DynamicClouds", std::to_string( s.EnableDynamicClouds ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "SurfaceDetail", std::to_string( s.AllowNormalmaps ? TRUE : FALSE ).c_str(), ini.c_str() );
+
+    // [Shadows]
     const auto storedShadowQuality = GothicRendererSettings::ShadowQualityOrDefault(
-        static_cast<int>(s.ShadowQuality) );
-    WritePrivateProfileStringA( "Shadows", "Quality", std::to_string( static_cast<int>(storedShadowQuality) ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Shadows", "Advanced_Enabled", std::to_string( s.AdvancedPerformanceOptions ? TRUE : FALSE ).c_str(), ini.c_str() );
+        static_cast<int>( s.ShadowQuality ) );
+    WritePrivateProfileStringA( "Shadows", "ShadowQuality", std::to_string( static_cast<int>( storedShadowQuality ) ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Shadows", "Advanced_CSMEnabled", std::to_string( s.EnableShadows ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Shadows", "Advanced_CSMResolution", std::to_string( s.ShadowMapSize ).c_str(), ini.c_str() );
     const auto storedCsmFilter = GothicRendererSettings::ShadowKernelQualityOrDefault(
         static_cast<int>( s.CSMShadowKernel ), GothicRendererSettings::SHADOW_KERNEL_PCF_MEDIUM );
     WritePrivateProfileStringA( "Shadows", "Advanced_CSMFilter", std::to_string(
         static_cast<int>( storedCsmFilter ) ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Shadows", "Advanced_CSMRange", std::to_string( s.WorldShadowRangeScale ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Shadows", "Advanced_CSMRange", float_to_string( s.WorldShadowRangeScale, 2 ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Shadows", "Advanced_CSMSoftness", float_to_string( s.ShadowSoftness, 2 ).c_str(), ini.c_str() );
     const bool pointlightShadowsEnabled = s.EnablePointlightShadows != GothicRendererSettings::PLS_DISABLED;
     WritePrivateProfileStringA( "Shadows", "Advanced_PointlightEnabled", std::to_string( pointlightShadowsEnabled ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Shadows", "Advanced_PointlightResolution", std::to_string( s.PointlightShadowMapSize ).c_str(), ini.c_str() );
@@ -8011,62 +8042,26 @@ XRESULT GothicAPI::SaveMenuSettings( const std::string& file ) {
         static_cast<int>( s.PointlightShadowKernel ), GothicRendererSettings::SHADOW_KERNEL_PCF_LOW );
     WritePrivateProfileStringA( "Shadows", "Advanced_PointlightFilter", std::to_string(
         static_cast<int>( storedPointlightFilter ) ).c_str(), ini.c_str() );
-    // Keep the dynamic-caster option as a separate Advanced setting.
-    WritePrivateProfileStringA( "Shadows", "Advanced_PointlightDynamicCasters", std::to_string( s.EnablePointlightDynamicCasters ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Shadows", "Advanced_CSMShadowSoftness", float_to_string( s.ShadowSoftness, 2 ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Shadows", "Advanced_PointlightShadowSoftness", float_to_string( s.PointlightShadowSoftness, 2 ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Shadows", "Advanced_VegetationPush", std::to_string( s.HeroAffectsObjects ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Shadows", "Advanced_WaterAnimation", std::to_string( s.AdvancedWaterAnimation ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Shadows", "Advanced_NightEnhance", std::to_string( s.AdvancedNightEnhance ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Shadows", "Advanced_CityWindowTransparency", std::to_string( s.AdvancedCityWindowTransparency ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Shadows", "Advanced_BacklitVegetation", std::to_string( s.AdvancedBacklitVegetation ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Shadows", "Advanced_PointlightDynamicShadows", std::to_string( s.EnablePointlightDynamicCasters ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Shadows", "Advanced_PointlightSoftness", float_to_string( s.PointlightShadowSoftness, 2 ).c_str(), ini.c_str() );
 
-    // Remove obsolete pointlight update controls from older UserSettings.ini
-    // files. They are no longer read and have no runtime equivalent.
-    WritePrivateProfileStringA( "Shadows", "Advanced_PointlightStaggerUpdates", nullptr, ini.c_str() );
-    WritePrivateProfileStringA( "Shadows", "Advanced_PointlightUpdateIntervalMs", nullptr, ini.c_str() );
-    WritePrivateProfileStringA( "Shadows", "Advanced_PointlightUpdateBudget", nullptr, ini.c_str() );
-
-    // These are renderer-internal controls, not F11 settings. Remove keys
-    // written by older builds so UserSettings.ini remains menu-owned.
-    WritePrivateProfileStringA( "Shadows", "ShadowMapSize", nullptr, ini.c_str() );
-    WritePrivateProfileStringA( "Shadows", "CasterMinTexels", nullptr, ini.c_str() );
-    WritePrivateProfileStringA( "Shadows", "EnableCSM", nullptr, ini.c_str() );
-    WritePrivateProfileStringA( "Shadows", "CSMResolution", nullptr, ini.c_str() );
-    WritePrivateProfileStringA( "Shadows", "CSMFilter", nullptr, ini.c_str() );
-    WritePrivateProfileStringA( "Shadows", "CSMCascades", nullptr, ini.c_str() );
-    WritePrivateProfileStringA( "Shadows", "CSMRange", nullptr, ini.c_str() );
-    WritePrivateProfileStringA( "Shadows", "CSMPCFLimit", nullptr, ini.c_str() );
-    WritePrivateProfileStringA( "Shadows", "PointlightMode", nullptr, ini.c_str() );
-    WritePrivateProfileStringA( "Shadows", "PointlightResolution", nullptr, ini.c_str() );
-    WritePrivateProfileStringA( "Shadows", "PointlightFilter", nullptr, ini.c_str() );
-    WritePrivateProfileStringA( "Shadows", "PointlightDynamicCasters", nullptr, ini.c_str() );
-    WritePrivateProfileStringA( "General", "GodRayMode", nullptr, ini.c_str() );
-    WritePrivateProfileStringA( "Shadows", "Advanced_CSMCascades", nullptr, ini.c_str() );
-    WritePrivateProfileStringA( "Shadows", "Advanced_CSMPCFLimit", nullptr, ini.c_str() );
-    WritePrivateProfileStringA( "Shadows", "Advanced_PointlightMode", nullptr, ini.c_str() );
-    WritePrivateProfileStringA( "Shadows", "ShadowSoftness", nullptr, ini.c_str() );
-    WritePrivateProfileStringA( "Shadows", "Advanced_ShadowSoftness", nullptr, ini.c_str() );
-    WritePrivateProfileStringA( "Shadows", "Advanced_BaseVegetationPush", nullptr, ini.c_str() );
-    WritePrivateProfileStringA( "Display", "HeroAffectsObjects", nullptr, ini.c_str() );
-    WritePrivateProfileStringA( "Display", "Upscaler", nullptr, ini.c_str() );
-    WritePrivateProfileStringA( "Display", "WindQuality", nullptr, ini.c_str() );
-    WritePrivateProfileStringA( "Display", "WindStrength", nullptr, ini.c_str() );
-
-    const auto storedAntiAliasing = GothicRendererSettings::AntiAliasingModeOrDefault(
-        static_cast<int>( s.AntiAliasingMode ) );
-    WritePrivateProfileStringA( "General", "AntiAliasing", std::to_string(
-        static_cast<int>( storedAntiAliasing ) ).c_str(), ini.c_str() );
-
+    // [AO]
     const auto storedAoMode = GothicRendererSettings::AmbientOcclusionModeOrDefault(
         static_cast<int>( s.AoMode ) );
-    WritePrivateProfileStringA( "AO", "EnableAmbientOcclusion", std::to_string(
+    WritePrivateProfileStringA( "AO", "AmbientOcclusion", std::to_string(
         storedAoMode == AOMode::AO_XEGTAO ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "AO", "Mode", nullptr, ini.c_str() );
-    WritePrivateProfileStringA( "AO", "Strength", float_to_string( s.AOStrength, 2 ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "AO", "Advanced_XeGTAOQuality", std::to_string( s.XegtaoSettings.QualityLevel ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "AO", "Advanced_XeGTAODenoise", std::to_string( s.XegtaoSettings.DenoisePasses ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "AO", "Advanced_XeGTAORadius", float_to_string( s.XegtaoSettings.Radius, 1 ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "AO", "AmbientOcclusionStrength", float_to_string( s.AOStrength, 2 ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "AO", "Advanced_Quality", std::to_string( s.XegtaoSettings.QualityLevel ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "AO", "Advanced_Denoise", std::to_string( s.XegtaoSettings.DenoisePasses ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "AO", "Advanced_Radius", float_to_string( s.XegtaoSettings.Radius, 1 ).c_str(), ini.c_str() );
+
+    // [Advanced]
+    WritePrivateProfileStringA( "Advanced", "Enabled", std::to_string( s.AdvancedPerformanceOptions ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Advanced", "AtmosphericNight", std::to_string( s.AdvancedNightEnhance ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Advanced", "WindowTransparency", std::to_string( s.AdvancedCityWindowTransparency ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Advanced", "BacklitVegetation", std::to_string( s.AdvancedBacklitVegetation ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Advanced", "VegetationInteraction", std::to_string( s.HeroAffectsObjects ? TRUE : FALSE ).c_str(), ini.c_str() );
+
     return XR_SUCCESS;
 }
 
@@ -8086,70 +8081,32 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
     if ( Toolbox::FileExists( ini ) ) {
         LogInfo() << "Loading menu settings from " << ini;
 
-        const int storedWindowPreset = GetPrivateProfileIntStrictA(
-            "General", "ChangeToMode", ds.ChangeWindowPreset, ini );
-        s.ChangeWindowPreset = storedWindowPreset == WINDOW_MODE_WINDOWED
-            ? WINDOW_MODE_WINDOWED
-            : (storedWindowPreset == 0 ? 0 : WINDOW_MODE_FULLSCREEN_BORDERLESS);
-        s.D3D11Language = GothicRendererSettings::D3D11LanguageOrDefault(
-            GetPrivateProfileIntStrictA( "General", "D3D11Language", static_cast<int>(ds.D3D11Language), ini ) );
-        s.DrawFog = GetPrivateProfileBoolA( "General", "EnableFog", ds.DrawFog, ini );
-        s.FogRange = GetPrivateProfileFloatA( "General", "FogRange", ds.FogRange, ini );
-        s.AtmosphericScattering = ds.AtmosphericScattering;
-        s.EnableHDR = GetPrivateProfileBoolA( "General", "EnableHDR", ds.EnableHDR, ini );
-        s.EnableDebugLog = ds.EnableDebugLog;
-        s.EnableAutoupdates = ds.EnableAutoupdates;
-        s.EnableGodRays = GetPrivateProfileBoolA(
-            "General", "EnableGodRays", ds.EnableGodRays, ini );
-        s.NormalizeGodRayMode( FeatureLevel10Compatibility );
-        s.GodRayStrength = std::clamp( GetPrivateProfileFloatA( "General", "GodRayStrength", ds.GodRayStrength, ini ), 0.0f, 2.0f );
-        s.EnableDoF = GetPrivateProfileBoolA( "General", "EnableDoF", ds.EnableDoF, ini );
-        s.DoFGaussBlur = ds.DoFGaussBlur;
-        s.DoFFocusDistance = ds.DoFFocusDistance;
-        s.DoFFocusRange = ds.DoFFocusRange;
-        s.DoFBokehRadius = std::clamp( GetPrivateProfileFloatA( "General", "DoFBokehRadius", ds.DoFBokehRadius, ini ), 0.0f, 7.0f );
-        s.DoFMaxBlur = ds.DoFMaxBlur;
-        s.DoFNearBlurDistance = ds.DoFNearBlurDistance;
-        s.DoFNearBlurStrength = ds.DoFNearBlurStrength;
-        s.AllowNormalmaps = GetPrivateProfileBoolA( "General", "AllowNormalmaps", ds.AllowNormalmaps, ini );
-        s.EnableParallaxOcclusionMapping = GetPrivateProfileBoolA( "General", "EnableParallaxOcclusionMapping", ds.EnableParallaxOcclusionMapping, ini );
-        s.ParallaxOcclusionStrength = ds.ParallaxOcclusionStrength;
-        s.AllowNumpadKeys = ds.AllowNumpadKeys;
-        s.EnableInactiveFpsLock = ds.EnableInactiveFpsLock;
-        s.MTResoureceManager = ds.MTResoureceManager;
-        s.CompressBackBuffer = ds.CompressBackBuffer;
-        s.AnimateStaticVobs = ds.AnimateStaticVobs;
-        s.DrawSectionIntersections = ds.DrawSectionIntersections;
-        s.SunLightStrength = ds.SunLightStrength;
-        s.DrawG1ForestPortals = ds.DrawG1ForestPortals;
-        s.DrawRainThroughTransformFeedback = ds.DrawRainThroughTransformFeedback;
-        s.SSRStrength = std::clamp( GetPrivateProfileFloatA( "General", "SSRStrength", ds.SSRStrength, ini ), 0.0f, 2.0f );
-        s.EnableSSR = GetPrivateProfileBoolA( "General", "EnableSSR", ds.EnableSSR, ini );
-        s.WaterCubemapStrength = ds.WaterCubemapStrength;
-        s.EnableParticleLighting = ds.EnableParticleLighting;
-        s.ParticleLightingStrength = ds.ParticleLightingStrength;
-        s.EnableSSS = true;
-        s.SSSIntensity = 1.0f;
-
-        /*
-        * F11 draw-distance settings are loaded globally from UserSettings.ini
-        */
-
-        const int storedFpsLimit = GetPrivateProfileIntStrictA(
-            "General", "FpsLimit", ds.FpsLimit, ini );
-        s.FpsLimit = storedFpsLimit == 0
-            || ( storedFpsLimit >= 10 && storedFpsLimit <= 300 )
-            ? storedFpsLimit
-            : ds.FpsLimit;
-        s.FpsLimitLastEnabled = std::clamp(
-            GetPrivateProfileIntStrictA( "General", "FpsLimitLastEnabled",
-                s.FpsLimit > 0 ? s.FpsLimit : ds.FpsLimitLastEnabled, ini ),
-            10, 300 );
-        if ( s.FpsLimit > 0 ) {
-            s.FpsLimitLastEnabled = std::clamp( s.FpsLimit, 10, 300 );
+        // [General]
+        const int storedGraphicsPreset = GetPrivateProfileIntStrictA(
+            "General", "GraphicsPreset", static_cast<int>(ds.GraphicsPreset), ini );
+        s.GraphicsPreset = GothicRendererSettings::GraphicsPresetOrDefault( storedGraphicsPreset );
+        char langBuffer[16] = {};
+        ::GetPrivateProfileStringA( "General", "Language", "EN", langBuffer, sizeof( langBuffer ), ini.c_str() );
+        std::string_view langView = trim( langBuffer );
+        if ( _stricmp( std::string( langView ).c_str(), "DE" ) == 0 ) {
+            s.D3D11Language = GothicRendererSettings::E_D3D11Language::D3D11_LANGUAGE_GERMAN;
+        } else if ( _stricmp( std::string( langView ).c_str(), "PL" ) == 0 ) {
+            s.D3D11Language = GothicRendererSettings::E_D3D11Language::D3D11_LANGUAGE_POLISH;
+        } else if ( _stricmp( std::string( langView ).c_str(), "RU" ) == 0 ) {
+            s.D3D11Language = GothicRendererSettings::E_D3D11Language::D3D11_LANGUAGE_RUSSIAN;
+        } else {
+            s.D3D11Language = GothicRendererSettings::E_D3D11Language::D3D11_LANGUAGE_ENGLISH;
         }
+        s.SectionDrawRadius = static_cast<decltype(s.SectionDrawRadius)>( std::clamp<int>(
+            GetPrivateProfileIntStrictA( "General", "WorldDrawDistance", ds.SectionDrawRadius, ini ), 1, 10 ) );
+        s.OutdoorSmallVobDrawRadius = std::clamp(
+            GetPrivateProfileFloatA( "General", "ObjectDrawDistance", ds.OutdoorSmallVobDrawRadius, ini ), 2500.0f, 25000.0f );
+        const int presetGrassDetails = s.GraphicsPreset == GothicRendererSettings::GRAPHICS_LOW ? 2 : 4;
+        const int storedGrassDetails = GetPrivateProfileIntStrictA( "General", "GrassDetails", presetGrassDetails, ini );
+        s.GrassDetailsLevel = (storedGrassDetails >= 0 && storedGrassDetails <= 4) ? storedGrassDetails : presetGrassDetails;
+        s.textureMaxSize = TextureQualityOrDefault(
+            GetPrivateProfileIntStrictA( "General", "TextureQuality", ds.textureMaxSize, ini ), ds.textureMaxSize );
 
-        // override INI settings with GMP minimum values.
         if ( GMPModeActive ) {
             s.OutdoorVobDrawRadius = std::max( 20000.f, s.OutdoorVobDrawRadius );
             s.OutdoorSmallVobDrawRadius = std::clamp( s.OutdoorSmallVobDrawRadius, 20000.0f, 25000.0f );
@@ -8157,13 +8114,99 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
             s.EnableHDR = false;
         }
 
+        // [Display]
+        INT2 res = {};
+        RECT desktopRect;
+        GetClientRect( GetDesktopWindow(), &desktopRect );
+        res.x = GetPrivateProfileIntStrictA( "Display", "Width", desktopRect.right, ini );
+        res.y = GetPrivateProfileIntStrictA( "Display", "Height", desktopRect.bottom, ini );
+        const int storedDisplayMode = GetPrivateProfileIntStrictA( "Display", "DisplayMode", 0, ini );
+        const bool windowedMode = ( storedDisplayMode == 1 );
+        s.ChangeWindowPreset = 0;
+        s.DisplayFlip = true;
+        s.LowLatency = false;
+        s.StretchWindow = !windowedMode;
+        if ( zCOption::GetOptions() ) {
+            zSTRING section( "VIDEO" );
+            zSTRING defValue( windowedMode ? "1" : "0" );
+            zCOption::GetOptions()->WriteString( section, "zStartupWindowed", defValue );
+        }
+        s.ResolutionScalePercent = std::clamp<int>(
+            GetPrivateProfileIntStrictA( "Display", "ResolutionScale", ds.ResolutionScalePercent, ini ), 33, 200 );
+        s.AntiAliasingMode = GothicRendererSettings::AntiAliasingModeOrDefault(
+            GetPrivateProfileIntStrictA( "Display", "AntiAliasing", static_cast<int>(ds.AntiAliasingMode), ini ) );
+        s.Upscaler = ds.Upscaler;
+        s.SharpeningMode = ds.SharpeningMode;
+        s.SharpenFactor = s.GetUsesTemporalReconstruction() ? 1.0f : 0.2f;
+        s.EnableVSync = GetPrivateProfileBoolA( "Display", "VSync", ds.EnableVSync, ini );
+        const int storedFpsLimit = GetPrivateProfileIntStrictA( "Display", "FpsLimit", ds.FpsLimit, ini );
+        s.FpsLimit = ( storedFpsLimit == 0 || ( storedFpsLimit >= 10 && storedFpsLimit <= 300 ) )
+            ? storedFpsLimit
+            : ds.FpsLimit;
+        s.FpsLimitLastEnabled = ( s.FpsLimit > 0 ) ? std::clamp( s.FpsLimit, 10, 300 ) : 60;
+        s.GammaValue = GetPrivateProfileFloatA( "Display", "Contrast", ds.GammaValue, ini );
+        s.BrightnessValue = GetPrivateProfileFloatA( "Display", "Brightness", ds.BrightnessValue, ini );
+
+        // [Effects]
+        s.EnableHDR = GetPrivateProfileBoolA( "Effects", "HDRTonemapping", ds.EnableHDR, ini );
+        if ( GMPModeActive ) s.EnableHDR = false;
+        s.EnableGodRays = GetPrivateProfileBoolA( "Effects", "LightShafts", ds.EnableGodRays, ini );
+        s.NormalizeGodRayMode( FeatureLevel10Compatibility );
+        s.GodRayStrength = std::clamp(
+            GetPrivateProfileFloatA( "Effects", "LightShaftsStrength", ds.GodRayStrength, ini ), 0.0f, 2.0f );
+        s.EnableDoF = GetPrivateProfileBoolA( "Effects", "DepthOfField", ds.EnableDoF, ini );
+        const float dofStrength = std::clamp(
+            GetPrivateProfileFloatA( "Effects", "DepthOfFieldStrength", ds.DoFBokehRadius / 3.5f, ini ), 0.0f, 2.0f );
+        s.DoFBokehRadius = s.EnableDoF ? (dofStrength * 3.5f) : 0.0f;
+        const bool windEffectsEnabled = GetPrivateProfileBoolA(
+            "Effects", "WindEffects", ds.AreWindEffectsEnabled(), ini );
+        s.WindEffectsEnabled = windEffectsEnabled
+            ? GothicRendererSettings::EWindEffectsState::ENABLED
+            : GothicRendererSettings::EWindEffectsState::DISABLED;
+        s.WindEffectsStrength = std::clamp(
+            GetPrivateProfileFloatA( "Effects", "WindEffectsStrength", ds.WindEffectsStrength, ini ), 0.0f, 2.0f );
+        s.EnableSSR = GetPrivateProfileBoolA( "Effects", "WaterReflections", ds.EnableSSR, ini );
+        s.SSRStrength = std::clamp(
+            GetPrivateProfileFloatA( "Effects", "WaterReflectionsStrength", ds.SSRStrength, ini ), 0.0f, 2.0f );
+        s.AdvancedWaterAnimation = GetPrivateProfileBoolA(
+            "Effects", "WaterWaves", ds.AdvancedWaterAnimation, ini );
+        s.EnableRain = GetPrivateProfileBoolA( "Effects", "RainRendering", ds.EnableRain, ini );
+        s.RainPuddles = GetPrivateProfileBoolA( "Effects", "RainPuddles", ds.RainPuddles, ini );
+        s.EnableDynamicClouds = GetPrivateProfileBoolA( "Effects", "DynamicClouds", ds.EnableDynamicClouds, ini );
+        const bool surfaceDetail = GetPrivateProfileBoolA(
+            "Effects", "SurfaceDetail", ds.AllowNormalmaps, ini );
+        s.AllowNormalmaps = surfaceDetail;
+        s.EnableParallaxOcclusionMapping = surfaceDetail;
+
+        if ( !s.AreGodRaysEnabled() ) s.GodRayStrength = 0.0f;
+        if ( !s.EnableDoF ) s.DoFBokehRadius = 0.0f;
+        if ( !s.EnableSSR ) s.SSRStrength = 0.0f;
+        if ( !s.AreWindEffectsEnabled() ) s.WindEffectsStrength = 0.0f;
+
+        // [Advanced] Master Switch & Additional Features
+        s.AdvancedPerformanceOptions = GetPrivateProfileBoolA(
+            "Advanced", "Enabled", ds.AdvancedPerformanceOptions, ini );
+        s.AdvancedNightEnhance = ds.AdvancedNightEnhance;
+        s.AdvancedCityWindowTransparency = ds.AdvancedCityWindowTransparency;
+        s.AdvancedBacklitVegetation = ds.AdvancedBacklitVegetation;
+        s.HeroAffectsObjects = true;
+        if ( s.AdvancedPerformanceOptions ) {
+            s.AdvancedNightEnhance = GetPrivateProfileBoolA(
+                "Advanced", "AtmosphericNight", s.AdvancedNightEnhance, ini );
+            s.AdvancedCityWindowTransparency = GetPrivateProfileBoolA(
+                "Advanced", "WindowTransparency", s.AdvancedCityWindowTransparency, ini );
+            s.AdvancedBacklitVegetation = GetPrivateProfileBoolA(
+                "Advanced", "BacklitVegetation", s.AdvancedBacklitVegetation, ini );
+            s.HeroAffectsObjects = GetPrivateProfileBoolA(
+                "Advanced", "VegetationInteraction", s.HeroAffectsObjects, ini );
+        }
+
+        // [Shadows]
         s.ShadowFilterMode = FeatureLevel10Compatibility
             ? GothicRendererSettings::E_ShadowFilterMode::SHADOW_FILTER_SIMPLE
             : GothicRendererSettings::E_ShadowFilterMode::SHADOW_FILTER_PCSS;
         s.ShadowQuality = GothicRendererSettings::ShadowQualityOrDefault(
-            GetPrivateProfileIntStrictA( "Shadows", "Quality", static_cast<int>(ds.ShadowQuality), ini ) );
-        // Shadow Quality is the complete base profile. Advanced values are
-        // overlaid only when the Advanced master switch is enabled.
+            GetPrivateProfileIntStrictA( "Shadows", "ShadowQuality", static_cast<int>(ds.ShadowQuality), ini ) );
         s.ApplyShadowQualitySettings();
         s.ShadowFrustumCullingMode = ds.ShadowFrustumCullingMode;
         s.EnableDynamicLighting = ds.EnableDynamicLighting;
@@ -8175,15 +8218,7 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
         s.ShadowCasterMinTexels = ds.ShadowCasterMinTexels;
         s.DebugSettings.ShadowCascades.LazyCascadeUpdate = ds.DebugSettings.ShadowCascades.LazyCascadeUpdate;
         s.DoZPrepass = ds.DoZPrepass;
-        s.AdvancedPerformanceOptions = GetPrivateProfileBoolA(
-            "Shadows", "Advanced_Enabled", ds.AdvancedPerformanceOptions, ini );
-        s.AdvancedWaterAnimation = ds.AdvancedWaterAnimation;
-        s.AdvancedNightEnhance = ds.AdvancedNightEnhance;
-        s.AdvancedCityWindowTransparency = ds.AdvancedCityWindowTransparency;
-        s.AdvancedBacklitVegetation = ds.AdvancedBacklitVegetation;
-        // Vegetation Push is Advanced-only. The normal/default state is on;
-        // the override is read only while the Advanced master switch is on.
-        s.HeroAffectsObjects = true;
+
         if ( s.AdvancedPerformanceOptions ) {
             s.EnableShadows = GetPrivateProfileBoolA( "Shadows", "Advanced_CSMEnabled", s.EnableShadows, ini );
             s.ShadowMapSize = GothicRendererSettings::SnapCSMShadowMapSize(
@@ -8207,146 +8242,35 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
                 GetPrivateProfileIntStrictA( "Shadows", "Advanced_PointlightFilter", static_cast<int>(s.PointlightShadowKernel), ini ),
                 s.PointlightShadowKernel );
             s.EnablePointlightDynamicCasters = GetPrivateProfileBoolA(
-                "Shadows", "Advanced_PointlightDynamicCasters", s.EnablePointlightDynamicCasters, ini );
+                "Shadows", "Advanced_PointlightDynamicShadows", s.EnablePointlightDynamicCasters, ini );
             s.EnablePointlightShadows = s.EnablePointlightShadows == GothicRendererSettings::PLS_DISABLED
                 ? GothicRendererSettings::PLS_DISABLED
                 : ( s.EnablePointlightDynamicCasters
                     ? GothicRendererSettings::PLS_UPDATE_DYNAMIC
                     : GothicRendererSettings::PLS_STATIC_ONLY );
             s.ShadowSoftness = std::clamp( GetPrivateProfileFloatA(
-                "Shadows", "Advanced_CSMShadowSoftness", s.ShadowSoftness, ini ), 0.0f, 2.0f );
+                "Shadows", "Advanced_CSMSoftness", s.ShadowSoftness, ini ), 0.0f, 2.0f );
             s.PointlightShadowSoftness = std::clamp( GetPrivateProfileFloatA(
                 "Shadows", "Advanced_PointlightShadowSoftness", s.PointlightShadowSoftness, ini ), 0.0f, 2.0f );
-            s.AdvancedWaterAnimation = GetPrivateProfileBoolA(
-                "Shadows", "Advanced_WaterAnimation", s.AdvancedWaterAnimation, ini );
-            s.AdvancedNightEnhance = GetPrivateProfileBoolA(
-                "Shadows", "Advanced_NightEnhance", s.AdvancedNightEnhance, ini );
-            s.AdvancedCityWindowTransparency = GetPrivateProfileBoolA(
-                "Shadows", "Advanced_CityWindowTransparency", s.AdvancedCityWindowTransparency, ini );
-            s.AdvancedBacklitVegetation = GetPrivateProfileBoolA(
-                "Shadows", "Advanced_BacklitVegetation", s.AdvancedBacklitVegetation, ini );
-            s.HeroAffectsObjects = GetPrivateProfileBoolA(
-                "Shadows", "Advanced_VegetationPush", s.HeroAffectsObjects, ini );
         }
 
-        INT2 res = {};
-        RECT desktopRect;
-        GetClientRect( GetDesktopWindow(), &desktopRect );
-        s.textureMaxSize = TextureQualityOrDefault( GetPrivateProfileIntStrictA(
-            "Display", "TextureQuality", ds.textureMaxSize, ini ), ds.textureMaxSize );
-        res.x = GetPrivateProfileIntStrictA( "Display", "Width", desktopRect.right, ini );
-        res.y = GetPrivateProfileIntStrictA( "Display", "Height", desktopRect.bottom, ini );
-        s.ResolutionScalePercent = std::clamp<int>( GetPrivateProfileIntStrictA( "Display", "ResolutionScale", ds.ResolutionScalePercent, ini ), 33, 200 );
-        // The upscaler is derived from AntiAliasingMode. The old numeric
-        // Display/Upscaler key is intentionally ignored and removed on save.
-        s.Upscaler = ds.Upscaler;
-        s.EnableVSync = GetPrivateProfileBoolA( "Display", "VSync", ds.EnableVSync, ini );
-        s.ForceFOV = false;
-        s.FOVHoriz = 100.0f;
-        s.FOVVert = 100.0f;
-        s.GammaValue = GetPrivateProfileFloatA( "Display", "DisplayContrast", ds.GammaValue, ini );
-        s.BrightnessValue = GetPrivateProfileFloatA( "Display", "DisplayBrightness", ds.BrightnessValue, ini );
-        s.DisplayFlip = GetPrivateProfileBoolA( "Display", "DisplayFlip", ds.DisplayFlip, ini );
-        s.LowLatency = GetPrivateProfileBoolA( "Display", "LowLatency", ds.LowLatency, ini );
-        s.HDR_Monitor = ds.HDR_Monitor;
-        s.StretchWindow = GetPrivateProfileBoolA( "Display", "StretchWindow", ds.StretchWindow, ini );
-        if ( !s.DisplayFlip || s.LowLatency ) {
-            s.DisplayFlip = true;
-            s.LowLatency = false;
-            WritePrivateProfileStringA( "Display", "DisplayFlip", "1", ini.c_str() );
-            WritePrivateProfileStringA( "Display", "LowLatency", "0", ini.c_str() );
-        }
-        s.GothicUIScale = ds.GothicUIScale;
-        s.EnableRain = GetPrivateProfileBoolA( "Display", "Rain", ds.EnableRain, ini );
-        s.RainPuddles = GetPrivateProfileBoolA( "Display", "RainPuddles", GetPrivateProfileBoolA( "Display", "RainEffects", ds.RainPuddles, ini ), ini );
-        s.EnableDynamicClouds = GetPrivateProfileBoolA( "Display", "DynamicClouds", ds.EnableDynamicClouds, ini );
-        s.NightRainMidColor = ds.NightRainMidColor;
-        s.NightRainFarColor = ds.NightRainFarColor;
-        s.NightRainSkyColor = ds.NightRainSkyColor;
-        s.NightRainWorldHazeStrength = ds.NightRainWorldHazeStrength;
-        s.NightRainSkyHazeStrength = ds.NightRainSkyHazeStrength;
-        s.NightRainMidInfluence = ds.NightRainMidInfluence;
-        s.NightRainVeryFarInfluence = ds.NightRainVeryFarInfluence;
-        s.NightRainFarMaxLuma = ds.NightRainFarMaxLuma;
-        s.NightRainVeryFarMaxLuma = ds.NightRainVeryFarMaxLuma;
-        s.DayRainAtmosphereStrength = ds.DayRainAtmosphereStrength;
-        s.NightNearBrightness = ds.NightNearBrightness;
-        s.NightFogBrightness = ds.NightFogBrightness;
-        s.NightDarkeningStart = ds.NightDarkeningStart;
-        s.NightDarkeningRange = ds.NightDarkeningRange;
-        s.NightDarkeningMax = ds.NightDarkeningMax;
-        s.LimitLightIntesity = true;
-        // Forward+/tiled lighting is still experimental; keep the shipped path deferred.
-        s.EnableTiledLighting = false;
-        s.RendererMode = GothicRendererSettings::E_RendererMode::RM_Deferred;
-
-        const bool windEffectsEnabled = GetPrivateProfileBoolA(
-            "Display", "EnableWindEffects", ds.AreWindEffectsEnabled(), ini );
-        s.WindEffectsEnabled = windEffectsEnabled
-            ? GothicRendererSettings::EWindEffectsState::ENABLED
-            : GothicRendererSettings::EWindEffectsState::DISABLED;
-        s.WindEffectsStrength = std::clamp( GetPrivateProfileFloatA(
-            "Display", "WindEffectsStrength", ds.WindEffectsStrength, ini ), 0.0f, 2.0f );
-        const int presetGrassDetails =
-            s.GraphicsPreset == GothicRendererSettings::GRAPHICS_LOW ? 2 : 4;
-        const int storedGrassDetails = GetPrivateProfileIntStrictA(
-            "Display", "GrassDetails", presetGrassDetails, ini );
-        s.GrassDetailsLevel = storedGrassDetails >= 0 && storedGrassDetails <= 4
-            ? storedGrassDetails
-            : presetGrassDetails;
-        s.EnableWaterAnimation = true;
-        s.DynamicCloudDensity = ds.DynamicCloudDensity;
-        s.DynamicCloudScale = ds.DynamicCloudScale;
-        s.DynamicCloudHeight = ds.DynamicCloudHeight;
-        s.DynamicCloudDistance = ds.DynamicCloudDistance;
-        s.DynamicCloudSpeed = ds.DynamicCloudSpeed;
-        s.DynamicCloudSunLight = ds.DynamicCloudSunLight;
-        s.DynamicCloudDayColor = ds.DynamicCloudDayColor;
-        s.DynamicCloudRainColor = ds.DynamicCloudRainColor;
-        s.DynamicCloudNightColor = ds.DynamicCloudNightColor;
-        s.OceanWaterColor = ds.OceanWaterColor;
-        s.OceanWaterColorStrength = ds.OceanWaterColorStrength;
-
-        s.AntiAliasingMode = GothicRendererSettings::AntiAliasingModeOrDefault(
-            GetPrivateProfileIntStrictA( "General", "AntiAliasing", static_cast<int>(ds.AntiAliasingMode), ini ) );
-        s.SharpeningMode = ds.SharpeningMode;
-        s.SharpenFactor = s.GetUsesTemporalReconstruction() ? 1.0f : 0.2f;
-
+        // [AO]
         const bool ambientOcclusionEnabled = GetPrivateProfileBoolA(
-            "AO", "EnableAmbientOcclusion", ds.AoMode == AOMode::AO_XEGTAO, ini );
+            "AO", "AmbientOcclusion", ds.AoMode == AOMode::AO_XEGTAO, ini );
         s.AoMode = ambientOcclusionEnabled ? AOMode::AO_XEGTAO : AOMode::AO_NONE;
-        s.AOStrength = std::clamp( GetPrivateProfileFloatA( "AO", "Strength", ds.AOStrength, ini ), 0.0f, 2.0f );
-
-        if ( !s.AreGodRaysEnabled() ) s.GodRayStrength = 0.0f;
-        if ( !s.EnableDoF ) s.DoFBokehRadius = 0.0f;
-        if ( !s.EnableSSR ) s.SSRStrength = 0.0f;
-        s.SSSIntensity = 1.0f;
-        if ( !s.AreWindEffectsEnabled() ) {
-            s.WindEffectsStrength = 0.0f;
-        }
+        s.AOStrength = std::clamp( GetPrivateProfileFloatA( "AO", "AmbientOcclusionStrength", ds.AOStrength, ini ), 0.0f, 2.0f );
         if ( s.AoMode == AOMode::AO_NONE ) s.AOStrength = 0.0f;
         s.XegtaoSettings = ds.XegtaoSettings;
         if ( s.AdvancedPerformanceOptions ) {
             s.XegtaoSettings.QualityLevel = std::clamp<int>(
                 GetPrivateProfileIntStrictA(
-                    "AO", "Advanced_XeGTAOQuality", s.XegtaoSettings.QualityLevel, ini ), 0, 3 );
+                    "AO", "Advanced_Quality", s.XegtaoSettings.QualityLevel, ini ), 0, 3 );
             s.XegtaoSettings.DenoisePasses = std::clamp<int>(
                 GetPrivateProfileIntStrictA(
-                    "AO", "Advanced_XeGTAODenoise", s.XegtaoSettings.DenoisePasses, ini ), 1, 3 );
+                    "AO", "Advanced_Denoise", s.XegtaoSettings.DenoisePasses, ini ), 1, 3 );
             s.XegtaoSettings.Radius = std::clamp(
-                GetPrivateProfileFloatA( "AO", "Advanced_XeGTAORadius", s.XegtaoSettings.Radius, ini ), 50.0f, 400.0f );
+                GetPrivateProfileFloatA( "AO", "Advanced_Radius", s.XegtaoSettings.Radius, ini ), 50.0f, 400.0f );
         }
-        s.EnableCustomFontRendering = ds.EnableCustomFontRendering;
-        s.DebugSettings.FeatureSet = ds.DebugSettings.FeatureSet;
-        s.DebugSettings.FeatureSet.UseScreenSpaceShadowMask = false; // Forward+ shadow-mask path is incomplete and disabled with deferred rendering.
-
-        // Fix the resolution if the players maximum resolution got lower
-        /*RECT r;
-        GetClientRect( GetDesktopWindow(), &r );
-        if ( res.x > r.right || res.y > r.bottom ) {
-            LogInfo() << "Reducing resolution from (" << res.x << ", " << res.y << " to (" << r.right << ", " << r.bottom << ") because users desktop resolution got lowered";
-            res = INT2( r.right, r.bottom );
-        }*/
 
         res.x = std::max<int>( res.x, 800 );
         res.y = std::max<int>( res.y, 600 );
@@ -8392,19 +8316,6 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
         LogInfo() << "-> Game: Original";
     }
 
-    if ( s.ChangeWindowPreset ) {
-        WritePrivateProfileStringA( "General", "ChangeToMode", "0", ini.c_str() );
-        const bool windowedMode = s.ChangeWindowPreset == WINDOW_MODE_WINDOWED;
-        s.DisplayFlip = true;
-        s.LowLatency = false;
-        s.StretchWindow = !windowedMode;
-        zSTRING section( "VIDEO" ); zSTRING defValue( windowedMode ? "1" : "0" );
-        zCOption::GetOptions()->WriteString( section, "zStartupWindowed", defValue );
-        WritePrivateProfileStringA( "Display", "DisplayFlip", "1", ini.c_str() );
-        WritePrivateProfileStringA( "Display", "LowLatency", "0", ini.c_str() );
-        WritePrivateProfileStringA( "Display", "StretchWindow", windowedMode ? "0" : "1", ini.c_str() );
-        s.ChangeWindowPreset = 0;
-    }
 
     s.AtmosphericScattering = ds.AtmosphericScattering;
     s.EnableDebugLog = ds.EnableDebugLog;

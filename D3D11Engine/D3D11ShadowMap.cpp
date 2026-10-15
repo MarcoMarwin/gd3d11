@@ -2071,9 +2071,7 @@ void XM_CALLCONV D3D11ShadowMap::RenderShadowCube(
 
     if ( !debugRTV.Get() ) {
         m_context->OMSetRenderTargets( 0, nullptr, face.Get() );
-
-        Engine::GAPI->GetRendererState().BlendState.ColorWritesEnabled =
-            true;  // Should be false, but needs to be true for SV_Depth to work
+        Engine::GAPI->GetRendererState().BlendState.ColorWritesEnabled = false;
         Engine::GAPI->GetRendererState().BlendState.SetDirty();
     } else {
         m_context->OMSetRenderTargets( 1, debugRTV.GetAddressOf(), face.Get() );
@@ -2096,6 +2094,8 @@ void XM_CALLCONV D3D11ShadowMap::RenderShadowCube(
     }
 
     // Restore state
+    Engine::GAPI->GetRendererState().BlendState.ColorWritesEnabled = true;
+    Engine::GAPI->GetRendererState().BlendState.SetDirty();
     graphicsEngine->SetRenderingStage( oldStage );
     m_context->RSSetViewports( 1, &oldVP );
     m_context->GSSetShader( nullptr, nullptr, 0 );

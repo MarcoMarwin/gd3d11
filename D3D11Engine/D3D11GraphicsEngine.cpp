@@ -4076,7 +4076,7 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
         if ( linearDepth ) {
             ActivePS = ShaderManager->GetPShader( PShaderID::PS_LinDepth );
             ActivePS->Apply();
-        } else if ( RenderingStage == DES_SHADOWMAP) {
+        } else if ( RenderingStage == DES_SHADOWMAP || RenderingStage == DES_SHADOWMAP_CUBE ) {
             if ( ActivePS ) {
                 Context->PSSetShader( nullptr, nullptr, 0 );
                 ActivePS = nullptr;
@@ -7550,7 +7550,10 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
                         continue;
                     }
 
-                    if ( meshInfoByKey->first.Material->HasAlphaTest() || meshInfoByKey->first.Material->GetTexture()->HasAlphaChannel() ) {
+                    const int alphaFunc = meshInfoByKey->first.Material ? meshInfoByKey->first.Material->GetAlphaFunc() : zMAT_ALPHA_FUNC_NONE;
+                    const bool materialAlphaTest = meshInfoByKey->first.Material && (meshInfoByKey->first.Material->HasAlphaTest()
+                        || (alphaFunc == zMAT_ALPHA_FUNC_MAT_DEFAULT && meshInfoByKey->first.Material->GetTexture()->HasAlphaChannel()));
+                    if ( materialAlphaTest && meshInfoByKey->first.Material->GetTexture()->HasAlphaChannel() ) {
                         if ( alphaRef > 0.0f && meshInfoByKey->first.Material->GetTexture()->CacheIn( 0.6f ) == zRES_CACHED_IN ) {
                             void* engineTex = meshInfoByKey->first.Material->GetTexture()->GetSurface()->GetEngineTexture();
                             if ( lastTex != engineTex ) {
@@ -7565,7 +7568,10 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
                         if ( !linearDepth )  // Only unbind when not rendering linear depth
                         {
                             // Unbind PS
-                            Context->PSSetShader( nullptr, nullptr, 0 );
+                            if ( lastTex != nullptr ) {
+                                Context->PSSetShader( nullptr, nullptr, 0 );
+                                lastTex = nullptr;
+                            }
                         } else {
                             if ( lastTex != WhiteTexture.get() ) {
                                 WhiteTexture->BindToPixelShader( 0 );
@@ -7609,7 +7615,10 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
                         bool isAlpha = false;
                         // Bind texture
                         if ( meshInfoByKey->first.Material && meshInfoByKey->first.Material->GetTexture() ) {
-                            if ( meshInfoByKey->first.Material->HasAlphaTest() || meshInfoByKey->first.Material->GetTexture()->HasAlphaChannel() ) {
+                            const int alphaFunc = meshInfoByKey->first.Material->GetAlphaFunc();
+                            const bool materialAlphaTest = meshInfoByKey->first.Material->HasAlphaTest()
+                                || (alphaFunc == zMAT_ALPHA_FUNC_MAT_DEFAULT && meshInfoByKey->first.Material->GetTexture()->HasAlphaChannel());
+                            if ( materialAlphaTest && meshInfoByKey->first.Material->GetTexture()->HasAlphaChannel() ) {
                                 if ( alphaRef > 0.0f &&
                                     meshInfoByKey->first.Material->GetTexture()->CacheIn( 0.6f ) ==
                                     zRES_CACHED_IN ) {
@@ -7623,11 +7632,13 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
                                 } else
                                     continue;  // Don't render if not loaded
                             } else {
-                                if ( !linearDepth )  // Only unbind when not rendering linear
-                                    // depth
+                                if ( !linearDepth )  // Only unbind when not rendering linear depth
                                 {
                                     // Unbind PS
-                                    Context->PSSetShader( nullptr, nullptr, 0 );
+                                    if ( lastTex != nullptr ) {
+                                        Context->PSSetShader( nullptr, nullptr, 0 );
+                                        lastTex = nullptr;
+                                    }
                                 } else {
                                     if ( lastTex != WhiteTexture.get() ) {
                                         WhiteTexture->BindToPixelShader( 0 );
@@ -7698,6 +7709,9 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
         }
 
         // At this point either renderedVobs or rndVob is filled with something
+        if ( !linearDepth ) {
+            Context->PSSetShader( nullptr, nullptr, 0 );
+        }
         D3D11Texture* lastBoundTexture = nullptr;
         const bool grassDetailsCulling =
             Engine::GAPI->GetRendererState().RendererSettings.GrassDetailsLevel < 4;
@@ -7717,22 +7731,33 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
             for ( auto const& materialMesh : vobInfo->VisualInfo->Meshes ) {
                 bool isAlpha = false;
                 if ( materialMesh.first && materialMesh.first->GetTexture() ) {
-                    if ( materialMesh.first->GetTexture()->CacheIn( 0.6f ) == zRES_CACHED_IN
-                        && (
-                            (materialMesh.first->GetAlphaFunc() != zMAT_ALPHA_FUNC_NONE && materialMesh.first->GetAlphaFunc() != zMAT_ALPHA_FUNC_MAT_DEFAULT)
-                            || materialMesh.first->GetTexture()->HasAlphaChannel())
-                        ) {
+                    const int alphaFunc = materialMesh.first->GetAlphaFunc();
+                    const bool materialAlphaTest = materialMesh.first->HasAlphaTest()
+                        || (alphaFunc == zMAT_ALPHA_FUNC_MAT_DEFAULT && materialMesh.first->GetTexture()->HasAlphaChannel());
+                    if ( materialAlphaTest && materialMesh.first->GetTexture()->HasAlphaChannel()
+                        && materialMesh.first->GetTexture()->CacheIn( 0.6f ) == zRES_CACHED_IN && alphaRef > 0.0f ) {
                         isAlpha = true;
+                        if ( !linearDepth && lastBoundTexture == nullptr ) {
+                            ActivePS->Apply();
+                        }
                         if ( lastBoundTexture != materialMesh.first->GetTexture()->GetSurface()->GetEngineTexture() ) {
                             lastBoundTexture = materialMesh.first->GetTexture()->GetSurface()->GetEngineTexture();
                             lastBoundTexture->BindToPixelShader( 0 );
                         }
                     } else {
-                        if (lastBoundTexture != WhiteTexture.get()) {
+                        if ( !linearDepth ) {
+                            if ( lastBoundTexture != nullptr ) {
+                                Context->PSSetShader( nullptr, nullptr, 0 );
+                                lastBoundTexture = nullptr;
+                            }
+                        } else if ( lastBoundTexture != WhiteTexture.get() ) {
                             WhiteTexture->BindToPixelShader( 0 );
                             lastBoundTexture = WhiteTexture.get();
                         }
                     }
+                } else if ( !linearDepth && lastBoundTexture != nullptr ) {
+                    Context->PSSetShader( nullptr, nullptr, 0 );
+                    lastBoundTexture = nullptr;
                 }
                 for ( auto const& meshInfo : materialMesh.second ) {
                     D3D11VertexBuffer* drawIndexBuffer =
@@ -7946,7 +7971,10 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
                         continue;
                     }
 
-                    if ( meshInfoByKey->first.Material->HasAlphaTest() || meshInfoByKey->first.Material->GetTexture()->HasAlphaChannel() ) {
+                    const int alphaFunc = meshInfoByKey->first.Material ? meshInfoByKey->first.Material->GetAlphaFunc() : zMAT_ALPHA_FUNC_NONE;
+                    const bool materialAlphaTest = meshInfoByKey->first.Material && (meshInfoByKey->first.Material->HasAlphaTest()
+                        || (alphaFunc == zMAT_ALPHA_FUNC_MAT_DEFAULT && meshInfoByKey->first.Material->GetTexture() && meshInfoByKey->first.Material->GetTexture()->HasAlphaChannel()));
+                    if ( materialAlphaTest && meshInfoByKey->first.Material->GetTexture() && meshInfoByKey->first.Material->GetTexture()->HasAlphaChannel() ) {
                         if ( alphaRef > 0.0f && meshInfoByKey->first.Material->GetTexture()->CacheIn(
                             0.6f ) == zRES_CACHED_IN ) {
                             lastTex = meshInfoByKey->first.Material->GetTexture()->GetSurface()->GetEngineTexture();
@@ -7959,7 +7987,10 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
                         if ( !linearDepth )  // Only unbind when not rendering linear depth
                         {
                             // Unbind PS
-                            Context->PSSetShader( nullptr, nullptr, 0 );
+                            if ( lastTex != nullptr ) {
+                                Context->PSSetShader( nullptr, nullptr, 0 );
+                                lastTex = nullptr;
+                            }
                         } else {
                             if ( lastTex != WhiteTexture.get() ) {
                                 WhiteTexture->BindToPixelShader( 0 );
@@ -8004,7 +8035,10 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
                         bool isAlpha = false;
                         // Bind texture
                         if ( meshInfoByKey->first.Material && meshInfoByKey->first.Material->GetTexture() ) {
-                            if ( meshInfoByKey->first.Material ->HasAlphaTest() || meshInfoByKey->first.Material->GetTexture()->HasAlphaChannel()) {
+                            const int alphaFunc = meshInfoByKey->first.Material->GetAlphaFunc();
+                            const bool materialAlphaTest = meshInfoByKey->first.Material->HasAlphaTest()
+                                || (alphaFunc == zMAT_ALPHA_FUNC_MAT_DEFAULT && meshInfoByKey->first.Material->GetTexture()->HasAlphaChannel());
+                            if ( materialAlphaTest && meshInfoByKey->first.Material->GetTexture()->HasAlphaChannel() ) {
                                 if ( alphaRef > 0.0f &&
                                     meshInfoByKey->first.Material->GetTexture()->CacheIn( 0.6f ) ==
                                     zRES_CACHED_IN ) {
@@ -8016,11 +8050,13 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
                                 } else
                                     continue;  // Don't render if not loaded
                             } else {
-                                if ( !linearDepth )  // Only unbind when not rendering linear
-                                    // depth
+                                if ( !linearDepth )  // Only unbind when not rendering linear depth
                                 {
                                     // Unbind PS
-                                    Context->PSSetShader( nullptr, nullptr, 0 );
+                                    if ( lastTex != nullptr ) {
+                                        Context->PSSetShader( nullptr, nullptr, 0 );
+                                        lastTex = nullptr;
+                                    }
                                 } else {
                                     if ( lastTex != WhiteTexture.get() ) {
                                         WhiteTexture->BindToPixelShader( 0 );
@@ -8099,6 +8135,9 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
         VS_ExConstantBuffer_PerInstance cb;
         auto buffer = GetActiveVS()->GetBuffer(1).Bind();
 
+        if ( !linearDepth ) {
+            Context->PSSetShader( nullptr, nullptr, 0 );
+        }
         D3D11Texture* lastBoundTexture = nullptr;
         const bool grassDetailsCulling =
             Engine::GAPI->GetRendererState().RendererSettings.GrassDetailsLevel < 4;
@@ -8114,22 +8153,33 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
             for ( auto const& materialMesh : vobInfo->VisualInfo->Meshes ) {
                 bool isAlpha = false;
                 if ( materialMesh.first && materialMesh.first->GetTexture() ) {
-                    if ( materialMesh.first->GetTexture()->CacheIn( 0.6f ) == zRES_CACHED_IN
-                        && (
-                            (materialMesh.first->GetAlphaFunc() != zMAT_ALPHA_FUNC_NONE && materialMesh.first->GetAlphaFunc() != zMAT_ALPHA_FUNC_MAT_DEFAULT)
-                            || materialMesh.first->GetTexture()->HasAlphaChannel())
-                        ) {
+                    const int alphaFunc = materialMesh.first->GetAlphaFunc();
+                    const bool materialAlphaTest = materialMesh.first->HasAlphaTest()
+                        || (alphaFunc == zMAT_ALPHA_FUNC_MAT_DEFAULT && materialMesh.first->GetTexture()->HasAlphaChannel());
+                    if ( materialAlphaTest && materialMesh.first->GetTexture()->HasAlphaChannel()
+                        && materialMesh.first->GetTexture()->CacheIn( 0.6f ) == zRES_CACHED_IN && alphaRef > 0.0f ) {
                         isAlpha = true;
+                        if ( !linearDepth && lastBoundTexture == nullptr ) {
+                            ActivePS->Apply();
+                        }
                         if ( lastBoundTexture != materialMesh.first->GetTexture()->GetSurface()->GetEngineTexture() ) {
                             lastBoundTexture = materialMesh.first->GetTexture()->GetSurface()->GetEngineTexture();
                             lastBoundTexture->BindToPixelShader( 0 );
                         }
                     } else {
-                        if ( lastBoundTexture != WhiteTexture.get() ) {
+                        if ( !linearDepth ) {
+                            if ( lastBoundTexture != nullptr ) {
+                                Context->PSSetShader( nullptr, nullptr, 0 );
+                                lastBoundTexture = nullptr;
+                            }
+                        } else if ( lastBoundTexture != WhiteTexture.get() ) {
                             WhiteTexture->BindToPixelShader( 0 );
                             lastBoundTexture = WhiteTexture.get();
                         }
                     }
+                } else if ( !linearDepth && lastBoundTexture != nullptr ) {
+                    Context->PSSetShader( nullptr, nullptr, 0 );
+                    lastBoundTexture = nullptr;
                 }
                 for ( auto const& meshInfo : materialMesh.second ) {
                     D3D11VertexBuffer* drawIndexBuffer =
@@ -8329,7 +8379,9 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh_Indirect(
                     continue;
 
                 zCTexture* tex = material->GetTexture();
-                const bool alphaTest = tex && tex->HasAlphaChannel() && alphaRef > 0.0f;
+                const bool materialAlphaTest = material->HasAlphaTest()
+                    || (alphaFunc == zMAT_ALPHA_FUNC_MAT_DEFAULT && tex && tex->HasAlphaChannel());
+                const bool alphaTest = materialAlphaTest && tex && tex->HasAlphaChannel() && alphaRef > 0.0f;
                 if ( alphaTest && tex->CacheIn( 0.6f ) != zRES_CACHED_IN )
                     continue;
                 appendCaster( mesh, tex, alphaTest );
@@ -8458,7 +8510,9 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh(
                     continue;
 
                 zCTexture* tex = material->GetTexture();
-                const bool alphaTest = tex && tex->HasAlphaChannel() && alphaRef > 0.0f;
+                const bool materialAlphaTest = material->HasAlphaTest()
+                    || (alphaFunc == zMAT_ALPHA_FUNC_MAT_DEFAULT && tex && tex->HasAlphaChannel());
+                const bool alphaTest = materialAlphaTest && tex && tex->HasAlphaChannel() && alphaRef > 0.0f;
                 if ( alphaTest && tex->CacheIn( 0.6f ) != zRES_CACHED_IN )
                     continue;
                 appendCaster( meshPair.second, tex, alphaTest );
@@ -8937,9 +8991,12 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
                 continue;
             }
 
-            bool bindTexture = tx
-                && (indoorWindowGlass || tx->HasAlphaChannel() || colorWritesEnabled || meshKey.Material->HasAlphaTest());
-            const bool isAlpha = bindTexture;
+            const int alphaFunc = meshKey.Material ? meshKey.Material->GetAlphaFunc() : zMAT_ALPHA_FUNC_NONE;
+            const bool materialAlphaTest = meshKey.Material && (meshKey.Material->HasAlphaTest()
+                || (alphaFunc == zMAT_ALPHA_FUNC_MAT_DEFAULT && tx && tx->HasAlphaChannel()));
+            const bool requiresAlphaTesting = alphaRef > 0.0f && tx && tx->HasAlphaChannel() && materialAlphaTest;
+            const bool isAlpha = indoorWindowGlass || requiresAlphaTesting;
+            const bool bindTexture = isAlpha || (tx && colorWritesEnabled);
 
             // Bind texture
             if ( bindTexture ) {
