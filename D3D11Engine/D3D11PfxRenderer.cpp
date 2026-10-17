@@ -106,6 +106,12 @@ XRESULT D3D11PfxRenderer::RenderDepthOfField( ID3D11ShaderResourceView* backbuff
     return FX_DepthOfField->Render( backbuffer, waterMaskSRV, specularSRV );
 }
 
+void D3D11PfxRenderer::ResetMotionBlurHistory() {
+    m_MotionBlurHasPrev = false;
+    m_MotionBlurPrevCamPos = {};
+    m_MotionBlurPrevCamForward = {};
+}
+
 /** Renders modern cinematic motion blur */
 XRESULT D3D11PfxRenderer::RenderMotionBlur(
     ID3D11RenderTargetView* outputRTV,
@@ -116,12 +122,23 @@ XRESULT D3D11PfxRenderer::RenderMotionBlur(
         return XR_FAILED;
     }
 
+    // Skip Motion Blur completely during active dialogs to prevent cut blur
+    if ( Engine::GAPI && !Engine::GAPI->DialogFinished() ) {
+        ResetMotionBlurHistory();
+        return XR_SUCCESS;
+    }
+
     auto& context = engine->GetContext();
     auto ps = engine->GetShaderManager().GetPShader( PShaderID::PS_PFX_MotionBlur );
     auto vs = engine->GetShaderManager().GetVShader( VShaderID::VS_PFX );
     if ( !ps || !vs ) {
         return XR_FAILED;
     }
+
+    // Save previous OM render targets and depth stencil view
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> previousRTV;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilView> previousDSV;
+    context->OMGetRenderTargets( 1, previousRTV.GetAddressOf(), previousDSV.GetAddressOf() );
 
     MotionBlurConstantBuffer cb = {};
     XMFLOAT4X4 currentProjection = Engine::GAPI->GetProjectionMatrix();
@@ -131,22 +148,46 @@ XRESULT D3D11PfxRenderer::RenderMotionBlur(
     XMMATRIX currentViewProj = XMMatrixMultiply( XMLoadFloat4x4( &currentProjection ), currentView );
     XMStoreFloat4x4( &cb.MB_InvViewProj, XMMatrixInverse( nullptr, currentViewProj ) );
 
+    XMVECTOR currentCamPosXM = Engine::GAPI->GetCameraPositionXM();
+    XMFLOAT3 currentCamPos = Engine::GAPI->GetCameraPosition();
+    XMMATRIX invView = XMMatrixInverse( nullptr, currentView );
+    XMVECTOR currentCamForwardXM = XMVector3Normalize( invView.r[2] );
+    XMFLOAT3 currentCamForward;
+    XMStoreFloat3( &currentCamForward, currentCamForwardXM );
+
+    // Automatic Camera Cut & Discontinuity Detection:
+    // If the camera moved > 1.5m in a single frame or rotated > 25 degrees (cos < 0.90),
+    // treat as instantaneous cut and reset history to prevent cut streaks.
+    if ( m_MotionBlurHasPrev ) {
+        XMVECTOR prevCamPosXM = XMLoadFloat3( &m_MotionBlurPrevCamPos );
+        XMVECTOR prevCamForwardXM = XMLoadFloat3( &m_MotionBlurPrevCamForward );
+        float posDistSq = XMVectorGetX( XMVector3LengthSq( currentCamPosXM - prevCamPosXM ) );
+        float cosAngle = XMVectorGetX( XMVector3Dot( currentCamForwardXM, prevCamForwardXM ) );
+
+        if ( posDistSq > 150.0f * 150.0f || cosAngle < 0.90f ) {
+            m_MotionBlurHasPrev = false;
+        }
+    }
+
     if ( !m_MotionBlurHasPrev ) {
         XMStoreFloat4x4( &m_MotionBlurPrevViewProj, currentViewProj );
+        m_MotionBlurPrevCamPos = currentCamPos;
+        m_MotionBlurPrevCamForward = currentCamForward;
         m_MotionBlurHasPrev = true;
     }
     cb.MB_PrevViewProj = m_MotionBlurPrevViewProj;
     XMStoreFloat4x4( &m_MotionBlurPrevViewProj, currentViewProj );
+    m_MotionBlurPrevCamPos = currentCamPos;
+    m_MotionBlurPrevCamForward = currentCamForward;
 
-    cb.MB_CameraPosition = Engine::GAPI->GetCameraPosition();
+    cb.MB_CameraPosition = currentCamPos;
     cb.MB_Intensity = 0.40f;
 
     // Automatic Camera Mode and Hero Detection:
     zCVob* player = Engine::GAPI->GetPlayerVob();
     if ( player ) {
         XMVECTOR playerPos = player->GetPositionWorldXM();
-        XMVECTOR camPos = Engine::GAPI->GetCameraPositionXM();
-        float distToPlayerSq = XMVectorGetX( XMVector3LengthSq( camPos - playerPos ) );
+        float distToPlayerSq = XMVectorGetX( XMVector3LengthSq( currentCamPosXM - playerPos ) );
 
         // Target chest height for hero proximity test:
         XMStoreFloat3( &cb.MB_HeroPosition, XMVectorAdd( playerPos, XMVectorSet( 0.0f, 90.0f, 0.0f, 0.0f ) ) );
@@ -194,9 +235,16 @@ XRESULT D3D11PfxRenderer::RenderMotionBlur(
     ID3D11ShaderResourceView* nullResources[2] = { nullptr, nullptr };
     context->PSSetShaderResources( 0, 2, nullResources );
 
+    ID3D11RenderTargetView* nullRTV = nullptr;
+    context->OMSetRenderTargets( 1, &nullRTV, nullptr );
+
     Engine::GAPI->GetRendererState().DepthState.DepthBufferCompareFunc = GothicDepthBufferStateInfo::DEFAULT_DEPTH_COMP_STATE;
     Engine::GAPI->GetRendererState().DepthState.DepthWriteEnabled = true;
     Engine::GAPI->GetRendererState().DepthState.SetDirty();
+
+    if ( previousRTV || previousDSV ) {
+        context->OMSetRenderTargets( 1, previousRTV.GetAddressOf(), previousDSV.Get() );
+    }
 
     return XR_SUCCESS;
 }
@@ -493,7 +541,7 @@ XRESULT D3D11PfxRenderer::CopyTextureToRTV( const Microsoft::WRL::ComPtr<ID3D11S
 
 /** Called on resize */
 XRESULT D3D11PfxRenderer::OnResize( const INT2& newResolution ) {
-    m_MotionBlurHasPrev = false;
+    ResetMotionBlurHistory();
     if ( PFX_FSR3 ) PFX_FSR3->Destroy();
     ReleaseWetGroundDepthHierarchy();
     m_texturePool->Clear(); // textures will be created on demand

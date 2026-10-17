@@ -2437,7 +2437,10 @@ D3D11IndirectBuffer* D3D11GraphicsEngine::AcquireFrameIndirectBuffer( FrameIndir
     const UINT grownCapacity = currentCapacity > (std::numeric_limits<UINT>::max)() - growthStep
         ? sizeInBytes
         : currentCapacity + growthStep;
-    const UINT allocationSize = std::max( sizeInBytes, grownCapacity );
+    UINT allocationSize = std::max( sizeInBytes, grownCapacity );
+    // Align allocation size to a multiple of indirect draw indexed arguments (20 bytes) and 4-byte D3D11 boundary
+    const UINT align = sizeof( D3D11_DRAW_INDEXED_INSTANCED_INDIRECT_ARGS );
+    allocationSize = ( ( allocationSize + align - 1u ) / align ) * align;
     const bool needsRecreate = currentCapacity < sizeInBytes;
     if ( needsRecreate ) {
         if ( buffer->Init( nullptr, allocationSize,
@@ -6203,7 +6206,8 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
         } );
     }
 
-    if ( rendererState.RendererSettings.GetEffectiveMotionBlur() ) {
+    const bool isDialogActive = Engine::GAPI && !Engine::GAPI->DialogFinished();
+    if ( rendererState.RendererSettings.GetEffectiveMotionBlur() && !isDialogActive ) {
         graph.AddPass( RG_PASS_NAME("Draw MotionBlur"), [&]( RGBuilder& builder, RenderPass& pass ) {
             builder.Read( backBufferHandle );
             builder.Write( backBufferHandle );
@@ -6239,8 +6243,14 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
                     tempBuffer->GetShaderResView().Get(),
                     GetDepthBufferCopy()->GetShaderResView().Get()
                 );
+
+                // Immediately restore the primary backbuffer and depth buffer for downstream passes (PolyStrips, Window Glass)
+                GetContext()->OMSetRenderTargets( 1, backbufferResource->GetRenderTargetView().GetAddressOf(), GetDepthBuffer()->GetDepthStencilView().Get() );
+                SetViewport( ViewportInfo( 0, 0, GetResolution() ) );
             };
         } );
+    } else if ( isDialogActive && PfxRenderer ) {
+        PfxRenderer->ResetMotionBlurHistory();
     }
 
     RGResourceHandle waterfallParticleColorHandle = RG_INVALID_HANDLE;
@@ -11497,7 +11507,8 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
     // Keep the original front/zenith/idle scheduler for same-origin refreshes.
     if ( m_WorldCubemapCapturePending && !fullRefresh ) {
         static const int captureFaces[5] = { 0, 1, 2, 4, 5 };
-        facesToRender[0] = captureFaces[m_PendingWorldCubemapFaceCount];
+        const unsigned int faceIdx = std::clamp( m_PendingWorldCubemapFaceCount, 0u, 4u );
+        facesToRender[0] = captureFaces[faceIdx];
         numFacesToRender = 1;
     }
 
@@ -11538,7 +11549,7 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
     // Clean up texture bindings to prevent hazards
     Context->PSSetShaderResources( 0, 16, nullSRVs16 );
 
-    if ( m_WorldCubemapCapturePending && m_PendingWorldCubemapFaceCount == 5 ) {
+    if ( m_WorldCubemapCapturePending && m_PendingWorldCubemapFaceCount >= 5 ) {
         DynamicWorldCubemap.swap( PendingWorldCubemap );
         m_WorldCubemapCaptureOrigin = m_PendingWorldCubemapOrigin;
         m_WorldCubemapOriginInitialized = true;

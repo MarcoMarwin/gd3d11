@@ -71,6 +71,9 @@ namespace {
                 ID3D11Buffer* nullCBs[5]{};
                 engine.GetContext()->CSSetConstantBuffers( 0, std::size( nullCBs ), nullCBs );
 
+                ID3D11RenderTargetView* nullRTVs[8]{};
+                engine.GetContext()->OMSetRenderTargets( 8, nullRTVs, nullptr );
+
                 fsr3->Apply(
                     backbufferTex->GetShaderResView().Get(),
                     depth,

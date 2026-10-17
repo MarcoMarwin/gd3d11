@@ -60,6 +60,7 @@ public:
         ID3D11ShaderResourceView* sceneSRV,
         ID3D11ShaderResourceView* depthSRV
     );
+    void ResetMotionBlurHistory();
 
     XRESULT RenderWetGroundSSR(
         ID3D11RenderTargetView* outputRTV,
@@ -189,5 +190,7 @@ float LastNightFogRainFadeTime = 0.0f;
 bool NightFogRainFadeInitialized = false;
 std::unique_ptr<DepthStencilPool> m_depthStencilPool;
     DirectX::XMFLOAT4X4 m_MotionBlurPrevViewProj = {};
+    DirectX::XMFLOAT3 m_MotionBlurPrevCamPos = {};
+    DirectX::XMFLOAT3 m_MotionBlurPrevCamForward = {};
     bool m_MotionBlurHasPrev = false;
 };

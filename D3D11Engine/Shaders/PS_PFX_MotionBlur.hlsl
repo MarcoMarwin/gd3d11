@@ -77,7 +77,7 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     float2 uv = input.vTexcoord;
     int2 pixelCoord = int2(input.vPosition.xy);
 
-    float3 centerScene = TX_Scene.SampleLevel(SS_Point, uv, 0).rgb;
+    float3 centerScene = TX_Scene.Load(int3(pixelCoord, 0)).rgb;
     float centerDepth = TX_Depth.Load(int3(pixelCoord, 0)).r;
 
     float3 wsPos = float3(0.0f, 0.0f, 0.0f);
@@ -92,11 +92,18 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     {
         float horizDist = length(wsPos.xz - MB_HeroPosition.xz);
         float vertDist = abs(wsPos.y - MB_HeroPosition.y);
-        if (horizDist < 120.0f && vertDist < 250.0f)
+        if (horizDist < 105.0f && vertDist < 125.0f)
         {
-            // Smooth falloff from core to outer silhouette
-            float heroFactor = smoothstep(40.0f, 110.0f, horizDist);
-            pixelVel *= heroFactor;
+            // Core cylinder (70 cm radius): absolute zero motion blur for crisp hero rendering
+            if (horizDist <= 70.0f)
+            {
+                pixelVel = float2(0.0f, 0.0f);
+            }
+            else
+            {
+                // Smooth transition zone (70 cm to 105 cm)
+                pixelVel *= smoothstep(70.0f, 105.0f, horizDist);
+            }
         }
     }
 
@@ -136,8 +143,8 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
 
         // Depth-aware bilateral weighting:
         // In Reversed-Z: larger depth = closer to camera.
-        // A background pixel (low centerDepth) MUST NOT bleed foreground colors (high sampleDepth)
-        float depthDiff = sampleDepth - centerDepth; // positive if sample is closer to camera
+        // Discard samples across depth boundaries so foreground and background never bleed into each other
+        float depthDiff = abs(sampleDepth - centerDepth);
         float sampleWeight = (depthDiff > 0.005f) ? 0.0f : 1.0f;
 
         float3 sColor = TX_Scene.SampleLevel(SS_Linear, sampleUV, 0).rgb;

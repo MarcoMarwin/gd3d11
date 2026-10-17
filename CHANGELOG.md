@@ -1,3 +1,28 @@
+## Build 273
+- **Stabilitätsüberholung & Behebung des Spielhängers (Pipeline-Hazard & OM-State):**
+  - *OM-Render-Target- & Tiefenpuffer-Wiederherstellung (`D3D11GraphicsEngine.cpp`, `D3D11PfxRenderer.cpp/.h`):*
+    - Behebung einer Blockade im AMD-Grafiktreiber (`ATIDXX32.DLL` / `ffxFsr3UpscalerContextDispatch`), die nach ca. einer Minute Spielzeit auftrat.
+    - `RenderMotionBlur` belässt den Backbuffer nicht mehr mit `nullptr`-DSV im Output-Merger. Direkt nach Ausführung des Passes werden das primäre Backbuffer-RTV und der DSV (`GetDepthBuffer()->GetDepthStencilView()`) wiederhergestellt und der Viewport reinitialisiert.
+    - Vorheriger OM-Zustand wird vor dem Fullscreen-Quad gesichert, nach dem Draw sauber entbunden (`OMSetRenderTargets(1, &nullRTV, nullptr)`) und restauriert.
+    - Defensives Entbinden aller 8 OM-Render-Targets in `D3D11Upscaling.cpp` vor FSR3-Compute-Dispatches verhindert Ressourcenkonflikte.
+  - *D3D11IndirectBuffer-Allokationsausrichtung (`D3D11GraphicsEngine.cpp`):*
+    - Ausrichtung der Puffergröße in `AcquireFrameIndirectBuffer` auf Vielfache von 20 Bytes (`sizeof(D3D11_DRAW_INDEXED_INSTANCED_INDIRECT_ARGS)`).
+    - Behebt den D3D11-Fehler `CreateBuffer failed (0x80070057)` durch ungerade 17430-Byte-Allokationen und stoppt das Fluten der `Log.txt`.
+  - *Dynamic-World-Cubemap Face-Clamp (`D3D11GraphicsEngine.cpp`):*
+    - Absicherung des Face-Index auf `[0, 4]` via `std::clamp` und Abschlussprüfung `>= 5` zur Vermeidung von Bereichsüberschreitungen.
+- **Dialog-Steuerung & Kameraschnitt-Erkennung (`D3D11GraphicsEngine.cpp`, `D3D11PfxRenderer.cpp/.h`):**
+  - *Deaktivierung während NPC-Dialogen:*
+    - Erkennung aktiver Dialoge über `!Engine::GAPI->DialogFinished()`.
+    - Bei aktivem Dialog wird der Motion-Blur-Pass komplett aus dem RenderGraph ausgelassen (0 GPU-Overhead) und `ResetMotionBlurHistory()` ausgeführt, wodurch Kameraschnitte zwischen den Dialogpartnern absolut sauber und unverschmiert bleiben.
+  - *Autonome Schnitt- & Teleport-Erkennung:*
+    - Kamerasprünge > 1,5 m oder Drehungen > 25° pro Frame (`cos < 0.90`) setzen die Historie sofort zurück. Im Schnitt-Frame ist die Pixelgeschwindigkeit identisch 0, sodass sofort das unverfälschte, scharfe Bild ausgegeben wird.
+- **Optimierung des 3rd-Person-Heldenschutzes & bilateraler Tiefenfilter (`PS_PFX_MotionBlur.hlsl`):**
+  - *Erweiterter Schutzzylinder für den Helden:*
+    - Kernradius bis 70 cm (`horizDist <= 70.0f`) setzt `pixelVel` absolut auf `float2(0.0f, 0.0f)`. Der Shader springt via Early-Out (`velLength < 0.5f`) sofort heraus und liefert das bitidentische, unverzerrte Bild (`centerScene` via integer-basiertem `TX_Scene.Load(int3(pixelCoord, 0)).rgb`), wodurch 10 Textur-Samples pro Pixel gespart werden.
+    - Weicher Übergangsbereich von 70 cm bis 105 cm via `smoothstep(70.0f, 105.0f, horizDist)` bei vertikaler Ausdehnung von 125 cm ab Brusthöhe.
+  - *Zweiseitige Tiefenkanten-Verwerfung:*
+    - Tiefenfilter auf `abs(sampleDepth - centerDepth) > 0.005f` umgestellt, sodass Proben über Tiefenkanten hinweg in beide Richtungen verworfen werden. Verhindert das Hineinziehen rotierender Hintergrundpixel in die Heldenkontur.
+
 ## Build 273 (Korrekturpush)
 - **Korrekturpush für fehlgeschlagenen GitHub-Build (`Release_G1_AVX2`):**
   - *Kapselung der Motion-Blur-Matrixhistorie (`D3D11PfxRenderer.h/.cpp`, `D3D11GraphicsEngine.h/.cpp`):*
