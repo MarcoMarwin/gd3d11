@@ -472,6 +472,26 @@ struct WetGroundSSRConstantBuffer {
 
 static_assert( sizeof(WetGroundSSRConstantBuffer) == 304, "WetGroundSSRConstantBuffer must be exactly 304 bytes" );
 
+struct MotionBlurConstantBuffer {
+    DirectX::XMFLOAT4X4 MB_InvViewProj;
+    DirectX::XMFLOAT4X4 MB_PrevViewProj;
+    DirectX::XMFLOAT3 MB_CameraPosition;
+    float MB_Intensity;
+
+    DirectX::XMFLOAT3 MB_HeroPosition;
+    float MB_CameraMode; // 0 = 3rd-person, 1 = 1st-person, 2 = freecam
+
+    DirectX::XMFLOAT2 MB_Resolution;
+    DirectX::XMFLOAT2 MB_InvResolution;
+
+    float MB_MaxBlurRadius;
+    float MB_Pad0;
+    float MB_Pad1;
+    float MB_Pad2;
+};
+
+static_assert( sizeof(MotionBlurConstantBuffer) == 192, "MotionBlurConstantBuffer must be exactly 192 bytes" );
+
 struct AtmosphereConstantBuffer {
     float AC_Kr4PI;
     float AC_Km4PI;

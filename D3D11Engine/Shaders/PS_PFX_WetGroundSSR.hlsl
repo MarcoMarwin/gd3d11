@@ -49,7 +49,6 @@ Texture2D TX_WaterMask : register(t5);
 Texture2D TX_Material : register(t6);
 Texture2D TX_LowClouds : register(t7);
 TextureCube TX_ReflectionCube : register(t8);
-Texture2D<float> TX_PuddleDepthHierarchy : register(t9);
 
 struct PS_INPUT
 {
@@ -104,7 +103,8 @@ bool EvaluateWetGroundReceiverSample(
 
     int2 samplePixel = clamp(int2(sampleUV * (1.0f / WG_InvResolution)),
         int2(0, 0), int2(1.0f / WG_InvResolution) - 1);
-    if (TX_Material.Load(int3(samplePixel, 0)).w < 0.0f)
+    float4 sampleMat = TX_Material.Load(int3(samplePixel, 0));
+    if (sampleMat.x < -0.5f && sampleMat.x > -2.5f) // Only reject dynamic actors (NPCs/Player), never grass (mat.x <= -2.5f) or static world
     {
         sampleWSPosition = centerWSPosition;
         return false;
@@ -200,10 +200,10 @@ float3 CalculatePuddleGeometricWorldNormal(
     float tangentXLength = length(tangentX);
     float tangentYLength = length(tangentY);
     float cameraDistance = length(wsPosition - WG_CameraPosition);
-    float maximumTangentLength = max(96.0f, cameraDistance * 0.040f);
+    float maximumTangentLength = max(18.0f, cameraDistance * 0.012f);
 
-    // If screen quad crosses an actor or object silhouette, ddx/ddy blows up across the depth step.
-    // Fall back to the bilateral geometric normal instead of creating 2x2 pixel holes in the puddle.
+    // If screen quad crosses an actor, grass blade, or object silhouette, ddx/ddy blows up across the depth step.
+    // Fall back to the bilateral geometric normal instead of creating 2x2 pixel holes or bite marks in the puddle.
     if (max(tangentXLength, tangentYLength) > maximumTangentLength || min(tangentXLength, tangentYLength) < 1e-5f)
     {
         geometryValidity = step(0.35f, fallbackGeometricNormal.y);
@@ -222,6 +222,14 @@ float3 CalculatePuddleGeometricWorldNormal(
     geometricNormal *= rsqrt(geometricNormalLengthSq);
     if (geometricNormal.y < 0.0f)
         geometricNormal = -geometricNormal;
+
+    // Discard ddx/ddy if it disagrees with the bilateral geometric normal (e.g. crossing low vegetation/grass):
+    if (dot(geometricNormal, fallbackGeometricNormal) < 0.88f)
+    {
+        geometryValidity = step(0.35f, fallbackGeometricNormal.y);
+        return fallbackGeometricNormal;
+    }
+
     return geometricNormal;
 }
 bool EvaluatePuddleReceiverSample(
@@ -239,7 +247,8 @@ bool EvaluatePuddleReceiverSample(
 
     int2 samplePixel = clamp(int2(sampleUV * (1.0f / WG_InvResolution)),
         int2(0, 0), int2(1.0f / WG_InvResolution) - 1);
-    if (TX_Material.Load(int3(samplePixel, 0)).w < 0.0f)
+    float4 sampleMat = TX_Material.Load(int3(samplePixel, 0));
+    if (sampleMat.x < -0.5f && sampleMat.x > -2.5f) // Only reject dynamic actors (NPCs/Player), never grass (mat.x <= -2.5f) or static world
     {
         sampleWSPosition = centerWSPosition;
         return false;
@@ -527,32 +536,15 @@ float CalculateRawPuddleShape(float2 worldXZ, float wetness, bool highDetail = t
 float CalculatePuddleMask(float3 wsPosition, float wsNormalY, float wetness)
 {
     float cameraDistance = length(wsPosition - WG_CameraPosition);
-    // Smooth distance culling: puddles fade out completely between 15m and 30m
-    float puddleDistanceFade = 1.0f - smoothstep(1500.0f, 3000.0f, cameraDistance);
+    // Smooth distance culling: puddles fade out completely between 20m and 35m
+    float puddleDistanceFade = 1.0f - smoothstep(2000.0f, 3500.0f, cameraDistance);
     if (puddleDistanceFade <= 0.001f)
         return 0.0f;
 
-    float filterRadius = clamp(22.0f + cameraDistance * 0.0014f, 22.0f, 48.0f);
     float2 worldXZ = wsPosition.xz;
-    float lodFactor = smoothstep(950.0f, 2400.0f, cameraDistance);
-    bool highDetail = lodFactor < 0.98f;
+    float centerShape = CalculateRawPuddleShape(worldXZ, wetness, true);
 
-    float centerShape = CalculateRawPuddleShape(worldXZ, wetness, highDetail);
-    float filteredShape = centerShape;
-
-    [branch]
-    if (lodFactor < 0.95f)
-    {
-        float axialShape = 0.0f;
-        axialShape += CalculateRawPuddleShape(worldXZ + float2(filterRadius, 0.0f), wetness, false);
-        axialShape += CalculateRawPuddleShape(worldXZ - float2(filterRadius, 0.0f), wetness, false);
-        axialShape += CalculateRawPuddleShape(worldXZ + float2(0.0f, filterRadius), wetness, false);
-        axialShape += CalculateRawPuddleShape(worldXZ - float2(0.0f, filterRadius), wetness, false);
-        float multiTapShape = (centerShape * 4.0f + axialShape) * 0.125f;
-        filteredShape = lerp(multiTapShape, centerShape, lodFactor);
-    }
-
-    float compactShape = smoothstep(0.090f, 0.590f, saturate(filteredShape));
+    float compactShape = smoothstep(0.090f, 0.590f, saturate(centerShape));
     float slopeFeather = max(0.024f, fwidth(wsNormalY) * 3.0f);
     float puddleFlatness = smoothstep(
         0.885f - slopeFeather,
@@ -712,8 +704,8 @@ float CalculateFootCavityOcclusion(float3 wsPosition, float3 geometricWSNormal)
         if (all(uv1 >= 0.001f) && all(uv1 <= 0.999f))
         {
             int2 pixel1 = clamp(int2(uv1 * viewportSize), int2(0, 0), int2(viewportSize) - 1);
-            float matW1 = TX_Material.Load(int3(pixel1, 0)).w;
-            if (matW1 < 0.0f)
+            float4 mat1 = TX_Material.Load(int3(pixel1, 0));
+            if (mat1.x < -0.5f && mat1.x > -2.5f) // ONLY actor feet/boots, NEVER grass (mat.x <= -2.5f) or static world/VOBs (mat.x >= 0.0f)
             {
                 float sceneZ1 = SSRCore_LoadSceneZ(TX_Depth, uv1, viewportSize, WG_ProjParams.z, WG_ProjParams.w);
                 float depthDiff1 = abs(clipW1 - sceneZ1);
@@ -734,8 +726,8 @@ float CalculateFootCavityOcclusion(float3 wsPosition, float3 geometricWSNormal)
         if (all(uv2 >= 0.001f) && all(uv2 <= 0.999f))
         {
             int2 pixel2 = clamp(int2(uv2 * viewportSize), int2(0, 0), int2(viewportSize) - 1);
-            float matW2 = TX_Material.Load(int3(pixel2, 0)).w;
-            if (matW2 < 0.0f)
+            float4 mat2 = TX_Material.Load(int3(pixel2, 0));
+            if (mat2.x < -0.5f && mat2.x > -2.5f) // ONLY actor feet/boots, NEVER grass (mat.x <= -2.5f) or static world/VOBs (mat.x >= 0.0f)
             {
                 float sceneZ2 = SSRCore_LoadSceneZ(TX_Depth, uv2, viewportSize, WG_ProjParams.z, WG_ProjParams.w);
                 float depthDiff2 = abs(clipW2 - sceneZ2);
@@ -837,30 +829,7 @@ float3 SamplePuddleWorldCubemap(float3 rayDirection, float3 wsPosition, float re
     float tProxy = max(-b + sqrt(d), 0.0f);
     float3 parallaxHitPos = P_rel + rayDirection * tProxy;
 
-    // For world scenery (towers, houses, castle walls, mountains), clamp vertical pitch so the
-    // major axis is guaranteed to be horizontal (X or Z). In DirectX cubemaps, if |Y| > max(|X|, |Z|),
-    // the GPU switches to Face 2 (+Y zenith ceiling), which projects scenery rotated 90 degrees sideways!
-    // Clamping geometryRayDir.y to <= 0.96 * max(|X|, |Z|) mathematically guarantees that scenery is
-    // always sampled from the 4 upright cylinder faces (0, 1, 4, 5), completely eliminating any
-    // jumping, 90-degree sideways rotation, or mirroring during 360-degree camera rotation.
-    float maxHorizComp = max(abs(parallaxHitPos.x), abs(parallaxHitPos.z));
-    float3 geometryRayDir = parallaxHitPos;
-    if (maxHorizComp > 1e-4f)
-    {
-        geometryRayDir.y = clamp(geometryRayDir.y, maxHorizComp * 0.02f, maxHorizComp * 0.96f);
-    }
-
-    // Parallax distance fading (10m to 20m):
-    // In the near-field (0-10m), player-anchored parallax eliminates camera-hero displacement.
-    // Beyond 10m to 20m, parallax smoothly blends to the pure optical rayDirection.
-    // This ensures a seamless handover from near-field parallax to far-field scenery.
-    float parallaxDistFade = 1.0f - smoothstep(1000.0f, 2000.0f, receiverDist);
-    float3 normalizedParallaxDir = normalize(geometryRayDir);
-    float3 blendedRayDir = normalize(lerp(rayDirection, normalizedParallaxDir, parallaxDistFade));
-
-    // Steile Himmelsstrahlen gehen sanft in den Zenit über:
-    float skyZenithBlend = smoothstep(0.70f, 0.96f, rayDirection.y);
-    float3 cubeRayDir = normalize(lerp(blendedRayDir, rayDirection, skyZenithBlend));
+    float3 cubeRayDir = normalize(parallaxHitPos);
 
     float rainWeight = saturate(WG_RainFXWeight);
 
@@ -967,284 +936,192 @@ WetMaterialReflectionTrace TraceWetMaterialSSR(
     float maxTraceDistance = lerp(3000.0f, 1800.0f, traceRoughness);
     float traceThickness = lerp(22.0f, 36.0f, traceRoughness);
 
-    uint hierarchyWidth = 0, hierarchyHeight = 0, mipCount = 0;
-    TX_PuddleDepthHierarchy.GetDimensions(0, hierarchyWidth, hierarchyHeight, mipCount);
-    if (hierarchyWidth > 0 && hierarchyHeight > 0 && mipCount > 0)
-    {
-        SSRHierarchicalTraceResult hTrace = SSRCore_TraceHierarchicalRay(
-            TX_PuddleDepthHierarchy, TX_Depth,
-            wsPosition + reflectionNormal * 4.0f,
-            rayDirection,
-            WG_ViewProj,
-            viewportSize,
-            WG_ProjParams.z,
-            WG_ProjParams.w,
-            min(maxTraceSteps * 2, 32),
-            6.0f,
-            traceThickness,
-            0.060f);
+    SSRTraceResult trace = SSRCore_TraceWorldRay(
+        TX_Depth,
+        wsPosition + reflectionNormal * 4.0f,
+        rayDirection,
+        WG_ViewProj,
+        viewportSize,
+        WG_ProjParams.z,
+        WG_ProjParams.w,
+        maxTraceDistance,
+        maxTraceSteps,
+        4,
+        6.0f,
+        traceThickness,
+        0.060f,
+        0.0f);
 
-        if (hTrace.status == SSR_TRACE_GEOMETRY && hTrace.hit > 0.5f)
-        {
-            float2 reflectedUV = hTrace.hitUV;
-            int2 reflectedPixel = clamp(int2(reflectedUV * viewportSize), int2(0, 0), int2(viewportSize) - 1);
-            float reflectedWetSSRBlock = DecodeWetSSRBlock(SampleWetSSRBlockMask(reflectedPixel));
-            if (reflectedWetSSRBlock <= 0.001f)
-            {
-                float3 directReflection = TX_Scene.SampleLevel(SS_Linear, reflectedUV, 0).rgb;
-                float reflectedDepth = TX_Depth.SampleLevel(SS_Linear, reflectedUV, 0).r;
-                float3 screenSpaceReflection = ApplyWetGroundRainHaze(
-                    directReflection, reflectedDepth, reflectedUV);
-                result.Color = screenSpaceReflection;
-                result.Weight = hTrace.confidence * hTrace.confidence;
-            }
-        }
-    }
-    else
+    if (trace.hit > 0.5f)
     {
-        SSRTraceResult trace = SSRCore_TraceWorldRay(
-            TX_Depth,
-            wsPosition + reflectionNormal * 4.0f,
-            rayDirection,
-            WG_ViewProj,
-            viewportSize,
-            WG_ProjParams.z,
-            WG_ProjParams.w,
-            maxTraceDistance,
-            maxTraceSteps,
-            5,
-            6.0f,
-            traceThickness,
-            0.060f,
-            0.0f);
-
-        if (trace.hit > 0.5f)
+        float2 reflectedUV = trace.hitUV;
+        int2 reflectedPixel = clamp(int2(reflectedUV * viewportSize), int2(0, 0), int2(viewportSize) - 1);
+        float reflectedWetSSRBlock = DecodeWetSSRBlock(SampleWetSSRBlockMask(reflectedPixel));
+        if (reflectedWetSSRBlock <= 0.001f)
         {
-            float2 reflectedUV = trace.hitUV;
-            int2 reflectedPixel = clamp(int2(reflectedUV * viewportSize), int2(0, 0), int2(viewportSize) - 1);
-            float reflectedWetSSRBlock = DecodeWetSSRBlock(SampleWetSSRBlockMask(reflectedPixel));
-            if (reflectedWetSSRBlock <= 0.001f)
-            {
-                float3 directReflection = TX_Scene.SampleLevel(SS_Linear, reflectedUV, 0).rgb;
-                float reflectedDepth = TX_Depth.SampleLevel(SS_Linear, reflectedUV, 0).r;
-                float3 screenSpaceReflection = ApplyWetGroundRainHaze(
-                    directReflection,
-                    reflectedDepth,
-                    reflectedUV);
-                result.Color = screenSpaceReflection;
-                result.Weight = trace.confidence * trace.confidence;
-            }
+            float3 directReflection = TX_Scene.SampleLevel(SS_Linear, reflectedUV, 0).rgb;
+            float reflectedDepth = TX_Depth.SampleLevel(SS_Linear, reflectedUV, 0).r;
+            float3 screenSpaceReflection = ApplyWetGroundRainHaze(
+                directReflection,
+                reflectedDepth,
+                reflectedUV);
+            result.Color = screenSpaceReflection;
+            result.Weight = trace.confidence * trace.confidence;
         }
     }
 
     return result;
 }
 
-// Puddle-only hierarchical traversal. Raw reverse-Z bounds are conservative:
-// a block is skipped only when empty or when the entire ray interval is in front.
-// Potential intersections and foreground occluders are always resolved at mip 0.
-static const uint PUDDLE_TRACE_MISS = 0;
-static const uint PUDDLE_TRACE_GEOMETRY = 1;
-static const uint PUDDLE_TRACE_OFFSCREEN = 2;
-static const uint PUDDLE_TRACE_SKY = 3;
-static const uint PUDDLE_TRACE_UNKNOWN = 4;
-static const uint PUDDLE_TRACE_OCCLUDED = 5;
-struct PuddleRayResult
-{
-    float hit;
-    float2 hitUV;
-    float confidence;
-    float offscreenWeight;
-    uint status;
-};
-
-PuddleRayResult TracePuddleClassifiedRay(
-    Texture2D depthTexture, float3 originWS, float3 directionWS,
-    float4x4 viewProj, float2 viewportSize,
-    float projectionZ, float projectionW,
-    int workBudget, float startBias, float thickness, float edgeFadeWidth)
-{
-    PuddleRayResult result;
-    result.hit = 0.0f;
-    result.hitUV = float2(0.0f, 0.0f);
-    result.confidence = 0.0f;
-    result.offscreenWeight = 0.0f;
-    result.status = PUDDLE_TRACE_UNKNOWN;
-
-    uint hierarchyWidth = 0, hierarchyHeight = 0, mipCount = 0;
-    TX_PuddleDepthHierarchy.GetDimensions(0, hierarchyWidth, hierarchyHeight, mipCount);
-    if (hierarchyWidth == 0 || hierarchyHeight == 0 || mipCount == 0 || workBudget <= 0)
-    {
-        // Safe fallback if depth hierarchy is absent: run linear trace
-        SSRTraceResult linearTrace = SSRCore_TraceWorldRay(
-            depthTexture, originWS, directionWS,
-            viewProj, viewportSize, projectionZ, projectionW,
-            3000.0f, 24, 4, startBias, thickness, edgeFadeWidth);
-        if (linearTrace.hit > 0.5f)
-        {
-            result.hit = 1.0f;
-            result.hitUV = linearTrace.hitUV;
-            result.confidence = linearTrace.confidence;
-            result.status = PUDDLE_TRACE_GEOMETRY;
-        }
-        else
-        {
-            result.status = PUDDLE_TRACE_OFFSCREEN;
-            result.offscreenWeight = 1.0f;
-        }
-        return result;
-    }
-
-    SSRHierarchicalTraceResult h = SSRCore_TraceHierarchicalRay(
-        TX_PuddleDepthHierarchy, depthTexture, originWS, directionWS,
-        viewProj, viewportSize, projectionZ, projectionW,
-        workBudget, startBias, thickness, edgeFadeWidth);
-
-    result.hit = h.hit;
-    result.hitUV = h.hitUV;
-    result.confidence = h.confidence;
-    result.offscreenWeight = h.offscreenWeight;
-
-    if (h.status == SSR_TRACE_GEOMETRY) result.status = PUDDLE_TRACE_GEOMETRY;
-    else if (h.status == SSR_TRACE_SKY) result.status = PUDDLE_TRACE_SKY;
-    else if (h.status == SSR_TRACE_OFFSCREEN) result.status = PUDDLE_TRACE_OFFSCREEN;
-    else if (h.status == SSR_TRACE_OCCLUDED) result.status = PUDDLE_TRACE_OCCLUDED;
-    else if (h.status == SSR_TRACE_MISS) result.status = PUDDLE_TRACE_MISS;
-    else result.status = PUDDLE_TRACE_UNKNOWN;
-
-    return result;
-}
-
-struct PuddleGeometrySSRTrace
+// =========================================================================
+// SCREEN-SPACE REFLECTION (SSR) FÜR PFÜTZEN (REINES LINEARES SSR OHNE HI-Z)
+// Einheitlicher Raymarcher auf nativer Bildschirmtiefe für statische Geometrie,
+// NPCs und VOBs gleichermaßen. Keine Mip-Zellgrenzen, keine Umschaltkanten.
+// Option A: 3rd-Person-Held wird im SSR ausgeblendet und spiegelt die Umgebungs-Cubemap.
+// =========================================================================
+struct PuddleReflectionResult
 {
     float3 Color;
     float Weight;
-    float OffscreenWeight;
-    uint Status;
 };
-static const int PUDDLE_SSR_NEAR_WORK_BUDGET = 80;
-static const int PUDDLE_SSR_FAR_WORK_BUDGET = 56;
 
-PuddleGeometrySSRTrace TracePuddleGeometrySSR(
-    float3 wsPosition, float3 reflectionNormal, float3 viewRay, float pixelFootprint, int workBudget)
+static const int PUDDLE_SSR_TRACE_STEPS = 32;
+
+// Filter a valid puddle hit without pulling alpha-cutout or actor colors
+// across its silhouette. Antialiases reflected geometry and vegetation edges.
+float3 SamplePuddleHitColor(float2 uv, float2 viewportSize)
 {
-    PuddleGeometrySSRTrace result;
-    result.Color = float3(0.0f, 0.0f, 0.0f);
-    result.Weight = 0.0f;
-    result.OffscreenWeight = 0.0f;
-    result.Status = PUDDLE_TRACE_UNKNOWN;
+    int2 centerPixel = clamp(int2(uv * viewportSize), int2(0, 0), int2(viewportSize) - 1);
+    float centerDepth = SSRCore_LoadSceneZ(TX_Depth, uv, viewportSize, WG_ProjParams.z, WG_ProjParams.w);
+    float4 centerMat = TX_Material.Load(int3(centerPixel, 0));
+    float centerClass = centerMat.w;
 
-    float3 rayDirection = normalize(reflect(viewRay, reflectionNormal));
-    float2 viewportSize = 1.0f / max(WG_InvResolution, float2(1e-6f, 1e-6f));
-    float receiverCameraDist = length(wsPosition - WG_CameraPosition);
-    float3 heroPos = GetCubemapCaptureCenter(viewportSize);
-    float horizDistReceiver = length(wsPosition.xz - heroPos.xz);
+    float2 texel = 1.0f / viewportSize;
+    const float2 offsets[4] = {
+        float2(1.0f, 0.0f), float2(-1.0f, 0.0f),
+        float2(0.0f, 1.0f), float2(0.0f, -1.0f)
+    };
 
-    // -------------------------------------------------------------------------
-    // TIER 1: Hi-Z Hierarchical Raymarching for World Geometry (Buildings, Terrain, Roofs, Sky)
-    // Pure, unmodified Hi-Z depth-pyramid raymarching for all world geometry.
-    // -------------------------------------------------------------------------
-    float3 origin = wsPosition + reflectionNormal * 1.5f;
-    PuddleRayResult worldTrace = TracePuddleClassifiedRay(
-        TX_Depth, origin, rayDirection, WG_ViewProj, viewportSize,
-        WG_ProjParams.z, WG_ProjParams.w,
-        workBudget, 2.0f, 140.0f, 0.060f);
+    float3 sum = TX_Scene.SampleLevel(SS_Linear, uv, 0).rgb * 2.0f;
+    float totalWeight = 2.0f;
 
-    result.OffscreenWeight = worldTrace.offscreenWeight;
-    result.Status = worldTrace.status;
-
-    if (worldTrace.status == PUDDLE_TRACE_SKY)
+    [unroll]
+    for (int i = 0; i < 4; ++i)
     {
-        result.Color = TX_Scene.SampleLevel(SS_Linear, worldTrace.hitUV, 0).rgb;
-        result.Weight = saturate(worldTrace.confidence);
-        return result;
-    }
+        float2 tapUV = uv + offsets[i] * texel * 1.25f;
+        if (any(tapUV < 0.0f) || any(tapUV > 1.0f)) continue;
 
-    if (worldTrace.hit > 0.5f)
-    {
-        int2 worldPixel = clamp(int2(worldTrace.hitUV * viewportSize), int2(0, 0), int2(viewportSize) - 1);
-        if (DecodeWetSSRBlock(SampleWetSSRBlockMask(worldPixel)) <= 0.001f)
+        int2 tapPixel = clamp(int2(tapUV * viewportSize), int2(0, 0), int2(viewportSize) - 1);
+        float tapDepth = SSRCore_LoadSceneZ(TX_Depth, tapUV, viewportSize, WG_ProjParams.z, WG_ProjParams.w);
+        float tapClass = TX_Material.Load(int3(tapPixel, 0)).w;
+
+        float depthDelta = abs(tapDepth - centerDepth);
+        float maxDepthDelta = max(6.0f, centerDepth * 0.010f);
+
+        float classMatch = step(0.0f, centerClass * tapClass);
+        float depthWeight = 1.0f - smoothstep(maxDepthDelta * 0.5f, maxDepthDelta, depthDelta);
+        float tapWeight = classMatch * depthWeight;
+
+        if (tapWeight > 0.01f)
         {
-            float worldDepth = TX_Depth.Load(int3(worldPixel, 0)).r;
-            if (worldDepth > 1e-7f)
-            {
-                float3 hitWS = ReconstructWorldPosition(worldDepth, worldTrace.hitUV);
-                float horizDistHit = length(hitWS.xz - heroPos.xz);
-
-                // Reject 3rd-person hero self-reflection directly under player boots
-                bool isHeroSelfBootHit = (horizDistReceiver < 90.0f && horizDistHit < 90.0f && abs(wsPosition.y - heroPos.y) < 220.0f);
-
-                if (!isHeroSelfBootHit)
-                {
-                    float3 hitOffset = hitWS - origin;
-                    float alongRay = dot(hitOffset, rayDirection);
-                    float perpendicularError = length(hitOffset - rayDirection * alongRay);
-                    float hitHeightAbovePuddle = dot(hitWS - wsPosition, reflectionNormal);
-
-                    // Only reject true ground self-hits within 3cm if flat on the puddle plane
-                    bool isSelfPuddlePlaneHit = (alongRay <= 3.0f && abs(hitHeightAbovePuddle) < 1.5f);
-                    float tolerance = max(90.0f, min(pixelFootprint * 4.0f, 180.0f));
-
-                    if (!isSelfPuddlePlaneHit && perpendicularError <= tolerance)
-                    {
-                        float3 hitColor = TX_Scene.SampleLevel(SS_Linear, worldTrace.hitUV, 0).rgb;
-                        result.Color = ApplyWetGroundRainHaze(hitColor, worldDepth, worldTrace.hitUV);
-                        float contactFade = smoothstep(0.5f, 4.0f, alongRay);
-                        result.Weight = saturate(worldTrace.confidence) * contactFade;
-                        return result; // World geometry Hi-Z reflection successfully resolved!
-                    }
-                }
-            }
+            sum += TX_Scene.SampleLevel(SS_Linear, tapUV, 0).rgb * tapWeight;
+            totalWeight += tapWeight;
         }
     }
 
-    // -------------------------------------------------------------------------
-    // TIER 2: Build 256 Linear World Raymarching for NPCs & Characters
-    // If Hi-Z missed or was occluded, trace characters using Build 256 3D world raymarch.
-    // -------------------------------------------------------------------------
-    if (receiverCameraDist < 3000.0f)
+    return sum / totalWeight;
+}
+
+PuddleReflectionResult TracePuddleSSR(
+    float3 wsPosition,
+    float3 reflectionNormal,
+    float3 rayDirection,
+    float receiverCameraDist,
+    float2 viewportSize)
+{
+    PuddleReflectionResult result;
+
+    // 1. Stufenloser 3D-World-Cubemap-Hintergrund mit Parallaxe & Filterung:
+    float3 cubemapColor = SamplePuddleWorldCubemap(rayDirection, wsPosition, receiverCameraDist, viewportSize);
+    float baseCubemapWeight = smoothstep(0.010f, 0.080f, rayDirection.y);
+    result.Color = cubemapColor;
+    result.Weight = baseCubemapWeight;
+
+    float3 heroPos = GetCubemapCaptureCenter(viewportSize);
+
+    // 2. Einheitliches lineares SSR auf nativer Tiefe (32 Schritte mit Bisektion):
+    // Zero-Jitter (0.0f) für absolut rauschfreie, glasklare Reflexionen ohne Dither-Pünktchen:
+    SSRTraceResult trace = SSRCore_TraceWorldRay(
+        TX_Depth,
+        wsPosition + reflectionNormal * 3.5f,
+        rayDirection,
+        WG_ViewProj,
+        viewportSize,
+        WG_ProjParams.z,
+        WG_ProjParams.w,
+        3500.0f,                // Reichweite
+        PUDDLE_SSR_TRACE_STEPS, // 32 Schritte
+        4,                      // 4 Bisektions-Verfeinerungsschritte (~6 cm Präzision)
+        4.0f,                   // Start-Offset
+        32.0f,                  // Dicke
+        0.120f,                 // Weiche Kantenüberblendung am Bildschirmrand (12%)
+        0.0f);                  // Absolut kein Jitter (verhindert Dither-Pünktchenbildung)
+
+    if (trace.hit > 0.5f)
     {
-        float objMaxDistance = lerp(2200.0f, 1400.0f, saturate(receiverCameraDist / 3000.0f));
-        int objSteps = (receiverCameraDist < 1200.0f) ? 18 : 12;
-
-        SSRTraceResult objTrace = SSRCore_TraceWorldRay(
-            TX_Depth,
-            wsPosition + reflectionNormal * 4.0f,
-            rayDirection,
-            WG_ViewProj,
-            viewportSize,
-            WG_ProjParams.z,
-            WG_ProjParams.w,
-            objMaxDistance,
-            objSteps,
-            4,
-            6.0f,
-            32.0f,
-            0.10f,
-            0.0f);
-
-        if (objTrace.hit > 0.5f)
+        int2 hitPixel = clamp(int2(trace.hitUV * viewportSize), int2(0, 0), int2(viewportSize) - 1);
+        float hitDepth = TX_Depth.Load(int3(hitPixel, 0)).r;
+        if (hitDepth > 1e-7f)
         {
-            int2 objPixel = clamp(int2(objTrace.hitUV * viewportSize), int2(0, 0), int2(viewportSize) - 1);
-            float objDepth = TX_Depth.Load(int3(objPixel, 0)).r;
-            if (objDepth > 1e-7f)
-            {
-                float3 objHitWS = ReconstructWorldPosition(objDepth, objTrace.hitUV);
-                float horizDistHit = length(objHitWS.xz - heroPos.xz);
-                bool isHeroSelfHit = (horizDistReceiver < 90.0f && horizDistHit < 90.0f && abs(wsPosition.y - heroPos.y) < 220.0f);
+            float3 hitWS = ReconstructWorldPosition(hitDepth, trace.hitUV);
+            float alongRay = dot(hitWS - wsPosition, rayDirection);
+            float hitHeightAbovePuddle = dot(hitWS - wsPosition, reflectionNormal);
 
-                if (!isHeroSelfHit)
+            // A. Bodenselbsttreffer auf der Pfützenebene ausschließen:
+            if (alongRay <= 4.0f && abs(hitHeightAbovePuddle) < 2.0f)
+            {
+                return result; // Bleibt bei der sauberen Cubemap
+            }
+
+            // B. Option A: 3rd-Person-Heldenselbstspiegelung im eigenen Blickfeld sanft ausblenden:
+            // Nur echte Spielfiguren/NPCs (mat.x < -0.5f && mat.x > -2.5f) prüfen, niemals Weltgeometrie oder Gras:
+            float4 hitMat = TX_Material.Load(int3(hitPixel, 0));
+            bool isActorHit = (hitMat.x < -0.5f && hitMat.x > -2.5f);
+            float heroInfluence = 0.0f;
+            if (isActorHit)
+            {
+                float horizDistHero = length(hitWS.xz - heroPos.xz);
+                float vertDistHero = abs(hitWS.y - heroPos.y);
+                float horizHeroFade = 1.0f - smoothstep(45.0f, 95.0f, horizDistHero);
+                float vertHeroFade = 1.0f - smoothstep(150.0f, 220.0f, vertDistHero);
+                heroInfluence = horizHeroFade * vertHeroFade;
+            }
+
+            if (heroInfluence >= 0.999f)
+            {
+                // Vollständiger Held: Nahtlose Cubemap dahinter statt hohlem Rücken
+                return result;
+            }
+
+            // C. Alle gültigen Objekte (Weltmesh, Gebäude, Mauern, NPCs, VOBs):
+            if (DecodeWetSSRBlock(SampleWetSSRBlockMask(hitPixel)) <= 0.001f)
+            {
+                // Antialiastes Sampling an Geometrie- und Vegetationsrändern:
+                float3 hitColor = SamplePuddleHitColor(trace.hitUV, viewportSize);
+                hitColor = ApplyWetGroundRainHaze(hitColor, hitDepth, trace.hitUV);
+
+                // Weicher Übergang bei Annäherung an den Helden:
+                if (heroInfluence > 0.0f)
                 {
-                    float topEdgeFade = smoothstep(0.040f, 0.160f, objTrace.hitUV.y);
-                    if (topEdgeFade > 0.001f && DecodeWetSSRBlock(SampleWetSSRBlockMask(objPixel)) <= 0.001f)
-                    {
-                        float3 objDirectColor = TX_Scene.SampleLevel(SS_Linear, objTrace.hitUV, 0).rgb;
-                        result.Color = ApplyWetGroundRainHaze(objDirectColor, objDepth, objTrace.hitUV);
-                        result.Weight = saturate(objTrace.confidence * topEdgeFade);
-                        result.Status = PUDDLE_TRACE_GEOMETRY;
-                        return result;
-                    }
+                    hitColor = lerp(hitColor, cubemapColor, heroInfluence);
                 }
+
+                // Sanfte S-Kurve für vollkommen stufenlosen Übergang in die Cubemap:
+                float smoothConfidence = smoothstep(0.04f, 0.96f, saturate(trace.confidence));
+                smoothConfidence *= (1.0f - heroInfluence);
+
+                result.Color = lerp(cubemapColor, hitColor, smoothConfidence);
+                result.Weight = lerp(baseCubemapWeight, 1.0f, smoothConfidence);
             }
         }
     }
@@ -1458,7 +1335,6 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
             materialReflection.Color,
             materialReflectionBlend);
     }
-    float puddlePixelFootprint = length(ddx(wsPosition)) + length(ddy(wsPosition));
     float puddleReflectionBlend = 0.0f;
     [branch]
     if (puddleTraceMask > 0.001f && reflectionsEnabled > 0.001f
@@ -1472,35 +1348,10 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
             float puddleSourceWeight = 0.0f;
             if (reflectionsEnabled > 0.001f)
             {
-                float puddleDistanceLOD = smoothstep(950.0f, 2400.0f, pixelCameraDist);
-                int adaptivePuddleWorkBudget = int(round(lerp(
-                    float(PUDDLE_SSR_NEAR_WORK_BUDGET), float(PUDDLE_SSR_FAR_WORK_BUDGET), puddleDistanceLOD)));
-                PuddleGeometrySSRTrace puddleSSR = TracePuddleGeometrySSR(
-                    wsPosition, puddleWetNormal, viewRay, puddlePixelFootprint, adaptivePuddleWorkBudget);
-#if WG_PUDDLE_SSR_DEBUG
-                float3 debugColor = float3(0.1f, 0.1f, 0.1f);
-                if (puddleSSR.Status == PUDDLE_TRACE_GEOMETRY) debugColor = float3(0.0f, 1.0f, 0.0f);
-                if (puddleSSR.Status == PUDDLE_TRACE_OFFSCREEN) debugColor = float3(0.0f, 0.4f, 1.0f);
-                if (puddleSSR.Status == PUDDLE_TRACE_SKY) debugColor = float3(0.0f, 1.0f, 1.0f);
-                if (puddleSSR.Status == PUDDLE_TRACE_UNKNOWN) debugColor = float3(1.0f, 0.0f, 1.0f);
-                if (puddleSSR.Status == PUDDLE_TRACE_OCCLUDED) debugColor = float3(1.0f, 0.4f, 0.0f);
-                return float4(debugColor, 1.0f);
-#endif
-                float3 cubemapColor = SamplePuddleWorldCubemap(
-                    rayDirection, wsPosition, pixelCameraDist, 1.0f / WG_InvResolution);
-
-                if (puddleSSR.Weight > 0.001f)
-                {
-                    // Clean bilinear SSR geometry reflection on top of smooth cubemap:
-                    puddleReflectedColor = lerp(cubemapColor, puddleSSR.Color, saturate(puddleSSR.Weight));
-                    puddleSourceWeight = 1.0f;
-                }
-                else
-                {
-                    // Flawless environment cubemap fallback everywhere else (no holes, no stripes):
-                    puddleReflectedColor = cubemapColor;
-                    puddleSourceWeight = 1.0f;
-                }
+                PuddleReflectionResult puddleSSR = TracePuddleSSR(
+                    wsPosition, puddleWetNormal, rayDirection, pixelCameraDist, 1.0f / WG_InvResolution);
+                puddleReflectedColor = puddleSSR.Color;
+                puddleSourceWeight = puddleSSR.Weight;
             }
 
             float3 groundLumaWeights = float3(0.2126f, 0.7152f, 0.0722f);
@@ -1525,7 +1376,8 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
             puddleReflectionBlend = saturate(
                 puddleWetMask * slopeWaterFade
                 * lerp(0.11f, 0.22f, puddleFresnel) * WG_Strength * 4.10f
-                * max(WG_PuddleReflectionsStrength, 0.0f)) * puddleSourceWeight;
+                * max(WG_PuddleReflectionsStrength, 0.0f)) * puddleSourceWeight
+                * (1.0f - footCavityPresence * 0.90f);
 
             composedColor = lerp(
                 composedColor,

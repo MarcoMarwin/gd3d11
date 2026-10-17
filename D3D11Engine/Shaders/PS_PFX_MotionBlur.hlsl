@@ -1,0 +1,149 @@
+#include "DepthReconstruction.h"
+#include "SSR.h"
+
+cbuffer MotionBlurConstantBuffer : register(b0)
+{
+    float4x4 MB_InvViewProj;
+    float4x4 MB_PrevViewProj;
+    float3 MB_CameraPosition;
+    float MB_Intensity;
+
+    float3 MB_HeroPosition;
+    float MB_CameraMode; // 0 = 3rd-person, 1 = 1st-person, 2 = freecam
+
+    float2 MB_Resolution;
+    float2 MB_InvResolution;
+
+    float MB_MaxBlurRadius;
+    float MB_Pad0;
+    float MB_Pad1;
+    float MB_Pad2;
+};
+
+SamplerState SS_Linear : register(s0);
+SamplerState SS_Point  : register(s1);
+
+Texture2D TX_Scene    : register(t0);
+Texture2D TX_Depth    : register(t1);
+Texture2D TX_Material : register(t2);
+
+struct PS_INPUT
+{
+    float2 vTexcoord : TEXCOORD0;
+    float3 vEyeRay   : TEXCOORD1;
+    float4 vPosition : SV_POSITION;
+};
+
+float2 CalculatePixelVelocity(float2 uv, float depth, out float3 wsPos)
+{
+    // Reconstruct current clip position
+    // Note: Reversed-Z (1.0 = near, 0.0 = far/sky)
+    float4 clip = float4(uv.x * 2.0f - 1.0f, (1.0f - uv.y) * 2.0f - 1.0f, depth, 1.0f);
+    float4 world = mul(clip, MB_InvViewProj);
+
+    if (depth <= 1e-7f)
+    {
+        // Sky: treat as pure direction (w = 0) so only rotation applies
+        wsPos = world.xyz;
+        float4 prevClip = mul(world, MB_PrevViewProj);
+        if (abs(prevClip.w) < 1e-7f)
+            return float2(0.0f, 0.0f);
+
+        float2 prevNDC = prevClip.xy / prevClip.w;
+        float2 prevUV = float2(prevNDC.x * 0.5f + 0.5f, 1.0f - (prevNDC.y * 0.5f + 0.5f));
+        return (prevUV - uv);
+    }
+    else
+    {
+        wsPos = world.xyz / max(world.w, 1e-7f);
+        float4 prevClip = mul(float4(wsPos, 1.0f), MB_PrevViewProj);
+        if (prevClip.w <= 1e-5f)
+            return float2(0.0f, 0.0f);
+
+        float2 prevNDC = prevClip.xy / prevClip.w;
+        float2 prevUV = float2(prevNDC.x * 0.5f + 0.5f, 1.0f - (prevNDC.y * 0.5f + 0.5f));
+        return (prevUV - uv);
+    }
+}
+
+float4 PSMain(PS_INPUT input) : SV_TARGET
+{
+    float2 uv = input.vTexcoord;
+    int2 pixelCoord = int2(input.vPosition.xy);
+
+    float3 centerScene = TX_Scene.SampleLevel(SS_Point, uv, 0).rgb;
+    float centerDepth = TX_Depth.Load(int3(pixelCoord, 0)).r;
+
+    float3 wsPos = float3(0.0f, 0.0f, 0.0f);
+    float2 velocityUV = CalculatePixelVelocity(uv, centerDepth, wsPos);
+
+    // Convert UV velocity to pixel displacement, scaled by intensity:
+    float2 pixelVel = velocityUV * MB_Resolution * MB_Intensity;
+
+    // Automatic 3rd-person hero protection:
+    // If in 3rd person mode (MB_CameraMode < 0.5f), identify the player character and suppress blur
+    if (MB_CameraMode < 0.5f && centerDepth > 1e-7f)
+    {
+        float4 mat = TX_Material.Load(int3(pixelCoord, 0));
+        // Actors are encoded with mat.x between -0.5f and -2.5f
+        if (mat.x < -0.5f && mat.x > -2.5f)
+        {
+            float horizDist = length(wsPos.xz - MB_HeroPosition.xz);
+            float vertDist = abs(wsPos.y - MB_HeroPosition.y);
+            if (horizDist < 120.0f && vertDist < 250.0f)
+            {
+                // Smooth falloff from core to outer silhouette
+                float heroFactor = smoothstep(40.0f, 110.0f, horizDist);
+                pixelVel *= heroFactor;
+            }
+        }
+    }
+
+    float velLength = length(pixelVel);
+    // Early out if virtually static:
+    if (velLength < 0.5f)
+    {
+        return float4(centerScene, 1.0f);
+    }
+
+    // Clamp maximum blur radius:
+    if (velLength > MB_MaxBlurRadius)
+    {
+        pixelVel = pixelVel * (MB_MaxBlurRadius / velLength);
+        velLength = MB_MaxBlurRadius;
+    }
+
+    float2 stepUV = pixelVel * MB_InvResolution;
+
+    // 10 samples distributed symmetrically across the shutter window:
+    const int NUM_SAMPLES = 10;
+    float3 accumColor = centerScene;
+    float accumWeight = 1.0f;
+
+    // Subtle interleaved gradient noise to break discrete step banding:
+    float jitter = (SSRCore_InterleavedGradientNoise(float2(pixelCoord)) - 0.5f) * 0.5f;
+
+    [unroll]
+    for (int i = 0; i < NUM_SAMPLES; ++i)
+    {
+        float t = ((float(i) + 0.5f + jitter) / float(NUM_SAMPLES)) - 0.5f;
+        float2 sampleUV = uv + stepUV * t;
+        if (any(sampleUV < 0.0f) || any(sampleUV > 1.0f))
+            continue;
+
+        float sampleDepth = TX_Depth.SampleLevel(SS_Point, sampleUV, 0).r;
+
+        // Depth-aware bilateral weighting:
+        // In Reversed-Z: larger depth = closer to camera.
+        // A background pixel (low centerDepth) MUST NOT bleed foreground colors (high sampleDepth)
+        float depthDiff = sampleDepth - centerDepth; // positive if sample is closer to camera
+        float sampleWeight = (depthDiff > 0.005f) ? 0.0f : 1.0f;
+
+        float3 sColor = TX_Scene.SampleLevel(SS_Linear, sampleUV, 0).rgb;
+        accumColor += sColor * sampleWeight;
+        accumWeight += sampleWeight;
+    }
+
+    float3 finalColor = accumColor / max(accumWeight, 0.001f);
+    return float4(finalColor, 1.0f);
+}

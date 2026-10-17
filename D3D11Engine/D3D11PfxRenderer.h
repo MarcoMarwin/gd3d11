@@ -54,6 +54,14 @@ public:
     /** Renders the depth-of-field effect */
     XRESULT RenderDepthOfField(ID3D11ShaderResourceView* backbuffer, ID3D11ShaderResourceView* waterMaskSRV, ID3D11ShaderResourceView* specularSRV);
 
+    /** Renders modern cinematic motion blur */
+    XRESULT RenderMotionBlur(
+        ID3D11RenderTargetView* outputRTV,
+        ID3D11ShaderResourceView* sceneSRV,
+        ID3D11ShaderResourceView* depthSRV,
+        ID3D11ShaderResourceView* materialSRV
+    );
+
     XRESULT RenderWetGroundSSR(
         ID3D11RenderTargetView* outputRTV,
         ID3D11ShaderResourceView* sceneSRV,
@@ -129,7 +137,7 @@ public:
 
     bool BuildSceneDepthHierarchy( ID3D11ShaderResourceView* depthSRV );
     bool BuildWetGroundDepthHierarchy( ID3D11ShaderResourceView* depthSRV ) { return BuildSceneDepthHierarchy( depthSRV ); }
-    ID3D11ShaderResourceView* GetSceneDepthHierarchySRV() const { return m_WetDepthHierarchySRV.Get(); }
+    ID3D11ShaderResourceView* GetSceneDepthHierarchySRV() const { return nullptr; }
     void ReleaseSceneDepthHierarchy();
 
     void OnEndFrame() {

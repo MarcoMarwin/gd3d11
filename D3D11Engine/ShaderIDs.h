@@ -106,6 +106,7 @@ enum class PShaderID : size_t {
     PS_PFX_CAS,
     PS_PFX_Composition,
     PS_PFX_WetGroundSSR,
+    PS_PFX_MotionBlur,
     PS_FP_Diffuse,
     PS_FP_DiffuseNormalmapped,
     PS_FP_DiffuseNormalmappedFxMap,

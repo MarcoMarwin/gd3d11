@@ -1076,64 +1076,106 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float3 skyNormal = normalize(lerp(wf, float3(0, 1, 0), .46f));
     float3 skyDir = reflect(viewDirection, skyNormal);
     float2 skyUV = screenUV;
-    float skyValid = 0;
+    float skyValid = 0.0f;
+    float skyOccluded = 0.0f;
+    float skyOffscreenValid = 0.0f;
     float3 skyPos = Input.vWorldPosition;
-    float skyStepSize = 180;
+    float skyStepSize = 180.0f;
 
     [unroll]
     for (int k = 0; k < 14; k++)
     {
         skyPos += skyDir * skyStepSize;
         skyStepSize *= 1.42f;
-        float4 q = mul(float4(skyPos, 1), RI_ViewProj);
-        if (q.w <= .001f) break;
-        q.xyz /= q.w;
-        float2 u = q.xy * float2(.5, -.5) + .5;
-        if (any(u < 0) || any(u > 1) || q.z < 0 || q.z > 1) break;
-        if (TX_Depth.SampleLevel(SS_Linear, u, 0).r <= .000001f)
+        float4 q = mul(float4(skyPos, 1.0f), RI_ViewProj);
+        if (q.w <= 0.001f)
         {
+            // Ray went behind camera plane towards sky without foreground occlusion
+            if (skyOccluded < 0.5f && skyDir.y > 0.001f)
+            {
+                skyOffscreenValid = 1.0f;
+            }
+            break;
+        }
+        q.xyz /= q.w;
+        float2 u = q.xy * float2(0.5f, -0.5f) + 0.5f;
+        if (any(u < 0.0f) || any(u > 1.0f) || q.z < 0.0f || q.z > 1.0f)
+        {
+            // Ray stepped outside the screen towards open sky without foreground occlusion
+            if (skyOccluded < 0.5f && skyDir.y > 0.001f)
+            {
+                skyOffscreenValid = 1.0f;
+            }
+            break;
+        }
+
+        float rawSceneDepth = TX_Depth.SampleLevel(SS_Linear, u, 0).r;
+        if (rawSceneDepth <= 0.000001f)
+        {
+            // Reached real on-screen sky!
             skyUV = u;
-            skyValid = 1;
+            skyValid = 1.0f;
+            break;
+        }
+
+        // Check if ray encountered geometry near the ray and water surface (boat hull, quay wall, dock, cliff)
+        float sceneDepth = abs(LinearizeWaterDepth(rawSceneDepth));
+        float depthDiff = q.w - sceneDepth;
+        if (sceneDepth >= surfaceViewZ - 350.0f && depthDiff > 80.0f && depthDiff < 450.0f)
+        {
+            // Ray is occluded by geometry in direct contact with the reflection path!
+            skyOccluded = 1.0f;
+            break;
         }
     }
 
     skyValid *= step(.0001f, skyDir.y) * waterTopSide * ssrEnabled;
-    float3 skyBase =
-    SampleSkyWithoutCelestialBodies(
-        skyUV,
-        skyDir,
-        fallback);
-
-    float4 clouds =
-    ResolveLowCloudLayer(
-        TX_LowClouds.SampleLevel(
-            SS_Linear,
+    skyOffscreenValid *= step(.0001f, skyDir.y) * waterTopSide * ssrEnabled;
+    float3 liveSky = (skyValid > 0.5f)
+        ? SampleSkyWithoutCelestialBodies(
             skyUV,
-            0),
-        skyBase);
+            skyDir,
+            fallback)
+        : fallback;
 
-    float3 skyReflection =
+    float4 clouds = (skyValid > 0.5f)
+        ? ResolveLowCloudLayer(
+            TX_LowClouds.SampleLevel(
+                SS_Linear,
+                skyUV,
+                0),
+            liveSky)
+        : float4(0.0f, 0.0f, 0.0f, 0.0f);
+
+    float3 liveSkyReflection =
     max(
-        skyBase
+        liveSky
         + (
-            skyBase * (1.0f - clouds.a)
+            liveSky * (1.0f - clouds.a)
             + clouds.rgb
-            - skyBase)
+            - liveSky)
         * lerp(
             1.12f,
             1.30f,
             saturate(clouds.a)),
         0.0f);
-    // Treat a valid sky probe like a valid world-geometry reflection. Grazing
-    // rays are allowed to leave the viewport; the depth-tested ray walk above
-    // already decides whether the sample is usable. A screen-edge fade here
-    // only exposed the gray cubemap fallback at the sides and bottom, in both
-    // Legacy and Ocean water.
-    float skyWeight = skyValid * hemi;
+
+    float2 skyEdge = saturate(abs(skyUV - 0.5f) * 2.0f);
+    float skyMarchWeight = skyValid * (1.0f - smoothstep(0.78f, 1.0f, max(skyEdge.x, skyEdge.y)));
+    float3 skyReflection = lerp(fallback, liveSkyReflection, skyMarchWeight);
 
     float isUpwardSkyRay = smoothstep(0.10f, 0.35f, geoDir.y);
+    // Real screen-space sky is valid anywhere (near and far) if the marched ray hit the sky (skyValid > 0).
+    // Off-screen sky fallback (e.g. when camera tilts down towards open water) is allowed whenever
+    // the ray stepped into the sky un-occluded by foreground geometry.
+    // On ocean water (outdoors), off-screen sky is always available; on legacy water (caves/sewers),
+    // it remains gated by farEnvironmentFallbackBlend.
+    float offscreenSkyAllowed = skyOffscreenValid * (1.0f - skyOccluded) * lerp(farEnvironmentFallbackBlend, 1.0f, step(0.5f, WM_IsOceanWater));
+    float skyAllowed = saturate(skyValid + offscreenSkyAllowed);
+    float skyWeight = skyAllowed * hemi * ssrEnabled;
+
     float3 geometryMissFallback = sceneRefr * 0.40f;
-    float3 geoColor = lerp(geometryMissFallback, skyReflection, isUpwardSkyRay);
+    float3 geoColor = lerp(geometryMissFallback, skyReflection, isUpwardSkyRay * skyAllowed);
     float3 geoWorld = Input.vWorldPosition;
     float geoValid = 0.0f;
     float geoSceneZ = 1000000.0f;
@@ -1163,9 +1205,9 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             float edgeFade = saturate(trace.edgeOcclusionWeight * 1.5f);
             geoColor = lerp(geometryMissFallback, edgeColor, edgeFade);
         }
-        else if (isUpwardSkyRay < 0.5f)
+        else if (isUpwardSkyRay < 0.5f || skyAllowed < 0.001f)
         {
-            // Flat ray that missed geometry without edge occlusion:
+            // Flat ray or near-field miss without valid sky:
             // Strictly retain dark geometry miss fallback (sceneRefr * 0.40f), never sky!
             geoColor = geometryMissFallback;
         }
@@ -1228,7 +1270,8 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     {
         float waterEdgeOcclusion = saturate(trace.edgeOcclusionWeight * 1.6f);
         float flatGeometryMiss = 1.0f - isUpwardSkyRay;
-        float geometryMissAttenuation = max(waterEdgeOcclusion, flatGeometryMiss);
+        float nearGeometryMiss = (1.0f - farEnvironmentFallbackBlend) * (1.0f - skyAllowed);
+        float geometryMissAttenuation = max(waterEdgeOcclusion, max(flatGeometryMiss, nearGeometryMiss));
         skyBack = lerp(skyBack, geometryMissFallback, geometryMissAttenuation * 0.90f);
     }
     float skyBackLuma = max(dot(skyBack, reflectionLumaWeights), .0001f);
@@ -1385,11 +1428,10 @@ PS_OUTPUT PSMain(PS_INPUT Input)
 
         // Preserve V0 behavior nearby: valid geometry and live sky may reflect,
         // but a missing screen-space source does not immediately inject the
-        // cubemap. The guaranteed cubemap fill is introduced only by the shared
-        // far-distance transition.
-        float oceanLiveSkyAvailability = saturate(skyWeight * ssrEnabled);
+        float oceanSkyAvailability = saturate(skyWeight);
+
         float oceanSkyWeight = (1.0f - oceanGeometryCoverage)
-            * oceanLiveSkyAvailability;
+            * oceanSkyAvailability;
         float oceanUncoveredWeight = 1.0f - saturate(
             oceanGeometryCoverage + oceanSkyWeight);
         float oceanCubeFallbackWeight = oceanUncoveredWeight
@@ -1403,7 +1445,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             * ssrEnabled;
         oceanSkyWeight = saturate(oceanSkyWeight
             + oceanCubeFallbackWeight * oceanFarSkyAssist
-                * oceanLiveSkyAvailability);
+                * oceanSkyAvailability);
         oceanCubeFallbackWeight = max(
             0.0f,
             oceanEnvironmentWeight - oceanSkyWeight);
@@ -1435,10 +1477,12 @@ PS_OUTPUT PSMain(PS_INPUT Input)
 
         // Fresnel controls strength, while confidence controls only coverage.
         // This avoids early loss of correctly scaling nearby reflections.
-        float oceanFresnel = lerp(
+        float oceanSkySelected = step(0.001f, oceanSkyAvailability) * (1.0f - oceanGeometryCoverage);
+        float oceanBaseFresnel = lerp(
             0.035f,
             0.94f,
             SmootherStep01(saturate(reflectFresnel)));
+        float oceanFresnel = lerp(oceanBaseFresnel, max(oceanBaseFresnel, 0.085f), oceanSkySelected);
         // Fresnel and the water angle control total reflection energy.
         // Coverage above only chooses geometry versus environment color.
         float oceanReflectionAmount = saturate(
@@ -1446,7 +1490,6 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             * max(ssrStrength, 0.0f)
             * oceanShore
             * waterTopSide);
-        oceanReflectionAmount *= 0.66f;
         oceanReflectionAmount *= lerp(1.0f, 0.86f, rainAmount);
         // Keep more volumetric body in the middle distance and restrain only
         // the extreme live-sky handoff near the horizon.
@@ -1639,8 +1682,13 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             0.22f,
             0.72f,
             ssrConfidence);
+        // Marched sky at full strength; off-screen sky scaled by Fresnel so steep views keep showing the lake bed
+        float legacyLiveCoverage = lerp(legacyFresnel, 1.0f, skyMarchWeight) * (skyValid * hemi);
+        float legacyFarSkyCoverage = offscreenSkyAllowed * hemi * ssrEnabled;
+        float legacySkyAvailability = saturate(max(legacyLiveCoverage, legacyFarSkyCoverage));
+
         float legacyReflectionCoverage = max(
-            saturate(skyWeight * ssrEnabled),
+            legacySkyAvailability,
             legacyStableGeometryConfidence);
         float legacySsrBlend = saturate(
             legacyReflectionCoverage *
@@ -1756,8 +1804,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         // Increase reflected color separation without raising average luminance.
         float legacySkyAvailable =
             (1.0f - legacyStableGeometryConfidence)
-            * step(0.0001f, skyWeight)
-            * ssrEnabled;
+            * legacySkyAvailability;
         // Suppress cubemap fallback in the near field, matching Ocean water behavior.
         // Valid screen-space geometry and live sky reflect nearby; cubemap takes over only in the far field.
         float legacyCubeFallback =
@@ -1812,9 +1859,8 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             legacySsrBlend * legacyShoreVisibility);
         float legacyFarGeometryWeight = legacyStableGeometryConfidence
             * ssrEnabled;
-        float legacyFarLiveSkyAvailability = saturate(skyWeight * ssrEnabled);
         float legacyFarSkyWeight = (1.0f - legacyFarGeometryWeight)
-            * legacyFarLiveSkyAvailability;
+            * legacySkyAvailability;
         float legacyFarUncoveredWeight = 1.0f - saturate(
             legacyFarGeometryWeight + legacyFarSkyWeight);
         float legacyFarCubeWeight = legacyFarUncoveredWeight

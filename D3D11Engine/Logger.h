@@ -79,9 +79,22 @@ public:
 
     template<>
     inline Log& operator << ( const wchar_t* wide ) {
-        char ansiStr[1024];
-        auto len = wcstombs( ansiStr, wide, sizeof( ansiStr ) );
-        Message << std::string_view( ansiStr, len );
+        if ( !wide ) {
+            Message << "(null)";
+            return *this;
+        }
+        char utf8Str[1024];
+        int len = WideCharToMultiByte( CP_UTF8, 0, wide, -1, utf8Str, sizeof( utf8Str ), nullptr, nullptr );
+        if ( len > 1 ) {
+            Message << std::string_view( utf8Str, static_cast<size_t>( len - 1 ) );
+        } else if ( len <= 0 ) {
+            int required = WideCharToMultiByte( CP_UTF8, 0, wide, -1, nullptr, 0, nullptr, nullptr );
+            if ( required > 1 ) {
+                std::string heapStr( static_cast<size_t>( required - 1 ), '\0' );
+                WideCharToMultiByte( CP_UTF8, 0, wide, -1, heapStr.data(), required, nullptr, nullptr );
+                Message << heapStr;
+            }
+        }
         return *this;
     }
 

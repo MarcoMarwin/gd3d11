@@ -1663,6 +1663,8 @@ void D3D11ShadowMap::RenderShadowmaps( const RenderShadowmapsParams& params ) {
     }
 
     // Restore state
+    Engine::GAPI->GetRendererState().BlendState.ColorWritesEnabled = true;
+    Engine::GAPI->GetRendererState().BlendState.SetDirty();
     graphicsEngine->SetRenderingStage( oldStage );
     m_context->RSSetViewports( 1, &oldVP );
 

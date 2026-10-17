@@ -170,9 +170,10 @@ bool D3D11DeferredRenderer::BindShaderForTexture( D3D11ShaderManager& shaderMana
     bool blendBlend = zMatAlphaFunc == zMAT_ALPHA_FUNC_BLEND;
     bool linZ = (Engine::GAPI->GetRendererState().GraphicsState.FF_GSwitches & GSWITCH_LINEAR_DEPTH) != 0;
     const bool normalmapsEnabled = Engine::GAPI->GetRendererState().RendererSettings.AllowNormalmaps;
-    const bool hasNormalmap = normalmapsEnabled && texture->GetSurface()->GetNormalmap() != nullptr;
+    MyDirectDrawSurface7* surface = texture ? texture->GetSurface() : nullptr;
+    const bool hasNormalmap = normalmapsEnabled && surface && surface->GetNormalmap() != nullptr;
     const bool useNormalmapShader = hasNormalmap;
-    const bool hasFxMap = hasNormalmap && texture->GetSurface()->GetFxMap();
+    const bool hasFxMap = hasNormalmap && surface && surface->GetFxMap();
 
     if ( materialType == MaterialInfo::MT_Portal ) {
         newShader = shaderManager.GetPShader( PShaderID::PS_PortalDiffuse );

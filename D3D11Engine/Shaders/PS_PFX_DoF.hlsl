@@ -194,7 +194,8 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
         weight *= foregroundReject;
 
         float luminance = dot( sampleColor, float3( 0.2126f, 0.7152f, 0.0722f ) );
-        weight *= 1.0f + luminance * 2.0f;
+        float boost = isSkySample ? ( 1.0f + min( luminance, 1.0f ) ) : ( 1.0f + luminance * 2.0f );
+        weight *= boost;
 
         colorAccum += sampleColor * weight;
         weightAccum += weight;

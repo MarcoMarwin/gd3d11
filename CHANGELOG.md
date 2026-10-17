@@ -1,3 +1,88 @@
+## Build 271
+- **Pfützen-Reflexionen & SSR: Perfektionierte Kanten, rauschfreie Übergänge & saubere Vordergrundobjekte (`PS_PFX_WetGroundSSR.hlsl`):**
+  - *Beseitigung der Pünktchenbildung (Dither-Stippling):*
+    - In `SSRCore_TraceWorldRay` wurde der Ray-Jitter analog zum Wassershader auf `0.0f` gesetzt. Da Gothic 2 kein TAA oder SSR-Denoiser besitzt, verursachte der Jitter ein sichtbares 8×8-Schachbrettmuster an allen Treffer-/Miss-Grenzen.
+    - Der Übergang in die Welt-Cubemap nutzt nun eine sanfte S-Kurve (`smoothstep(0.04f, 0.96f, trace.confidence)`), wodurch Misses stufenlos und ohne Pixelrauschen überblenden.
+  - *Pixelige Helden-Kontur behoben:*
+    - Der Heldencheck prüft über `hitMat.x < -0.5f && hitMat.x > -2.5f` nun ausschließlich echte Spielfiguren (Boden und Gras sind ausgeschlossen).
+    - Ein weicher 45–95 cm Radius (`heroInfluence`) lässt die Reflexion des Helden stufenlos in die Umgebungs-Cubemap übergehen, anstatt hart abzuschneiden.
+  - *Saubere Konturen an Objekten vor Pfützen (Gräser & Vegetation):*
+    - Über `mat.x` wird nun exakt zwischen Spielfiguren (`mat.x < -0.5f && mat.x > -2.5f`) und Vegetation (`mat.x <= -2.5f`) unterschieden. Gräser triggern keine fälschliche Fuß-Kavitätsverschattung mehr, wodurch dunkle Ausfransungen um Halme vollständig beseitigt sind.
+    - `CalculatePuddleGeometricWorldNormal` fängt `ddx/ddy`-Sprünge an Vegetationsgrenzen ab und nutzt die glatte Bilateral-Normale, um 2×2-Pixel-Ausbrüche zu verhindern.
+    - `SamplePuddleHitColor` (4-Tap cross-bilateral filter) glättet reflektierte Kanten und verhindert Kantenflimmern.
+- **Cinematic Motion Blur (`PS_PFX_MotionBlur.hlsl`, `D3D11PfxRenderer`, `D3D11GraphicsEngine`, `ImGuiShim`, `GothicAPI`):**
+  - *Modernes, tiefenbasiertes Motion Blur:*
+    - Rekonstruiert die pixelgenaue Kamerageschwindigkeit aus Tiefe (`InvViewProj` und `PrevViewProj`) ohne zusätzliche MRT-Puffer oder Bandbreitenlast.
+    - 10 symmetrische Richtungs-Taps mit Tiefenabgleich (verhindert Halo-Artefakte und Kantenbluten von Vordergrundobjekten).
+    - Feste, perfekt abgestimmte filmische Standard-Intensität (180° Shutter Angle Äquivalent) mit maximaler Radius-Begrenzung (24 Pixel).
+  - *Vollautomatische Kamera-Erkennung (Zero-Configuration):*
+    - **3rd-Person:** Erkennt den Helden automatisch über Distanz und Actor-Marker (`mat.x`) und schützt ihn vor Unschärfe – die Spielwelt zieht bei Kameraschwenks filmisch nach, während die Spielfigur im Zentrum gestochen scharf bleibt (analog *Assassin's Creed*).
+    - **1st-Person:** Automatisch volles Sichtfeld-Blurring für intensive, immersive Kopfdrehungen.
+    - **FreeCam (Marvin F6):** Reines Kamera-Motion-Blur für flüssige, filmische Kamerafahrten.
+  - *UserSettings & F11 Advanced Menü:*
+    - Einfache Checkbox im F11-Menü unter *Post-Processing*.
+    - Vollständig lokalisiert in 4 Sprachen: Englisch (`Motion Blur`), Deutsch (`Bewegungsunschärfe`), Polnisch (`Rozmycie w ruchu`), Russisch (`Размытие при движении`).
+    - Persistente INI-Speicherung unter `[Effects] MotionBlur` und Integration in die Grafik-Presets.
+- **F11-Menü: Fehlerbehebung Wasserwellen-Umschaltung (`GothicGraphicsState.h`):**
+  - *Funktionsfähigkeit der Checkbox „Wasserwellen“ (`AdvancedWaterAnimation`):*
+    - Bisher evaluierte `GetEffectiveWaterAnimation()` die Bedingung `!AdvancedPerformanceOptions || AdvancedWaterAnimation`. Da `AdvancedPerformanceOptions` (der globale Master-Schalter im erweiterten Menü) standardmäßig inaktiv ist, evaluierte der Ausdruck permanent zu `true`. Die F11-Einstellung „Wasserwellen“ war dadurch im Spiel ohne Funktion.
+    - `GetEffectiveWaterAnimation()` gibt nun analog zu `RainPuddles` direkt `AdvancedWaterAnimation` zurück.
+    - Beim Deaktivieren der Option im F11-Menü werden nun zuverlässig sowohl das 3D-Vertex-Meerwasserschaukeln (`M_WaterWaveTime = 0.0f` in `VS_ExWater.hlsl`) als auch die ShoreField-Uferwellen und der Brandungsschaum (`WM_ShoreFieldState = 0.0f` und `WM_AnimateWater = 0.0f` in `PS_Water.hlsl`) vollständig abgeschaltet.
+- **F11-Menü: Layout-Feinabstimmung im Kopfbereich (`D3D11Engine/ImGuiShim.cpp`):**
+  - *Wiederherstellung des vollständigen Versionstextes oben rechts:*
+    - Die Beschriftung oben rechts zeigt nun wieder den vollständigen, lokalisierten Text (`"D3D11-Version 18.0"`, `"Wersja D3D11 18.0"`, `"D3D11 Version 18.0"`, `"Версия D3D11 18.0"`) anstelle der verkürzten Kurzform `"v18.0"`.
+  - *Horizontale Zentrierung des erweiterten Options-Buttons:*
+    - Der Button „Erweitert ...“ / „Zaawansowane ...“ / „Дополнительно...“ / „Advanced ...“ wird nun exakt mittig in der verbleibenden Freifläche zwischen dem Sprachauswahl-Dropdown (links) und der Versionsanzeige (rechts) positioniert.
+    - Die dynamische Breitenanpassung (`std::max(125.0f, advancedButtonTextWidth + style.FramePadding.x * 2.0f + 8.0f)`) bleibt aktiv, sodass auch längere lokalisierte Wörter in Polnisch und Russisch stets vollständig lesbar bleiben.
+- **Depth of Field: Beseitigung von Doppelkonturen und weiche Baum-/Himmelsübergänge (`DoFSky.h`, `PS_PFX_DoF.hlsl`, `CS_PFX_DoF.hlsl`):**
+  - *Eliminierung von Doppelkonturen an Horizont und Silhouetten:*
+    - In Kirides' Vorlage und im bisherigen Upsampling entstand an fernen Silhouetten (Berge, Inseln, Wasserhorizont) ein abrupter 50%-Deckkraftsprung, weil Geometrie-Taps für Himmelspixel auf 0 gesetzt wurden und bilinear an der Schnittkante nicht gemittelt wurde.
+    - `DoFUpsampleBlur` interpoliert die effektive Unschärfe-Abdeckung nun kontinuierlich über Silhouettenkanten. Nahe Himmelspixel übernehmen die weichgezeichnete Quellfarbe mit voller CoC-Abdeckung des Himmels-Spills, sodass die scharfe Schnittkante vollständig im Blur aufgeht.
+  - *Weicher optischer Bokeh-Falloff (`DoFSkySpill`):*
+    - Ersetzung des harten 1-Pixel-Stufencutoffs (`saturate(reachPx - dist + 0.5f)`) durch einen kontinuierlichen Smoothstep-Falloff über den Rand der Zerstreuungskreise. Dies verhindert Kantenstreifen und harte Abstufungen im Himmels-Spill.
+    - Ausbalancierung der Luminanzanteile im Spill: Die Deckkraft wird nicht mehr durch asymmetrische Himmels-Highlights künstlich komprimiert.
+  - *Weiche, homogene Unschärfe für Baumkronen und Astwerk:*
+    - Moderierung des Luminanz-Boosts für Himmels-Samples im 48-Tap-Bokeh-Gather (`PS_PFX_DoF.hlsl` / `CS_PFX_DoF.hlsl`). Verhindert, dass grelles Himmelslicht feine Nadeln, Äste und Laub zwischen Astlücken wegätzt oder weiße Doppelränder erzeugt; Baumkronen und Geometrie zwischen Astlücken zerfließen optisch weich und homogen.
+- **Puffer-Diagnose (`D3D11Engine/D3D11IndirectBuffer.cpp`):**
+  - Erweiterung der Protokollierung bei `Invalid indirect buffer descriptor` um konkrete Kontextwerte (`engine`, `dev`, `ctx`, `cpuAccess`, `sizeInBytes`) für eine transparente Puffer-Zustandsdiagnose im Shadow-Pass.
+- **Wasser-Reflexionen & SSR: Okklusionsgeprüfter Himmels-Raymarch mit Tiefenkorridor und freier Sicht hinter Vordergrund-Silhouetten (`SSR.h`, `PS_Water.hlsl`):**
+  - *Sicheres Fallback bei Himmelsstrahlen außerhalb des Bildschirms:*
+    - Wenn die Kamera nach unten geneigt wird (z. B. Richtung Wasseroberfläche / Vogelperspektive), wanderte der reflektierte Himmelsstrahl oben aus dem Bildfrustum (`skyValid = 0`). Bislang führte dies dazu, dass `SampleSkyWithoutCelestialBodies` fälschlicherweise auf `screenUV` (Untergrund-/Wasserbett-Terrain) zurückfiel.
+    - Bei `skyValid <= 0.5f` greift die Abtastung nun direkt auf das berechnete atmosphärische Himmelslicht / die Cubemap (`fallback`) zu, anstatt Bodentexturen als Himmel einzuspeisen.
+  - *Okklusionsbewusster Himmels-Raymarch mit physikalischem Tiefenkorridor:*
+    - Der Raymarch prüft bei jedem Schritt die Szenentiefe im direkten 3D-Kontaktbereich des Strahls (`depthDiff = q.w - sceneDepth; sceneDepth >= surfaceViewZ - 350.0f && depthDiff > 80.0f && depthDiff < 450.0f`).
+    - Nur echte Hindernisse im Kontaktbereich (Bootsrümpfe im Wasser, Kaimauern, Stege) lösen eine Okklusion aus (`skyOccluded = 1.0f`).
+    - Dünne Vordergrund-Objekte nahe der Kamera (z. B. Bootsleinen, Taue, Waffen, Handmodelle), die sich 15–20 Meter vor dem Strahl befinden, werden nicht mehr fälschlicherweise als Okkluder eingestuft.
+  - *Transparente SSR-Traversierung für Vordergrund-Silhouetten (`SSR.h`):*
+    - In `SSRCore_TraceWorldRay` überspringen Strahlen Geometrie, die sich weit vor dem Strahlsegment befindet (`currentSceneZ < minSegmentZ - stepThickness`). SSR-Treffer auf fernen Inseln, Felsen und Gewässern werden durch nahe Leinen nicht mehr unterbrochen oder mit Kanten-Schatten überzogen.
+  - *Saubere Kanten an Booten ohne Himmels-Lecks:*
+    - An massiven Bootsrümpfen greift die Tiefenkorridor-Okklusion zuverlässig, sodass SSR-Fehltreffer sauber auf die abgedunkelte Geometrie- bzw. Wasserbett-Farbe abblenden und kein grelles Himmelslicht unter Booten aufblitzt.
+  - *Erhalt des Cubemap-Schutzes in Innenräumen und Höhlen:*
+    - Bei Binnengewässern (`WM_IsOceanWater <= 0.5f`) bleibt das Offscreen-Fallback weiterhin über `farEnvironmentFallbackBlend` geschützt, sodass in nahen Höhlen, Stollen und Kellern keine Outdoor-Cubemap auf dem Wasser reflektiert wird.
+- **Stabilitäts- und Crash-Präventions-Overhaul (`D3D11GraphicsEngine.cpp`, `GothicAPI.cpp`, `D3D11DeferredRenderer.cpp`, `D3D11ForwardPlusRenderer.cpp`, `D3D11ShadowMap.cpp`, `Logger.h`, `Logging.cpp`, `ImGuiShim.cpp`):**
+  - *Lückenlose Absicherung gegen willkürliche In-Game Abstürze (Access Violation 0xC0000005) beim Textur-Streaming:*
+    - Ursache: In verschiedenen Renderpfaden (Schatten-Kaskaden, Z-Prepass, statische/dynamische VOB-Loops, Alphatest, Skelett-/MorphMesh-Rendering) wurde nach `CacheIn()` unmittelbar `texture->GetSurface()->GetEngineTexture()` dereferenziert, ohne auf `nullptr` zu prüfen. Wenn Texturen beim Bewegen durch die Spielwelt asynchron aus den VDFS-Volumes gestreamt wurden oder in Schatten-/Z-Prepass-Kaskaden gelangten, bevor ihr DirectDraw-Surface/D3D11-EngineTexture-Objekt instanziiert war, führte der ungesicherte Zeigerzugriff zu willkürlichen Spielabstürzen (`0xC0000005`).
+    - Lückenlose Absicherung sämtlicher 24 Textur-Zugriffsstellen in der Render-Pipeline:
+      - `D3D11GraphicsEngine::BindTextureNRFX`: Strikte Nullzeigerprüfung für Textur, DirectDraw-Surface und `D3D11Texture` vor SRV-Bindung, Normal-/Displacement- und FxMap-Zugriffen.
+      - `D3D11GraphicsEngine::DrawSkeletalMeshDepth`: Nullzeigerprüfung für Skelettanimationen (NPCs, Monster, Spieler) im Tiefen-/Schattenpass.
+      - `D3D11GraphicsEngine::bindTextureForPass`: Absicherung der Skelett-Meshes im Z-Prepass.
+      - `D3D11GraphicsEngine::DrawShadowMapBatches`: Vorverlegung der `CacheIn()`-Prüfung und Null-Schutz für DirectDraw-Surface und Engine-Textur sowohl im Schatten- als auch im Non-Shadow-Batchpfad.
+      - `D3D11GraphicsEngine::DrawWorldAround` & `DrawWorldAround_Layered`: Absicherung von WorldMeshCache, statischen Sektions-Meshes, VOB-Meshes und AlphaMeshes.
+      - `D3D11GraphicsEngine::ShadowPass_DrawWorldMesh` & `ShadowPass_DrawWorldMesh_Indirect`: Null-Schutz für alle Alpha-Test-Submissions.
+      - `D3D11GraphicsEngine::DrawMeshList_Instanced` & `DrawAlphaMeshes_Instanced`: Vollständige Nullzeigerabsicherung von Surface und Engine-Textur im Haupt- und Alphapass.
+      - `D3D11GraphicsEngine::DrawPolyStrips` & `DrawAlphaBlendBatches`: Null-Schutz vor SRV-Abfrage.
+      - `GothicAPI::DrawMeshInfo_Layered` & MorphMesh-Rendering: Absicherung von Sektions-Meshes und NPC-Köpfen/Gesichtsanimationen im Z-Prepass.
+      - `D3D11DeferredRenderer::BindShaderForTexture` & `D3D11ForwardPlusRenderer::BindShaderForTexture`: Sichere Nullzeigerabfrage von Textur und Surface vor Ermittlung von Normalmaps und FxMaps.
+  - *Behebung von Pufferüberlauf-Abstürzen im F11-Menü bei polnischer Sprache (`Logger.h`):*
+    - Ursache: Die Konvertierung von `std::wstring_view` nach ANSI via `wcstombs` schlug bei polnischen Sonderzeichen (z. B. ą, ę, ł, ś, ź, ż) fehl und lieferte `(size_t)-1`. Die anschließende Erstellung eines `std::string_view(ansiStr, (size_t)-1)` erzeugte eine Leselänge von 4 Gigabyte über einen 1024-Byte-Stackpuffer, was zum sofortigen Crash beim Umschalten auf Polnisch führte.
+    - Lösung: Umstellung auf Windows-API `WideCharToMultiByte(CP_UTF8, ...)`. Polnische und kyrillische Menütexte sowie Unicode-Glyphen werden nun fehlerfrei und ohne Pufferüberlauf in valides UTF-8 konvertiert.
+  - *Ausnahmesicherheit und Loader-Lock-Schutz im Logging-Backend (`Logging.cpp`):*
+    - Kapselung von `EnsureWorker`, `Write`, `WriteBox` und `WriteRecordDirect` in `try / catch (...)`-Blöcke. Unbehandelte `std::format_error`-Ausnahmen oder Fehler beim Starten des Worker-Threads unter dem Windows Loader-Lock führen nun nicht mehr zum unkontrollierten Prozessabbruch (`std::terminate`).
+  - *Schatten-Renderzustand und Farbpufferschreiben (`D3D11ShadowMap.cpp`):*
+    - Restaurierung von `Engine::GAPI->GetRendererState().BlendState.ColorWritesEnabled = true;` und `SetDirty();` beim Verlassen von `RenderShadowmaps`. Verhindert Render-State-Desynchronisationen im nachfolgenden Haupt- und Post-Processing-Pass.
+  - *F11-Menü Tooltip-Formatierung (`ImGuiShim.cpp`):*
+    - Korrektur von `ImGui::SetItemTooltip` beim FPS-Limit-Toggle durch Hinzufügen des fehlenden `"%s"`-Formatbezeichners.
+
 ## Build 270
 - **Korrektur des Schatten-Renderings für Alpha- und Vegetationsflächen (`D3D11Engine/D3D11GraphicsEngine.cpp`):**
   - *Behebung der soliden Schattenvierecke / harten Quad-Schatten bei Gras, Laub und VOB-Pflanzen:*

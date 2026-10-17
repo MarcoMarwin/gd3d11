@@ -49,7 +49,10 @@ float4 DoFSkySpill( Texture2D sceneTex, Texture2D depthTex, SamplerState ss, flo
         float sampleLinear = CameraDistanceFromDepth( sampleDepth, sampleUV );
         float sampleCoC = ComputeCoC( sampleLinear, focusDepth, sampleUV );
         float reachPx = max( min( sampleCoC * DoF_BokehRadius, DoF_MaxBlur ), 1.0f );
-        float reach = saturate( reachPx - length( offsetPx ) + 0.5f );
+        float dist = length( offsetPx );
+        // Smooth optical bokeh falloff at disc boundary instead of a 1-pixel step
+        float edgeWidth = max( reachPx * 0.35f, 1.5f );
+        float reach = smoothstep( reachPx, reachPx - edgeWidth, dist );
         float weight = reach * smoothstep( 0.0f, 1.0f, sampleCoC ) * ( searchPx * searchPx ) / ( reachPx * reachPx );
         if ( weight <= 0.0f )
             continue;
@@ -64,17 +67,19 @@ float4 DoFSkySpill( Texture2D sceneTex, Texture2D depthTex, SamplerState ss, flo
     float coverage = saturate( weightAccum / float(DOF_SKY_SPILL_SAMPLES) );
     if ( weightAccum > 0.0f )
     {
-        float geometryShare = coverage * boostAccum / weightAccum;
-        float skyShare = ( 1.0f - coverage ) * ( 1.0f + dot( skyColor, float3( 0.2126f, 0.7152f, 0.0722f ) ) * 2.0f );
-        coverage = geometryShare / ( geometryShare + skyShare );
+        float avgBoost = boostAccum / weightAccum;
+        float skyLumBoost = 1.0f + dot( skyColor, float3( 0.2126f, 0.7152f, 0.0722f ) );
+        float geometryShare = coverage * avgBoost;
+        float skyShare = ( 1.0f - coverage ) * skyLumBoost;
+        coverage = saturate( geometryShare / max( geometryShare + skyShare, 1e-4f ) );
     }
 
     float3 color = boostAccum > 0.0f ? colorAccum / boostAccum : skyColor;
     return float4( color, DOF_SKY_ALPHA_BASE + coverage );
 }
 
-// Bilinear upsample of the half-res blur that keeps sky and geometry texels apart.
-// For a sky pixel, .a is the blend factor (spill coverage); geometry pixels use only .rgb and blend by their CoC.
+// Bilinear upsample of the half-res blur with seamless, continuous silhouette filtering.
+// Ensures geometry blur and sky spill meet with continuous coverage and color across edges.
 float4 DoFUpsampleBlur( Texture2D blurTex, SamplerState ss, float2 uv, bool skyPixel )
 {
     uint2 size;
@@ -89,13 +94,34 @@ float4 DoFUpsampleBlur( Texture2D blurTex, SamplerState ss, float2 uv, bool skyP
     float4 a = blurTex.GatherAlpha( ss, uv );
     float4 isSky = step( DOF_SKY_ALPHA_MIN, a );
 
-    float4 w = skyPixel
-        ? bilinear * ( isSky > 0.5f ? saturate( a - DOF_SKY_ALPHA_BASE ) : 0.0f )
-        : bilinear * lerp( 1.0f, 1e-3f, isSky ); // sky texels only as a fallback for thin geometry
-    float wSum = dot( w, 1.0f );
-    if ( wSum <= 0.0f )
-        return float4( 0.0f, 0.0f, 0.0f, 0.0f );
-    return float4( float3( dot( r, w ), dot( g, w ), dot( b, w ) ) / wSum, wSum );
+    // Each tap has an effective blur coverage:
+    // - Sky tap: its computed spill coverage in [0, 1]
+    // - Geometry tap: its CoC in [0, 1] (reaches ~1.0 for out-of-focus background)
+    float4 tapCoverage = lerp( saturate( a ), saturate( a - DOF_SKY_ALPHA_BASE ), isSky );
+
+    if ( skyPixel )
+    {
+        // For a sky pixel near geometry silhouettes:
+        // Geometry taps contribute their blurred color with full CoC coverage (the source of the spill),
+        // and sky taps contribute their spilled color. Total coverage is continuous across the silhouette.
+        float4 w = bilinear * max( tapCoverage, 1e-4f );
+        float wSum = dot( w, 1.0f );
+        float coverageSum = dot( bilinear, tapCoverage );
+        float3 color = wSum > 1e-4f
+            ? float3( dot( r, w ), dot( g, w ), dot( b, w ) ) / wSum
+            : float3( dot( r, bilinear ), dot( g, bilinear ), dot( b, bilinear ) );
+        return float4( color, coverageSum );
+    }
+    else
+    {
+        // For a geometry pixel:
+        // Geometry taps have full weight 1.0. Sky taps that carry spill from this geometry
+        // contribute proportionally to their spill coverage, preventing hard silhouette cutouts.
+        float4 w = bilinear * lerp( 1.0f, max( tapCoverage, 1e-3f ), isSky );
+        float wSum = dot( w, 1.0f );
+        float3 color = float3( dot( r, w ), dot( g, w ), dot( b, w ) ) / max( wSum, 1e-4f );
+        return float4( color, wSum );
+    }
 }
 
 #endif

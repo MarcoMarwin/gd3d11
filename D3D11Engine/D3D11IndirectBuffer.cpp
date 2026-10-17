@@ -23,7 +23,12 @@ XRESULT D3D11IndirectBuffer::Init( void* initData, unsigned int sizeInBytes, EBi
     if ( !engine || !engine->GetDevice() || !engine->GetContext()
         || cpuAccess != ECPUAccessFlags::CA_NONE
         || sizeInBytes % 4u != 0 ) {
-        LogError() << "Invalid indirect buffer descriptor for " << fileName;
+        LogError() << "Invalid indirect buffer descriptor for " << fileName
+            << " (engine=" << (void*)engine
+            << " dev=" << (engine ? (void*)engine->GetDevice().Get() : nullptr)
+            << " ctx=" << (engine ? (void*)engine->GetContext().Get() : nullptr)
+            << " cpuAccess=0x" << std::hex << static_cast<unsigned int>( cpuAccess )
+            << " size=" << std::dec << sizeInBytes << ")";
         return XR_FAILED;
     }
 

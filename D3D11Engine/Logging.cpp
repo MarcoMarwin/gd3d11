@@ -202,7 +202,11 @@ namespace Logging {
             so this stays safe under the loader lock - the worker just idles until DllMain returns. */
         void EnsureWorker( State& state ) {
             static std::once_flag once;
-            std::call_once( once, [&state] { std::thread( WorkerMain, std::ref( state ) ).detach(); } );
+            try {
+                std::call_once( once, [&state] { std::thread( WorkerMain, std::ref( state ) ).detach(); } );
+            } catch ( ... ) {
+                // If the background thread cannot be created, producers write the queue themselves in FlushIfStale.
+            }
         }
 
     } // namespace
@@ -227,75 +231,86 @@ namespace Logging {
 #endif
 
         void Write( Level level, const std::source_location& where, std::string_view fmt, std::format_args args ) {
-            char stack[MessageStackBytes];
-            BoundedOutput out{ stack, stack + sizeof( stack ) };
-            out = EmitRecord( out, level, where, fmt, args );
+            try {
+                char stack[MessageStackBytes];
+                BoundedOutput out{ stack, stack + sizeof( stack ) };
+                out = EmitRecord( out, level, where, fmt, args );
 
-            State& state = Get();
-            EnsureWorker( state );
+                State& state = Get();
+                EnsureWorker( state );
 
-            if ( !out.Overflowed ) {
-                Enqueue( state, stack, static_cast<size_t>( out.Cursor - stack ) );
-            } else {
-                std::string big;
-                big.reserve( MessageStackBytes * 2 );
-                EmitRecord( std::back_inserter( big ), level, where, fmt, args );
-                Enqueue( state, big.data(), big.size() );
+                if ( !out.Overflowed ) {
+                    Enqueue( state, stack, static_cast<size_t>( out.Cursor - stack ) );
+                } else {
+                    std::string big;
+                    big.reserve( MessageStackBytes * 2 );
+                    EmitRecord( std::back_inserter( big ), level, where, fmt, args );
+                    Enqueue( state, big.data(), big.size() );
+                }
+                FlushIfStale( state );
+            } catch ( ... ) {
+                // Formatting or logging exceptions must never terminate or crash the game process
             }
-            FlushIfStale( state );
         }
 
         void WriteBox( Level level, const std::source_location& where, std::string_view fmt, std::format_args args ) {
             Write( level, where, fmt, args );
             Flush();
 
-            std::string message = std::vformat( fmt, args );
-            const char* title = "GD3D11: Info!";
-            UINT icon = MB_ICONASTERISK;
-            if ( level == Level::Warn ) { title = "GD3D11: Warning!"; icon = MB_ICONEXCLAMATION; }
-            else if ( level == Level::Error ) { title = "GD3D11: Error!"; icon = MB_ICONERROR; }
-            MessageBoxA( nullptr, message.c_str(), title, MB_OK | icon | MB_TOPMOST );
+            try {
+                std::string message = std::vformat( fmt, args );
+                const char* title = "GD3D11: Info!";
+                UINT icon = MB_ICONASTERISK;
+                if ( level == Level::Warn ) { title = "GD3D11: Warning!"; icon = MB_ICONEXCLAMATION; }
+                else if ( level == Level::Error ) { title = "GD3D11: Error!"; icon = MB_ICONERROR; }
+                MessageBoxA( nullptr, message.c_str(), title, MB_OK | icon | MB_TOPMOST );
+            } catch ( ... ) {
+            }
         }
 
         void WriteRecordDirect( Level level, const char* file, int line, const char* function, std::string_view message, uint32_t messageBoxStyle ) {
             if ( !IsEnabled( level ) && messageBoxStyle == 0 ) return;
 
-            // Trim trailing newlines since EmitRecord / format adds it
-            while ( !message.empty() && ( message.back() == '\n' || message.back() == '\r' ) ) {
-                message.remove_suffix( 1 );
-            }
+            try {
+                // Trim trailing newlines since EmitRecord / format adds it
+                while ( !message.empty() && ( message.back() == '\n' || message.back() == '\r' ) ) {
+                    message.remove_suffix( 1 );
+                }
 
-            if ( message.empty() && messageBoxStyle == 0 ) return;
+                if ( message.empty() && messageBoxStyle == 0 ) return;
 
-            char stack[MessageStackBytes];
-            BoundedOutput out{ stack, stack + sizeof( stack ) };
+                char stack[MessageStackBytes];
+                BoundedOutput out{ stack, stack + sizeof( stack ) };
 
-            SYSTEMTIME t;
-            GetLocalTime( &t );
-            out = std::format_to( out, "[{:02}:{:02}:{:02}.{:03}] {} {:<5} | {}",
-                t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, LevelTag( level ), GetCurrentThreadId(), message );
-            if ( level >= Level::Warn && file && file[0] ) {
-                out = std::format_to( out, "  ({}:{})", FileName( file ), line );
-            }
-            *out++ = '\n';
-
-            State& state = Get();
-            EnsureWorker( state );
-
-            if ( !out.Overflowed ) {
-                Enqueue( state, stack, static_cast<size_t>( out.Cursor - stack ) );
-            } else {
-                std::string big;
-                big.reserve( message.size() + 128 );
-                std::format_to( std::back_inserter( big ), "[{:02}:{:02}:{:02}.{:03}] {} {:<5} | {}",
+                SYSTEMTIME t;
+                GetLocalTime( &t );
+                out = std::format_to( out, "[{:02}:{:02}:{:02}.{:03}] {} {:<5} | {}",
                     t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, LevelTag( level ), GetCurrentThreadId(), message );
                 if ( level >= Level::Warn && file && file[0] ) {
-                    std::format_to( std::back_inserter( big ), "  ({}:{})", FileName( file ), line );
+                    out = std::format_to( out, "  ({}:{})", FileName( file ), line );
                 }
-                big += '\n';
-                Enqueue( state, big.data(), big.size() );
+                *out++ = '\n';
+
+                State& state = Get();
+                EnsureWorker( state );
+
+                if ( !out.Overflowed ) {
+                    Enqueue( state, stack, static_cast<size_t>( out.Cursor - stack ) );
+                } else {
+                    std::string big;
+                    big.reserve( message.size() + 128 );
+                    std::format_to( std::back_inserter( big ), "[{:02}:{:02}:{:02}.{:03}] {} {:<5} | {}",
+                        t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, LevelTag( level ), GetCurrentThreadId(), message );
+                    if ( level >= Level::Warn && file && file[0] ) {
+                        std::format_to( std::back_inserter( big ), "  ({}:{})", FileName( file ), line );
+                    }
+                    big += '\n';
+                    Enqueue( state, big.data(), big.size() );
+                }
+                FlushIfStale( state );
+            } catch ( ... ) {
+                // Formatting or logging exceptions must never terminate or crash the game process
             }
-            FlushIfStale( state );
 
             if ( messageBoxStyle > 0 ) {
                 Flush();

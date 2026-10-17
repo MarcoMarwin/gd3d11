@@ -3423,12 +3423,18 @@ XRESULT D3D11GraphicsEngine::DrawVertexBufferFF( D3D11VertexBuffer* vb,
 
 /** Sets up texture with normalmap and fxmap for rendering */
 bool D3D11GraphicsEngine::BindTextureNRFX( zCTexture* tex, bool bindShader, bool updateMaterialInfo, float materialClassMarker ) {
-    if ( tex->CacheIn( 0.6f ) != zRES_CACHED_IN ) {
+    if ( !tex || tex->CacheIn( 0.6f ) != zRES_CACHED_IN ) {
+        return false;
+    }
+
+    MyDirectDrawSurface7* surface = tex->GetSurface();
+    D3D11Texture* engineTex = surface ? surface->GetEngineTexture() : nullptr;
+    if ( !surface || !engineTex ) {
         return false;
     }
 
     ID3D11ShaderResourceView* srvs[4] = {
-        tex->GetSurface()->GetEngineTexture()->GetShaderResourceView().Get(),
+        engineTex->GetShaderResourceView().Get(),
         nullptr,
         nullptr,
         nullptr,
@@ -3449,10 +3455,10 @@ bool D3D11GraphicsEngine::BindTextureNRFX( zCTexture* tex, bool bindShader, bool
     }
 
     // Bind a normalmap only when the material explicitly allows one and a real map exists.
-    srvs[1] = GetMaterialNormalmapSRV( tex->GetSurface(), info );
+    srvs[1] = GetMaterialNormalmapSRV( surface, info );
 
     if ( info && GetActivePS() ) {
-        auto materialBuffer = GetEffectiveMaterialBuffer( info, tex->GetSurface() );
+        auto materialBuffer = GetEffectiveMaterialBuffer( info, surface );
         if ( materialClassMarker != 0.0f ) {
             materialBuffer.Color.w = materialClassMarker;
         }
@@ -3462,15 +3468,13 @@ bool D3D11GraphicsEngine::BindTextureNRFX( zCTexture* tex, bool bindShader, bool
         GetContext()->PSSetConstantBuffers1( 2, 1, &allocation.pBuffer, &firstConstant, &numConstants );
     }
 
-    if ( D3D11Texture* fxmap = tex->GetSurface()->GetFxMap() ) {
+    if ( D3D11Texture* fxmap = surface->GetFxMap() ) {
         srvs[2] = fxmap->GetShaderResourceView().Get();
         fxmap->BindToPixelShader( 2 );
     }
-    srvs[3] = GetParallaxDisplacementSRV( tex->GetSurface(), info );
+    srvs[3] = GetParallaxDisplacementSRV( surface, info );
     GetContext()->PSSetShaderResources( 0, 3, srvs );
     GetContext()->PSSetShaderResources( 13, 1, &srvs[3] );
-
-
 
     return true;
 }
@@ -3769,8 +3773,12 @@ XRESULT D3D11GraphicsEngine::DrawSkeletalMesh_Layered( SkeletalVobInfo* vi,
                     && (tex->HasAlphaChannel() || mat->HasAlphaTest());
 
                 if ( needTex ) {
-                    tex->GetSurface()->GetEngineTexture()->BindToPixelShader( 0 );
-                    lastTex = tex;
+                    MyDirectDrawSurface7* surface = tex->GetSurface();
+                    D3D11Texture* engineTex = surface ? surface->GetEngineTexture() : nullptr;
+                    if ( engineTex ) {
+                        engineTex->BindToPixelShader( 0 );
+                        lastTex = tex;
+                    }
                 } else if ( lastTex != GetWhiteTexture()->GetShaderResourceView().Get() ) {
                     GetWhiteTexture()->BindToPixelShader( 0 );
                     lastTex = GetWhiteTexture()->GetShaderResourceView().Get();
@@ -4113,12 +4121,17 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
         lastMaterialClassMarker = materialClassMarker;
 
         if ( isZPrepass ) {
-            if (tex->CacheIn( 0.6f ) != zRES_CACHED_IN ) {
+            if ( !tex || tex->CacheIn( 0.6f ) != zRES_CACHED_IN ) {
                 return false;
             }
             if (tex->HasAlphaChannel()) {
                 // Use the alpha-tested depth path.
-                tex->GetSurface()->GetEngineTexture()->BindToPixelShader( 0 );
+                MyDirectDrawSurface7* surface = tex->GetSurface();
+                D3D11Texture* engineTex = surface ? surface->GetEngineTexture() : nullptr;
+                if ( !engineTex ) {
+                    return false;
+                }
+                engineTex->BindToPixelShader( 0 );
                 lastTex = tex;
                 if (!ActivePS) {
                     ActivePS = ShaderManager->GetPShader( PShaderID::PS_DiffuseAlphaTestShadows );
@@ -4727,8 +4740,13 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
                         // can't do alpha without a texture
                         continue;
                     }
+                    MyDirectDrawSurface7* surface = batch.texture->GetSurface();
+                    D3D11Texture* engineTex = surface ? surface->GetEngineTexture() : nullptr;
+                    if ( !engineTex ) {
+                        continue;
+                    }
                     if ( lastBatchTex != batch.texture ) {
-                        batch.texture->GetSurface()->GetEngineTexture()->BindToPixelShader( 0 );
+                        engineTex->BindToPixelShader( 0 );
                         lastBatchTex = batch.texture;
                     }
                     SetActivePixelShader( PShaderID::PS_DiffuseAlphaTestShadows );
@@ -6185,6 +6203,40 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
         } );
     }
 
+    if ( rendererState.RendererSettings.EnableMotionBlur ) {
+        graph.AddPass( RG_PASS_NAME("Draw MotionBlur"), [&]( RGBuilder& builder, RenderPass& pass ) {
+            builder.Read( backBufferHandle );
+            builder.Read( specularResource );
+            builder.Write( backBufferHandle );
+
+            pass.m_executeCallback = [this, backBufferHandle, specularResource](const RenderGraph& graph) {
+                TracyD3D11ZoneCGX( "D3D11GraphicsEngine::Draw MotionBlur" );
+                auto backbufferResource = graph.GetPhysicalTexture( backBufferHandle );
+                auto specularTexture = graph.GetPhysicalTexture( specularResource );
+                auto tempBuffer = PfxRenderer ? PfxRenderer->GetTempBuffer() : nullptr;
+
+                if ( !PfxRenderer
+                    || !backbufferResource
+                    || !backbufferResource->GetShaderResView().Get()
+                    || !backbufferResource->GetRenderTargetView().Get()
+                    || !GetDepthBufferCopy()
+                    || !GetDepthBufferCopy()->GetShaderResView().Get()
+                    || !tempBuffer ) {
+                    return;
+                }
+
+                GetContext()->CopyResource( tempBuffer->GetTexture().Get(), backbufferResource->GetTexture().Get() );
+
+                PfxRenderer->RenderMotionBlur(
+                    backbufferResource->GetRenderTargetView().Get(),
+                    tempBuffer->GetShaderResView().Get(),
+                    GetDepthBufferCopy()->GetShaderResView().Get(),
+                    specularTexture ? specularTexture->GetShaderResView().Get() : nullptr
+                );
+            };
+        } );
+    }
+
     RGResourceHandle waterfallParticleColorHandle = RG_INVALID_HANDLE;
     graph.AddPass( RG_PASS_NAME("Draw ParticlesSimple"), [&]( RGBuilder& builder, RenderPass& pass ) {
         auto size = GetResolution();
@@ -6714,15 +6766,19 @@ XRESULT D3D11GraphicsEngine::DrawMeshInfoListAlphablended( const std::vector<std
                 ffdata.textureFactor.y *= transparentWorldMeshBrightness;
                 ffdata.textureFactor.z *= transparentWorldMeshBrightness;
                 ffdata.textureFactor.w *= transparentWorldMeshAlpha;
-            if (texture->CacheIn( 0.6f ) != zRES_CACHED_IN) {
+            if ( !texture || texture->CacheIn( 0.6f ) != zRES_CACHED_IN ) {
                 // Draw what? black? :)
                 continue;
             }
 
             MyDirectDrawSurface7* surface = texture->GetSurface();
+            D3D11Texture* engineTex = surface ? surface->GetEngineTexture() : nullptr;
+            if ( !surface || !engineTex ) {
+                continue;
+            }
             ID3D11ShaderResourceView* srv[4];
             // Get diffuse and normalmap
-            srv[0] = surface->GetEngineTexture() ->GetShaderResourceView().Get();
+            srv[0] = engineTex->GetShaderResourceView().Get();
                 srv[1] = GetMaterialNormalmapSRV( surface, meshKey.Info );
                 srv[2] = surface->GetFxMap() ? surface->GetFxMap()->GetShaderResourceView().Get() : nullptr;
                 srv[3] = GetParallaxDisplacementSRV( surface, meshKey.Info );
@@ -7070,7 +7126,13 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
                     continue;
                 }
 
-                texture->GetSurface()->GetEngineTexture()->BindToPixelShader( 0 );
+                MyDirectDrawSurface7* surface = texture->GetSurface();
+                D3D11Texture* engineTex = surface ? surface->GetEngineTexture() : nullptr;
+                if ( !engineTex ) {
+                    continue;
+                }
+
+                engineTex->BindToPixelShader( 0 );
 
                 // Get the right shader for it
                 if ( BindShaderForTexture( mesh.first.Texture, false,
@@ -7121,12 +7183,16 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
 
             if ( mesh.first.Texture != bound &&
                 Engine::GAPI->GetRendererState().RendererSettings.DrawWorldMesh > 1 ) {
-                MyDirectDrawSurface7* surface = mesh.first.Texture->GetSurface();
+                MyDirectDrawSurface7* surface = mesh.first.Texture ? mesh.first.Texture->GetSurface() : nullptr;
+                D3D11Texture* engineTex = surface ? surface->GetEngineTexture() : nullptr;
+                if ( !surface || !engineTex ) {
+                    continue;
+                }
                 ID3D11ShaderResourceView* srv[4];
                 MaterialInfo* info = mesh.first.Info;
 
                 // Get diffuse and normalmap
-                srv[0] = surface->GetEngineTexture()->GetShaderResourceView().Get();
+                srv[0] = engineTex->GetShaderResourceView().Get();
                 srv[1] = GetMaterialNormalmapSRV( surface, info );
                 srv[2] = surface->GetFxMap()
                     ? surface->GetFxMap()->GetShaderResourceView().Get()
@@ -7206,10 +7272,7 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
         GetResolution() );
     CopyDepthStencil();
 
-    const auto& rendererSettings = Engine::GAPI->GetRendererState().RendererSettings;
-    if ( rendererSettings.EnableSSR && PfxRenderer && DepthStencilBufferCopy ) {
-        PfxRenderer->BuildSceneDepthHierarchy( DepthStencilBufferCopy->GetShaderResView().Get() );
-    }
+
 
     XMMATRIX view = Engine::GAPI->GetViewMatrixXM();
     Engine::GAPI->SetViewTransformXM( view );  // Update view transform
@@ -7414,8 +7477,8 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
             GetContext()->PSSetShaderResources( 9, 1, &nullSRV );
         }
 
-        ID3D11ShaderResourceView* depthHierarchySRV = GetSceneDepthHierarchySRV();
-        GetContext()->PSSetShaderResources( 10, 1, &depthHierarchySRV );
+        ID3D11ShaderResourceView* nullSRV10 = nullptr;
+        GetContext()->PSSetShaderResources( 10, 1, &nullSRV10 );
 
         if ( !FeatureLevel10Compatibility ) {
             // MDI path: one MDI call per texture batch
@@ -7551,10 +7614,14 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
                     }
 
                     if ( meshInfoByKey->first.Material->HasAlphaTest() || meshInfoByKey->first.Material->GetTexture()->HasAlphaChannel() ) {
-                        if ( alphaRef > 0.0f && meshInfoByKey->first.Material->GetTexture()->CacheIn( 0.6f ) == zRES_CACHED_IN ) {
-                            void* engineTex = meshInfoByKey->first.Material->GetTexture()->GetSurface()->GetEngineTexture();
+                        zCTexture* tex = meshInfoByKey->first.Material->GetTexture();
+                        MyDirectDrawSurface7* surface = nullptr;
+                        D3D11Texture* engineTex = nullptr;
+                        if ( alphaRef > 0.0f && tex && tex->CacheIn( 0.6f ) == zRES_CACHED_IN
+                            && ( surface = tex->GetSurface() ) != nullptr
+                            && ( engineTex = surface->GetEngineTexture() ) != nullptr ) {
                             if ( lastTex != engineTex ) {
-                                meshInfoByKey->first.Material->GetTexture()->GetSurface()->GetEngineTexture()->BindToPixelShader( 0 );
+                                engineTex->BindToPixelShader( 0 );
                                 lastTex = engineTex;
                             }
                             ActivePS->Apply();
@@ -7613,12 +7680,14 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
                         // Bind texture
                         if ( meshInfoByKey->first.Material && meshInfoByKey->first.Material->GetTexture() ) {
                             if ( meshInfoByKey->first.Material->HasAlphaTest() || meshInfoByKey->first.Material->GetTexture()->HasAlphaChannel() ) {
-                                if ( alphaRef > 0.0f &&
-                                    meshInfoByKey->first.Material->GetTexture()->CacheIn( 0.6f ) ==
-                                    zRES_CACHED_IN ) {
-                                    void* engineTex = meshInfoByKey->first.Material->GetTexture()->GetSurface()->GetEngineTexture();
+                                zCTexture* tex = meshInfoByKey->first.Material->GetTexture();
+                                MyDirectDrawSurface7* surface = nullptr;
+                                D3D11Texture* engineTex = nullptr;
+                                if ( alphaRef > 0.0f && tex && tex->CacheIn( 0.6f ) == zRES_CACHED_IN
+                                    && ( surface = tex->GetSurface() ) != nullptr
+                                    && ( engineTex = surface->GetEngineTexture() ) != nullptr ) {
                                     if ( lastTex != engineTex ) {
-                                        meshInfoByKey->first.Material->GetTexture()->GetSurface()->GetEngineTexture()->BindToPixelShader( 0 );
+                                        engineTex->BindToPixelShader( 0 );
                                         lastTex = engineTex;
                                     }
                                     ActivePS->Apply();
@@ -7725,14 +7794,19 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
             for ( auto const& materialMesh : vobInfo->VisualInfo->Meshes ) {
                 bool isAlpha = false;
                 if ( materialMesh.first && materialMesh.first->GetTexture() ) {
-                    if ( materialMesh.first->GetTexture()->HasAlphaChannel()
-                        && materialMesh.first->GetTexture()->CacheIn( 0.6f ) == zRES_CACHED_IN && alphaRef > 0.0f ) {
+                    zCTexture* tex = materialMesh.first->GetTexture();
+                    MyDirectDrawSurface7* surface = nullptr;
+                    D3D11Texture* engineTex = nullptr;
+                    if ( tex->HasAlphaChannel()
+                        && tex->CacheIn( 0.6f ) == zRES_CACHED_IN && alphaRef > 0.0f
+                        && ( surface = tex->GetSurface() ) != nullptr
+                        && ( engineTex = surface->GetEngineTexture() ) != nullptr ) {
                         isAlpha = true;
                         if ( !linearDepth && lastBoundTexture == nullptr ) {
                             ActivePS->Apply();
                         }
-                        if ( lastBoundTexture != materialMesh.first->GetTexture()->GetSurface()->GetEngineTexture() ) {
-                            lastBoundTexture = materialMesh.first->GetTexture()->GetSurface()->GetEngineTexture();
+                        if ( lastBoundTexture != engineTex ) {
+                            lastBoundTexture = engineTex;
                             lastBoundTexture->BindToPixelShader( 0 );
                         }
                     } else {
@@ -7963,10 +8037,16 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
                     }
 
                     if ( meshInfoByKey->first.Material->HasAlphaTest() || (meshInfoByKey->first.Material->GetTexture() && meshInfoByKey->first.Material->GetTexture()->HasAlphaChannel()) ) {
-                        if ( alphaRef > 0.0f && meshInfoByKey->first.Material->GetTexture()->CacheIn(
-                            0.6f ) == zRES_CACHED_IN ) {
-                            lastTex = meshInfoByKey->first.Material->GetTexture()->GetSurface()->GetEngineTexture();
-                            meshInfoByKey->first.Material->GetTexture()->GetSurface()->GetEngineTexture()->BindToPixelShader( 0 );
+                        zCTexture* tex = meshInfoByKey->first.Material->GetTexture();
+                        MyDirectDrawSurface7* surface = nullptr;
+                        D3D11Texture* engineTex = nullptr;
+                        if ( alphaRef > 0.0f && tex && tex->CacheIn( 0.6f ) == zRES_CACHED_IN
+                            && ( surface = tex->GetSurface() ) != nullptr
+                            && ( engineTex = surface->GetEngineTexture() ) != nullptr ) {
+                            if ( lastTex != engineTex ) {
+                                engineTex->BindToPixelShader( 0 );
+                                lastTex = engineTex;
+                            }
                             ActivePS->Apply();
                             isAlpha = true;
                         } else
@@ -8024,12 +8104,16 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
                         // Bind texture
                         if ( meshInfoByKey->first.Material && meshInfoByKey->first.Material->GetTexture() ) {
                             if ( meshInfoByKey->first.Material->HasAlphaTest() || meshInfoByKey->first.Material->GetTexture()->HasAlphaChannel() ) {
-                                if ( alphaRef > 0.0f &&
-                                    meshInfoByKey->first.Material->GetTexture()->CacheIn( 0.6f ) ==
-                                    zRES_CACHED_IN ) {
-
-                                    lastTex = meshInfoByKey->first.Material->GetTexture()->GetSurface()->GetEngineTexture();
-                                    meshInfoByKey->first.Material->GetTexture()->GetSurface()->GetEngineTexture()->BindToPixelShader( 0 );
+                                zCTexture* tex = meshInfoByKey->first.Material->GetTexture();
+                                MyDirectDrawSurface7* surface = nullptr;
+                                D3D11Texture* engineTex = nullptr;
+                                if ( alphaRef > 0.0f && tex && tex->CacheIn( 0.6f ) == zRES_CACHED_IN
+                                    && ( surface = tex->GetSurface() ) != nullptr
+                                    && ( engineTex = surface->GetEngineTexture() ) != nullptr ) {
+                                    if ( lastTex != engineTex ) {
+                                        engineTex->BindToPixelShader( 0 );
+                                        lastTex = engineTex;
+                                    }
                                     ActivePS->Apply();
                                     isAlpha = true;
                                 } else
@@ -8138,14 +8222,19 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
             for ( auto const& materialMesh : vobInfo->VisualInfo->Meshes ) {
                 bool isAlpha = false;
                 if ( materialMesh.first && materialMesh.first->GetTexture() ) {
-                    if ( materialMesh.first->GetTexture()->HasAlphaChannel()
-                        && materialMesh.first->GetTexture()->CacheIn( 0.6f ) == zRES_CACHED_IN && alphaRef > 0.0f ) {
+                    zCTexture* tex = materialMesh.first->GetTexture();
+                    MyDirectDrawSurface7* surface = nullptr;
+                    D3D11Texture* engineTex = nullptr;
+                    if ( tex->HasAlphaChannel()
+                        && tex->CacheIn( 0.6f ) == zRES_CACHED_IN && alphaRef > 0.0f
+                        && ( surface = tex->GetSurface() ) != nullptr
+                        && ( engineTex = surface->GetEngineTexture() ) != nullptr ) {
                         isAlpha = true;
                         if ( !linearDepth && lastBoundTexture == nullptr ) {
                             ActivePS->Apply();
                         }
-                        if ( lastBoundTexture != materialMesh.first->GetTexture()->GetSurface()->GetEngineTexture() ) {
-                            lastBoundTexture = materialMesh.first->GetTexture()->GetSurface()->GetEngineTexture();
+                        if ( lastBoundTexture != engineTex ) {
+                            lastBoundTexture = engineTex;
                             lastBoundTexture->BindToPixelShader( 0 );
                         }
                     } else {
@@ -8421,12 +8510,16 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh_Indirect(
         for ( const auto& [tex, mesh] : alphaMeshes ) {
             bool textureReady = tex == lastTex;
             if ( tex != lastTex ) {
-                textureReady = tex->GetCacheState() == zRES_CACHED_IN
-                    || tex->CacheIn( 0.6f ) == zRES_CACHED_IN;
-                if ( textureReady ) {
-                    auto t = tex->GetSurface()->GetEngineTexture()->GetShaderResourceView().Get();
+                textureReady = tex && (tex->GetCacheState() == zRES_CACHED_IN
+                    || tex->CacheIn( 0.6f ) == zRES_CACHED_IN);
+                MyDirectDrawSurface7* surface = (textureReady && tex) ? tex->GetSurface() : nullptr;
+                D3D11Texture* engineTex = surface ? surface->GetEngineTexture() : nullptr;
+                if ( engineTex ) {
+                    auto t = engineTex->GetShaderResourceView().Get();
                     Context->PSSetShaderResources( 0, 1, &t );
                     lastTex = tex;
+                } else {
+                    textureReady = false;
                 }
             }
             if ( !textureReady ) {
@@ -8546,12 +8639,16 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh(
         for ( const auto& [tex, mesh] : alphaMeshes ) {
             bool textureReady = tex == lastTex;
             if ( tex != lastTex ) {
-                textureReady = tex->GetCacheState() == zRES_CACHED_IN
-                    || tex->CacheIn( 0.6f ) == zRES_CACHED_IN;
-                if ( textureReady ) {
-                    auto t = tex->GetSurface()->GetEngineTexture()->GetShaderResourceView().Get();
+                textureReady = tex && (tex->GetCacheState() == zRES_CACHED_IN
+                    || tex->CacheIn( 0.6f ) == zRES_CACHED_IN);
+                MyDirectDrawSurface7* surface = (textureReady && tex) ? tex->GetSurface() : nullptr;
+                D3D11Texture* engineTex = surface ? surface->GetEngineTexture() : nullptr;
+                if ( engineTex ) {
+                    auto t = engineTex->GetShaderResourceView().Get();
                     Context->PSSetShaderResources( 0, 1, &t );
                     lastTex = tex;
+                } else {
+                    textureReady = false;
                 }
             }
             if ( !textureReady ) {
@@ -8975,24 +9072,29 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
 
             // Bind texture
             if ( bindTexture ) {
+                if ( tx->CacheIn( 0.6f ) != zRES_CACHED_IN ) {
+                    continue;
+                }
+                MyDirectDrawSurface7* surface = tx->GetSurface();
+                D3D11Texture* engineTex = surface ? surface->GetEngineTexture() : nullptr;
                 ID3D11ShaderResourceView* shadowSrv = indoorWindowGlass
                     ? GetWindowGlassReplacementSRV()
-                    : tx->GetSurface()->GetEngineTexture()->GetShaderResourceView().Get();
+                    : (engineTex ? engineTex->GetShaderResourceView().Get() : nullptr);
+                if ( !shadowSrv && engineTex ) {
+                    shadowSrv = engineTex->GetShaderResourceView().Get();
+                }
                 if ( !shadowSrv ) {
-                    shadowSrv = tx->GetSurface()->GetEngineTexture()->GetShaderResourceView().Get();
+                    continue;
                 }
                 if ( previousTx != tx || previousShadowSrv != shadowSrv ) {
-                    if ( tx->CacheIn( 0.6f ) == zRES_CACHED_IN ) {
-                        Context->PSSetShaderResources( 0, 1, &shadowSrv );
-                        auto nextPs = defaultPS.get();
-                        if ( currPs != nextPs ) {
-                            currPs = nextPs;
-                            currPs->Apply();
-                        }
-                        previousTx = tx;
-                        previousShadowSrv = shadowSrv;
-                    } else
-                        continue;
+                    Context->PSSetShaderResources( 0, 1, &shadowSrv );
+                    auto nextPs = defaultPS.get();
+                    if ( currPs != nextPs ) {
+                        currPs = nextPs;
+                        currPs->Apply();
+                    }
+                    previousTx = tx;
+                    previousShadowSrv = shadowSrv;
                 }
 
             } else {
@@ -9821,16 +9923,20 @@ XRESULT D3D11GraphicsEngine::DrawVOBsInstanced() {
                             || tx->HasAlphaChannel() || meshKey.Material->HasAlphaTest();
 
                         MyDirectDrawSurface7* surface = tx->GetSurface();
+                        D3D11Texture* engineTex = surface ? surface->GetEngineTexture() : nullptr;
                         ID3D11ShaderResourceView* srv[4];
                         MaterialInfo* info = meshKey.Info;
 
                         // Get diffuse and normalmap
                         srv[0] = isWindowGlass ? GetWindowGlassReplacementSRV() : nullptr;
                         if ( !srv[0] ) {
-                            srv[0] = surface->GetEngineTexture()->GetShaderResourceView().Get();
+                            srv[0] = engineTex ? engineTex->GetShaderResourceView().Get() : nullptr;
+                        }
+                        if ( !srv[0] ) {
+                            continue;
                         }
                         srv[1] = GetMaterialNormalmapSRV( surface, info );
-                        srv[2] = surface->GetFxMap()
+                        srv[2] = surface && surface->GetFxMap()
                             ? surface->GetFxMap()->GetShaderResourceView().Get()
                             : nullptr;
                         srv[3] = GetParallaxDisplacementSRV( surface, info );
@@ -10184,15 +10290,19 @@ XRESULT D3D11GraphicsEngine::DrawAlphaMeshList(
             }
 
             MyDirectDrawSurface7* surface = tx->GetSurface();
+            D3D11Texture* engineTex = surface ? surface->GetEngineTexture() : nullptr;
             ID3D11ShaderResourceView* srv[4];
 
             // Get diffuse and normalmap
             srv[0] = isWindowGlass ? GetWindowGlassReplacementSRV() : nullptr;
             if ( !srv[0] ) {
-                srv[0] = surface->GetEngineTexture()->GetShaderResourceView().Get();
+                srv[0] = engineTex ? engineTex->GetShaderResourceView().Get() : nullptr;
+            }
+            if ( !srv[0] ) {
+                continue;
             }
             srv[1] = GetMaterialNormalmapSRV( surface, mk.Info );
-            srv[2] = surface->GetFxMap()
+            srv[2] = surface && surface->GetFxMap()
                 ? surface->GetFxMap()->GetShaderResourceView().Get()
                 : nullptr;
             srv[3] = GetParallaxDisplacementSRV( surface, mk.Info );
@@ -10341,8 +10451,12 @@ XRESULT D3D11GraphicsEngine::DrawPolyStrips( bool noTextures ) {
         bool blendBlend = mat->GetAlphaFunc() == zMAT_ALPHA_FUNC_BLEND;
 
 
-        if ( tx->CacheIn( 0.6f ) == zRES_CACHED_IN ) {
+        if ( tx && tx->CacheIn( 0.6f ) == zRES_CACHED_IN ) {
             MyDirectDrawSurface7* surface = tx->GetSurface();
+            D3D11Texture* engineTex = surface ? surface->GetEngineTexture() : nullptr;
+            if ( !surface || !engineTex ) {
+                continue;
+            }
             ID3D11ShaderResourceView* srv[4];
 
             if ( BindShaderForTexture( tx, false, mat->GetAlphaFunc() ) ) {
@@ -10354,7 +10468,7 @@ XRESULT D3D11GraphicsEngine::DrawPolyStrips( bool noTextures ) {
             }
 
             // Get diffuse and normalmap
-            srv[0] = surface->GetEngineTexture()->GetShaderResourceView().Get();
+            srv[0] = engineTex->GetShaderResourceView().Get();
             MaterialInfo* info = Engine::GAPI->GetMaterialInfoFrom( tx );
             srv[1] = GetMaterialNormalmapSRV( surface, info );
             srv[2] = surface->GetFxMap() ? surface->GetFxMap()->GetShaderResourceView().Get() : NULL;
@@ -10378,7 +10492,7 @@ XRESULT D3D11GraphicsEngine::DrawPolyStrips( bool noTextures ) {
                 UpdateRenderStates();
             }
 
-            auto materialBuffer = GetEffectiveMaterialBuffer( info, tx->GetSurface() );
+            auto materialBuffer = GetEffectiveMaterialBuffer( info, surface );
             materialInfoBuffer.Update( &materialBuffer, sizeof( materialBuffer ) );
 
         } else {
@@ -12160,10 +12274,15 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
         }
 
         if ( texture != lastTex ) {
-            if ( texture->CacheIn( 0.6f ) != zRES_CACHED_IN ) {
+            if ( !texture || texture->CacheIn( 0.6f ) != zRES_CACHED_IN ) {
                 continue;  // Don't render not cached surfaces
             }
-            auto t = texture->GetSurface()->GetEngineTexture()->GetShaderResourceView().Get();
+            MyDirectDrawSurface7* surface = texture->GetSurface();
+            D3D11Texture* engineTex = surface ? surface->GetEngineTexture() : nullptr;
+            if ( !engineTex ) {
+                continue;
+            }
+            auto t = engineTex->GetShaderResourceView().Get();
             Context->PSSetShaderResources( 0, 1, &t );
             lastTex = texture;
         }

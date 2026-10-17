@@ -105,6 +105,101 @@ XRESULT D3D11PfxRenderer::RenderDepthOfField( ID3D11ShaderResourceView* backbuff
     return FX_DepthOfField->Render( backbuffer, waterMaskSRV, specularSRV );
 }
 
+/** Renders modern cinematic motion blur */
+XRESULT D3D11PfxRenderer::RenderMotionBlur(
+    ID3D11RenderTargetView* outputRTV,
+    ID3D11ShaderResourceView* sceneSRV,
+    ID3D11ShaderResourceView* depthSRV,
+    ID3D11ShaderResourceView* materialSRV ) {
+    auto* engine = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
+    if ( !engine || !outputRTV || !sceneSRV || !depthSRV ) {
+        return XR_FAILED;
+    }
+
+    auto& context = engine->GetContext();
+    auto ps = engine->GetShaderManager().GetPShader( PShaderID::PS_PFX_MotionBlur );
+    auto vs = engine->GetShaderManager().GetVShader( VShaderID::VS_PFX );
+    if ( !ps || !vs ) {
+        return XR_FAILED;
+    }
+
+    ps->Apply();
+    vs->Apply();
+
+    MotionBlurConstantBuffer cb = {};
+    auto& projection = Engine::GAPI->GetProjectionMatrix();
+    XMMATRIX view = Engine::GAPI->GetViewMatrixXM();
+    XMMATRIX viewProj = XMLoadFloat4x4( &projection ) * view;
+    XMStoreFloat4x4( &cb.MB_InvViewProj, XMMatrixInverse( nullptr, viewProj ) );
+    cb.MB_PrevViewProj = engine->GetPrevViewProjMatrix();
+    cb.MB_CameraPosition = Engine::GAPI->GetCameraPosition();
+    cb.MB_Intensity = 0.38f;
+
+    // Automatic Camera Mode and Hero Detection:
+    zCVob* player = Engine::GAPI->GetPlayerVob();
+    if ( player ) {
+        XMVECTOR playerPos = player->GetPositionWorldXM();
+        XMVECTOR camPos = Engine::GAPI->GetCameraPositionXM();
+        float distToPlayerSq = XMVectorGetX( XMVector3LengthSq( camPos - playerPos ) );
+
+        // Target chest height for hero proximity test:
+        XMStoreFloat3( &cb.MB_HeroPosition, XMVectorAdd( playerPos, XMVectorSet( 0.0f, 90.0f, 0.0f, 0.0f ) ) );
+
+        if ( distToPlayerSq < 50.0f * 50.0f ) {
+            cb.MB_CameraMode = 1.0f; // 1st-person (full screen blur)
+        } else if ( distToPlayerSq > 2500.0f * 2500.0f ) {
+            cb.MB_CameraMode = 2.0f; // Freecam / detached camera (full screen blur)
+        } else {
+            cb.MB_CameraMode = 0.0f; // 3rd-person (hero protected from blurring)
+        }
+    } else {
+        cb.MB_CameraMode = 2.0f; // Freecam
+    }
+
+    const INT2 resolution = engine->GetResolution();
+    cb.MB_Resolution = float2( (float)std::max( resolution.x, 1 ), (float)std::max( resolution.y, 1 ) );
+    cb.MB_InvResolution = float2( 1.0f / cb.MB_Resolution.x, 1.0f / cb.MB_Resolution.y );
+    cb.MB_MaxBlurRadius = 24.0f;
+
+    ps->GetBuffer( "MotionBlurConstantBuffer" ).Update( &cb ).Bind();
+
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> previousRTV;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilView> previousDSV;
+    Microsoft::WRL::ComPtr<ID3D11SamplerState> previousSampler0;
+    Microsoft::WRL::ComPtr<ID3D11SamplerState> previousSampler1;
+    context->OMGetRenderTargets( 1, previousRTV.GetAddressOf(), previousDSV.GetAddressOf() );
+    context->PSGetSamplers( 0, 1, previousSampler0.GetAddressOf() );
+    context->PSGetSamplers( 1, 1, previousSampler1.GetAddressOf() );
+
+    context->OMSetRenderTargets( 1, &outputRTV, nullptr );
+
+    ID3D11ShaderResourceView* resources[3] = { sceneSRV, depthSRV, materialSRV };
+    context->PSSetShaderResources( 0, 3, resources );
+
+    ID3D11SamplerState* samplers[2] = { engine->GetLinearSamplerState(), engine->GetClampSamplerState() };
+    context->PSSetSamplers( 0, 2, samplers );
+
+    engine->SetDefaultStates();
+    Engine::GAPI->GetRendererState().BlendState.SetDefault();
+    Engine::GAPI->GetRendererState().BlendState.SetDirty();
+    Engine::GAPI->GetRendererState().DepthState.DepthBufferCompareFunc = GothicDepthBufferStateInfo::CF_COMPARISON_ALWAYS;
+    Engine::GAPI->GetRendererState().DepthState.DepthWriteEnabled = false;
+    Engine::GAPI->GetRendererState().DepthState.SetDirty();
+    Engine::GAPI->GetRendererState().RasterizerState.CullMode = GothicRasterizerStateInfo::CM_CULL_NONE;
+    Engine::GAPI->GetRendererState().RasterizerState.SetDirty();
+    engine->SetViewport( ViewportInfo( 0, 0, resolution ) );
+
+    DrawFullScreenQuad();
+
+    ID3D11ShaderResourceView* nullResources[3] = {};
+    context->PSSetShaderResources( 0, 3, nullResources );
+    ID3D11SamplerState* restoredSamplers[2] = { previousSampler0.Get(), previousSampler1.Get() };
+    context->PSSetSamplers( 0, 2, restoredSamplers );
+    context->OMSetRenderTargets( 1, previousRTV.GetAddressOf(), previousDSV.Get() );
+
+    return XR_SUCCESS;
+}
+
 
 void D3D11PfxRenderer::ReleaseSceneDepthHierarchy() {
     m_WetDepthMipRTVs.clear();
@@ -116,7 +211,11 @@ void D3D11PfxRenderer::ReleaseSceneDepthHierarchy() {
 }
 
 bool D3D11PfxRenderer::BuildSceneDepthHierarchy(ID3D11ShaderResourceView* depthSRV) {
-    if (m_DepthHierarchyBuiltThisFrame && m_WetDepthHierarchySRV) return true;
+    // Hi-Z depth hierarchy retired - puddles use unified linear SSR on native depth
+    return false;
+}
+
+bool D3D11PfxRenderer::BuildSceneDepthHierarchy_Old(ID3D11ShaderResourceView* depthSRV) {
     auto* engine = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
     if (!engine || !depthSRV) return false;
     auto& device = engine->GetDevice();
@@ -332,9 +431,9 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
     auto& context = engine->GetContext();
     auto* rainShadow = engine->Effects ? engine->Effects->GetRainShadowmap() : nullptr;
     auto* shadowMaps = engine->GetShadowMaps();
-    if ( !outputRTV || !sceneSRV || !depthSRV || !normalsSRV || !waterMaskSRV || !materialSRV || !rainShadow || !shadowMaps ) { return XR_FAILED; }
-    const bool depthHierarchyNeeded = Engine::GAPI->GetSceneWetness() > 0.001f;
-    const bool depthHierarchyReady = depthHierarchyNeeded && BuildSceneDepthHierarchy(depthSRV);
+    // Hi-Z depth hierarchy is retired for puddles in favor of pure linear SSR on native depth:
+    const bool depthHierarchyNeeded = false;
+    const bool depthHierarchyReady = false;
     auto ps = engine->GetShaderManager().GetPShader( PShaderID::PS_PFX_WetGroundSSR );
     auto vs = engine->GetShaderManager().GetVShader( VShaderID::VS_PFX );
     ps->Apply();
@@ -402,8 +501,8 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
         ? engine->DynamicWorldCubemap->GetShaderResView().Get()
         : nullptr;
     context->PSSetShaderResources( 8, 1, &reflectionCubeSRV );
-    ID3D11ShaderResourceView* depthHierarchySRV = depthHierarchyReady ? m_WetDepthHierarchySRV.Get() : nullptr;
-    context->PSSetShaderResources(9, 1, &depthHierarchySRV);
+    ID3D11ShaderResourceView* nullSRV = nullptr;
+    context->PSSetShaderResources( 9, 1, &nullSRV );
     ID3D11SamplerState* samplers[3] = { engine->GetClampSamplerState(), shadowMaps->GetShadowmapSampler(), engine->GetCubeSamplerState() };
     context->PSSetSamplers( 0, 3, samplers );
     engine->SetDefaultStates();

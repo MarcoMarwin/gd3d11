@@ -4134,8 +4134,12 @@ void GothicAPI::DrawSkeletalMeshVob_Layered( SkeletalVobInfo * vi, float distanc
                             && (texture->HasAlphaChannel() || itm.first->HasAlphaTest());
 
                         if ( needTex ) {
-                            texture->GetSurface()->GetEngineTexture()->BindToPixelShader( 0 );
-                            lastTex = texture;
+                            MyDirectDrawSurface7* surface = texture->GetSurface();
+                            D3D11Texture* engineTex = surface ? surface->GetEngineTexture() : nullptr;
+                            if ( engineTex ) {
+                                engineTex->BindToPixelShader( 0 );
+                                lastTex = texture;
+                            }
                         } else if ( lastTex != g->GetWhiteTexture()->GetShaderResourceView().Get() ) {
                             g->GetWhiteTexture()->BindToPixelShader( 0 );
                             lastTex = g->GetWhiteTexture()->GetShaderResourceView().Get();
@@ -8010,6 +8014,7 @@ XRESULT GothicAPI::SaveMenuSettings( const std::string& file ) {
     WritePrivateProfileStringA( "Effects", "LightShaftsStrength", float_to_string( s.GodRayStrength, 2 ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "DepthOfField", std::to_string( s.EnableDoF ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "DepthOfFieldStrength", float_to_string( s.DoFBokehRadius / 3.5f, 2 ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "MotionBlur", std::to_string( s.EnableMotionBlur ? TRUE : FALSE ).c_str(), ini.c_str() );
     const auto storedWindState = GothicRendererSettings::WindEffectsStateOrDefault(
         static_cast<int>( s.WindEffectsEnabled ) );
     WritePrivateProfileStringA( "Effects", "WindEffects", std::to_string(
@@ -8158,6 +8163,7 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
         const float dofStrength = std::clamp(
             GetPrivateProfileFloatA( "Effects", "DepthOfFieldStrength", ds.DoFBokehRadius / 3.5f, ini ), 0.0f, 2.0f );
         s.DoFBokehRadius = s.EnableDoF ? (dofStrength * 3.5f) : 0.0f;
+        s.EnableMotionBlur = GetPrivateProfileBoolA( "Effects", "MotionBlur", ds.EnableMotionBlur, ini );
         const bool windEffectsEnabled = GetPrivateProfileBoolA(
             "Effects", "WindEffects", ds.AreWindEffectsEnabled(), ini );
         s.WindEffectsEnabled = windEffectsEnabled
@@ -8518,7 +8524,11 @@ void GothicAPI::DrawMorphMesh( zCMorphMesh* msh, std::map<zCMaterial*, std::vect
                 }
                 lastTex = texture;
                 if ( isZPrepass ) {
-                    texture->GetSurface()->GetEngineTexture()->BindToPixelShader( 0 );
+                    MyDirectDrawSurface7* surface = texture->GetSurface();
+                    D3D11Texture* engineTex = surface ? surface->GetEngineTexture() : nullptr;
+                    if ( engineTex ) {
+                        engineTex->BindToPixelShader( 0 );
+                    }
                 } else {
                     if ( !g->BindTextureNRFX( texture, bindShader, true, materialClassMarker ) ) {
                         continue;

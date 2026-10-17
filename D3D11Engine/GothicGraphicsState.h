@@ -732,6 +732,7 @@ struct GothicRendererSettings {
         DoFMaxBlur = 12.0f;
         DoFNearBlurDistance = 150.0f;
         DoFNearBlurStrength = 2.0f;
+        EnableMotionBlur = false;
 
         WindEffectsEnabled = EWindEffectsState::ENABLED;
         HeroAffectsObjects = true;
@@ -1294,6 +1295,7 @@ struct GothicRendererSettings {
     float DoFMaxBlur;
     float DoFNearBlurDistance;
     float DoFNearBlurStrength;
+    bool EnableMotionBlur;
     bool SortRenderQueue;
     EPointLightShadowMode EnablePointlightShadows;
     // ABI padding for removed pointlight update controls. These fields must
@@ -1494,7 +1496,7 @@ struct GothicRendererSettings {
     // polygons remain untouched.
     int GrassDetailsLevel;
     bool GetEffectiveWaterAnimation() const {
-        return !AdvancedPerformanceOptions || AdvancedWaterAnimation;
+        return AdvancedWaterAnimation;
     }
 
     bool GetEffectiveRainPuddles() const {

@@ -399,9 +399,10 @@ bool D3D11ForwardPlusRenderer::BindShaderForTexture(
     auto active = activePS;
     auto newShader = activePS;
     const bool normalmapsEnabled = Engine::GAPI->GetRendererState().RendererSettings.AllowNormalmaps;
-    const bool hasNormalmap = normalmapsEnabled && texture->GetSurface()->GetNormalmap() != nullptr;
+    MyDirectDrawSurface7* surface = texture ? texture->GetSurface() : nullptr;
+    const bool hasNormalmap = normalmapsEnabled && surface && surface->GetNormalmap() != nullptr;
     const bool useNormalmapShader = hasNormalmap;
-    const bool hasFxMap = hasNormalmap && texture->GetSurface()->GetFxMap();
+    const bool hasFxMap = hasNormalmap && surface && surface->GetFxMap();
 
     if ( texture->HasAlphaChannel() || forceAlphaTest ) {
         if ( hasFxMap ) {
