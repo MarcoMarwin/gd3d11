@@ -92,17 +92,17 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     {
         float horizDist = length(wsPos.xz - MB_HeroPosition.xz);
         float vertDist = abs(wsPos.y - MB_HeroPosition.y);
-        if (horizDist < 105.0f && vertDist < 125.0f)
+        if (horizDist < 110.0f && vertDist < 130.0f)
         {
-            // Core cylinder (70 cm radius): absolute zero motion blur for crisp hero rendering
-            if (horizDist <= 70.0f)
+            // Core cylinder (75 cm radius): absolute zero motion blur for crisp hero rendering
+            if (horizDist <= 75.0f)
             {
                 pixelVel = float2(0.0f, 0.0f);
             }
             else
             {
-                // Smooth transition zone (70 cm to 105 cm)
-                pixelVel *= smoothstep(70.0f, 105.0f, horizDist);
+                // Smooth transition zone (75 cm to 110 cm)
+                pixelVel *= smoothstep(75.0f, 110.0f, horizDist);
             }
         }
     }
@@ -131,6 +131,9 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     // Subtle interleaved gradient noise to break discrete step banding:
     float jitter = (SSRCore_InterleavedGradientNoise(float2(pixelCoord)) - 0.5f) * 0.5f;
 
+    float centerZ = LinearizeDepthReverseZInfinite(centerDepth);
+    float maxDepthDiff = max(40.0f, centerZ * 0.15f);
+
     [unroll]
     for (int i = 0; i < NUM_SAMPLES; ++i)
     {
@@ -142,10 +145,10 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
         float sampleDepth = TX_Depth.SampleLevel(SS_Point, sampleUV, 0).r;
 
         // Depth-aware bilateral weighting:
-        // In Reversed-Z: larger depth = closer to camera.
-        // Discard samples across depth boundaries so foreground and background never bleed into each other
-        float depthDiff = abs(sampleDepth - centerDepth);
-        float sampleWeight = (depthDiff > 0.005f) ? 0.0f : 1.0f;
+        // Convert reversed-Z depth to linear distance in centimeters
+        float sampleZ = LinearizeDepthReverseZInfinite(sampleDepth);
+        float depthDiff = abs(sampleZ - centerZ);
+        float sampleWeight = (depthDiff > maxDepthDiff) ? 0.0f : 1.0f;
 
         float3 sColor = TX_Scene.SampleLevel(SS_Linear, sampleUV, 0).rgb;
         accumColor += sColor * sampleWeight;

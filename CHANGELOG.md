@@ -1,3 +1,14 @@
+## Build 274
+- **Korrektur des 3rd-Person-Heldenschutzes & bilateraler Tiefenfilter (`D3D11PfxRenderer.cpp`, `PS_PFX_MotionBlur.hlsl`):**
+  - *Korrektur der Matrixmultiplikation (`D3D11Engine/D3D11PfxRenderer.cpp`):*
+    - Die Multiplikationsreihenfolge für `currentViewProj` wurde von fälschlicherweise `currentProjection * currentView` auf die standardkonforme DirectX-Reihenfolge `currentView * currentProjection` korrigiert (`XMMatrixMultiply( currentView, XMLoadFloat4x4( &currentProjection ) )`).
+    - Beseitigt den Versatz der unprojizierten Weltkoordinaten (`wsPos`) im Shader, der zuvor um über 53 Meter neben dem Helden lag und den Heldenschutz de facto deaktiviert hatte.
+  - *Metrischer bilateraler Tiefenfilter in Zentimetern (`D3D11Engine/Shaders/PS_PFX_MotionBlur.hlsl`):*
+    - Umstellung des Tiefenfilters von nicht-linearer Roh-Tiefe auf linearisierte Tiefe in Zentimetern (`LinearizeDepthReverseZInfinite`).
+    - Verwirft Proben bei einer Differenz von mehr als `max(40.0f, centerZ * 0.15f)` Zentimetern, wodurch der rotierende Hintergrund bei schnellen Drehungen nicht mehr in die Heldenkontur eingerechnet wird.
+  - *Schutzzylinder-Erweiterung:*
+    - Kernradius auf 75 cm (`horizDist <= 75.0f`) und Ausdehnungsbereich auf 75–110 cm bei vertikaler Spanne von 130 cm erweitert, um Rüstungen, Waffen und Bewegungsauslenkungen vollständig abzudecken.
+
 ## Build 273
 - **Stabilitätsüberholung & Behebung des Spielhängers (Pipeline-Hazard & OM-State):**
   - *OM-Render-Target- & Tiefenpuffer-Wiederherstellung (`D3D11GraphicsEngine.cpp`, `D3D11PfxRenderer.cpp/.h`):*
