@@ -131,6 +131,9 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     // Subtle interleaved gradient noise to break discrete step banding:
     float jitter = (SSRCore_InterleavedGradientNoise(float2(pixelCoord)) - 0.5f) * 0.5f;
 
+    float centerZ = LinearizeDepthReverseZInfinite(centerDepth);
+    float maxDepthDiff = max(40.0f, centerZ * 0.15f);
+
     [unroll]
     for (int i = 0; i < NUM_SAMPLES; ++i)
     {
@@ -142,10 +145,10 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
         float sampleDepth = TX_Depth.SampleLevel(SS_Point, sampleUV, 0).r;
 
         // Depth-aware bilateral weighting:
-        // In Reversed-Z: larger depth = closer to camera.
-        // Discard samples across depth boundaries so foreground and background never bleed into each other
-        float depthDiff = abs(sampleDepth - centerDepth);
-        float sampleWeight = (depthDiff > 0.005f) ? 0.0f : 1.0f;
+        // Convert reversed-Z depth to linear distance in centimeters
+        float sampleZ = LinearizeDepthReverseZInfinite(sampleDepth);
+        float depthDiff = abs(sampleZ - centerZ);
+        float sampleWeight = (depthDiff > maxDepthDiff) ? 0.0f : 1.0f;
 
         float3 sColor = TX_Scene.SampleLevel(SS_Linear, sampleUV, 0).rgb;
         accumColor += sColor * sampleWeight;

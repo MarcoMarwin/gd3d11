@@ -1,3 +1,10 @@
+## Build 277 (In Entwicklung)
+- **Wiederherstellung des metrischen bilateralen Tiefenfilters für Motion Blur (`PS_PFX_MotionBlur.hlsl`):**
+  - *Metrische Tiefendifferenzierung zur vollständigen Beseitigung von Helden-Geisterbildern:*
+    - In Build 276 war der Shader versehentlich auf den rohen Tiefenvergleich (`abs(sampleDepth - centerDepth) > 0.005f`) zurückgesetzt worden. Da im Reversed-Z-Tiefenpuffer die Werte für mittlere bis weite Entfernungen stark komprimiert sind, lag der rohe Tiefenunterschied zwischen Held (~3 m) und Hintergrund (~15 m) häufig unter 0,005. Der Blur des Hintergrunds tastete dadurch Geometrie des Helden ab und zog Geisterbilder/Doppelkonturen hinter dem Charakter her.
+    - Wiederherstellung der metrischen Linearisierung `LinearizeDepthReverseZInfinite` sowie des dynamischen Schwellenwerts `max(40.0f, centerZ * 0.15f)` aus Build 275.
+    - Zusammen mit der in Build 276 korrigierten Matrixberechnung im C++-Renderer und dem 75-cm-Schutzzylinder ist der Held bei allen Kameradrehungen nun wieder vollkommen knackscharf ohne jegliche Schmiereffekte oder Konturen.
+
 ## Build 276
 - **Korrektur der Motion-Blur-Darstellung & Behebung von Zeilenstreifen und Doppelkonturen (`D3D11PfxRenderer.cpp`, `PS_PFX_MotionBlur.hlsl`):**
   - *Wiederherstellung der kanonischen GD3D11-Matrixmultiplikation (`D3D11Engine/D3D11PfxRenderer.cpp`):*
