@@ -145,7 +145,7 @@ XRESULT D3D11PfxRenderer::RenderMotionBlur(
     currentProjection._13 = 0.0f;
     currentProjection._23 = 0.0f;
     XMMATRIX currentView = Engine::GAPI->GetViewMatrixXM();
-    XMMATRIX currentViewProj = XMMatrixMultiply( currentView, XMLoadFloat4x4( &currentProjection ) );
+    XMMATRIX currentViewProj = XMMatrixMultiply( XMLoadFloat4x4( &currentProjection ), currentView );
     XMStoreFloat4x4( &cb.MB_InvViewProj, XMMatrixInverse( nullptr, currentViewProj ) );
 
     XMVECTOR currentCamPosXM = Engine::GAPI->GetCameraPositionXM();

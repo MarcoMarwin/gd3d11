@@ -1,3 +1,12 @@
+## Build 276
+- **Korrektur der Motion-Blur-Darstellung & Behebung von Zeilenstreifen und Doppelkonturen (`D3D11PfxRenderer.cpp`, `PS_PFX_MotionBlur.hlsl`):**
+  - *Wiederherstellung der kanonischen GD3D11-Matrixmultiplikation (`D3D11Engine/D3D11PfxRenderer.cpp`):*
+    - Die Multiplikation für `currentViewProj` wurde wieder auf die einheitliche GD3D11-Reihenfolge `XMMatrixMultiply( XMLoadFloat4x4( &currentProjection ), currentView )` zurückgesetzt.
+    - Da GD3D11 sowohl Projektions- als auch View-Matrizen intern im Column-Major-Format (`GetProjectionMatrix()`) vorhält, führte die vertauschte Multiplikation (`currentView * currentProjection`) in Build 274/275 dazu, dass Projektion vor View angewandt wurde. Dadurch war die invertierte Matrix im Shader (`MB_InvViewProj`) völlig verdreht und der 3rd-Person-Heldenschutz verfehlte die Zielkoordinaten um dutzende Meter.
+    - Mit der kanonischen Multiplikation trifft die Weltpositions-Rekonstruktion (`wsPos`) den Helden wieder exakt, wodurch der 75-cm-Schutzzylinder greift (`pixelVel = (0, 0)`) und der Early-Out das unberührte, knackscharfe Szenenbild ohne Blur liefert.
+  - *Wiederherstellung des stabilen bilateralen Tiefenfilters (`D3D11Engine/Shaders/PS_PFX_MotionBlur.hlsl`):*
+    - Rücknahme des in Build 274 eingeführten metrischen Schwellenwerts (`max(40cm, ...)`), der in Kombination mit dem Sub-Pixel-Jitter dazu führte, dass Proben auf benachbarten Bildzeilen wechselweise verworfen oder akzeptiert wurden und den gesamten Bildschirm in horizontale Lamellen/Interlacing-Streifen zerschnitt.
+    - Wiederherstellung des erprobten, sanften Tiefenfilters (`abs(sampleDepth - centerDepth) > 0.005f`), wodurch Geometrie und Hintergründe bei Drehungen wieder gleichmäßig und ohne Zeilenreißen verschwimmen.
 ## Build 275
 - **Behebung des Absturzes beim Deaktivieren von Motion Blur (Access Violation `0xC0000005`):**
   - *Garantierte OM-Render-Target- & DSV-Wiederherstellung (`D3D11Engine/D3D11GraphicsEngine.cpp`):*
