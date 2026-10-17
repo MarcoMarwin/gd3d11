@@ -188,4 +188,6 @@ private:
 float LastNightFogRainFadeTime = 0.0f;
 bool NightFogRainFadeInitialized = false;
 std::unique_ptr<DepthStencilPool> m_depthStencilPool;
+    DirectX::XMFLOAT4X4 m_MotionBlurPrevViewProj = {};
+    bool m_MotionBlurHasPrev = false;
 };

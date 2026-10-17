@@ -131,12 +131,12 @@ XRESULT D3D11PfxRenderer::RenderMotionBlur(
     XMMATRIX currentViewProj = XMMatrixMultiply( XMLoadFloat4x4( &currentProjection ), currentView );
     XMStoreFloat4x4( &cb.MB_InvViewProj, XMMatrixInverse( nullptr, currentViewProj ) );
 
-    if ( !engine->m_MotionBlurHasPrev ) {
-        XMStoreFloat4x4( &engine->m_MotionBlurPrevViewProj, currentViewProj );
-        engine->m_MotionBlurHasPrev = true;
+    if ( !m_MotionBlurHasPrev ) {
+        XMStoreFloat4x4( &m_MotionBlurPrevViewProj, currentViewProj );
+        m_MotionBlurHasPrev = true;
     }
-    cb.MB_PrevViewProj = engine->m_MotionBlurPrevViewProj;
-    XMStoreFloat4x4( &engine->m_MotionBlurPrevViewProj, currentViewProj );
+    cb.MB_PrevViewProj = m_MotionBlurPrevViewProj;
+    XMStoreFloat4x4( &m_MotionBlurPrevViewProj, currentViewProj );
 
     cb.MB_CameraPosition = Engine::GAPI->GetCameraPosition();
     cb.MB_Intensity = 0.40f;
@@ -493,8 +493,7 @@ XRESULT D3D11PfxRenderer::CopyTextureToRTV( const Microsoft::WRL::ComPtr<ID3D11S
 
 /** Called on resize */
 XRESULT D3D11PfxRenderer::OnResize( const INT2& newResolution ) {
-
-
+    m_MotionBlurHasPrev = false;
     if ( PFX_FSR3 ) PFX_FSR3->Destroy();
     ReleaseWetGroundDepthHierarchy();
     m_texturePool->Clear(); // textures will be created on demand

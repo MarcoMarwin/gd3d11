@@ -807,8 +807,6 @@ D3D11GraphicsEngine::D3D11GraphicsEngine() :
 
     // Initialize previous view-proj matrix to identity for motion vectors
     XMStoreFloat4x4(&m_PrevViewProjMatrix, XMMatrixIdentity());
-    XMStoreFloat4x4(&m_MotionBlurPrevViewProj, XMMatrixIdentity());
-    m_MotionBlurHasPrev = false;
 
     // Match the resolution with the current desktop resolution
     Resolution = m_scaledResolution =
@@ -2067,7 +2065,6 @@ XRESULT D3D11GraphicsEngine::RecreateBuffers() {
     if ( !PfxRenderer ) PfxRenderer = std::make_unique<D3D11PfxRenderer>();
 
     PfxRenderer->OnResize( roundedTextureResolution );
-    m_MotionBlurHasPrev = false;
 
     VelocityBuffer = std::make_unique<RenderToTextureBuffer>(
         GetDevice().Get(), roundedTextureResolution.x, roundedTextureResolution.y, DXGI_FORMAT_R16G16_FLOAT );
@@ -6206,7 +6203,7 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
         } );
     }
 
-    if ( rendererState.RendererSettings.EnableMotionBlur ) {
+    if ( rendererState.RendererSettings.GetEffectiveMotionBlur() ) {
         graph.AddPass( RG_PASS_NAME("Draw MotionBlur"), [&]( RGBuilder& builder, RenderPass& pass ) {
             builder.Read( backBufferHandle );
             builder.Write( backBufferHandle );

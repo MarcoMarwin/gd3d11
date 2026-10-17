@@ -1522,6 +1522,13 @@ struct GothicRendererSettings {
         return !AdvancedPerformanceOptions || AdvancedBacklitVegetation;
     }
 
+    bool GetEffectiveMotionBlur() const {
+        // The Advanced checkbox directly controls motion blur.
+        // Advanced off keeps the normal/default presentation (enabled);
+        // only an active Advanced override can turn it off.
+        return !AdvancedPerformanceOptions || EnableMotionBlur;
+    }
+
     bool GetEffectiveLazyCascadeUpdate() const {
         return DebugSettings.ShadowCascades.LazyCascadeUpdate;
     }

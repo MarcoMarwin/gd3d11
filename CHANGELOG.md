@@ -1,3 +1,15 @@
+## Build 273 (Korrekturpush)
+- **Korrekturpush für fehlgeschlagenen GitHub-Build (`Release_G1_AVX2`):**
+  - *Kapselung der Motion-Blur-Matrixhistorie (`D3D11PfxRenderer.h/.cpp`, `D3D11GraphicsEngine.h/.cpp`):*
+    - Behebung von `error C2248: 'D3D11GraphicsEngine::m_MotionBlurPrevViewProj': cannot access private member declared in class 'D3D11GraphicsEngine'`.
+    - `m_MotionBlurPrevViewProj` und `m_MotionBlurHasPrev` wurden aus dem privaten Bereich von `D3D11GraphicsEngine` entfernt und als eigene private Member direkt in `D3D11PfxRenderer` gekapselt.
+    - `D3D11PfxRenderer` greift nun intern auf die eigenen Member zu, und `OnResize` setzt den Historien-Status autonom zurück – jeglicher unzulässiger klassenübergreifender Zugriff ist damit vollständig eliminiert.
+  - *F11-Konsistenz Motion Blur (`GothicGraphicsState.h`, `D3D11GraphicsEngine.cpp`):*
+    - `GetEffectiveMotionBlur()` eingeführt (`!AdvancedPerformanceOptions || EnableMotionBlur`), um exakt das standardisierte Verhalten aller erweiterten Optionen abzubilden:
+      - Ist der Hauptschalter „Erweiterte Einstellungen aktivieren“ deaktiviert, läuft Motion Blur stets im Profil-Standardzustand (aktiviert).
+      - Ist der Hauptschalter aktiv, wird die Option bedienbar und steuert den Render-Pass direkt über `EnableMotionBlur`.
+      - Wird der Hauptschalter deaktiviert, greift der automatische Profil-Reset (`ResetAllAdvancedOverridesToCurrentProfile`) und stellt Motion Blur auf den Standard zurück.
+
 ## Build 272
 - **Compiler- und Build-Korrekturen für `Release_G1_12f`:**
   - *`D3D11Engine/D3D11GraphicsEngine.cpp`:* Deklaration von `rendererSettings` vor der Zuweisung von `waterTimes.M_WaterWaveTime` ergänzt (`error C2065: 'rendererSettings': undeclared identifier`).
