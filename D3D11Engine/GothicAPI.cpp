@@ -1412,7 +1412,7 @@ void GothicAPI::OnWorldUpdate() {
         }
 
 #ifdef OPT_MANAGE_SKY_EFFECTS_SUPPORTED // see zCSkyController
-        int enableSkyEffect = !RendererState.RendererSettings.EnableRain || !outdoor
+        int enableSkyEffect = !RendererState.RendererSettings.GetEffectiveRain() || !outdoor
             ? 0
             : 1;
         int skyEffects = zCSkyController::GetSkyEffectsEnabled();
@@ -7957,10 +7957,9 @@ XRESULT GothicAPI::SaveMenuSettings( const std::string& file ) {
     LogInfo() << "Saving menu settings to " << ini;
     GothicRendererSettings& s = RendererState.RendererSettings;
 
-    // Delete existing UserSettings.ini so obsolete sections and keys from previous versions are completely purged
-    if ( ini.find( "UserSettings.ini" ) != std::string::npos ) {
-        DeleteFileA( ini.c_str() );
-    }
+    // Purge obsolete keys from previous versions cleanly without deleting the entire file
+    WritePrivateProfileStringA( "Advanced", "MotionBlur", nullptr, ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "RainRendering", nullptr, ini.c_str() );
 
     // [General]
     const auto storedGraphicsPreset = GothicRendererSettings::GraphicsPresetOrDefault(
@@ -7993,7 +7992,9 @@ XRESULT GothicAPI::SaveMenuSettings( const std::string& file ) {
     WritePrivateProfileStringA( "Display", "Height", std::to_string( res.y ).c_str(), ini.c_str() );
     const int displayMode = ( s.ChangeWindowPreset == WINDOW_MODE_WINDOWED || ( s.ChangeWindowPreset == 0 && !s.StretchWindow ) ) ? 1 : 0;
     WritePrivateProfileStringA( "Display", "DisplayMode", std::to_string( displayMode ).c_str(), ini.c_str() );
-    if ( zCOption::GetOptions() ) {
+    static int s_lastWrittenDisplayMode = -1;
+    if ( s_lastWrittenDisplayMode != displayMode && zCOption::GetOptions() ) {
+        s_lastWrittenDisplayMode = displayMode;
         zSTRING section( "VIDEO" );
         zSTRING defValue( displayMode == 1 ? "1" : "0" );
         zCOption::GetOptions()->WriteString( section, "zStartupWindowed", defValue );
@@ -8022,7 +8023,7 @@ XRESULT GothicAPI::SaveMenuSettings( const std::string& file ) {
     WritePrivateProfileStringA( "Effects", "WaterReflections", std::to_string( s.EnableSSR ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "WaterReflectionsStrength", float_to_string( s.SSRStrength, 2 ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "WaterWaves", std::to_string( s.AdvancedWaterAnimation ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Effects", "RainRendering", std::to_string( s.EnableRain ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "MotionBlur", std::to_string( s.EnableMotionBlur ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "RainPuddles", std::to_string( s.RainPuddles ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "DynamicClouds", std::to_string( s.EnableDynamicClouds ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "SurfaceDetail", std::to_string( s.AllowNormalmaps ? TRUE : FALSE ).c_str(), ini.c_str() );
@@ -8065,7 +8066,7 @@ XRESULT GothicAPI::SaveMenuSettings( const std::string& file ) {
     WritePrivateProfileStringA( "Advanced", "WindowTransparency", std::to_string( s.AdvancedCityWindowTransparency ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Advanced", "BacklitVegetation", std::to_string( s.AdvancedBacklitVegetation ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Advanced", "VegetationInteraction", std::to_string( s.HeroAffectsObjects ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Advanced", "MotionBlur", std::to_string( s.EnableMotionBlur ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Advanced", "RainRendering", std::to_string( s.EnableRain ? TRUE : FALSE ).c_str(), ini.c_str() );
 
     return XR_SUCCESS;
 }
@@ -8175,7 +8176,7 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
             GetPrivateProfileFloatA( "Effects", "WaterReflectionsStrength", ds.SSRStrength, ini ), 0.0f, 2.0f );
         s.AdvancedWaterAnimation = GetPrivateProfileBoolA(
             "Effects", "WaterWaves", ds.AdvancedWaterAnimation, ini );
-        s.EnableRain = GetPrivateProfileBoolA( "Effects", "RainRendering", ds.EnableRain, ini );
+        s.EnableMotionBlur = GetPrivateProfileBoolA( "Effects", "MotionBlur", ds.EnableMotionBlur, ini );
         s.RainPuddles = GetPrivateProfileBoolA( "Effects", "RainPuddles", ds.RainPuddles, ini );
         s.EnableDynamicClouds = GetPrivateProfileBoolA( "Effects", "DynamicClouds", ds.EnableDynamicClouds, ini );
         const bool surfaceDetail = GetPrivateProfileBoolA(
@@ -8195,7 +8196,7 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
         s.AdvancedCityWindowTransparency = ds.AdvancedCityWindowTransparency;
         s.AdvancedBacklitVegetation = ds.AdvancedBacklitVegetation;
         s.HeroAffectsObjects = true;
-        s.EnableMotionBlur = ds.EnableMotionBlur;
+        s.EnableRain = ds.EnableRain;
         if ( s.AdvancedPerformanceOptions ) {
             s.AdvancedNightEnhance = GetPrivateProfileBoolA(
                 "Advanced", "AtmosphericNight", s.AdvancedNightEnhance, ini );
@@ -8205,8 +8206,8 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
                 "Advanced", "BacklitVegetation", s.AdvancedBacklitVegetation, ini );
             s.HeroAffectsObjects = GetPrivateProfileBoolA(
                 "Advanced", "VegetationInteraction", s.HeroAffectsObjects, ini );
-            s.EnableMotionBlur = GetPrivateProfileBoolA(
-                "Advanced", "MotionBlur", s.EnableMotionBlur, ini );
+            s.EnableRain = GetPrivateProfileBoolA(
+                "Advanced", "RainRendering", s.EnableRain, ini );
         }
 
         // [Shadows]

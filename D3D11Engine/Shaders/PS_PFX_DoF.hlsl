@@ -44,56 +44,24 @@ float CameraDistanceFromDepth( float d, float2 texcoord )
 
 float ReflectionReceiverMask( float2 texcoord )
 {
-    uint width, height;
-    TX_WaterMask.GetDimensions( width, height );
-
-    int2 maxPixel = int2( (int)width - 1, (int)height - 1 );
-    int2 center = clamp( int2( texcoord * float2( width, height ) ), int2( 0, 0 ), maxPixel );
-    int2 left = clamp( center + int2( -1, 0 ), int2( 0, 0 ), maxPixel );
-    int2 right = clamp( center + int2( 1, 0 ), int2( 0, 0 ), maxPixel );
-    int2 up = clamp( center + int2( 0, -1 ), int2( 0, 0 ), maxPixel );
-    int2 down = clamp( center + int2( 0, 1 ), int2( 0, 0 ), maxPixel );
-
-    float centerWaterMask = TX_WaterMask.Load( int3( center, 0 ) ).r;
-    float leftWaterMask = TX_WaterMask.Load( int3( left, 0 ) ).r;
-    float rightWaterMask = TX_WaterMask.Load( int3( right, 0 ) ).r;
-    float upWaterMask = TX_WaterMask.Load( int3( up, 0 ) ).r;
-    float downWaterMask = TX_WaterMask.Load( int3( down, 0 ) ).r;
-
-    centerWaterMask = centerWaterMask < 0.75f ? saturate( centerWaterMask / 0.25f ) : 0.0f;
-    leftWaterMask = leftWaterMask < 0.75f ? saturate( leftWaterMask / 0.25f ) : 0.0f;
-    rightWaterMask = rightWaterMask < 0.75f ? saturate( rightWaterMask / 0.25f ) : 0.0f;
-    upWaterMask = upWaterMask < 0.75f ? saturate( upWaterMask / 0.25f ) : 0.0f;
-    downWaterMask = downWaterMask < 0.75f ? saturate( downWaterMask / 0.25f ) : 0.0f;
-
-    float reflectionMask = max(
-        centerWaterMask,
-        saturate( TX_SpecularMask.Load( int3( center, 0 ) ).z ) );
-
-    reflectionMask = max( reflectionMask, max(
-        leftWaterMask,
-        saturate( TX_SpecularMask.Load( int3( left, 0 ) ).z ) ) );
-
-    reflectionMask = max( reflectionMask, max(
-        rightWaterMask,
-        saturate( TX_SpecularMask.Load( int3( right, 0 ) ).z ) ) );
-
-    reflectionMask = max( reflectionMask, max(
-        upWaterMask,
-        saturate( TX_SpecularMask.Load( int3( up, 0 ) ).z ) ) );
-
-    reflectionMask = max( reflectionMask, max(
-        downWaterMask,
-        saturate( TX_SpecularMask.Load( int3( down, 0 ) ).z ) ) );
-
-    return reflectionMask;
+    float water = TX_WaterMask.SampleLevel( SS_Linear, texcoord, 0 ).r;
+    float waterMask = water < 0.75f ? saturate( water / 0.25f ) : 0.0f;
+    float spec = saturate( TX_SpecularMask.SampleLevel( SS_Linear, texcoord, 0 ).z );
+    return max( waterMask, spec );
 }
 
 float ComputeNearCoC( float linearDepth )
 {
     const float nearRange = max( DoF_NearBlurDistance - DoF_NearPlane, 1.0f );
     const float nearDepth = max( linearDepth, DoF_NearPlane );
-    return saturate( ( DoF_NearBlurDistance - nearDepth ) / nearRange ) * DoF_NearBlurStrength;
+    return saturate( ( DoF_NearBlurDistance - nearDepth ) / nearRange ) * ( DoF_NearBlurStrength * 0.80f );
+}
+
+float ComputeSampleCoC( float linearDepth, float focusDepth )
+{
+    const float farCoC = saturate( ( linearDepth - focusDepth ) / DoF_FocusRange );
+    const float nearCoC = ComputeNearCoC( linearDepth );
+    return max( farCoC, nearCoC );
 }
 
 float ComputeCoC( float linearDepth, float focusDepth, float2 texcoord )
@@ -180,17 +148,14 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
         float sampleDepth = TX_Depth.Sample( SS_Linear, sampleUV ).r;
         const bool isSkySample = IsSkyDepth( sampleDepth );
         float sampleLinear = isSkySample ? 1e6f : CameraDistanceFromDepth( sampleDepth, sampleUV );
-        float sampleCoC = isSkySample ? 1.0f : ComputeCoC( sampleLinear, focusDepth, sampleUV );
+        float sampleCoC = isSkySample ? 1.0f : ComputeSampleCoC( sampleLinear, focusDepth );
 
         float weight = ( sampleCoC >= length( offset ) * centerCoC ) ? 1.0f : sampleCoC;
 
         // Asymmetric foreground rejection: prevent sharp/in-focus foreground samples
-        // from leaking into background blur. However, out-of-focus near blur is allowed
-        // to bleed into neighboring texels (sampleNearCoC > 0) to avoid hard cutout edges.
-        float sampleNearCoC = ComputeNearCoC( sampleLinear ) * ( 1.0f - ReflectionReceiverMask( sampleUV ) );
+        // from leaking into background blur.
         float depthMargin = max( centerLinear * 0.05f, 5.0f );
         float foregroundReject = saturate( ( sampleLinear - centerLinear + depthMargin ) / depthMargin );
-        foregroundReject = max( foregroundReject, sampleNearCoC );
         weight *= foregroundReject;
 
         float luminance = dot( sampleColor, float3( 0.2126f, 0.7152f, 0.0722f ) );

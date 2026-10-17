@@ -1047,8 +1047,6 @@ PuddleReflectionResult TracePuddleSSR(
     result.Color = cubemapColor;
     result.Weight = baseCubemapWeight;
 
-    float3 heroPos = GetCubemapCaptureCenter(viewportSize);
-
     // 2. Einheitliches lineares SSR auf nativer Tiefe (32 Schritte mit Bisektion):
     // Zero-Jitter (0.0f) für absolut rauschfreie, glasklare Reflexionen ohne Dither-Pünktchen:
     SSRTraceResult trace = SSRCore_TraceWorldRay(
@@ -1083,42 +1081,15 @@ PuddleReflectionResult TracePuddleSSR(
                 return result; // Bleibt bei der sauberen Cubemap
             }
 
-            // B. Option A: 3rd-Person-Heldenselbstspiegelung im eigenen Blickfeld sanft ausblenden:
-            // Nur echte Spielfiguren/NPCs (mat.x < -0.5f && mat.x > -2.5f) prüfen, niemals Weltgeometrie oder Gras:
-            float4 hitMat = TX_Material.Load(int3(hitPixel, 0));
-            bool isActorHit = (hitMat.x < -0.5f && hitMat.x > -2.5f);
-            float heroInfluence = 0.0f;
-            if (isActorHit)
-            {
-                float horizDistHero = length(hitWS.xz - heroPos.xz);
-                float vertDistHero = abs(hitWS.y - heroPos.y);
-                float horizHeroFade = 1.0f - smoothstep(45.0f, 95.0f, horizDistHero);
-                float vertHeroFade = 1.0f - smoothstep(150.0f, 220.0f, vertDistHero);
-                heroInfluence = horizHeroFade * vertHeroFade;
-            }
-
-            if (heroInfluence >= 0.999f)
-            {
-                // Vollständiger Held: Nahtlose Cubemap dahinter statt hohlem Rücken
-                return result;
-            }
-
-            // C. Alle gültigen Objekte (Weltmesh, Gebäude, Mauern, NPCs, VOBs):
+            // B. Alle gültigen Objekte (Weltmesh, Gebäude, Mauern, Spielfiguren/NPCs/Held, VOBs):
             if (DecodeWetSSRBlock(SampleWetSSRBlockMask(hitPixel)) <= 0.001f)
             {
                 // Antialiastes Sampling an Geometrie- und Vegetationsrändern:
                 float3 hitColor = SamplePuddleHitColor(trace.hitUV, viewportSize);
                 hitColor = ApplyWetGroundRainHaze(hitColor, hitDepth, trace.hitUV);
 
-                // Weicher Übergang bei Annäherung an den Helden:
-                if (heroInfluence > 0.0f)
-                {
-                    hitColor = lerp(hitColor, cubemapColor, heroInfluence);
-                }
-
                 // Sanfte S-Kurve für vollkommen stufenlosen Übergang in die Cubemap:
                 float smoothConfidence = smoothstep(0.04f, 0.96f, saturate(trace.confidence));
-                smoothConfidence *= (1.0f - heroInfluence);
 
                 result.Color = lerp(cubemapColor, hitColor, smoothConfidence);
                 result.Weight = lerp(baseCubemapWeight, 1.0f, smoothConfidence);
@@ -1178,7 +1149,11 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     float wetness = saturate(WG_Wetness);
     float puddleAccumulation = smoothstep( 0.18f, 0.95f, saturate(WG_PuddleAccumulation));
     float commonWetMask = upwardMask * rainExposure * wetness * wetSSRVisibility;
-    float materialWetStrength = materialWetGroundSSRStrength * lerp(0.72f, 1.0f, wetness);
+    // Material wetness remapping: Textures in materials.json typically have 0.1 for wood/stone/docks,
+    // which previously choked wet ground reflections down to ~1%. Remap through a natural response curve
+    // so wet surfaces show a distinct, believable wet sheen while preserving headroom for polished materials.
+    float effectiveMaterialWetStrength = materialWetGroundEligibility * saturate(pow(materialWetGroundSSRStrength, 0.45f));
+    float materialWetStrength = effectiveMaterialWetStrength * lerp(0.75f, 1.0f, wetness);
     float materialWetMask = commonWetMask * materialWetStrength
         * max(WG_WetMaterialReflectionsStrength, 0.0f)
         * reflectionsEnabled;
@@ -1264,7 +1239,7 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
         * rainImpactBrightness;
     surfaceColor += boundedImpactLift * saturate(solidGroundImpactMask);
 
-    // Physical wet surface darkening: water naturally darkens the porous ground underneath
+    // Deep water puddle darkening:
     float puddleBasePresence = saturate(
         puddleWaterMask * lerp(0.62f, 1.0f, puddleBodyMask));
     float puddleBaseBlend = puddleBasePresence

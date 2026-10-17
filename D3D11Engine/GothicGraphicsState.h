@@ -1523,10 +1523,14 @@ struct GothicRendererSettings {
     }
 
     bool GetEffectiveMotionBlur() const {
-        // The Advanced checkbox directly controls motion blur.
+        return EnableMotionBlur;
+    }
+
+    bool GetEffectiveRain() const {
+        // The Advanced checkbox directly controls rain rendering.
         // Advanced off keeps the normal/default presentation (enabled);
         // only an active Advanced override can turn it off.
-        return !AdvancedPerformanceOptions || EnableMotionBlur;
+        return !AdvancedPerformanceOptions || EnableRain;
     }
 
     bool GetEffectiveLazyCascadeUpdate() const {

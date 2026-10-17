@@ -45,49 +45,10 @@ float CameraDistanceFromDepth( float d, float2 texcoord )
 
 float ReflectionReceiverMask( float2 texcoord )
 {
-    uint width, height;
-    TX_WaterMask.GetDimensions( width, height );
-
-    int2 maxPixel = int2( (int)width - 1, (int)height - 1 );
-    int2 center = clamp( int2( texcoord * float2( width, height ) ), int2( 0, 0 ), maxPixel );
-    int2 left = clamp( center + int2( -1, 0 ), int2( 0, 0 ), maxPixel );
-    int2 right = clamp( center + int2( 1, 0 ), int2( 0, 0 ), maxPixel );
-    int2 up = clamp( center + int2( 0, -1 ), int2( 0, 0 ), maxPixel );
-    int2 down = clamp( center + int2( 0, 1 ), int2( 0, 0 ), maxPixel );
-
-    float centerWaterMask = TX_WaterMask.Load( int3( center, 0 ) ).r;
-    float leftWaterMask = TX_WaterMask.Load( int3( left, 0 ) ).r;
-    float rightWaterMask = TX_WaterMask.Load( int3( right, 0 ) ).r;
-    float upWaterMask = TX_WaterMask.Load( int3( up, 0 ) ).r;
-    float downWaterMask = TX_WaterMask.Load( int3( down, 0 ) ).r;
-
-    centerWaterMask = centerWaterMask < 0.75f ? saturate( centerWaterMask / 0.25f ) : 0.0f;
-    leftWaterMask = leftWaterMask < 0.75f ? saturate( leftWaterMask / 0.25f ) : 0.0f;
-    rightWaterMask = rightWaterMask < 0.75f ? saturate( rightWaterMask / 0.25f ) : 0.0f;
-    upWaterMask = upWaterMask < 0.75f ? saturate( upWaterMask / 0.25f ) : 0.0f;
-    downWaterMask = downWaterMask < 0.75f ? saturate( downWaterMask / 0.25f ) : 0.0f;
-
-    float reflectionMask = max(
-        centerWaterMask,
-        saturate( TX_SpecularMask.Load( int3( center, 0 ) ).z ) );
-
-    reflectionMask = max( reflectionMask, max(
-        leftWaterMask,
-        saturate( TX_SpecularMask.Load( int3( left, 0 ) ).z ) ) );
-
-    reflectionMask = max( reflectionMask, max(
-        rightWaterMask,
-        saturate( TX_SpecularMask.Load( int3( right, 0 ) ).z ) ) );
-
-    reflectionMask = max( reflectionMask, max(
-        upWaterMask,
-        saturate( TX_SpecularMask.Load( int3( up, 0 ) ).z ) ) );
-
-    reflectionMask = max( reflectionMask, max(
-        downWaterMask,
-        saturate( TX_SpecularMask.Load( int3( down, 0 ) ).z ) ) );
-
-    return reflectionMask;
+    float water = TX_WaterMask.SampleLevel( SS_Linear, texcoord, 0 ).r;
+    float waterMask = water < 0.75f ? saturate( water / 0.25f ) : 0.0f;
+    float spec = saturate( TX_SpecularMask.SampleLevel( SS_Linear, texcoord, 0 ).z );
+    return max( waterMask, spec );
 }
 
 bool IsSkyDepth( float d )
@@ -99,7 +60,7 @@ float ComputeNearCoC( float linearDepth )
 {
     const float nearRange = max( DoF_NearBlurDistance - DoF_NearPlane, 1.0f );
     const float nearDepth = max( linearDepth, DoF_NearPlane );
-    return saturate( ( DoF_NearBlurDistance - nearDepth ) / nearRange ) * DoF_NearBlurStrength;
+    return saturate( ( DoF_NearBlurDistance - nearDepth ) / nearRange ) * ( DoF_NearBlurStrength * 0.80f );
 }
 
 float ComputeNearCoCFromDepth( float d, float2 texcoord )
@@ -157,23 +118,9 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
     float minLinearDepth = CameraDistanceFromDepth( dMax, Input.vTexcoord );
     float farMinCoC = saturate( ( minLinearDepth - focusDepth ) / DoF_FocusRange );
 
-    // Near-field dilation: Out-of-focus foreground blur expands outward over silhouettes.
-    // Close objects (player, NPCs) soften across their boundaries instead of staying cut out.
-    float2 uvL = Input.vTexcoord + float2( -dtexel.x, 0.0f );
-    float2 uvR = Input.vTexcoord + float2(  dtexel.x, 0.0f );
-    float2 uvU = Input.vTexcoord + float2( 0.0f, -dtexel.y );
-    float2 uvD = Input.vTexcoord + float2( 0.0f,  dtexel.y );
-
-    float nearC = ComputeNearCoCFromDepth( depthC, Input.vTexcoord ) * ( 1.0f - ReflectionReceiverMask( Input.vTexcoord ) );
-    float nearL = ComputeNearCoCFromDepth( depthL, uvL ) * ( 1.0f - ReflectionReceiverMask( uvL ) );
-    float nearR = ComputeNearCoCFromDepth( depthR, uvR ) * ( 1.0f - ReflectionReceiverMask( uvR ) );
-    float nearU = ComputeNearCoCFromDepth( depthU, uvU ) * ( 1.0f - ReflectionReceiverMask( uvU ) );
-    float nearD = ComputeNearCoCFromDepth( depthD, uvD ) * ( 1.0f - ReflectionReceiverMask( uvD ) );
-
-    float maxNeighbourNear = max( max( nearL, nearR ), max( nearU, nearD ) );
-    float effectiveNearCoC = max( nearC, maxNeighbourNear * 0.5f );
-
-    float compositeCoC = max( farMinCoC, effectiveNearCoC );
+    // Near-field blur: Direct center evaluation without ineffective 1-pixel neighbor dilation.
+    float nearCoC = ComputeNearCoCFromDepth( depthC, Input.vTexcoord ) * ( 1.0f - ReflectionReceiverMask( Input.vTexcoord ) );
+    float compositeCoC = max( farMinCoC, nearCoC );
 
     // Upsample half-res blur (separating sky texels from geometry texels)
     float4 blurSample = DoFUpsampleBlur( TX_Blur, SS_Linear, Input.vTexcoord, false );

@@ -5727,7 +5727,7 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
             };
         } );
     }
-    const bool renderRainExclusionMask = rendererState.RendererSettings.EnableRain
+    const bool renderRainExclusionMask = rendererState.RendererSettings.GetEffectiveRain()
         && Engine::GAPI->GetSceneWetness() > 1e-6f && isOutdoor;
     const bool renderWaterMask =
         renderRainExclusionMask
@@ -6244,14 +6244,26 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
                     GetDepthBufferCopy()->GetShaderResView().Get()
                 );
 
-                // Immediately restore the primary backbuffer and depth buffer for downstream passes (PolyStrips, Window Glass)
-                GetContext()->OMSetRenderTargets( 1, backbufferResource->GetRenderTargetView().GetAddressOf(), GetDepthBuffer()->GetDepthStencilView().Get() );
-                SetViewport( ViewportInfo( 0, 0, GetResolution() ) );
             };
         } );
-    } else if ( isDialogActive && PfxRenderer ) {
+    } else if ( PfxRenderer ) {
         PfxRenderer->ResetMotionBlurHistory();
     }
+
+    // Unconditionally restore primary backbuffer and depth buffer for downstream scene-space passes
+    // (ParticlesSimple, PolyStrips, Window Glass) regardless of whether Motion Blur was executed,
+    // disabled via settings, skipped during dialog, or aborted due to missing buffers.
+    graph.AddPass( RG_PASS_NAME("Restore PostFX RenderTargets"), [&]( RGBuilder& builder, RenderPass& pass ) {
+        builder.Write( backBufferHandle );
+
+        pass.m_executeCallback = [this, backBufferHandle](const RenderGraph& graph) {
+            auto backbufferResource = graph.GetPhysicalTexture( backBufferHandle );
+            if ( backbufferResource && backbufferResource->GetRenderTargetView() && DepthStencilBuffer && DepthStencilBuffer->GetDepthStencilView() ) {
+                GetContext()->OMSetRenderTargets( 1, backbufferResource->GetRenderTargetView().GetAddressOf(), DepthStencilBuffer->GetDepthStencilView().Get() );
+            }
+            SetViewport( ViewportInfo( 0, 0, GetResolution() ) );
+        };
+    } );
 
     RGResourceHandle waterfallParticleColorHandle = RG_INVALID_HANDLE;
     graph.AddPass( RG_PASS_NAME("Draw ParticlesSimple"), [&]( RGBuilder& builder, RenderPass& pass ) {
@@ -6293,8 +6305,13 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
     graph.AddPass( RG_PASS_NAME("Draw PolyStrips"), [&]( RGBuilder& builder, RenderPass& pass ) {
         builder.Write( backBufferHandle );
 
-        pass.m_executeCallback = [this](const RenderGraph&) {
+        pass.m_executeCallback = [this, backBufferHandle](const RenderGraph& graph) {
             TracyD3D11ZoneCGX( "D3D11GraphicsEngine::Draw PolyStrips" );
+
+            auto backbufferResource = graph.GetPhysicalTexture( backBufferHandle );
+            if ( backbufferResource && backbufferResource->GetRenderTargetView() && DepthStencilBuffer && DepthStencilBuffer->GetDepthStencilView() ) {
+                GetContext()->OMSetRenderTargets( 1, backbufferResource->GetRenderTargetView().GetAddressOf(), DepthStencilBuffer->GetDepthStencilView().Get() );
+            }
 
             // Calc weapon/effect trail mesh data
             Engine::GAPI->CalcPolyStripMeshes();
@@ -10438,10 +10455,11 @@ XRESULT D3D11GraphicsEngine::DrawPolyStrips( bool noTextures ) {
         .Update( &Engine::GAPI->GetRendererState().GraphicsState )
         .Bind();
 
-    GSky* sky = Engine::GAPI->GetSky();
-    ActivePS->GetBuffer( "Atmosphere" )
-        .Update( &sky->GetAtmosphereCB() )
-        .Bind();
+    if ( GSky* sky = Engine::GAPI->GetSky() ) {
+        ActivePS->GetBuffer( "Atmosphere" )
+            .Update( &sky->GetAtmosphereCB() )
+            .Bind();
+    }
 
     // Use default material info for now
     MaterialInfo defInfo{};
@@ -11343,7 +11361,7 @@ bool D3D11GraphicsEngine::AreRainPuddlesActive() const {
     const auto& rendererState = Engine::GAPI->GetRendererState();
     const float puddleAccum = Engine::GAPI->GetPuddleAccumulation();
     return ( puddleAccum > 0.18f )
-        && rendererState.RendererSettings.EnableRain
+        && rendererState.RendererSettings.GetEffectiveRain()
         && rendererState.RendererSettings.GetEffectiveRainPuddles();
 }
 
@@ -12876,6 +12894,9 @@ void D3D11GraphicsEngine::DrawFrameParticles(
         bufferParticleReactiveMask ? bufferParticleReactiveMask->GetRenderTargetView().Get() : nullptr );
 
     GetContext()->PSSetShaderResources( 1, 2, s_nullSRVs );
+    if ( HDRBackBuffer && DepthStencilBuffer ) {
+        GetContext()->OMSetRenderTargets( 1, HDRBackBuffer->GetRenderTargetView().GetAddressOf(), DepthStencilBuffer->GetDepthStencilView().Get() );
+    }
 }
 
 /** Called when a vob was removed from the world */

@@ -285,7 +285,7 @@ XRESULT GSky::RenderSky() {
 
     XMFLOAT3 camPos = Engine::GAPI->GetCameraPosition();
 
-    const bool rainEnabled = Engine::GAPI->GetRendererState().RendererSettings.EnableRain;
+    const bool rainEnabled = Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveRain();
     float atmosphericRainWeight = rainEnabled ? Engine::GAPI->GetRainFXWeight() : 0.0f;
     if ( !std::isfinite( atmosphericRainWeight ) ) {
         atmosphericRainWeight = 0.0f;
@@ -439,7 +439,7 @@ XRESULT GSky::RenderSky() {
     AtmosphereCB.AC_Wavelength = Atmosphere.WaveLengths;
     AtmosphereCB.AC_SpherePosition = sp;
 
-    if ( !Engine::GAPI->GetRendererState().RendererSettings.EnableRain ) {
+    if ( !Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveRain() ) {
         AtmosphereCB.AC_SceneWettness = 0.f;
     } else {
         AtmosphereCB.AC_SceneWettness =
@@ -467,7 +467,7 @@ XRESULT GSky::RenderSky() {
     AtmosphereCB.AC_NightDarkeningMax = atmosphericNight ? rendererSettings.NightDarkeningMax : 0.0f;
     // AC_SunVisibility was filled together with the moon visibility above.
     AtmosphereCB.AC_WorldCameraPos = camPos;
-    AtmosphereCB.AC_SkyEffectsEnabled = rendererSettings.EnableRain ? 1.0f : 0.0f;
+    AtmosphereCB.AC_SkyEffectsEnabled = rendererSettings.GetEffectiveRain() ? 1.0f : 0.0f;
     AtmosphereCB.AC_EnableParticleLighting = rendererSettings.EnableParticleLighting ? 1.0f : 0.0f;
     AtmosphereCB.AC_ParticleLightingStrength = rendererSettings.ParticleLightingStrength * 1.5f;
     AtmosphereCB.AC_Pad3 = 0.0f;

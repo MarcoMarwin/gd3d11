@@ -1,3 +1,71 @@
+## Build 275
+- **Behebung des Absturzes beim Deaktivieren von Motion Blur (Access Violation `0xC0000005`):**
+  - *Garantierte OM-Render-Target- & DSV-Wiederherstellung (`D3D11Engine/D3D11GraphicsEngine.cpp`):*
+    - Bisher war das Wiederherstellen des primären Backbuffer-RTV und des `DepthStencilView` (`OMSetRenderTargets`) direkt in den Ausführungs-Callback des RenderGraph-Passes `Draw MotionBlur` eingebettet.
+    - Wenn Motion Blur im F11-Advanced-Menü deaktiviert wurde (`GetEffectiveMotionBlur() == false`), wurde der Pass nicht mehr dem RenderGraph hinzugefügt und der Callback somit nicht ausgeführt. Nachgelagerte Passes (`Draw ParticlesSimple`, `Draw PolyStrips`, `Draw Window Glass`) liefen folglich mit abgetrenntem Tiefenpuffer (`nullptr`-DSV) und unzurückgesetztem Viewport.
+    - Neuer dedizierter RenderGraph-Pass `Restore PostFX RenderTargets`, der bedingungslos nach der PostFX-Kette ausgeführt wird und das primäre RTV (`backbufferResource->GetRenderTargetView()`) sowie den DSV (`DepthStencilBuffer->GetDepthStencilView()`) fest an den Output-Merger bindet und den Viewport reinitialisiert.
+    - `Draw PolyStrips` sichert den gebundenen OM-Zustand zu Beginn seines Ausführungs-Callbacks nochmals defensiv ab.
+    - `DrawFrameParticles` bindet nach dem Distortion-Composite `HDRBackBuffer` und `DepthStencilBuffer` sauber zurück an den OM, um gepoolte Zwischentargets zu entbinden.
+  - *Defensive Null-Pointer-Prüfung in `DrawPolyStrips` (`D3D11Engine/D3D11GraphicsEngine.cpp`):*
+    - Absicherung von `Engine::GAPI->GetSky()` vor dem Aufruf von `ActivePS->GetBuffer("Atmosphere").Update(&sky->GetAtmosphereCB()).Bind()` durch `if ( GSky* sky = Engine::GAPI->GetSky() )`. Verhindert eine Zugriffsverletzung bei fehlendem oder uninitialisiertem SkyController.
+  - *Säuberung der Motion-Blur-Historie bei Deaktivierung (`D3D11Engine/D3D11GraphicsEngine.cpp`):*
+    - `ResetMotionBlurHistory()` wird nun immer aufgerufen, wenn Motion Blur nicht gerendert wird (nicht nur bei aktiven NPC-Dialogen). Dadurch startet Motion Blur bei erneutem Aktivieren im Menü mit sauberen Matrizen und erzeugt keine Schnitt-Streifen.
+- **Heldenspiegelung in Pfützen & SSR-Bereinigung (`D3D11Engine/Shaders/PS_PFX_WetGroundSSR.hlsl`):**
+  - *Vollständige Heldenspiegelung im Nahbereich:*
+    - Der künstliche 3rd-Person-Heldenschutzfilter (`heroInfluence`), der den Helden im Nahbereich von 45–95 cm ausblendete und durch die Cubemap ersetzte, wurde vollständig und sauber entfernt.
+    - Der Held spiegelt sich nun auch bei naher 3rd-Person-Kameraeinstellung ganz natürlich in den Pfützen vor und unter seinen Füßen, konsistent zu allen anderen Spielfiguren und NPCs in der Welt.
+  - *Shader-Verschlankung & Performance-Gewinn:*
+    - Wegfall des zusätzlichen Material-Textur-Fetch (`TX_Material.Load`) im SSR-Trefferpfad spart GPU-Speicherbandbreite.
+    - Wegfall von Vektordistanzberechnungen (`length`), `smoothstep`-Zylinderüberblendungen und Sonderverzweigungen.
+- **Verstärkung der Screen-Space-Reflexionen auf nassem Boden (`D3D11Engine/Shaders/PS_PFX_WetGroundSSR.hlsl`):**
+  - *Perzeptive Kennlinien-Skalierung für Bodenmaterialien:*
+    - Standardmaterialien (wie Holzstege, Docks und Pflastersteine am Hafen), die in der `materials.json` mit `wetGroundSSRStrength: 0.1` hinterlegt sind, wurden bisher durch lineare Multiplikation und Fresnel-Dämpfung auf eine rechnerische Deckkraft von nur ~1 % gedrosselt und wirkten trocken.
+    - Eine perzeptive Kennlinie (`pow(materialWetGroundSSRStrength, 0.45f)`) hebt den 0,1-Standardwert auf ein sattes Grundniveau (~0,355) an, sodass Screen-Space-Reflexionen von Gebäuden, Fässern, Kisten und NPCs auf nassem Holz und Stein deutlich plastischer sichtbar sind.
+    - Reines SSR ohne Cubemap-Hintergrund oder Nässe-Abdunklung: Trifft ein SSR-Strahl ins Leere (z. B. Blick auf offenes Wasser oder freie Flächen), bleibt der Untergrund zu 100 % in seiner Originalfarbe erhalten; es entstehen keinerlei künstliche Abdunklungen oder Konturen um Pfützen.
+- **Depth of Field: Bereinigung & Performance-Optimierung des Nahbereichs (`PS_PFX_DoF.hlsl`, `CS_PFX_DoF.hlsl`, `PS_PFX_DoF_Composite.hlsl`, `CS_PFX_DoF_Composite.hlsl`):**
+  - *Entfernung der ineffektiven 1-Pixel-Nachbarschaftsdilation im Composite-Pass:*
+    - Die bisherige Pseudodilation tastete pro Pixel 4 Nachbarpunkte mit jeweils voller Tiefenlinearisierung und `ReflectionReceiverMask` ab, was über 50 Texture-Loads pro Pixel (über 100 Millionen Fetches pro Frame bei 1080p) verursachte, optisch bei einem 8–12 Pixel großen Bokeh-Radius aber mathematisch wirkungslos blieb.
+    - Direkte Zentrumsauswertung (`ComputeNearCoCFromDepth(depthC)`) spart ca. 96 % der Texture-Loads im Composite-Pass ein.
+  - *Entfernung der redundanten Maskenprüfungen aus der 48-Tap-Bokeh-Schleife:*
+    - In der 48-Tap-Spiralschleife wurde `sampleNearCoC` und darin `ReflectionReceiverMask` für jeden einzelnen Tap aufgerufen (bis zu 960 Texture-Loads pro Pixel).
+    - Bereinigung auf schlanke `ComputeSampleCoC` und Standard-Vordergrundabstoßung (`foregroundReject`), wodurch die Bokeh-Spiralschleife extrem leichtgewichtig und cache-effizient wird.
+  - *Schlanke Single-Point-Reflexionsmaske:*
+    - `ReflectionReceiverMask` von 5-Tap-Cross-Sampling auf lineare 1-Tap-Abtastung von Wasser- und Specularmaske reduziert.
+  - *Optimierte Nah-Blur-Intensität:*
+    - Die Stärke des Vordergrund-Unschärfekreises (`ComputeNearCoC`) wurde auf ein ausgewogenes Maß austariert (`DoF_NearBlurStrength * 0.80f`).
+    - Statt einer aggressiven Überblendung zu verwaschenem Matsch im 3rd-Person-Nahbereich (z. B. Schulter/Rücken des Helden in Dialogen) bleibt nun eine klar sichtbare, aber harmonisch weiche cinematografische Unschärfe erhalten, wodurch der harte Silhouettenkontrast zu scharfen Hintergrundelementen (wie Pflastersteinen) spürbar gemildert wird.
+  - *Himmel & Fernbereichs-DoF (`DoFSky.h` / `DoFSkySpill` / `farMinCoC`) bleiben zu 100 % unberührt.*
+- **Konsistente Menü-Struktur & Nomenklatur im F11- und Advanced-Menü (`ImGuiShim.cpp`, `GothicAPI.cpp`, `GothicGraphicsState.h`, `GSky.cpp`, `D3D11GraphicsEngine.cpp`):**
+  - *Tausch von Motion Blur und Rain Rendering:*
+    - **Motion Blur ins F11-Hauptmenü verlegt:** Anstelle des bisherigen Eintrags für Rain Rendering platziert (`"Motion Blur"`), direkt gebunden an `settings.EnableMotionBlur` mit UI-Tooltip und direkter Hauptmenü-Steuerung.
+    - **Rain Rendering ins Advanced-Menü verlegt:** An die bisherige Position von Motion Blur in die Gruppe der zusätzlichen Effekte versetzt (`"Rain Rendering"`), gebunden an `settings.EnableRain`.
+  - *Konsistente Gating- & Preset-Logik:*
+    - Wie alle anderen Optionen im Advanced-Menü bleibt die Regendarstellung bei deaktivierten Advanced-Optionen im Normalzustand (`GetEffectiveRain() == true`). Nur bei explizit aktiviertem Advanced-Master-Switch kann der Regen zur Leistungssteigerung abgeschaltet werden.
+    - `ResetAllAdvancedOverridesToCurrentProfile` setzt `EnableRain = true`.
+    - Grafik-Profile (Presets) verwalten Motion Blur konsistent als Hauptmenü-Effekt und vergleichen beide Werte in `GraphicsPresetComparable`.
+  - *Konsistente `UserSettings.ini`-Persistierung:*
+    - `MotionBlur` wird direkt und sauber unter `[Effects]` gespeichert und geladen (`[Effects] MotionBlur`).
+    - `RainRendering` wird direkt und sauber unter `[Advanced]` gespeichert und geladen (`[Advanced] RainRendering`).
+    - Reine, direkte Zuordnung ohne veraltete Altlasten oder doppelte Abwärtskompatibilitäts-Checks (die Sektionen dienen der sauberen Übersichtlichkeit der Konfigurationsdatei).
+  - *Einheitliches Title Case für alle englischen Menüeinträge:*
+    - Entsprechend dem Industriestandard für Spiele- und Optionsmenüs wurden alle Einträge im Advanced-Menü einheitlich auf Title Case umgestellt:
+      - `"Atmospheric night"` → `"Atmospheric Night"`
+      - `"Window transparency"` → `"Window Transparency"`
+      - `"Backlit vegetation"` → `"Backlit Vegetation"`
+      - `"Vegetation interaction"` → `"Vegetation Interaction"`
+      - `"Rain Rendering"` (neu im Advanced-Menü)
+      - `"CSM shadows"` → `"CSM Shadows"`
+      - `"Pointlight shadows"` → `"Pointlight Shadows"`
+      - `"Dynamic shadows"` → `"Dynamic Shadows"`
+      - `"AO denoise"` → `"AO Denoise"`
+      - `"AO radius"` → `"AO Radius"`
+    - Im Hauptmenü wurde Motion Blur ebenfalls als `"Motion Blur"` konsistent im Title Case integriert.
+  - *Robuste Einstellungs-Speicherung & Dateisicherheit (`GothicAPI.cpp`, `ImGuiShim.cpp`):*
+    - Das gefährliche Löschen der Datei `UserSettings.ini` (`DeleteFileA`) bei jedem Speichern wurde vollständig entfernt. Veraltete Sektionsschlüssel werden nun standardkonform und atomar über `WritePrivateProfileStringA(..., nullptr)` bereinigt, wodurch File-Locking-Konflikte mit Windows Defender und I/O-Races verhindert werden.
+    - Redundante doppelte Schreibvorgänge (`SaveRendererGlobalSettings` unmittelbar vor `SaveMenuSettings`) wurden eliminiert.
+    - `zCOption::WriteString` (`zStartupWindowed`) wird nur noch dann aufgerufen, wenn sich der Anzeigemodus tatsächlich geändert hat, anstatt Gothic bei jeder beliebigen Menü-Interaktion intern aufzurufen.
+    - Defensive Bereichs- und Längenprüfungen für die Auflösungsliste (`Resolutions`) in `ImGuiShim.cpp`.
+
 ## Build 274
 - **Korrektur des 3rd-Person-Heldenschutzes & bilateraler Tiefenfilter (`D3D11PfxRenderer.cpp`, `PS_PFX_MotionBlur.hlsl`):**
   - *Korrektur der Matrixmultiplikation (`D3D11Engine/D3D11PfxRenderer.cpp`):*

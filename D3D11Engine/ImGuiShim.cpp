@@ -534,8 +534,6 @@ void ImGuiShim::RenderLoop()
         }
     }
     if ( m_settingsSavePending && ( !SettingsVisible || !ImGui::IsAnyItemActive() ) ) {
-        auto& currentSettings = Engine::GAPI->GetRendererState().RendererSettings;
-        Engine::GAPI->SaveRendererGlobalSettings( currentSettings, MENU_SETTINGS_FILE );
         Engine::GAPI->SaveMenuSettings( MENU_SETTINGS_FILE );
         m_settingsSavePending = false;
     }
@@ -820,7 +818,7 @@ namespace {
         // Vegetation Push is an Advanced-only override. Its normal/default
         // value is enabled and is not owned by any graphics preset.
         settings.HeroAffectsObjects = true;
-        settings.EnableMotionBlur = true;
+        settings.EnableRain = true;
     }
 
 }
@@ -833,6 +831,7 @@ struct GraphicsPresetComparable {
     int AoMode;
     bool EnableDoF;
     bool EnableMotionBlur;
+    bool EnableRain;
     bool EnableDynamicClouds;
     int WindEffectsEnabled;
     bool EnableGodRays;
@@ -868,6 +867,7 @@ GraphicsPresetComparable MakeGraphicsPresetComparable(
         static_cast<int>(s.AoMode),
         s.EnableDoF,
         s.EnableMotionBlur,
+        s.EnableRain,
         s.EnableDynamicClouds,
         IsWindEffectsControlVisible() ? static_cast<int>( s.WindEffectsEnabled ) : 0,
         s.EnableGodRays,
@@ -905,6 +905,7 @@ bool GraphicsPresetComparableEqual(
         && a.AoMode == b.AoMode
         && a.EnableDoF == b.EnableDoF
         && a.EnableMotionBlur == b.EnableMotionBlur
+        && a.EnableRain == b.EnableRain
         && a.EnableDynamicClouds == b.EnableDynamicClouds
         && a.WindEffectsEnabled == b.WindEffectsEnabled
         && a.EnableGodRays == b.EnableGodRays
@@ -940,6 +941,7 @@ void ApplyGraphicsPresets( GothicRendererSettings& s, bool applyRuntimeUpdates =
     // are the reset source for all Advanced overrides.
     s.EnableGodRays = true;
     s.EnableDynamicClouds = true;
+    s.EnableMotionBlur = true;
     s.EnableSSR = true;
     s.SSRStrength = 1.0f;
     s.RainPuddles = true;
@@ -1384,7 +1386,7 @@ void ImGuiShim::RenderSettingsWindow()
             ImGui::BeginDisabled( !settings.AdvancedPerformanceOptions );
             if ( beginAdvancedTable( "##AdvancedAdditionalEffects" ) ) {
             bool enhancedNightPresentation = settings.AdvancedNightEnhance;
-            advancedRow( Tr( "Atmospheric night", u8"Atmosph\u00E4rische Nacht", u8"Klimatyczna noc", u8"\u0410\u0442\u043C\u043E\u0441\u0444\u0435\u0440\u043D\u0430\u044F \u043D\u043E\u0447\u044C" ) );
+            advancedRow( Tr( "Atmospheric Night", u8"Atmosph\u00E4rische Nacht", u8"Klimatyczna noc", u8"\u0410\u0442\u043C\u043E\u0441\u0444\u0435\u0440\u043D\u0430\u044F \u043D\u043E\u0447\u044C" ) );
             if ( MenuCheckbox( "##AdvancedAtmosphericNight", &enhancedNightPresentation ) ) {
                 // The persisted value directly represents the checkbox:
                 // true enables the atmospheric night presentation.
@@ -1396,7 +1398,7 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"Dodaje mg\u0142\u0119 i ciemniejszy horyzont noc\u0105.",
                 u8"\u0414\u043E\u0431\u0430\u0432\u043B\u044F\u0435\u0442 \u0434\u044B\u043C\u043A\u0443 \u0438 \u0431\u043E\u043B\u0435\u0435 \u0442\u0451\u043C\u043D\u0443\u044E \u0434\u0430\u043B\u044C \u043D\u043E\u0447\u044C\u044E." ) );
 
-            advancedRow( Tr( "Window transparency", u8"Fenstertransparenz", u8"Przezroczysto\u015B\u0107 okien", u8"\u041F\u0440\u043E\u0437\u0440\u0430\u0447\u043D\u043E\u0441\u0442\u044C \u043E\u043A\u043E\u043D" ) );
+            advancedRow( Tr( "Window Transparency", u8"Fenstertransparenz", u8"Przezroczysto\u015B\u0107 okien", u8"\u041F\u0440\u043E\u0437\u0440\u0430\u0447\u043D\u043E\u0441\u0442\u044C \u043E\u043A\u043E\u043D" ) );
             MenuCheckbox( "##AdvancedCityWindowTransparency", &settings.AdvancedCityWindowTransparency );
             ImGui::SetItemTooltip( "%s", Tr(
                 "Makes selected city windows transparent.",
@@ -1404,7 +1406,7 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"Sprawia, \u017Ce wybrane okna w mie\u015Bcie s\u0105 przezroczyste.",
                 u8"\u0414\u0435\u043B\u0430\u0435\u0442 \u043E\u043A\u043D\u0430 \u0432 \u0433\u043E\u0440\u043E\u0434\u0435 \u043F\u0440\u043E\u0437\u0440\u0430\u0447\u043D\u044B\u043C\u0438." ) );
 
-            advancedRow( Tr( "Backlit vegetation", u8"Gegenlicht Vegetation", u8"Pod\u015Bwietlenie ro\u015Blin", u8"\u041F\u043E\u0434\u0441\u0432\u0435\u0442\u043A\u0430 \u0440\u0430\u0441\u0442\u0435\u043D\u0438\u0439" ) );
+            advancedRow( Tr( "Backlit Vegetation", u8"Gegenlicht Vegetation", u8"Pod\u015Bwietlenie ro\u015Blin", u8"\u041F\u043E\u0434\u0441\u0432\u0435\u0442\u043A\u0430 \u0440\u0430\u0441\u0442\u0435\u043D\u0438\u0439" ) );
             MenuCheckbox( "##AdvancedBacklitVegetation", &settings.AdvancedBacklitVegetation );
             ImGui::SetItemTooltip( "%s", Tr(
                 "Highlights vegetation in backlight.",
@@ -1412,7 +1414,7 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"Pod\u015Bwietla ro\u015Blinno\u015B\u0107 pod \u015Bwiat\u0142o.",
                 u8"\u041F\u043E\u0434\u0447\u0451\u0440\u043A\u0438\u0432\u0430\u0435\u0442 \u0440\u0430\u0441\u0442\u0438\u0442\u0435\u043B\u044C\u043D\u043E\u0441\u0442\u044C \u043D\u0430 \u043F\u0440\u043E\u0441\u0432\u0435\u0442." ) );
 
-            advancedRow( Tr( "Vegetation interaction", u8"Vegetationsreaktion", u8"Reakcja ro\u015Blin", u8"\u0420\u0435\u0430\u043A\u0446\u0438\u044F \u0440\u0430\u0441\u0442\u0435\u043D\u0438\u0439" ) );
+            advancedRow( Tr( "Vegetation Interaction", u8"Vegetationsreaktion", u8"Reakcja ro\u015Blin", u8"\u0420\u0435\u0430\u043A\u0446\u0438\u044F \u0440\u0430\u0441\u0442\u0435\u043D\u0438\u0439" ) );
             MenuCheckbox( "##AdvancedVegetationPush", &settings.HeroAffectsObjects );
             ImGui::SetItemTooltip( "%s", Tr(
                 "Makes nearby vegetation react to passing characters.",
@@ -1420,13 +1422,13 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"Sprawia, \u017Ce pobliskie ro\u015Bliny reaguj\u0105 na ruch postaci.",
                 u8"\u0420\u0430\u0441\u0442\u0435\u043D\u0438\u044F \u0440\u0435\u0430\u0433\u0438\u0440\u0443\u044E\u0442 \u043D\u0430 \u043F\u0440\u043E\u0445\u043E\u0434\u044F\u0449\u0438\u0445 \u043F\u0435\u0440\u0441\u043E\u043D\u0430\u0436\u0435\u0439." ) );
 
-            advancedRow( Tr( "Motion blur", u8"Bewegungsunsch\u00E4rfe", u8"Rozmycie w ruchu", u8"\u0420\u0430\u0437\u043C\u044B\u0442\u0438\u0435 \u043F\u0440\u0438 \u0434\u0432\u0438\u0436\u0435\u043D\u0438\u0438" ) );
-            MenuCheckbox( "##AdvancedMotionBlur", &settings.EnableMotionBlur );
+            advancedRow( Tr( "Rain Rendering", u8"Regendarstellung", u8"Rysowanie deszczu", u8"\u041E\u0442\u043E\u0431\u0440\u0430\u0436\u0435\u043D\u0438\u0435 \u0434\u043E\u0436\u0434\u044F" ) );
+            MenuCheckbox( "##AdvancedRainRendering", &settings.EnableRain );
             ImGui::SetItemTooltip( "%s", Tr(
-                "Applies cinematic motion blur during movement and camera rotation.",
-                u8"Erzeugt filmische Bewegungsunsch\u00E4rfe bei Bewegung und Kameradrehungen.",
-                u8"Stosuje filmowe rozmycie w ruchu podczas poruszania si\u0119 i obrotu kamery.",
-                u8"\u041F\u0440\u0438\u043C\u0435\u043D\u044F\u0435\u0442 \u0440\u0430\u0437\u043C\u044B\u0442\u0438\u0435 \u0432 \u0434\u0432\u0438\u0436\u0435\u043D\u0438\u0438 \u043F\u0440\u0438 \u043F\u043E\u0432\u043E\u0440\u043E\u0442\u0435 \u043A\u0430\u043C\u0435\u0440\u044B." ) );
+                "Shows rain in the game world.",
+                u8"Zeigt Regen in der Spielwelt an.",
+                u8"W\u0142\u0105cza opady deszczu w \u015Bwiecie gry.",
+                u8"\u041E\u0442\u043E\u0431\u0440\u0430\u0436\u0430\u0435\u0442 \u0434\u043E\u0436\u0434\u044C \u0432 \u0438\u0433\u0440\u043E\u0432\u043E\u043C \u043C\u0438\u0440\u0435." ) );
 
             ImGui::EndTable();
             }
@@ -1435,7 +1437,7 @@ void ImGuiShim::RenderSettingsWindow()
 
             if ( ImGui::BeginChild( "##AdvancedCSMSection", ImVec2( 0.0f, 0.0f ),
                 ImGuiChildFlags_Borders | ImGuiChildFlags_FrameStyle | ImGuiChildFlags_AutoResizeY ) ) {
-            ImGui::SeparatorText( Tr( "CSM shadows", u8"CSM-Schatten", u8"Cienie CSM", u8"\u0422\u0435\u043D\u0438 CSM" ) );
+            ImGui::SeparatorText( Tr( "CSM Shadows", u8"CSM-Schatten", u8"Cienie CSM", u8"\u0422\u0435\u043D\u0438 CSM" ) );
             if ( beginAdvancedTable( "##AdvancedCSMSettings" ) ) {
             bool csmShadowsEnabled = settings.EnableShadows;
             advancedRow( Tr( "Enabled", u8"Aktiv", u8"W\u0142\u0105czone", u8"\u0412\u043A\u043B\u044E\u0447\u0435\u043D\u043E" ) );
@@ -1521,7 +1523,7 @@ void ImGuiShim::RenderSettingsWindow()
 
             if ( ImGui::BeginChild( "##AdvancedPointlightSection", ImVec2( 0.0f, 0.0f ),
                 ImGuiChildFlags_Borders | ImGuiChildFlags_FrameStyle | ImGuiChildFlags_AutoResizeY ) ) {
-            ImGui::SeparatorText( Tr( "Pointlight shadows", u8"Pointlight-Schatten", u8"\u015Awiat\u0142a punktowe", u8"\u0422\u043E\u0447\u0435\u0447\u043D\u044B\u0435 \u0442\u0435\u043D\u0438" ) );
+            ImGui::SeparatorText( Tr( "Pointlight Shadows", u8"Pointlight-Schatten", u8"Cienie punktowe", u8"\u0422\u043E\u0447\u0435\u0447\u043D\u044B\u0435 \u0442\u0435\u043D\u0438" ) );
             if ( beginAdvancedTable( "##AdvancedPointlightSettings" ) ) {
             // Pointlight shadows use one public on/off switch. With shadows
             // enabled, the Dynamic shadows option below selects the static or
@@ -1594,7 +1596,7 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"Zmi\u0119kcza cienie rzucane przez \u015Bwiat\u0142a punktowe.",
                 u8"\u0421\u043C\u044F\u0433\u0447\u0430\u0435\u0442 \u0442\u0435\u043D\u0438 \u043E\u0442 \u0442\u043E\u0447\u0435\u0447\u043D\u044B\u0445 \u0438\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u043E\u0432." ) );
 
-            advancedRow( Tr( "Dynamic shadows", u8"Dynamische Schatten", u8"Cienie dynamiczne", u8"\u0414\u0438\u043D\u0430\u043C\u0438\u0447\u0435\u0441\u043A\u0438\u0435 \u0442\u0435\u043D\u0438" ) );
+            advancedRow( Tr( "Dynamic Shadows", u8"Dynamische Schatten", u8"Cienie dynamiczne", u8"\u0414\u0438\u043D\u0430\u043C\u0438\u0447\u0435\u0441\u043A\u0438\u0435 \u0442\u0435\u043D\u0438" ) );
             if ( MenuCheckbox( "##AdvancedDynamicPointlightShadows", &settings.EnablePointlightDynamicCasters ) ) {
                 settings.EnablePointlightShadows = settings.EnablePointlightDynamicCasters
                     ? GothicRendererSettings::EPointLightShadowMode::PLS_UPDATE_DYNAMIC
@@ -1645,7 +1647,7 @@ void ImGuiShim::RenderSettingsWindow()
                 { Tr( "3 passes", u8"3 Durchl\u00E4ufe", u8"3 przebiegi", u8"3 \u043F\u0440\u043E\u0445\u043E\u0434\u0430" ), 3 },
             }};
             settings.XegtaoSettings.DenoisePasses = std::clamp( settings.XegtaoSettings.DenoisePasses, 1, 3 );
-            advancedRow( Tr( "AO denoise", u8"AO-Gl\u00E4ttung", u8"Odszumianie AO", u8"\u0428\u0443\u043C\u043E\u043F\u043E\u0434\u0430\u0432\u043B\u0435\u043D\u0438\u0435 AO" ) );
+            advancedRow( Tr( "AO Denoise", u8"AO-Gl\u00E4ttung", u8"Odszumianie AO", u8"\u0428\u0443\u043C\u043E\u043F\u043E\u0434\u0430\u0432\u043B\u0435\u043D\u0438\u0435 AO" ) );
             if ( ImComboBoxC( "##AdvancedXeGTAODenoise", xegtaoDenoiseOptions, &settings.XegtaoSettings.DenoisePasses, []{} ) ) {
                 ImGui::EndCombo();
             }
@@ -1656,7 +1658,7 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"\u0411\u043E\u043B\u044C\u0448\u0435 \u043F\u0440\u043E\u0445\u043E\u0434\u043E\u0432 \u0441\u043D\u0438\u0436\u0430\u044E\u0442 \u0448\u0443\u043C, \u043D\u043E \u043D\u0430\u0433\u0440\u0443\u0436\u0430\u044E\u0442 GPU." ) );
 
             settings.XegtaoSettings.Radius = std::clamp( settings.XegtaoSettings.Radius, 50.0f, 400.0f );
-            advancedRow( Tr( "AO radius", u8"AO-Reichweite", u8"Promie\u0144 AO", u8"\u0420\u0430\u0434\u0438\u0443\u0441 AO" ) );
+            advancedRow( Tr( "AO Radius", u8"AO-Reichweite", u8"Promie\u0144 AO", u8"\u0420\u0430\u0434\u0438\u0443\u0441 AO" ) );
             ImGui::SliderFloat( "##AdvancedXeGTAORadius", &settings.XegtaoSettings.Radius, 50.0f, 400.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp );
             ImGui::SetItemTooltip( "%s", Tr(
                 "Sets how far Ambient Occlusion searches for nearby shading.",
@@ -1697,7 +1699,9 @@ void ImGuiShim::RenderSettingsWindow()
                 }
             }
             ImText( Tr( "Resolution", u8"Aufl\u00F6sung", u8"Rozdzielczo\u015B\u0107", u8"\u0420\u0430\u0437\u0440\u0435\u0448\u0435\u043D\u0438\u0435" ), buttonWidth ); ImGui::SameLine();
-            if ( ImGui::BeginCombo( "##Resolution", Resolutions[ResolutionState].second.c_str() ) ) {
+            const char* currentResName = ( !Resolutions.empty() && ResolutionState < Resolutions.size() )
+                ? Resolutions[ResolutionState].second.c_str() : "";
+            if ( !Resolutions.empty() && ImGui::BeginCombo( "##Resolution", currentResName ) ) {
                 for ( size_t i = 0; i < Resolutions.size(); i++ ) {
                     bool isSelected = (ResolutionState == i);
 
@@ -1900,13 +1904,13 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"Erh\u00E4lt durch HDR-Tonemapping Details in hellen und dunklen Bereichen.",
                 u8"Zachowuje detale w jasnych i ciemnych partiach dzi\u0119ki HDR.",
                 u8"\u0421\u043E\u0445\u0440\u0430\u043D\u044F\u0435\u0442 \u0434\u0435\u0442\u0430\u043B\u0438 \u0432 \u0441\u0432\u0435\u0442\u043B\u044B\u0445 \u0438 \u0442\u0451\u043C\u043D\u044B\u0445 \u0437\u043E\u043D\u0430\u0445 HDR." ) );
-            ImText( Tr( "Rain Rendering", u8"Regendarstellung", u8"Rysowanie deszczu", u8"\u041E\u0442\u043E\u0431\u0440\u0430\u0436\u0435\u043D\u0438\u0435 \u0434\u043E\u0436\u0434\u044F" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
-            MenuCheckbox( "##Enable Rain", &settings.EnableRain );
+            ImText( Tr( "Motion Blur", u8"Bewegungsunsch\u00E4rfe", u8"Rozmycie w ruchu", u8"\u0420\u0430\u0437\u043C\u044B\u0442\u0438\u0435 \u043F\u0440\u0438 \u0434\u0432\u0438\u0436\u0435\u043D\u0438\u0438" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
+            MenuCheckbox( "##Enable Motion Blur", &settings.EnableMotionBlur );
             ImGui::SetItemTooltip( "%s", Tr(
-                "Shows rain in the game world.",
-                u8"Zeigt Regen in der Spielwelt an.",
-                u8"W\u0142\u0105cza opady deszczu w \u015Bwiecie gry.",
-                u8"\u041E\u0442\u043E\u0431\u0440\u0430\u0436\u0430\u0435\u0442 \u0434\u043E\u0436\u0434\u044C \u0432 \u0438\u0433\u0440\u043E\u0432\u043E\u043C \u043C\u0438\u0440\u0435." ) );
+                "Applies cinematic motion blur during movement and camera rotation.",
+                u8"Erzeugt filmische Bewegungsunsch\u00E4rfe bei Bewegung und Kameradrehungen.",
+                u8"Stosuje filmowe rozmycie w ruchu podczas poruszania si\u0119 i obrotu kamery.",
+                u8"\u041F\u0440\u0438\u043C\u0435\u043D\u044F\u0435\u0442 \u0440\u0430\u0437\u043C\u044B\u0442\u0438\u0435 \u0432 \u0434\u0432\u0438\u0436\u0435\u043D\u0438\u0438 \u043F\u0440\u0438 \u043F\u043E\u0432\u043E\u0440\u043E\u0442\u0435 \u043A\u0430\u043C\u0435\u0440\u044B." ) );
             ImGui::EndGroup();
         }
 
