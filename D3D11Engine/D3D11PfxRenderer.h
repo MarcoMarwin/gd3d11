@@ -58,8 +58,7 @@ public:
     XRESULT RenderMotionBlur(
         ID3D11RenderTargetView* outputRTV,
         ID3D11ShaderResourceView* sceneSRV,
-        ID3D11ShaderResourceView* depthSRV,
-        ID3D11ShaderResourceView* materialSRV
+        ID3D11ShaderResourceView* depthSRV
     );
 
     XRESULT RenderWetGroundSSR(

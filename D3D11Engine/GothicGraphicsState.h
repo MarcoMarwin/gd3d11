@@ -732,7 +732,7 @@ struct GothicRendererSettings {
         DoFMaxBlur = 12.0f;
         DoFNearBlurDistance = 150.0f;
         DoFNearBlurStrength = 2.0f;
-        EnableMotionBlur = false;
+        EnableMotionBlur = true;
 
         WindEffectsEnabled = EWindEffectsState::ENABLED;
         HeroAffectsObjects = true;

@@ -23,9 +23,8 @@ cbuffer MotionBlurConstantBuffer : register(b0)
 SamplerState SS_Linear : register(s0);
 SamplerState SS_Point  : register(s1);
 
-Texture2D TX_Scene    : register(t0);
-Texture2D TX_Depth    : register(t1);
-Texture2D TX_Material : register(t2);
+Texture2D TX_Scene : register(t0);
+Texture2D TX_Depth : register(t1);
 
 struct PS_INPUT
 {
@@ -38,14 +37,13 @@ float2 CalculatePixelVelocity(float2 uv, float depth, out float3 wsPos)
 {
     // Reconstruct current clip position
     // Note: Reversed-Z (1.0 = near, 0.0 = far/sky)
-    float4 clip = float4(uv.x * 2.0f - 1.0f, (1.0f - uv.y) * 2.0f - 1.0f, depth, 1.0f);
-    float4 world = mul(clip, MB_InvViewProj);
-
     if (depth <= 1e-7f)
     {
         // Sky: treat as pure direction (w = 0) so only rotation applies
-        wsPos = world.xyz;
-        float4 prevClip = mul(world, MB_PrevViewProj);
+        float4 clip = float4(uv.x * 2.0f - 1.0f, (1.0f - uv.y) * 2.0f - 1.0f, 0.0f, 1.0f);
+        float4 worldDir = mul(clip, MB_InvViewProj);
+        wsPos = worldDir.xyz;
+        float4 prevClip = mul(worldDir, MB_PrevViewProj);
         if (abs(prevClip.w) < 1e-7f)
             return float2(0.0f, 0.0f);
 
@@ -55,9 +53,17 @@ float2 CalculatePixelVelocity(float2 uv, float depth, out float3 wsPos)
     }
     else
     {
-        wsPos = world.xyz / max(world.w, 1e-7f);
+        float4 clip = float4(uv.x * 2.0f - 1.0f, (1.0f - uv.y) * 2.0f - 1.0f, depth, 1.0f);
+        float4 world = mul(clip, MB_InvViewProj);
+        if (abs(world.w) < 1e-7f)
+        {
+            wsPos = float3(0.0f, 0.0f, 0.0f);
+            return float2(0.0f, 0.0f);
+        }
+
+        wsPos = world.xyz / world.w;
         float4 prevClip = mul(float4(wsPos, 1.0f), MB_PrevViewProj);
-        if (prevClip.w <= 1e-5f)
+        if (abs(prevClip.w) < 1e-7f)
             return float2(0.0f, 0.0f);
 
         float2 prevNDC = prevClip.xy / prevClip.w;
@@ -84,18 +90,13 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     // If in 3rd person mode (MB_CameraMode < 0.5f), identify the player character and suppress blur
     if (MB_CameraMode < 0.5f && centerDepth > 1e-7f)
     {
-        float4 mat = TX_Material.Load(int3(pixelCoord, 0));
-        // Actors are encoded with mat.x between -0.5f and -2.5f
-        if (mat.x < -0.5f && mat.x > -2.5f)
+        float horizDist = length(wsPos.xz - MB_HeroPosition.xz);
+        float vertDist = abs(wsPos.y - MB_HeroPosition.y);
+        if (horizDist < 120.0f && vertDist < 250.0f)
         {
-            float horizDist = length(wsPos.xz - MB_HeroPosition.xz);
-            float vertDist = abs(wsPos.y - MB_HeroPosition.y);
-            if (horizDist < 120.0f && vertDist < 250.0f)
-            {
-                // Smooth falloff from core to outer silhouette
-                float heroFactor = smoothstep(40.0f, 110.0f, horizDist);
-                pixelVel *= heroFactor;
-            }
+            // Smooth falloff from core to outer silhouette
+            float heroFactor = smoothstep(40.0f, 110.0f, horizDist);
+            pixelVel *= heroFactor;
         }
     }
 

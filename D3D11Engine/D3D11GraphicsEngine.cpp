@@ -807,6 +807,8 @@ D3D11GraphicsEngine::D3D11GraphicsEngine() :
 
     // Initialize previous view-proj matrix to identity for motion vectors
     XMStoreFloat4x4(&m_PrevViewProjMatrix, XMMatrixIdentity());
+    XMStoreFloat4x4(&m_MotionBlurPrevViewProj, XMMatrixIdentity());
+    m_MotionBlurHasPrev = false;
 
     // Match the resolution with the current desktop resolution
     Resolution = m_scaledResolution =
@@ -2065,6 +2067,7 @@ XRESULT D3D11GraphicsEngine::RecreateBuffers() {
     if ( !PfxRenderer ) PfxRenderer = std::make_unique<D3D11PfxRenderer>();
 
     PfxRenderer->OnResize( roundedTextureResolution );
+    m_MotionBlurHasPrev = false;
 
     VelocityBuffer = std::make_unique<RenderToTextureBuffer>(
         GetDevice().Get(), roundedTextureResolution.x, roundedTextureResolution.y, DXGI_FORMAT_R16G16_FLOAT );
@@ -6206,32 +6209,38 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
     if ( rendererState.RendererSettings.EnableMotionBlur ) {
         graph.AddPass( RG_PASS_NAME("Draw MotionBlur"), [&]( RGBuilder& builder, RenderPass& pass ) {
             builder.Read( backBufferHandle );
-            builder.Read( specularResource );
             builder.Write( backBufferHandle );
 
-            pass.m_executeCallback = [this, backBufferHandle, specularResource](const RenderGraph& graph) {
+            pass.m_executeCallback = [this, backBufferHandle](const RenderGraph& graph) {
                 TracyD3D11ZoneCGX( "D3D11GraphicsEngine::Draw MotionBlur" );
                 auto backbufferResource = graph.GetPhysicalTexture( backBufferHandle );
-                auto specularTexture = graph.GetPhysicalTexture( specularResource );
                 auto tempBuffer = PfxRenderer ? PfxRenderer->GetTempBuffer() : nullptr;
 
                 if ( !PfxRenderer
                     || !backbufferResource
+                    || !backbufferResource->GetTexture().Get()
                     || !backbufferResource->GetShaderResView().Get()
                     || !backbufferResource->GetRenderTargetView().Get()
                     || !GetDepthBufferCopy()
                     || !GetDepthBufferCopy()->GetShaderResView().Get()
-                    || !tempBuffer ) {
+                    || !tempBuffer
+                    || !tempBuffer->GetTexture().Get()
+                    || !tempBuffer->GetShaderResView().Get() ) {
                     return;
                 }
+
+                // Explicitly unbind OM render targets and PS SRVs to prevent CopyResource pipeline hazards
+                ID3D11RenderTargetView* nullRTV[1] = { nullptr };
+                ID3D11ShaderResourceView* nullSRVs[4] = { nullptr, nullptr, nullptr, nullptr };
+                GetContext()->OMSetRenderTargets( 1, nullRTV, nullptr );
+                GetContext()->PSSetShaderResources( 0, 4, nullSRVs );
 
                 GetContext()->CopyResource( tempBuffer->GetTexture().Get(), backbufferResource->GetTexture().Get() );
 
                 PfxRenderer->RenderMotionBlur(
                     backbufferResource->GetRenderTargetView().Get(),
                     tempBuffer->GetShaderResView().Get(),
-                    GetDepthBufferCopy()->GetShaderResView().Get(),
-                    specularTexture ? specularTexture->GetShaderResView().Get() : nullptr
+                    GetDepthBufferCopy()->GetShaderResView().Get()
                 );
             };
         } );
@@ -7283,6 +7292,7 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
     SetupVS_ExMeshDrawCall();
     SetupVS_ExConstantBuffer();
 
+    const auto& rendererSettings = Engine::GAPI->GetRendererState().RendererSettings;
     const float totalTime = Engine::GAPI->GetTotalTime();
     WaterAnimationTimeConstantBuffer waterTimes = {};
     // M_TotalTime keeps the existing UV animation alive. Only the vertex-wave

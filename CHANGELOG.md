@@ -1,3 +1,32 @@
+## Build 272
+- **Compiler- und Build-Korrekturen für `Release_G1_12f`:**
+  - *`D3D11Engine/D3D11GraphicsEngine.cpp`:* Deklaration von `rendererSettings` vor der Zuweisung von `waterTimes.M_WaterWaveTime` ergänzt (`error C2065: 'rendererSettings': undeclared identifier`).
+  - *`D3D11Engine/D3D11PfxRenderer.cpp`:*
+    - `#include "zCVob.h"` ergänzt, um `player->GetPositionWorldXM()` für Gothic-1-Builds vollständig zu deklarieren (`error C2027: use of undefined type 'zCVob'`).
+    - Zuweisungen `cb.MB_Resolution` und `cb.MB_InvResolution` von `float2` auf `DirectX::XMFLOAT2` umgestellt (`error C2679: binary '='`).
+    - Obsoleten Codeblock `BuildSceneDepthHierarchy_Old` entfernt, der nach der Hi-Z-Ablösung verblieben war und 40+ Member-Auflösungsfehler erzeugte.
+- **F11-Menü: Formatierungs- und Absturzsicherheit bei Tooltips (`D3D11Engine/ImGuiShim.cpp`):**
+  - *Formatstring-Absicherung beim VSync-Tooltip:*
+    - Der Tooltip für die VSync- und FPS-Limit-Steuerung nutzt nun wie alle übrigen Menüeinträge den expliziten `"%s"`-Formatbezeichner (`ImGui::SetItemTooltip( "%s", ... )`).
+    - Verhindert potenzielle Formatstring-Fehlinterpretationen durch ImGui bei dynamischen Texten oder Sonderzeichen.
+- **Bewegungsunschärfe (Motion Blur) – Verlagerung ins F11-Erweitert-Menü, Pipeline-Hazard- und Absturzbehebung & Aktivierung des Effekts (`ImGuiShim.cpp`, `GothicAPI.cpp`, `GothicGraphicsState.h`, `D3D11GraphicsEngine.cpp/.h`, `D3D11PfxRenderer.cpp/.h`, `PS_PFX_MotionBlur.hlsl`, `UserSettings.ini`):**
+  - *Verlagerung in das F11-Erweitert-Menü:*
+    - Die Option „Bewegungsunschärfe“ wurde aus dem normalen F11-Hauptmenü entfernt und sauber als zusätzliche Option in das F11-Erweitert-Menü („Erweitert...“ / `##AdvancedAdditionalEffects`) eingegliedert.
+    - Vollständige Lokalisierung in allen vier Sprachen (`Motion blur`, `Bewegungsunschärfe`, `Rozmycie w ruchu`, `Размытие при движении`) mit ausführlichem Tooltip.
+    - Standardmäßig aktiviert (`EnableMotionBlur = true`) gemäß Vorgabe.
+    - Saubere INI-Persistierung unter `[Advanced] MotionBlur` (analog zu den übrigen erweiterten Optionen, gekoppelt an den erweiterten Performance-Schalter `AdvancedPerformanceOptions`).
+    - Grafik-Presets (Low bis Very High) überschreiben die erweiterte Option nicht mehr direkt im Preset-Switch, sondern setzen sie über `ResetAllAdvancedOverridesToCurrentProfile` einheitlich auf den aktivierten Standardwert zurück.
+  - *Behebung des Spielabsturzes bei Aktivierung/Deaktivierung & Laufzeit:*
+    - Im Motion-Blur-Pass von `D3D11GraphicsEngine.cpp` wurde der Backbuffer vor `CopyResource` noch als Render-Target bzw. Shader-Ressource gebunden gehalten und nachfolgend über ein veraltetes `previousRTV` fehlerhaft wiederhergestellt, was eine D3D11-Pipeline-Hazard-Schutzverletzung hervorrief.
+    - Explizites Entbinden der Render-Targets (`OMSetRenderTargets(1, nullRTV, nullptr)`) und Shader-Ressourcen vor `CopyResource`.
+    - Saubere Wiederherstellung des Standard-Tiefenprüfungsstatus (`CF_COMPARISON_ALWAYS` wird zurück auf `DEFAULT_DEPTH_COMP_STATE` und aktiviertes Depth-Write gesetzt), wodurch nachfolgende Render-Passes (wie Partikel oder Wasser) nicht mehr korrumpiert werden.
+  - *Behebung des fehlenden Unschärfe-Effekts (Ursachenanalyse & Lösung):*
+    - Die bisherige Kamera-Historienmatrix `m_PrevViewProjMatrix` in `D3D11GraphicsEngine` wurde im G-Buffer-Pass (`StoreVobPreviousTransforms()`) bereits vor dem Post-Processing mit der aktuellen View-Projektionsmatrix überschrieben. Dadurch war die Differenz zwischen aktueller und vorheriger Matrix im Motion-Blur-Pass stets exakt 0 (keine Pixel-Geschwindigkeit messbar).
+    - Entkopplung durch eine dedizierte Historienmatrix `m_MotionBlurPrevViewProj` und ein Initialisierungs-Flag `m_MotionBlurHasPrev` in `D3D11GraphicsEngine`. Die Matrix wird erst nach Ausführung des Motion-Blur-Passes aktualisiert.
+    - Pixel-Velocity-Berechnung im Shader (`PS_PFX_MotionBlur.hlsl`) für die Reversed-Z-Projektion von Gothic optimiert (horizontale/vertikale Division durch `world.w`, Himmel bei Reversed-Z mit Tiefe <= 1e-7 als reine Rotationskomponente behandelt).
+    - 3rd-Person-Heldenschutz filtert die Spielfigur im Zentrum sanft aus (`MB_HeroPosition`), sodass die Umgebung filmisch nachzieht, während der Spielercharakter scharf bleibt.
+
+
 ## Build 271
 - **Pfützen-Reflexionen & SSR: Perfektionierte Kanten, rauschfreie Übergänge & saubere Vordergrundobjekte (`PS_PFX_WetGroundSSR.hlsl`):**
   - *Beseitigung der Pünktchenbildung (Dither-Stippling):*

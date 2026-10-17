@@ -820,6 +820,7 @@ namespace {
         // Vegetation Push is an Advanced-only override. Its normal/default
         // value is enabled and is not owned by any graphics preset.
         settings.HeroAffectsObjects = true;
+        settings.EnableMotionBlur = true;
     }
 
 }
@@ -956,7 +957,6 @@ void ApplyGraphicsPresets( GothicRendererSettings& s, bool applyRuntimeUpdates =
         s.ShadowQuality = GothicRendererSettings::E_ShadowQuality::SHADOW_QUALITY_LOW;
         s.AoMode = AOMode::AO_XEGTAO;
         s.EnableDoF = false;
-        s.EnableMotionBlur = false;
         s.EnableDynamicClouds = false;
         if ( IsWindEffectsControlVisible() ) s.WindEffectsEnabled = GothicRendererSettings::EWindEffectsState::ENABLED;
         s.OutdoorSmallVobDrawRadius = ObjectDrawDistanceUiToMeters( 3 );
@@ -974,7 +974,6 @@ void ApplyGraphicsPresets( GothicRendererSettings& s, bool applyRuntimeUpdates =
         s.ShadowQuality = GothicRendererSettings::E_ShadowQuality::SHADOW_QUALITY_MEDIUM;
         s.AoMode = AOMode::AO_XEGTAO;
         s.EnableDoF = true;
-        s.EnableMotionBlur = true;
         s.EnableDynamicClouds = false;
         if ( IsWindEffectsControlVisible() ) s.WindEffectsEnabled = GothicRendererSettings::EWindEffectsState::ENABLED;
         s.OutdoorSmallVobDrawRadius = ObjectDrawDistanceUiToMeters( 5 );
@@ -989,7 +988,6 @@ void ApplyGraphicsPresets( GothicRendererSettings& s, bool applyRuntimeUpdates =
         s.ShadowQuality = GothicRendererSettings::E_ShadowQuality::SHADOW_QUALITY_HIGH;
         s.AoMode = AOMode::AO_XEGTAO;
         s.EnableDoF = true;
-        s.EnableMotionBlur = true;
         s.EnableDynamicClouds = true;
         if ( IsWindEffectsControlVisible() ) s.WindEffectsEnabled = GothicRendererSettings::EWindEffectsState::ENABLED;
         s.OutdoorSmallVobDrawRadius = ObjectDrawDistanceUiToMeters( 7 );
@@ -1003,7 +1001,6 @@ void ApplyGraphicsPresets( GothicRendererSettings& s, bool applyRuntimeUpdates =
         s.ShadowQuality = GothicRendererSettings::E_ShadowQuality::SHADOW_QUALITY_VERY_HIGH;
         s.AoMode = AOMode::AO_XEGTAO;
         s.EnableDoF = true;
-        s.EnableMotionBlur = true;
         s.EnableDynamicClouds = true;
         if ( IsWindEffectsControlVisible() ) s.WindEffectsEnabled = GothicRendererSettings::EWindEffectsState::ENABLED;
         s.OutdoorSmallVobDrawRadius = ObjectDrawDistanceUiToMeters( 9 );
@@ -1422,6 +1419,14 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"L\u00E4sst Pflanzen in der N\u00E4he auf vorbeigehende Figuren reagieren.",
                 u8"Sprawia, \u017Ce pobliskie ro\u015Bliny reaguj\u0105 na ruch postaci.",
                 u8"\u0420\u0430\u0441\u0442\u0435\u043D\u0438\u044F \u0440\u0435\u0430\u0433\u0438\u0440\u0443\u044E\u0442 \u043D\u0430 \u043F\u0440\u043E\u0445\u043E\u0434\u044F\u0449\u0438\u0445 \u043F\u0435\u0440\u0441\u043E\u043D\u0430\u0436\u0435\u0439." ) );
+
+            advancedRow( Tr( "Motion blur", u8"Bewegungsunsch\u00E4rfe", u8"Rozmycie w ruchu", u8"\u0420\u0430\u0437\u043C\u044B\u0442\u0438\u0435 \u043F\u0440\u0438 \u0434\u0432\u0438\u0436\u0435\u043D\u0438\u0438" ) );
+            MenuCheckbox( "##AdvancedMotionBlur", &settings.EnableMotionBlur );
+            ImGui::SetItemTooltip( "%s", Tr(
+                "Applies cinematic motion blur during movement and camera rotation.",
+                u8"Erzeugt filmische Bewegungsunsch\u00E4rfe bei Bewegung und Kameradrehungen.",
+                u8"Stosuje filmowe rozmycie w ruchu podczas poruszania si\u0119 i obrotu kamery.",
+                u8"\u041F\u0440\u0438\u043C\u0435\u043D\u044F\u0435\u0442 \u0440\u0430\u0437\u043C\u044B\u0442\u0438\u0435 \u0432 \u0434\u0432\u0438\u0436\u0435\u043D\u0438\u0438 \u043F\u0440\u0438 \u043F\u043E\u0432\u043E\u0440\u043E\u0442\u0435 \u043A\u0430\u043C\u0435\u0440\u044B." ) );
 
             ImGui::EndTable();
             }
@@ -1856,7 +1861,7 @@ void ImGuiShim::RenderSettingsWindow()
                 settings.FpsLimitLastEnabled = settings.FpsLimit;
             }
             ImGui::EndDisabled();
-            ImGui::SetItemTooltip( settings.EnableVSync
+            ImGui::SetItemTooltip( "%s", settings.EnableVSync
                 ? Tr( "VSync controls the frame rate.", u8"Bei aktivem VSync bestimmt VSync die Bildrate.", u8"VSync kontroluje cz\u0119stotliwo\u015B\u0107 od\u015Bwie\u017Cania klatek.", u8"\u0427\u0430\u0441\u0442\u043E\u0442\u0443 \u043A\u0430\u0434\u0440\u043E\u0432 \u043A\u043E\u043D\u0442\u0440\u043E\u043B\u0438\u0440\u0443\u0435\u0442 VSync." )
                 : (fpsLimitEnabled
                     ? Tr( "Sets the maximum frame rate.", u8"Legt die maximale Bildrate fest.", u8"Okre\u015Bla maksymaln\u0105 liczb\u0119 klatek na sekund\u0119.", u8"\u0417\u0430\u0434\u0430\u0451\u0442 \u043C\u0430\u043A\u0441\u0438\u043C\u0443\u043C FPS." )
@@ -2114,14 +2119,6 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"Passt die St\u00E4rke der Tiefenunsch\u00E4rfe an.",
                 u8"Reguluje si\u0142\u0119 rozmycia g\u0142\u0119bi ostro\u015Bci.",
                 u8"\u041D\u0430\u0441\u0442\u0440\u0430\u0438\u0432\u0430\u0435\u0442 \u0441\u0438\u043B\u0443 \u0440\u0430\u0437\u043C\u044B\u0442\u0438\u044F \u0433\u043B\u0443\u0431\u0438\u043D\u044B \u0440\u0435\u0437\u043A\u043E\u0441\u0442\u0438." ) );
-
-            ImText( Tr( "Motion Blur", u8"Bewegungsunsch\u00E4rfe", u8"Rozmycie w ruchu", u8"\u0420\u0430\u0437\u043C\u044B\u0442\u0438\u0435 \u043F\u0440\u0438 \u0434\u0432\u0438\u0436\u0435\u043D\u0438\u0438" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
-            MenuCheckbox( "##Enable Motion Blur", &settings.EnableMotionBlur );
-            ImGui::SetItemTooltip( "%s", Tr(
-                "Applies cinematic motion blur during movement and camera rotation.",
-                u8"Erzeugt filmische Bewegungsunsch\u00E4rfe bei Bewegung und Kameradrehungen.",
-                u8"Stosuje filmowe rozmycie w ruchu podczas poruszania si\u0119 i obrotu kamery.",
-                u8"\u041F\u0440\u0438\u043C\u0435\u043D\u044F\u0435\u0442 \u0440\u0430\u0437\u043C\u044B\u0442\u0438\u0435 \u0432 \u0434\u0432\u0438\u0436\u0435\u043D\u0438\u0438 \u043F\u0440\u0438 \u043F\u043E\u0432\u043E\u0440\u043E\u0442\u0435 \u043A\u0430\u043C\u0435\u0440\u044B." ) );
 
 #if defined(BUILD_GOTHIC_2_6_fix) || (defined(BUILD_GOTHIC_1_08k) && !defined(BUILD_1_12F))
 #if defined(BUILD_GOTHIC_1_08k) && !defined(BUILD_1_12F)

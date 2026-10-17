@@ -8014,7 +8014,6 @@ XRESULT GothicAPI::SaveMenuSettings( const std::string& file ) {
     WritePrivateProfileStringA( "Effects", "LightShaftsStrength", float_to_string( s.GodRayStrength, 2 ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "DepthOfField", std::to_string( s.EnableDoF ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "DepthOfFieldStrength", float_to_string( s.DoFBokehRadius / 3.5f, 2 ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Effects", "MotionBlur", std::to_string( s.EnableMotionBlur ? TRUE : FALSE ).c_str(), ini.c_str() );
     const auto storedWindState = GothicRendererSettings::WindEffectsStateOrDefault(
         static_cast<int>( s.WindEffectsEnabled ) );
     WritePrivateProfileStringA( "Effects", "WindEffects", std::to_string(
@@ -8066,6 +8065,7 @@ XRESULT GothicAPI::SaveMenuSettings( const std::string& file ) {
     WritePrivateProfileStringA( "Advanced", "WindowTransparency", std::to_string( s.AdvancedCityWindowTransparency ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Advanced", "BacklitVegetation", std::to_string( s.AdvancedBacklitVegetation ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Advanced", "VegetationInteraction", std::to_string( s.HeroAffectsObjects ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Advanced", "MotionBlur", std::to_string( s.EnableMotionBlur ? TRUE : FALSE ).c_str(), ini.c_str() );
 
     return XR_SUCCESS;
 }
@@ -8163,7 +8163,6 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
         const float dofStrength = std::clamp(
             GetPrivateProfileFloatA( "Effects", "DepthOfFieldStrength", ds.DoFBokehRadius / 3.5f, ini ), 0.0f, 2.0f );
         s.DoFBokehRadius = s.EnableDoF ? (dofStrength * 3.5f) : 0.0f;
-        s.EnableMotionBlur = GetPrivateProfileBoolA( "Effects", "MotionBlur", ds.EnableMotionBlur, ini );
         const bool windEffectsEnabled = GetPrivateProfileBoolA(
             "Effects", "WindEffects", ds.AreWindEffectsEnabled(), ini );
         s.WindEffectsEnabled = windEffectsEnabled
@@ -8196,6 +8195,7 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
         s.AdvancedCityWindowTransparency = ds.AdvancedCityWindowTransparency;
         s.AdvancedBacklitVegetation = ds.AdvancedBacklitVegetation;
         s.HeroAffectsObjects = true;
+        s.EnableMotionBlur = ds.EnableMotionBlur;
         if ( s.AdvancedPerformanceOptions ) {
             s.AdvancedNightEnhance = GetPrivateProfileBoolA(
                 "Advanced", "AtmosphericNight", s.AdvancedNightEnhance, ini );
@@ -8205,6 +8205,8 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
                 "Advanced", "BacklitVegetation", s.AdvancedBacklitVegetation, ini );
             s.HeroAffectsObjects = GetPrivateProfileBoolA(
                 "Advanced", "VegetationInteraction", s.HeroAffectsObjects, ini );
+            s.EnableMotionBlur = GetPrivateProfileBoolA(
+                "Advanced", "MotionBlur", s.EnableMotionBlur, ini );
         }
 
         // [Shadows]

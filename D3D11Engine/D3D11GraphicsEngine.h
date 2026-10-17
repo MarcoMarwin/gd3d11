@@ -784,6 +784,8 @@ private:
     std::unique_ptr<RenderToTextureBuffer> RainExclusionMaskBuffer;
     std::unique_ptr<RenderToTextureBuffer> WaterCoverageBuffer;
     XMFLOAT4X4 m_PrevViewProjMatrix;
+    XMFLOAT4X4 m_MotionBlurPrevViewProj;
+    bool m_MotionBlurHasPrev = false;
     
     INT2 NewResolution;
     int m_previousResolutionScalePercent;
