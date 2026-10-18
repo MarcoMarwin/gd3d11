@@ -1,4 +1,36 @@
-## Build 277 (In Entwicklung)
+## Build 278 (In Entwicklung)
+- **Vollständige Stabilisierung des F11-Menüs & Behebung von Heap-Corruption-Abstürzen (`GothicAPI.cpp`, `zCOption.h`, `zSTRING.h`, `ImGuiShim.cpp`, `D3D11PFX_FSR3.cpp`, `D3D11Upscaling.cpp`):**
+  - *Beseitigung der Gothic-Heap-Corruption (Double-Free `0xC0000005` in `Gothic2.exe`):*
+    - Beim Ändern beliebiger Einstellungen im F11-Menü (wie dem Umschalten der Kantenglättung auf FSR 3 oder dem Setzen des Häkchens bei FPS-Limit) speichert das Menü automatisch die Einstellungen (`SaveMenuSettings`).
+    - Bisher rief `SaveMenuSettings` intern `zCOption::GetOptions()->WriteString("VIDEO", "zStartupWindowed", defValue)` auf, wobei `defValue` per Value übergeben wurde. Da `zSTRING` keinen Copy-Constructor besaß, wurde der interne Zeiger bitweise kopiert; nach dem Destruktoraufruf in Gothic zerstörte der lokale C++-Destruktor denselben Speicherbereich ein zweites Mal (Heap-Double-Free).
+    - Folge war eine Zerstörung des internen Gothic-Heaps, wodurch nachfolgende Sound- und Animations-Events unmittelbar bei Offset `0x00195799` / `0x0019598a` mit Access Violation abstürzten.
+    - `zStartupWindowed` wird nun direkt und sicher via `WritePrivateProfileStringA` in die `Gothic.ini` geschrieben, ohne den internen Gothic-Heap oder `zCOption` anzutasten.
+    - Der unsichere Call in `LoadMenuSettings` wurde vollständig entfernt, die fehlerhafte `WriteString`-Methode aus `zCOption.h` getilgt und `zSTRING` durch gelöschte Copy-Operationen (`= delete`) dauerhaft gegen versehentliche Kopien abgesichert.
+  - *Robuste Absicherung der FSR-3-Pipeline & Defensiv-Guards:*
+    - `D3D11PFX_FSR3::Apply` prüft nun vorab alle Eingabe-Views (`color`, `depth`, `motionVectors`, `output`) sowie den Erfolgsstatus und die Dimensionen der `sharedResources` (`dilatedMotionVectors`, `dilatedDepth`, `reconstructedPrevNearestDepth`).
+    - TexturePool-Allokationen und Textur-Handles werden strikt auf Gültigkeit geprüft, bevor sie an den FidelityFX-Dispatch übergeben werden.
+    - Dispatch und Destroy im FSR3-Backend wurden mit Structured Exception Handling (`__try / __except`) ummantelt, sodass Treiber- oder Backend-Ausnahmen niemals das Spiel zum Absturz bringen.
+    - In `D3D11Upscaling.cpp` wurden ShaderResourceViews für Backbuffer, Velocity-Buffer und optionale Masken defensiv validiert.
+- **Gezielte Heldenschutz-Exklusion & Beseitigung harter World-Konturen (`PS_PFX_MotionBlur.hlsl`):**
+  - *Befreiung des globalen World-Blurs von Kantenblockaden:*
+    - Der bisherige symmetrische bilaterale Tiefenfilter (`abs(sampleZ - centerZ) > maxDepthDiff`) blockierte fälschlicherweise nicht nur den Helden, sondern jede Kante der gesamten Spielwelt. Schmale Objekte (Laternenpfähle, Kranausleger, Fensterrahmen, Dachbalken, NPCs) verwarfen alle Proben in den dahinterliegenden Hintergrund und blieben wie eingefrorene Pappaufsteller mit unnatürlich harten Schnittkonturen stehen.
+    - Die Tiefenfilterung wurde von einer globalen Szenenblockade auf eine gezielte Heldenschutz-Exklusion umgestellt: Alle regulären Objekte der Spielwelt (Haus, Kran, Laterne, Fässer, NPCs) verschwimmen bei Kameradrehungen nun wieder vollkommen frei, weich und organisch ineinander.
+  - *Selektive Ausblendung des stationären Helden im Hintergrund-Blur:*
+    - Nur wenn ein Hintergrundpixel bei seiner Bewegungsunschärfe Proben nimmt, die direkt auf den 3D-Körperzylinder des stationären 3rd-Person-Helden treffen (`abs(sampleZ - heroDist) < 110 cm` und `sHorizDist <= 80 cm`), wird diese Probe gezielt verworfen (`sampleWeight = 0.0f`).
+    - Dadurch bleibt der Held im Bildzentrum zu 100 % knackscharf und frei von Geisterbildern, während die gesamte umgebende Spielwelt cineastisch und ohne störende Kantenunschärfen verschwimmt.
+  - *Peripherer radialer Schärfe-Falloff (Foveal Focus):*
+    - Zur Bildmitte hin wird der Motion-Blur-Effekt sanft abgedämpft (25 % Grundunschärfe im zentralen 20 %-Fokusbereich, mit weichem `smoothstep`-Übergang auf 100 % volle Geschwindigkeit zu den Bildschirmrändern).
+    - Dies sorgt für ein ruhiges, klares Sichtfeld im Handlungs- und Fadenkreuzbereich um den Helden, während die periphere Drehgeschwindigkeit und der Geschwindigkeitsrausch an den Bildschirmrändern voll erhalten bleiben.
+- **Profil-Entkopplung von Motion Blur & Konsistenz der F11-Profil-Hierarchie (`ImGuiShim.cpp`):**
+  - *Profilunabhängigkeit für Einstellungen oberhalb des Trennstrichs:*
+    - Gemäß der UI-Hierarchie des F11-Menüs sind alle Optionen oberhalb des horizontalen Trennstriches (Auflösung, Fenstermodus, Kantenglättung, VSync, FPS-Limit, Kontrast, Helligkeit, HDR und Bewegungsunschärfe) profilunabhängig.
+    - `EnableMotionBlur` wurde aus dem Profil-Vergleich (`GraphicsPresetComparable`, `GraphicsPresetComparableEqual`) sowie dem Überschreiben bei Profilwechseln (`ApplyGraphicsPresets`) entfernt. Das Umschalten von Motion Blur verändert das gewählte Profil nicht mehr, und das Wählen eines Presets überschreibt die Motion-Blur-Präferenz des Spielers nicht mehr.
+  - *Automatisches Umschalten auf „Individuell“ bei Änderungen im Erweitert-Menü:*
+    - Erweiterte Grafik-Overrides werden im Profilvergleich nur wirksam, wenn die erweiterten Optionen aktiv sind UND tatsächlich ein Parameter (wie CSM-Schatten, Pointlight-Schatten, XeGTAO, Atmosphärische Nacht etc.) vom gewählten Profil abweicht. Das bloße Aktivieren der Checkbox ohne Wertänderung lässt das aktive Profil unberührt.
+    - Beim Deaktivieren der erweiterten Optionen werden alle Parameter auf die Vorgabewerte des Profils zurückgesetzt und das Profil springt wieder auf die Profilbezeichnung zurück.
+
+
+## Build 277
 - **Wiederherstellung des metrischen bilateralen Tiefenfilters für Motion Blur (`PS_PFX_MotionBlur.hlsl`):**
   - *Metrische Tiefendifferenzierung zur vollständigen Beseitigung von Helden-Geisterbildern:*
     - In Build 276 war der Shader versehentlich auf den rohen Tiefenvergleich (`abs(sampleDepth - centerDepth) > 0.005f`) zurückgesetzt worden. Da im Reversed-Z-Tiefenpuffer die Werte für mittlere bis weite Entfernungen stark komprimiert sind, lag der rohe Tiefenunterschied zwischen Held (~3 m) und Hintergrund (~15 m) häufig unter 0,005. Der Blur des Hintergrunds tastete dadurch Geometrie des Helden ab und zog Geisterbilder/Doppelkonturen hinter dem Charakter her.

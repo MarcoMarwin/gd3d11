@@ -534,7 +534,13 @@ void ImGuiShim::RenderLoop()
         }
     }
     if ( m_settingsSavePending && ( !SettingsVisible || !ImGui::IsAnyItemActive() ) ) {
-        Engine::GAPI->SaveMenuSettings( MENU_SETTINGS_FILE );
+        if ( Engine::GAPI ) {
+            try {
+                Engine::GAPI->SaveMenuSettings( MENU_SETTINGS_FILE );
+            } catch ( ... ) {
+                LogError() << "ImGuiShim: Exception while saving menu settings.";
+            }
+        }
         m_settingsSavePending = false;
     }
     if ( GetBlockGameInput() != m_lastFrameBlockGameInput ) {
@@ -830,7 +836,6 @@ struct GraphicsPresetComparable {
     bool ShadowQualityCustom;
     int AoMode;
     bool EnableDoF;
-    bool EnableMotionBlur;
     bool EnableRain;
     bool EnableDynamicClouds;
     int WindEffectsEnabled;
@@ -858,16 +863,23 @@ struct GraphicsPresetComparable {
 
 GraphicsPresetComparable MakeGraphicsPresetComparable(
     const GothicRendererSettings& s ) {
+    const bool advancedActive = s.AdvancedPerformanceOptions;
+    const GothicRendererSettings defaultProfile = [&s] {
+        GothicRendererSettings p = s;
+        p.ApplyShadowQualitySettings();
+        return p;
+    }();
+    const XeGTAOConfig defaultXegtao{};
+
     return {
         s.textureMaxSize,
         static_cast<int>(s.ShadowQuality),
-        s.ShadowSoftness,
-        s.PointlightShadowSoftness,
-        !ShadowQualityMatchesProfile( s ),
+        advancedActive ? s.ShadowSoftness : defaultProfile.ShadowSoftness,
+        advancedActive ? s.PointlightShadowSoftness : defaultProfile.PointlightShadowSoftness,
+        advancedActive ? !ShadowQualityMatchesProfile( s ) : false,
         static_cast<int>(s.AoMode),
         s.EnableDoF,
-        s.EnableMotionBlur,
-        s.EnableRain,
+        advancedActive ? s.EnableRain : true,
         s.EnableDynamicClouds,
         IsWindEffectsControlVisible() ? static_cast<int>( s.WindEffectsEnabled ) : 0,
         s.EnableGodRays,
@@ -875,14 +887,14 @@ GraphicsPresetComparable MakeGraphicsPresetComparable(
         s.EnableSSR,
         s.SSRStrength,
         s.GrassDetailsLevel,
-        s.HeroAffectsObjects,
+        advancedActive ? s.HeroAffectsObjects : true,
         s.AdvancedWaterAnimation,
-        s.AdvancedNightEnhance,
-        s.AdvancedCityWindowTransparency,
-        s.AdvancedBacklitVegetation,
-        s.XegtaoSettings.QualityLevel,
-        s.XegtaoSettings.DenoisePasses,
-        s.XegtaoSettings.Radius,
+        advancedActive ? s.AdvancedNightEnhance : true,
+        advancedActive ? s.AdvancedCityWindowTransparency : true,
+        advancedActive ? s.AdvancedBacklitVegetation : true,
+        advancedActive ? s.XegtaoSettings.QualityLevel : defaultXegtao.QualityLevel,
+        advancedActive ? s.XegtaoSettings.DenoisePasses : defaultXegtao.DenoisePasses,
+        advancedActive ? s.XegtaoSettings.Radius : defaultXegtao.Radius,
         s.RainPuddles,
         ObjectDrawDistanceMetersToUi(
             s.OutdoorSmallVobDrawRadius ),
@@ -904,7 +916,6 @@ bool GraphicsPresetComparableEqual(
         && a.ShadowQualityCustom == b.ShadowQualityCustom
         && a.AoMode == b.AoMode
         && a.EnableDoF == b.EnableDoF
-        && a.EnableMotionBlur == b.EnableMotionBlur
         && a.EnableRain == b.EnableRain
         && a.EnableDynamicClouds == b.EnableDynamicClouds
         && a.WindEffectsEnabled == b.WindEffectsEnabled
@@ -941,7 +952,6 @@ void ApplyGraphicsPresets( GothicRendererSettings& s, bool applyRuntimeUpdates =
     // are the reset source for all Advanced overrides.
     s.EnableGodRays = true;
     s.EnableDynamicClouds = true;
-    s.EnableMotionBlur = true;
     s.EnableSSR = true;
     s.SSRStrength = 1.0f;
     s.RainPuddles = true;

@@ -74,6 +74,29 @@ namespace {
             return FFX_ERROR_BACKEND_API_ERROR;
         }
     }
+
+    FfxErrorCode GuardedFsr3UpscalerContextDispatch(
+        FfxFsr3UpscalerContext* context,
+        const FfxFsr3UpscalerDispatchDescription* dispatch )
+    {
+        __try {
+            return ffxFsr3UpscalerContextDispatch( context, dispatch );
+        }
+        __except ( EXCEPTION_EXECUTE_HANDLER ) {
+            return FFX_ERROR_BACKEND_API_ERROR;
+        }
+    }
+
+    FfxErrorCode GuardedFsr3UpscalerContextDestroy(
+        FfxFsr3UpscalerContext* context )
+    {
+        __try {
+            return ffxFsr3UpscalerContextDestroy( context );
+        }
+        __except ( EXCEPTION_EXECUTE_HANDLER ) {
+            return FFX_ERROR_BACKEND_API_ERROR;
+        }
+    }
 }
 
 D3D11PFX_FSR3::D3D11PFX_FSR3( D3D11PfxRenderer* renderer )
@@ -166,10 +189,9 @@ bool D3D11PFX_FSR3::Init( const INT2& maxInputSize, const INT2& maxOutputSize ) 
 
 void D3D11PFX_FSR3::Destroy() {
     if ( Context ) {
-        try {
-            ffxFsr3UpscalerContextDestroy( Context );
-        } catch ( ... ) {
-            LogError() << "FSR3: DX11 backend exception while destroying the upscaler context.";
+        const FfxErrorCode destroyResult = GuardedFsr3UpscalerContextDestroy( Context );
+        if ( destroyResult != FFX_OK ) {
+            LogError() << "FSR3: Exception while destroying upscaler context (" << destroyResult << ").";
         }
         SAFE_DELETE( Context );
     }
@@ -203,6 +225,11 @@ XRESULT D3D11PFX_FSR3::Apply(
     bool enableSharpening,
     float sharpness )
 {
+    if ( !color || !depth || !motionVectors || !output ) {
+        LogError() << "FSR3: Missing required input views for upscaling.";
+        return XR_FAILED;
+    }
+
     if ( !Init( inputSize, outputSize ) ) {
         LogError() << "FSR3: Failed to initialize.";
         return XR_FAILED;
@@ -222,7 +249,17 @@ XRESULT D3D11PFX_FSR3::Apply(
     context->CSSetShaderResources( 0, _countof( nullSrvs ), nullSrvs );
 
     FfxFsr3UpscalerSharedResourceDescriptions sharedResources = {};
-    ffxFsr3UpscalerGetSharedResourceDescriptions( Context, &sharedResources );
+    const FfxErrorCode sharedResult = ffxFsr3UpscalerGetSharedResourceDescriptions( Context, &sharedResources );
+    if ( sharedResult != FFX_OK
+        || sharedResources.dilatedMotionVectors.resourceDescription.width == 0
+        || sharedResources.dilatedMotionVectors.resourceDescription.height == 0
+        || sharedResources.dilatedDepth.resourceDescription.width == 0
+        || sharedResources.dilatedDepth.resourceDescription.height == 0
+        || sharedResources.reconstructedPrevNearestDepth.resourceDescription.width == 0
+        || sharedResources.reconstructedPrevNearestDepth.resourceDescription.height == 0 ) {
+        LogError() << "FSR3: Failed to retrieve valid shared resource descriptions (" << sharedResult << ").";
+        return XR_FAILED;
+    }
 
     auto dilatedMotionVectors = Renderer->GetTexturePool()->Acquire( {
         static_cast<int>(sharedResources.dilatedMotionVectors.resourceDescription.width),
@@ -242,6 +279,12 @@ XRESULT D3D11PFX_FSR3::Apply(
         DXGI_FORMAT_R32_UINT,
         D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE
     } );
+
+    if ( !dilatedMotionVectors || !dilatedDepth || !reconstructedPrevNearestDepth
+        || !dilatedMotionVectors->GetTexture() || !dilatedDepth->GetTexture() || !reconstructedPrevNearestDepth->GetTexture() ) {
+        LogError() << "FSR3: Failed to acquire required internal pooled textures.";
+        return XR_FAILED;
+    }
 
     // FfxResource is non-owning. Keep every resource obtained from a view
     // referenced until ffxFsr3UpscalerContextDispatch has completed.
@@ -299,12 +342,7 @@ XRESULT D3D11PFX_FSR3::Apply(
     dispatch.cameraNear = cameraNear;
     dispatch.cameraFar = cameraFar;
 
-    FfxErrorCode result = FFX_ERROR_BACKEND_API_ERROR;
-    try {
-        result = ffxFsr3UpscalerContextDispatch( Context, &dispatch );
-    } catch ( ... ) {
-        LogError() << "FSR3: DX11 backend exception during upscaling dispatch.";
-    }
+    const FfxErrorCode result = GuardedFsr3UpscalerContextDispatch( Context, &dispatch );
 
     UnbindComputeResources( context );
     if ( result != FFX_OK ) {

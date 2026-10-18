@@ -12,6 +12,9 @@ public:
         reinterpret_cast<void( __fastcall* )(zSTRING*, int, const char*)>(GothicMemoryLocations::zSTRING::ConstructorCharPtr)(this, 0, str);
     }
 
+    zSTRING( const zSTRING& ) = delete;
+    zSTRING& operator=( const zSTRING& ) = delete;
+
     ~zSTRING() {
         reinterpret_cast<void( __fastcall* )(zSTRING*)>(GothicMemoryLocations::zSTRING::DestructorCharPtr)(this);
     }

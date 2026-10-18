@@ -86,6 +86,13 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     // Convert UV velocity to pixel displacement, scaled by intensity:
     float2 pixelVel = velocityUV * MB_Resolution * MB_Intensity;
 
+    // Peripheral radial falloff: soften motion blur towards the screen center
+    // while preserving full dynamic velocity at the screen edges (foveal focus)
+    float2 normOffset = (uv - 0.5f) * 2.0f;
+    float radialDist = length(normOffset);
+    float radialFactor = lerp(0.25f, 1.0f, smoothstep(0.2f, 1.0f, radialDist));
+    pixelVel *= radialFactor;
+
     // Automatic 3rd-person hero protection:
     // If in 3rd person mode (MB_CameraMode < 0.5f), identify the player character and suppress blur
     if (MB_CameraMode < 0.5f && centerDepth > 1e-7f)
@@ -131,8 +138,8 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     // Subtle interleaved gradient noise to break discrete step banding:
     float jitter = (SSRCore_InterleavedGradientNoise(float2(pixelCoord)) - 0.5f) * 0.5f;
 
-    float centerZ = LinearizeDepthReverseZInfinite(centerDepth);
-    float maxDepthDiff = max(40.0f, centerZ * 0.15f);
+    float heroDist = length(MB_HeroPosition - MB_CameraPosition);
+    bool is3rdPerson = (MB_CameraMode < 0.5f);
 
     [unroll]
     for (int i = 0; i < NUM_SAMPLES; ++i)
@@ -143,12 +150,31 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
             continue;
 
         float sampleDepth = TX_Depth.SampleLevel(SS_Point, sampleUV, 0).r;
+        float sampleWeight = 1.0f;
 
-        // Depth-aware bilateral weighting:
-        // Convert reversed-Z depth to linear distance in centimeters
-        float sampleZ = LinearizeDepthReverseZInfinite(sampleDepth);
-        float depthDiff = abs(sampleZ - centerZ);
-        float sampleWeight = (depthDiff > maxDepthDiff) ? 0.0f : 1.0f;
+        // Targeted 3rd-person hero exclusion:
+        // Background pixels moving behind the hero must not drag hero colors into the blur.
+        // We selectively discard only samples that land on the stationary hero's 3D body cylinder.
+        // All world objects (lanterns, cranes, roofs, trees, NPCs) blur freely and naturally into each other!
+        if (is3rdPerson && sampleDepth > 1e-7f)
+        {
+            float sampleZ = LinearizeDepthReverseZInfinite(sampleDepth);
+            if (abs(sampleZ - heroDist) < 110.0f)
+            {
+                float4 sClip = float4(sampleUV.x * 2.0f - 1.0f, (1.0f - sampleUV.y) * 2.0f - 1.0f, sampleDepth, 1.0f);
+                float4 sWorld = mul(sClip, MB_InvViewProj);
+                if (abs(sWorld.w) > 1e-7f)
+                {
+                    float3 sWsPos = sWorld.xyz / sWorld.w;
+                    float sHorizDist = length(sWsPos.xz - MB_HeroPosition.xz);
+                    float sVertDist = abs(sWsPos.y - MB_HeroPosition.y);
+                    if (sHorizDist <= 80.0f && sVertDist <= 125.0f)
+                    {
+                        sampleWeight = 0.0f;
+                    }
+                }
+            }
+        }
 
         float3 sColor = TX_Scene.SampleLevel(SS_Linear, sampleUV, 0).rgb;
         accumColor += sColor * sampleWeight;

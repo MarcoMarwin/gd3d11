@@ -40,7 +40,8 @@ namespace {
                 auto* pfxRenderer = engine.GetPfxRenderer();
                 auto* fsr3 = pfxRenderer ? pfxRenderer->GetFSR3() : nullptr;
                 auto* temporalState = engine.GetTemporalState();
-                if ( !fsr3 || !temporalState || !backbufferTex || !velocityBufferTex || !depth || !outputRTV ) {
+                if ( !fsr3 || !temporalState || !backbufferTex || !velocityBufferTex || !depth || !outputRTV
+                    || !backbufferTex->GetShaderResView() || !velocityBufferTex->GetShaderResView() ) {
                     LogError() << "FSR3: Upscaling pass skipped because required resources are missing.";
                     return;
                 }
@@ -78,8 +79,8 @@ namespace {
                     backbufferTex->GetShaderResView().Get(),
                     depth,
                     velocityBufferTex->GetShaderResView().Get(),
-                    reactiveMask ? reactiveMask->GetShaderResView().Get() : nullptr,
-                    transparencyAndCompositionMask ? transparencyAndCompositionMask->GetShaderResView().Get() : nullptr,
+                    (reactiveMask && reactiveMask->GetShaderResView()) ? reactiveMask->GetShaderResView().Get() : nullptr,
+                    (transparencyAndCompositionMask && transparencyAndCompositionMask->GetShaderResView()) ? transparencyAndCompositionMask->GetShaderResView().Get() : nullptr,
                     outputRTV,
                     inputSize,
                     engine.GetBackbufferResolution(),

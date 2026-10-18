@@ -7993,11 +7993,12 @@ XRESULT GothicAPI::SaveMenuSettings( const std::string& file ) {
     const int displayMode = ( s.ChangeWindowPreset == WINDOW_MODE_WINDOWED || ( s.ChangeWindowPreset == 0 && !s.StretchWindow ) ) ? 1 : 0;
     WritePrivateProfileStringA( "Display", "DisplayMode", std::to_string( displayMode ).c_str(), ini.c_str() );
     static int s_lastWrittenDisplayMode = -1;
-    if ( s_lastWrittenDisplayMode != displayMode && zCOption::GetOptions() ) {
+    if ( s_lastWrittenDisplayMode != displayMode ) {
         s_lastWrittenDisplayMode = displayMode;
-        zSTRING section( "VIDEO" );
-        zSTRING defValue( displayMode == 1 ? "1" : "0" );
-        zCOption::GetOptions()->WriteString( section, "zStartupWindowed", defValue );
+        char gothicIniPath[MAX_PATH];
+        int dirLen = GetCurrentDirectoryA( MAX_PATH, gothicIniPath );
+        std::string gothicIni = std::string( gothicIniPath, dirLen ).append( "\\Gothic.ini" );
+        WritePrivateProfileStringA( "VIDEO", "zStartupWindowed", displayMode == 1 ? "1" : "0", gothicIni.c_str() );
     }
     WritePrivateProfileStringA( "Display", "ResolutionScale", std::to_string( s.ResolutionScalePercent ).c_str(), ini.c_str() );
     const auto storedAntiAliasing = GothicRendererSettings::AntiAliasingModeOrDefault(
@@ -8132,11 +8133,6 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
         s.DisplayFlip = true;
         s.LowLatency = false;
         s.StretchWindow = !windowedMode;
-        if ( zCOption::GetOptions() ) {
-            zSTRING section( "VIDEO" );
-            zSTRING defValue( windowedMode ? "1" : "0" );
-            zCOption::GetOptions()->WriteString( section, "zStartupWindowed", defValue );
-        }
         s.ResolutionScalePercent = std::clamp<int>(
             GetPrivateProfileIntStrictA( "Display", "ResolutionScale", ds.ResolutionScalePercent, ini ), 33, 200 );
         s.AntiAliasingMode = GothicRendererSettings::AntiAliasingModeOrDefault(
