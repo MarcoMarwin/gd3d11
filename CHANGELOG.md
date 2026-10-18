@@ -1,4 +1,9 @@
-## Build 278 (In Entwicklung)
+## Build 279 (In Entwicklung)
+- **Korrekturpush nach fehlgeschlagenem GitHub-Build von Build 278 (`zSTRING.h`):**
+  - Behebung des Compilerfehlers `C2280: 'zSTRING::zSTRING(const zSTRING &)': attempting to reference a deleted function` in `oCNPC.h`, `zCModel.h`, `zCParser.h` und `zBinkPlayer.cpp`.
+  - Rücknahme der in Build 278 eingefügten Löschung des Copy-Konstruktors (`= delete`) in `zSTRING.h`. Der Gothic-Heap ist bereits vollständig durch die Beseitigung des unsicheren `zCOption::WriteString`-Aufrufs in `GothicAPI.cpp` und das direkte Schreiben in die `Gothic.ini` vor Double-Frees geschützt.
+
+## Build 278
 - **Vollständige Stabilisierung des F11-Menüs & Behebung von Heap-Corruption-Abstürzen (`GothicAPI.cpp`, `zCOption.h`, `zSTRING.h`, `ImGuiShim.cpp`, `D3D11PFX_FSR3.cpp`, `D3D11Upscaling.cpp`):**
   - *Beseitigung der Gothic-Heap-Corruption (Double-Free `0xC0000005` in `Gothic2.exe`):*
     - Beim Ändern beliebiger Einstellungen im F11-Menü (wie dem Umschalten der Kantenglättung auf FSR 3 oder dem Setzen des Häkchens bei FPS-Limit) speichert das Menü automatisch die Einstellungen (`SaveMenuSettings`).
