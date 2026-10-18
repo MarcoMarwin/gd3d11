@@ -1,4 +1,14 @@
-## Build 279 (In Entwicklung)
+## Build 279
+- **Verstärkung der Wet-Ground-SSR-Materialreflexionen & farbneutrale Geometrie-Pfützen bei Nacht (`PS_PFX_WetGroundSSR.hlsl`):**
+  - *Sichtbare, realistische Bodenmaterial-Reflexionen:*
+    - Beseitigung der künstlichen Halbierung der SSR-Trefferzuverlässigkeit (`result.Weight = saturate(trace.confidence)` statt Quadrierung).
+    - Anpassung des Fresnel-Exponenten von kubisch `3.0f` auf quadratisch `2.0f` und Anhebung des Minimal-Fresnels von `0.085` auf `0.14` sowie des Blend-Multiplikators auf `3.00f`.
+    - Dadurch erhalten regennasse Straßen und Pflastersteine (z. B. `nw_city_pflasterstein_01` mit Wert 0.7) einen klaren, physikalisch glaubwürdigen Regenglanz (~30–35 % Deckkraft beim Gehen), ohne wie ein Pfützenspiegel zu wirken.
+  - *Farb- und Helligkeitsneutralisierung nächtlicher Pfützen-Spiegelungen:*
+    - Entfernung der extremen künstlichen Blau-Filterung (`ApplyAmbientNightTint` mit R: 0.50, G: 0.65, B: 1.00 und `nightCoolingFilter` mit B: 1.12 / R: 0.68) in `SamplePuddleWorldCubemap`.
+    - Farbneutrale Wiedergabe des echten bewölkten Gothic-Nachthimmels bei Regen ohne unnatürliche Cyan-/Neon-Verfärbung.
+    - Wiederherstellung des Mindest-Ambient-Floors für Geometrie (`nightVeilHaze` bei 0.052 Luma), sodass Gebäude-, Dach- und Fassadensilhouetten in Pfützen plastisch und klar lesbar bleiben, statt im Schwarz abzusaufen.
+    - Ausgewogene Nachtabdunklung (`targetDimming = 0.68` bei Regen), die den Nachthimmel dunkel hält und Überstrahlungen verhindert.
 - **Korrekturpush nach fehlgeschlagenem GitHub-Build von Build 278 (`zSTRING.h`):**
   - Behebung des Compilerfehlers `C2280: 'zSTRING::zSTRING(const zSTRING &)': attempting to reference a deleted function` in `oCNPC.h`, `zCModel.h`, `zCParser.h` und `zBinkPlayer.cpp`.
   - Rücknahme der in Build 278 eingefügten Löschung des Copy-Konstruktors (`= delete`) in `zSTRING.h`. Der Gothic-Heap ist bereits vollständig durch die Beseitigung des unsicheren `zCOption::WriteString`-Aufrufs in `GothicAPI.cpp` und das direkte Schreiben in die `Gothic.ini` vor Double-Frees geschützt.

@@ -858,7 +858,9 @@ float3 SamplePuddleWorldCubemap(float3 rayDirection, float3 wsPosition, float re
     // 2. Wassertrübung & atmosphärischer Bodendunst (Nebulöser Schleier):
     // Pfützen enthalten Bodensedimente und Schwebeteilchen; ein Mindestschleier bricht harte Kanten:
     float turbidityAmount = lerp(0.24f, 0.32f, rainWeight);
-    float3 hazeColor = lerp(WG_RainFogColor * 0.50f, float3(0.08f, 0.10f, 0.13f), 0.35f);
+    float nightAmount = GetAmbientNightWeight();
+    // Dunstfarbe passt sich nachts an die Dunkelheit an (verhindert milchig-helles Glühen im Dunkeln):
+    float3 hazeColor = WG_RainFogColor * 0.50f * lerp(1.0f, 0.35f, nightAmount);
     float3 cubeColor = lerp(
         rawCubeReflection,
         max(rawCubeReflection * 0.70f, hazeColor),
@@ -870,31 +872,25 @@ float3 SamplePuddleWorldCubemap(float3 rayDirection, float3 wsPosition, float re
     float postRainSaturation = lerp(0.68f, 1.0f, rainWeight);
     cubeColor = lerp(float3(cubeLuma, cubeLuma, cubeLuma), cubeColor, postRainSaturation);
 
-    // 4. Nachtdarstellung der Geometrie-Cubemap (kühler, atmosphärisch abgestimmt auf Gothic-Renderer):
-    // Bei Nacht muss die Cubemap die kühle, bläuliche Nachtbeleuchtung (Mondlicht) der Welt widerspiegeln:
-    float nightWeight = GetAmbientNightWeight();
+    // 4. Nachtdarstellung der Geometrie-Cubemap (klare Geometrie-Silhouetten, dezent kühl ohne Blaustich):
+    float nightWeight = nightAmount;
     if (nightWeight > 0.001f)
     {
-        // Kühle Nachtton-Transformation (Renderer-Standard: R 0.50, G 0.65, B 1.00):
-        // Eliminiert warme Gelb-/Brauntöne der Welttexturen in der Cubemap:
-        cubeColor = ApplyAmbientNightTint(cubeColor, nightWeight * 0.85f);
+        // Sanfte Nachtentsättigung: Neutralisiert grelle/warme Farben zu natürlichem Mondlicht:
+        float nightLuma = dot(cubeColor, float3(0.2126f, 0.7152f, 0.0722f));
+        cubeColor = lerp(cubeColor, float3(nightLuma, nightLuma, nightLuma), nightWeight * 0.25f);
 
-        // Kühle Farbbalance: Dämpft Rot/Grün und akzentuiert das kühle Gothic-Mondlicht (Blau/Cyan):
-        float3 nightCoolingFilter = lerp(float3(1.0f, 1.0f, 1.0f), float3(0.68f, 0.82f, 1.12f), nightWeight);
-        cubeColor *= nightCoolingFilter;
+        // Dezente kühle Farbbalance: Akzentuiert Gothic-Nachtatmosphäre ohne grellen Cyan-Blaustich:
+        float3 balancedNightCooling = lerp(float3(1.0f, 1.0f, 1.0f), float3(0.78f, 0.88f, 1.05f), nightWeight);
+        cubeColor *= balancedNightCooling;
 
-        // Nächtliche Dunstfarbe (abgestimmt auf Renderer nightRainVeilColor: 0.12, 0.18, 0.27):
-        // Bei Regen subtiler Dunst (0.20), nach dem Regen geheimnisvoller Bodendunst (0.35):
-        float3 nightVeilHaze = float3(0.045f, 0.065f, 0.100f);
-        float nightHazeAmount = nightWeight * lerp(0.35f, 0.20f, rainWeight);
+        // Nächtliche Dunstfarbe & Geometrie-Floor (hält Gebäude- & Fassadenkonturen in der Pfütze klar lesbar):
+        float3 nightVeilHaze = float3(0.045f, 0.052f, 0.065f);
+        float nightHazeAmount = nightWeight * lerp(0.28f, 0.18f, rainWeight);
         cubeColor = lerp(cubeColor, max(cubeColor * 0.85f, nightVeilHaze), nightHazeAmount);
 
-        // Wetterabhängige Nachtabdunklung:
-        // - Während es regnet (rainWeight -> 1, rainclouds.dds aktiv): Wolkendecke leuchtet diffus
-        //   und erzeugt in Pfützen klaren Kontrast gegen dunkle Gebäude-/Baum-Silhouetten (0.85).
-        // - Nach dem Regen (rainWeight -> 0, Wolkendecke verzieht sich): Der Nachthimmel ist sehr dunkel;
-        //   Pfützen kehren nahtlos zum tiefen, dunklen Nacht-Look zurück (0.50), passend zum dunklen Gothic-Himmel.
-        float targetDimming = lerp(0.50f, 0.85f, rainWeight);
+        // Ausgewogene Nachtabdunklung: Hält den Himmel dunkel und verleiht Gebäudesilhouetten volle Plastizität:
+        float targetDimming = lerp(0.45f, 0.68f, rainWeight);
         float nightDimming = lerp(1.0f, targetDimming, nightWeight);
         cubeColor *= nightDimming;
     }
@@ -966,7 +962,7 @@ WetMaterialReflectionTrace TraceWetMaterialSSR(
                 reflectedDepth,
                 reflectedUV);
             result.Color = screenSpaceReflection;
-            result.Weight = trace.confidence * trace.confidence;
+            result.Weight = saturate(trace.confidence);
         }
     }
 
@@ -1299,11 +1295,11 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
             surfaceColor,
             0.82f);
         float materialFresnelBase = pow(
-            1.0f - saturate(dot(-viewRay, materialWetNormal)), 3.0f);
-        float materialFresnel = lerp(0.085f, 0.28f, materialFresnelBase);
+            1.0f - saturate(dot(-viewRay, materialWetNormal)), 2.0f);
+        float materialFresnel = lerp(0.14f, 0.38f, materialFresnelBase);
         materialReflectionBlend = saturate(
             materialWetMask * materialReflection.Weight
-            * materialFresnel * WG_Strength * 2.60f)
+            * materialFresnel * WG_Strength * 3.00f)
             * (1.0f - footCavityPresence * 0.95f);
         composedColor = lerp(
             composedColor,
