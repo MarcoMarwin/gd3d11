@@ -5170,6 +5170,7 @@ LRESULT GothicAPI::OnWindowMessage( HWND hWnd, UINT msg, WPARAM wParam, LPARAM l
     // are not a safe point for dismantling renderer-owned world state.
     if ( msg == WM_CLOSE ) {
         Engine::OnShutDown();
+        ExitProcess( 0 );
     }
 
     if ( Engine::IsShuttingDown() ) {

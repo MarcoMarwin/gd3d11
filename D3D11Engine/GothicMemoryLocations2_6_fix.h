@@ -104,6 +104,7 @@ struct GothicMemoryLocations {
 
     struct CGameManager {
         static const unsigned int ExitGame = 0x00425780;
+        static const unsigned int Done = 0x004254E0;
     };
 
     struct zCOption {

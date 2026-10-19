@@ -323,7 +323,7 @@ float PLS_SampleShadowCube(
     }
 
     // No occluder in the source footprint: preserve the unshadowed light exactly.
-    if ( blockerCount < 0.5f )
+    if ( blockerCount <= 0.001f )
         return 1.0f;
 
     float averageBlockerDepth = blockerDepthSum / blockerCount;
@@ -351,6 +351,8 @@ float PLS_SampleShadowCube(
     }
 
     float finalShadow = shd / PLS_SHADOW_BLUR_COUNT;
+    float blockerWeight = saturate( blockerCount * 0.5f );
+    finalShadow = lerp( 1.0f, finalShadow, blockerWeight );
 
     // Shadow Distance Fading
     // Calculate how far we are through the light's actual range (0.0 to 1.0)
@@ -461,7 +463,7 @@ float PLS_SampleShadowCubeArray(
         }
     }
 
-    if ( blockerCount < 0.5f )
+    if ( blockerCount <= 0.001f )
         return 1.0f;
 
     float averageBlockerDepth = blockerDepthSum / blockerCount;
@@ -484,6 +486,8 @@ float PLS_SampleShadowCubeArray(
     }
 
     float finalShadow = shd / PLS_SHADOW_BLUR_COUNT;
+    float blockerWeight = saturate( blockerCount * 0.5f );
+    finalShadow = lerp( 1.0f, finalShadow, blockerWeight );
 
     // Shadow Distance Fading
     float distanceToLight = length(wsPosition - lightPosWorld);

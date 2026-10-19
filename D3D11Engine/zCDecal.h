@@ -23,4 +23,25 @@ public:
         int alphaFunc = GetDecalSettings()->DecalMaterial->GetAlphaFunc();
         return alphaFunc == zMAT_ALPHA_FUNC_NONE || alphaFunc == zMAT_ALPHA_FUNC_TEST;
     }
+
+    float GetDecalTexAniFPS() {
+        DecalSettings* settings = GetDecalSettings();
+        if ( settings && settings->DecalMaterial ) {
+            zCTexAniCtrl* ctrl = settings->DecalMaterial->GetTexAniCtrl();
+            if ( ctrl ) {
+                return ctrl->AniFPS * 1000.0f;
+            }
+        }
+        return 0.0f;
+    }
+
+    void SetDecalTexAniFPS( float fps ) {
+        DecalSettings* settings = GetDecalSettings();
+        if ( settings && settings->DecalMaterial ) {
+            zCTexAniCtrl* ctrl = settings->DecalMaterial->GetTexAniCtrl();
+            if ( ctrl ) {
+                ctrl->AniFPS = fps * 0.001f;
+            }
+        }
+    }
 };

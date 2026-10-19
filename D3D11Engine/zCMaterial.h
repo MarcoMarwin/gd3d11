@@ -11,7 +11,7 @@ const int zMAT_GROUP_WATER = 5;
 const int zMAT_GROUP_SNOW = 6;
 
 class zCTexAniCtrl {
-private:
+public:
     int	AniChannel;
     float ActFrame;
     float AniFPS;
@@ -100,19 +100,30 @@ public:
         if ( texture ) {
             unsigned char flags = *reinterpret_cast<unsigned char*>(reinterpret_cast<DWORD>(texture) + GothicMemoryLocations::zCTexture::Offset_Flags);
             if ( flags & GothicMemoryLocations::zCTexture::Mask_FlagIsAnimated ) {
-                int animationChannel = *reinterpret_cast<int*>(reinterpret_cast<DWORD>(this) + GothicMemoryLocations::zCMaterial::Offset_TexAniCtrl);
+                zCTexAniCtrl* ctrl = GetTexAniCtrl();
+                int animationChannel = ctrl ? ctrl->AniChannel : 0;
                 int animationFrames = reinterpret_cast<int*>(reinterpret_cast<DWORD>(texture) + GothicMemoryLocations::zCTexture::Offset_AniFrames)[animationChannel];
                 if ( animationFrames <= 0 )
                     return texture;
 
+                // Read activeAnimationFrame from this material's local animation controller
+                // so multiple materials sharing the same base texture do not stomp each other's active frame index.
+                int activeAnimationFrame = 0;
+                if ( ctrl ) {
+                    activeAnimationFrame = static_cast<int>(ctrl->ActFrame);
+                } else {
+                    activeAnimationFrame = reinterpret_cast<int*>(reinterpret_cast<DWORD>(texture) + GothicMemoryLocations::zCTexture::Offset_ActAniFrame)[animationChannel];
+                }
+                if ( activeAnimationFrame < 0 ) activeAnimationFrame = 0;
+                activeAnimationFrame %= animationFrames;
+
                 zCTexture* tex = texture;
-                int activeAnimationFrame = reinterpret_cast<int*>(reinterpret_cast<DWORD>(texture) + GothicMemoryLocations::zCTexture::Offset_ActAniFrame)[animationChannel];
                 for ( int i = 0; i < activeAnimationFrame; ++i ) {
-                    zCTexture* activeAnimationFrame = reinterpret_cast<zCTexture**>(reinterpret_cast<DWORD>(tex) + GothicMemoryLocations::zCTexture::Offset_NextFrame)[animationChannel];
-                    if ( !activeAnimationFrame )
+                    zCTexture* nextFrame = reinterpret_cast<zCTexture**>(reinterpret_cast<DWORD>(tex) + GothicMemoryLocations::zCTexture::Offset_NextFrame)[animationChannel];
+                    if ( !nextFrame )
                         return tex;
 
-                    tex = activeAnimationFrame;
+                    tex = nextFrame;
                 }
                 return tex;
             }

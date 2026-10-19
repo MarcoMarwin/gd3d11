@@ -1,3 +1,35 @@
+## Build 281
+- **Individuelle Texturanimations-Geschwindigkeiten für Decals (`decalTexAniFPS`) (`zCDecal.h`, `zCMaterial.h`, `D3D11GraphicsEngine.cpp`):**
+  - *Spacer- und ZenGin-getreue Animationsgeschwindigkeit pro Decal:*
+    - Decals (wie z. B. Kerzenlichter, Fackeln, Laternen oder magische Effekte mit `_A0` bis `_A15` TGA-Sequenzen) besitzen im Spacer die Eigenschaft `decalTexAniFPS`, welche die Bildwechselrate pro Sekunde festlegt.
+    - Im GD3D11 wurden bisher alle sichtbaren Decals mit derselben Basistextur in einen einzigen Instanz-Batch geworfen und starr im Gleichschritt mit dem Bild des allerletzten ausgewerteten Decals gerendert. Individuelle Geschwindigkeiten und Phasen wurden ignoriert.
+  - *Material-lokale Frame-Auflösung (`zCMaterial::GetCurrentTexture()`):*
+    - In `zCMaterial.h` liest `GetCurrentTexture()` das aktive Frame nun direkt aus dem materialspezifischen Controller `ctrl->ActFrame` ab, anstatt aus dem global geteilten `zCTexture`-Slot `Offset_ActAniFrame`. Dadurch überschreiben sich mehrere gleichzeitig sichtbare Kerzen/Flammen mit unterschiedlichen Geschwindigkeiten nicht mehr gegenseitig.
+  - *Instanz-Bündelung nach aktivem Frame (`D3D11GraphicsEngine::DrawDecalList`):*
+    - `DecalInstance` speichert nun das exakt für dieses Decal ermittelte Frame (`texture`) sowie den `alphaFunc`.
+    - Vor dem Upload in den `DecalInstancingBuffer` werden alle Instanzen stabil nach Renderzustand und dem spezifischen aktiven Frame sortiert (`std::stable_sort`).
+    - Decals im selben Animationsframe werden weiterhin mit maximaler GPU-Performance als ein einziger `DrawIndexedInstanced`-Aufruf gebündelt gerendert. Decals mit anderer Geschwindigkeit oder in einem anderen Frame laufen unabhängig in ihrem eigenen Batch.
+    - Vollständig transparente Decals (`alphaPart == 0`) werden bereits in der Sammelschleife verworfen.
+    - `zCDecal` stellt nun komfortable Getter und Setter für `GetDecalTexAniFPS()` und `SetDecalTexAniFPS()` bereit.
+- **Flackerfreie Pointlights und Pointlight-Schatten unter FSR 3 & Upscaling (`ForwardPlusLighting.hlsl`, `CS_TiledShading.hlsl`, `PointLightShadows.h`, `D3D11TiledDeferredShading.cpp`, `D3D11LegacyDeferredShading.cpp`):**
+  - *Kompensation des Subpixel-Kamerajitterns bei der Cluster- und Kachelzuordnung:*
+    - FSR 3 und TAA jittern die Kameraprojektion pro Frame im Subpixelbereich. In `ForwardPlusLighting.hlsl` und `CS_TiledShading.hlsl` wurden Kachelkoordinaten (`tileX`, `tileY`) bisher direkt aus den jitterbehafteten Bildschirmkoordinaten berechnet, während `CS_LightCulling.hlsl` unjitterte Kachelfrustums erzeugt.
+    - An Kachelgrenzen sprangen Pixel dadurch von Frame zu Frame zwischen zwei Kacheln hin und her, wodurch Lichter an Kachelrändern mit voller Bildwiederholrate flackerten (besonders ausgeprägt bei niedrigeren Auflösungsskalen wie Balanced/Performance).
+    - Durch die Subtraktion des normalisierten Subpixel-Offsets (`SQ_JitterOffset * FP_ViewportSize` bzw. `JitterOffset * ViewportSize`) werden Pixel vor der Kachelindexierung und Tiefenrekonstruktion exakt entjittert. Die Kachel- und Clusterzuordnung bleibt über alle Frames hinweg felsenfest stabil.
+  - *Beseitigung der PCSS-Blocker-Schwellenwertklippe in `PointLightShadows.h`:*
+    - Sowohl bei Cube- als auch Cube-Array-Schatten erzeugte `if (blockerCount < 0.5f) return 1.0f;` bei subpixelbedingtem Antasten eines Schattenwerfers harte Sprünge zwischen 100 % Licht und Teilbeschattung.
+    - Die Erkennung nutzt nun einen sauberen Early-Out (`blockerCount <= 0.001f`) bei freier Sicht und blendet den Schattenfaktor an Occluder-Kanten weich über die Blocker-Konfidenz ein (`float blockerWeight = saturate(blockerCount * 0.5f); finalShadow = lerp(1.0f, finalShadow, blockerWeight);`).
+    - Stroboskopartiges Flimmern an Kanten dynamischer und statischer Punktlicht-Schatten wird dadurch physikalisch sauber und performant ohne zusätzlichen Rechenaufwand eliminiert.
+  - *Bereinigung wirkungsloser FSR-3-Schatten-Overrides:*
+    - Entfernung der früheren künstlichen Aufblähung der Schattenschärfe (`minimumTemporalShadowSoftness`, `temporalPointlightFilterScale`) bei FSR 3 < 100 % in `D3D11LegacyDeferredShading.cpp` und `D3D11TiledDeferredShading.cpp`. Diese hatte den Suchradius künstlich vergrößert und das Kantenflackern bei niedrigen FSR-3-Qualitätsstufen noch verstärkt.
+    - Die allgemeine Schieberegler-Logik `settings.PointlightShadowSoftness * 2.0f` bleibt in allen Modi (Forward+, Tiled Deferred, Legacy Deferred) vollständig unangetastet.
+- **Universeller Fast-Exit & Beendigungs-Stabilisierung (`CGameManager.h`, `GothicMemoryLocations2_6_fix.h`, `HookedFunctions.h`, `GothicAPI.cpp`):**
+  - *Absturzsicherer Exit über das Spielmenü (`CGameManager::Done`):*
+    - Das Beenden über das Haupt- oder Pausemenü (Esc -> *Spiel beenden*) ruft in ZenGin `CGameManager::Done()` (`0x004254E0`) auf. Bisher war lediglich der von Daedalus-Skripten genutzte Call `ExitGame()` (`0x00425780`) gehookt, wodurch der reguläre Menü-Exit ungebremst in ZenGins fehlerhafte Deallokation lief und sporadisch Access Violations bei `0x0053BA93` (`zCArray::Empty` in `DisposeWorld`) oder `0x0059598A` (bereits zerstörter `zsound`-Zeiger) auslöste.
+    - `CGameManager::Done()` ist nun fest mit einem Detour-Hook versehen, welcher vor dem Prozessende geordnet `Engine::OnShutDown()` aufruft (joined Render- und Worker-Threads, flasht alle Log-Streams) und anschließend per `ExitProcess(0)` den fehlerhaften nativen ZenGin-World-Teardown umgeht.
+  - *Absicherung des Fenster-Schließens (`WM_CLOSE`):*
+    - Bei Beendigung via Windows-Fenster (Alt+F4 oder Fensterkreuz) wird nach `Engine::OnShutDown()` in `GothicAPI::OnWindowMessage` nun ebenfalls direkt `ExitProcess(0)` aufgerufen, sodass keine unkontrollierten `WM_DESTROY`-Teardowns mehr auftreten können.
+
 ## Build 280
 - **Flackerfreie Kontakt-Umgebungsverdeckung (XeGTAO) für NPCs & Spielfiguren (`CS_PFX_XeGTAO.hlsl`, `XeGTAO.hlsli`, `PS_PFX_AOComposite.hlsl`):**
   - *Beseitigung des Texturflackerns auf animierten Charakteren:*

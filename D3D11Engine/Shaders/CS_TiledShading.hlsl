@@ -52,7 +52,8 @@ TextureCubeArray TX_DynamicShadowCubeArray : register( t12 );
 TextureCubeArray TX_StaticLowShadowCubeArray : register( t20 );
 
 float3 VSPositionFromDepth( float depth, uint2 pixelCoord ) {
-    return ReconstructVSPositionFromDepthReverseZInfinite( depth, pixelCoord, ViewportSize, ProjParams.xy );
+    float2 texcoord = (float2( pixelCoord ) + 0.5f) / ViewportSize - JitterOffset;
+    return ReconstructVSPositionFromDepthReverseZInfinite( depth, texcoord, ProjParams.xy );
 }
 
 
@@ -85,8 +86,9 @@ void CSMain( uint3 groupID : SV_GroupID, uint3 threadID : SV_GroupThreadID, uint
     float3 wsNormal = normalize( mul( float4( normal, 0 ), InvView ).xyz );
 
     // Find the cluster for this pixel.
-    uint tileX = pixelCoord.x / TILE_SIZE;
-    uint tileY = pixelCoord.y / TILE_SIZE;
+    float2 unjitteredPixelCoord = float2( pixelCoord ) - JitterOffset * ViewportSize;
+    uint tileX = min( (uint)max( 0.0f, unjitteredPixelCoord.x ) / TILE_SIZE, NumTilesX - 1u );
+    uint tileY = (uint)max( 0.0f, unjitteredPixelCoord.y ) / TILE_SIZE;
     uint tileIndex = tileY * NumTilesX + tileX;
     float zView = abs( vsPosition.z );
     float zSliceT = log2( max( zView, ClusterNearZ ) / ClusterNearZ )

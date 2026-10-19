@@ -408,6 +408,7 @@ XRESULT D3D11TiledDeferredShading::DrawPointlightLights(
         {
             auto& proj = Engine::GAPI->GetProjectionMatrix();
             shadeCB.ProjParams = float4( 1.0f / proj._11, 1.0f / proj._22, proj._43, proj._33 );
+            shadeCB.JitterOffset = float2( proj._13 * 0.5f, -proj._23 * 0.5f );
         }
         shadeCB.LimitLightIntensity = settings.LimitLightIntesity ? 1 : 0;
         shadeCB.NumTilesX = numTilesX;
@@ -482,22 +483,7 @@ D3D11TiledDeferredShading::CullResult D3D11TiledDeferredShading::CullLights(
     auto graphicsEngine = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
     auto _ = graphicsEngine->RecordGraphicsEvent( GE_NAME( "CullLights" ) );
     auto& settings = Engine::GAPI->GetRendererState().RendererSettings;
-    const bool fsr3TemporalShadows = settings.Upscaler == GothicRendererSettings::UPSCALER_FSR_3
-        && settings.AntiAliasingMode == GothicRendererSettings::AA_FSR3
-        && settings.ResolutionScalePercent < 100;
-    const bool temporalPointlightShadows = fsr3TemporalShadows;
-    const float pointlightRenderScale = fsr3TemporalShadows
-        ? std::clamp( static_cast<float>(settings.ResolutionScalePercent) * 0.01f, 0.33f, 1.0f )
-        : 1.0f;
-    const float temporalPointlightFilterScale = fsr3TemporalShadows
-        ? std::clamp( 1.0f / std::sqrt(pointlightRenderScale), 1.0f, 1.75f )
-        : 1.0f;
-    const float minimumTemporalShadowSoftness = temporalPointlightShadows
-        ? 0.35f * temporalPointlightFilterScale
-        : 0.0f;
-    const float shadowFadeStartRatio = fsr3TemporalShadows
-        ? std::clamp( 0.65f + (pointlightRenderScale - 0.5f) * 0.20f, 0.65f, 0.75f )
-        : 0.75f;
+    const float shadowFadeStartRatio = 0.75f;
     auto& context = graphicsEngine->GetContext();
 
     XMMATRIX viewRaw = Engine::GAPI->GetViewMatrixXM();
@@ -617,8 +603,7 @@ D3D11TiledDeferredShading::CullResult D3D11TiledDeferredShading::CullLights(
         tl.ShadowStrength = shadowDistanceFade;
         tl.IsIndoor = light->IsIndoorVob ? 1.0f : 0.0f;
         tl.IgnoreIndoorOutdoorLimit = light->IgnoreIndoorOutdoorLimit ? 1.0f : 0.0f;
-        tl.ShadowSoftness = std::max(
-            settings.PointlightShadowSoftness * 2.0f, minimumTemporalShadowSoftness );
+        tl.ShadowSoftness = settings.PointlightShadowSoftness * 2.0f;
         tl.ShadowFilterMode = static_cast<uint32_t>( settings.GetPointlightShadowKernelQuality() );
         // The flag also controls pointlight-shadow reception on NPCs. Static
         // and world geometry still samples the persistent pointlight map.

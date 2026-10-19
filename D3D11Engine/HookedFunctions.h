@@ -61,6 +61,7 @@ typedef unsigned long( __thiscall* zCOptionReadDWORD )(void*, zSTRING const&, ch
 typedef void( __thiscall* zCViewBlitText )(void*);
 typedef void( __thiscall* zCViewPrint )(void*, int, int, const zSTRING&);
 typedef int( __thiscall* CGameManagerExitGame )(void*);
+typedef void( __thiscall* CGameManagerDone )(void*);
 typedef const zSTRING* (__thiscall* zCVisualGetFileExtension)(void*, int);
 typedef void( __thiscall* zCWorldDisposeVobs )(void*, zCTree<zCVob>*);
 typedef void( __thiscall* oCSpawnManagerSpawnNpc )(void*, oCNPC*, const XMFLOAT3&, float);
@@ -168,6 +169,7 @@ struct HookedFunctionInfo {
     zCCamera__UpdateViewport original_zCCamera__UpdateViewport = reinterpret_cast<zCCamera__UpdateViewport>(GothicMemoryLocations::zCCamera::UpdateViewport);
 #ifdef BUILD_GOTHIC_2_6_fix
     CGameManagerExitGame original_CGameManagerExitGame = reinterpret_cast<CGameManagerExitGame>(GothicMemoryLocations::CGameManager::ExitGame);
+    CGameManagerDone original_CGameManagerDone = reinterpret_cast<CGameManagerDone>(GothicMemoryLocations::CGameManager::Done);
 #endif
     //GenericThiscall original_zCWorldDisposeWorld = reinterpret_cast<GenericThiscall>(GothicMemoryLocations::zCWorld::DisposeWorld);
     zCWorldDisposeVobs original_zCWorldDisposeVobs = reinterpret_cast<zCWorldDisposeVobs>(GothicMemoryLocations::zCWorld::DisposeVobs);

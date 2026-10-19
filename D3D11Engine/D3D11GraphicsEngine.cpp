@@ -12031,6 +12031,8 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
 
     struct DecalInstance {
         zCMaterial* material;
+        zCTexture* texture;
+        int alphaFunc;
         XMFLOAT4X4 worldView;
         bool ignoreDayLight;
     };
@@ -12065,6 +12067,11 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
             continue;  // Only allow no alpha or alpha test
 
         if ( !lighting ) {
+            const auto alphaPart = (material->GetColor() >> 24);
+            if ( alphaPart == 0 ) {
+                continue;  // Don't render fully transparent decals
+            }
+
             // Only keep decals with a supported blend mode (matches the draw-time switch below)
             switch ( alphaFunc ) {
             case zMAT_ALPHA_FUNC_BLEND:
@@ -12159,6 +12166,8 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
 
         DecalInstance inst;
         inst.material = material;
+        inst.texture = texture;
+        inst.alphaFunc = alphaFunc;
         inst.ignoreDayLight = d->GetDecalSettings()->IgnoreDayLight != FALSE;
         XMStoreFloat4x4( &inst.worldView, view * world * offset * scale );
         instances.push_back( inst );
@@ -12167,6 +12176,29 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
     if ( instances.empty() ) {
         return;
     }
+
+    // Group instances by render state and active frame texture so that all decals
+    // on the same frame can be rendered together in optimal instanced batches.
+    std::stable_sort( instances.begin(), instances.end(), []( const DecalInstance& a, const DecalInstance& b ) {
+        if ( a.alphaFunc != b.alphaFunc )
+            return a.alphaFunc < b.alphaFunc;
+        if ( a.ignoreDayLight != b.ignoreDayLight )
+            return a.ignoreDayLight < b.ignoreDayLight;
+        if ( a.texture != b.texture )
+            return a.texture < b.texture;
+
+        DWORD colA = a.material ? a.material->GetColor() : 0;
+        DWORD colB = b.material ? b.material->GetColor() : 0;
+        if ( colA != colB )
+            return colA < colB;
+
+        DWORD flagsA = a.material ? a.material->GetFlags() : 0;
+        DWORD flagsB = b.material ? b.material->GetFlags() : 0;
+        if ( flagsA != flagsB )
+            return flagsA < flagsB;
+
+        return false;
+    } );
 
     // upload instance data
     const size_t neededBytes = instances.size() * sizeof( XMFLOAT4X4 );
@@ -12234,14 +12266,9 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
 
     for ( size_t i = 0; i < instances.size(); ) {
         auto material = instances[i].material;
-
-        if ( !lighting ) {
-            const auto alphaPart = (material->GetColor() >> 24);
-            if ( alphaPart == 0 ) {
-                i++;
-                continue;  // Don't render fully transparent decals
-            }
-        }
+        auto texture = instances[i].texture;
+        int alphaFunc = instances[i].alphaFunc;
+        bool ignoreDayLight = instances[i].ignoreDayLight;
 
         const auto& firstMatName = material->__GetName();
         std::string_view firstMaterialName = { firstMatName.ToChar(), firstMatName.Length() };
@@ -12252,31 +12279,22 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
             if ( materialName != firstMaterialName ) {
                 break;
             }
-            // Unnamed materials may share a batch when their render state matches.
-            if ( material->GetColor() != instances[i].material->GetColor()
-                || material->GetAniTexture() != instances[i].material->GetAniTexture()
-                || material->GetFlags() != instances[i].material->GetFlags()
-                || instances[start].ignoreDayLight != instances[i].ignoreDayLight) {
+            if ( instances[i].texture != texture
+                || instances[i].alphaFunc != alphaFunc
+                || instances[i].ignoreDayLight != ignoreDayLight
+                || material->GetColor() != instances[i].material->GetColor()
+                || material->GetFlags() != instances[i].material->GetFlags() ) {
                 break;
             }
             ++i;
         }
         const unsigned int count = static_cast<unsigned int>(i - start);
 
-        zCTexture* texture = material->GetTexture();
-        int alphaFunc = material->GetAlphaFunc();
-        if ( alphaFunc == zMAT_ALPHA_FUNC_MAT_DEFAULT ) {
-            alphaFunc = zMAT_ALPHA_FUNC_BLEND;
-            if ( !texture->HasAlphaChannel() ) {
-                alphaFunc = zMAT_ALPHA_FUNC_NONE;
-            }
-        }
-
         if ( !lighting ) {
-            const float lightingScale = instances[start].ignoreDayLight ? 1.0f : ambientDecalLightingScale;
+            const float lightingScale = ignoreDayLight ? 1.0f : ambientDecalLightingScale;
             if ( lastLightingScale != lightingScale ) {
                 gacb.GA_LightingScale = lightingScale;
-                gacb.GA_LightingTint = instances[start].ignoreDayLight
+                gacb.GA_LightingTint = ignoreDayLight
                     ? float3( 1.0f, 1.0f, 1.0f )
                     : ambientDecalLightingTint;
                 psBufGAI.Update( &gacb );

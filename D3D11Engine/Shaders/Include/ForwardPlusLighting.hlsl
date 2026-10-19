@@ -130,8 +130,9 @@ float3 FP_ComputePointLighting(
     float2 screenPos, float twoSidedBacklitMaterial, float npcMaterial,
     float vegetationBacklitMask )
 {
-    uint tileX = (uint)screenPos.x / FP_TILE_SIZE;
-    uint tileY = (uint)screenPos.y / FP_TILE_SIZE;
+    float2 unjitteredScreenPos = screenPos - SQ_JitterOffset * FP_ViewportSize;
+    uint tileX = min( (uint)max( 0.0f, unjitteredScreenPos.x ) / FP_TILE_SIZE, FP_NumTilesX - 1u );
+    uint tileY = (uint)max( 0.0f, unjitteredScreenPos.y ) / FP_TILE_SIZE;
     uint tileIndex = tileY * FP_NumTilesX + tileX;
     float zView = abs( vsPosition.z );
     float zSliceT = log2( max( zView, FP_ClusterNearZ ) / FP_ClusterNearZ )

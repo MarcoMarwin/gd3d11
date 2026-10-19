@@ -23,22 +23,7 @@ XRESULT D3D11LegacyDeferredShading::DrawPointlightLights(
     auto _ = graphicsEngine->RecordGraphicsEvent( GE_NAME( "LegacyPointlightLights" ) );
     auto& context = graphicsEngine->GetContext();
     auto& settings = Engine::GAPI->GetRendererState().RendererSettings;
-    const bool fsr3TemporalShadows = settings.Upscaler == GothicRendererSettings::UPSCALER_FSR_3
-        && settings.AntiAliasingMode == GothicRendererSettings::AA_FSR3
-        && settings.ResolutionScalePercent < 100;
-    const bool temporalPointlightShadows = fsr3TemporalShadows;
-    const float pointlightRenderScale = fsr3TemporalShadows
-        ? std::clamp( static_cast<float>(settings.ResolutionScalePercent) * 0.01f, 0.33f, 1.0f )
-        : 1.0f;
-    const float temporalPointlightFilterScale = fsr3TemporalShadows
-        ? std::clamp( 1.0f / std::sqrt(pointlightRenderScale), 1.0f, 1.75f )
-        : 1.0f;
-    const float minimumTemporalShadowSoftness = temporalPointlightShadows
-        ? 0.35f * temporalPointlightFilterScale
-        : 0.0f;
-    const float shadowFadeStartRatio = fsr3TemporalShadows
-        ? std::clamp( 0.65f + (pointlightRenderScale - 0.5f) * 0.20f, 0.65f, 0.75f )
-        : 0.75f;
+    const float shadowFadeStartRatio = 0.75f;
 
     XMMATRIX view = Engine::GAPI->GetViewMatrixXM();
     Engine::GAPI->SetViewTransformXM( view );
@@ -136,8 +121,7 @@ XRESULT D3D11LegacyDeferredShading::DrawPointlightLights(
         float dist;
         XMStoreFloat( &dist, XMVector3Length( XMLoadFloat3( plcb.Pl_PositionWorld.toXMFLOAT3() ) - Engine::GAPI->GetCameraPositionXM() ) );
 
-        plcb.PL_ShadowSoftness = std::max(
-            settings.PointlightShadowSoftness * 2.0f, minimumTemporalShadowSoftness );
+        plcb.PL_ShadowSoftness = settings.PointlightShadowSoftness * 2.0f;
         plcb.PL_ShadowFilterMode = static_cast<uint32_t>( settings.GetPointlightShadowKernelQuality() );
         // Dynamic pointlight shadows also control shadow reception on NPCs.
         plcb.PL_ShadowFilterPad[0] = settings.UseDynamicPointlightNpcShadows() ? 0u : 1u;
