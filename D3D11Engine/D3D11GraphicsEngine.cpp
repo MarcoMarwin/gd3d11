@@ -10973,14 +10973,17 @@ DirectX::XMFLOAT3 D3D11GraphicsEngine::GetDynamicWorldCubemapCaptureOrigin() con
 
 /** Calculates projection origin for dynamic world cubemap:
  *  - Player near camera (<25m): Anchored at player position near ground (10cm above player origin, puddle surface level).
- *  - Freecam (MARVIN F6) / Detached camera (>25m from player): Follows the camera directly.
+ *  - Freecam (MARVIN F6 / detached camera): Follows the camera directly.
  */
 static XMVECTOR CalculateDynamicWorldCubemapOrigin() {
     XMVECTOR camPos = Engine::GAPI->GetCameraPositionXM();
+    if ( zCCamera::IsFreeLookActive() ) {
+        return camPos;
+    }
     if ( zCVob* player = Engine::GAPI->GetPlayerVob() ) {
         XMVECTOR playerPos = player->GetPositionWorldXM();
         float distToPlayerSq = XMVectorGetX( XMVector3LengthSq( camPos - playerPos ) );
-        // 25 meters (2500 units): maximum 3rd-person zoom is ~12-15m, anything beyond is Freecam / detached camera
+        // 25 meters (2500 units): maximum 3rd-person zoom is ~12-15m, anything beyond is detached camera
         if ( distToPlayerSq < 2500.0f * 2500.0f ) {
             return XMVectorAdd( playerPos, XMVectorSet( 0.0f, 10.0f, 0.0f, 0.0f ) );
         }

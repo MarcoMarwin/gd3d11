@@ -27,6 +27,7 @@
 #include "ConstantBufferStructs.h"
 #include "GothicAPI.h"
 #include "zCVob.h"
+#include "zCCamera.h"
 #include "GSky.h"
 
 namespace {
@@ -185,22 +186,23 @@ XRESULT D3D11PfxRenderer::RenderMotionBlur(
 
     // Automatic Camera Mode and Hero Detection:
     zCVob* player = Engine::GAPI->GetPlayerVob();
-    if ( player ) {
+    bool isFreecam = zCCamera::IsFreeLookActive();
+    if ( player && !isFreecam ) {
         XMVECTOR playerPos = player->GetPositionWorldXM();
         float distToPlayerSq = XMVectorGetX( XMVector3LengthSq( currentCamPosXM - playerPos ) );
 
         // Target chest height for hero proximity test:
         XMStoreFloat3( &cb.MB_HeroPosition, XMVectorAdd( playerPos, XMVectorSet( 0.0f, 90.0f, 0.0f, 0.0f ) ) );
 
-        if ( distToPlayerSq < 50.0f * 50.0f ) {
-            cb.MB_CameraMode = 1.0f; // 1st-person (full screen blur)
-        } else if ( distToPlayerSq > 2500.0f * 2500.0f ) {
-            cb.MB_CameraMode = 2.0f; // Freecam / detached camera (full screen blur)
+        if ( distToPlayerSq > 2500.0f * 2500.0f ) {
+            cb.MB_CameraMode = 2.0f; // Detached / distant cutscene camera (full 0% blur)
+        } else if ( distToPlayerSq < 80.0f * 80.0f ) {
+            cb.MB_CameraMode = 1.0f; // 1st-person / close aim view
         } else {
             cb.MB_CameraMode = 0.0f; // 3rd-person (hero protected from blurring)
         }
     } else {
-        cb.MB_CameraMode = 2.0f; // Freecam
+        cb.MB_CameraMode = 2.0f; // Freecam (MARVIN F6 or no player)
     }
 
     const INT2 resolution = engine->GetResolution();

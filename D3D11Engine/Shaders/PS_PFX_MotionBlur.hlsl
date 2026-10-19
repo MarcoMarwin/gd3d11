@@ -78,6 +78,14 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     int2 pixelCoord = int2(input.vPosition.xy);
 
     float3 centerScene = TX_Scene.Load(int3(pixelCoord, 0)).rgb;
+
+    // Camera Mode 2: Freecam (MARVIN F6 / detached camera):
+    // Completely disable motion blur for crystal-clear navigation, debugging and screenshots:
+    if (MB_CameraMode >= 1.5f)
+    {
+        return float4(centerScene, 1.0f);
+    }
+
     float centerDepth = TX_Depth.Load(int3(pixelCoord, 0)).r;
 
     float3 wsPos = float3(0.0f, 0.0f, 0.0f);
@@ -86,30 +94,42 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     // Convert UV velocity to pixel displacement, scaled by intensity:
     float2 pixelVel = velocityUV * MB_Resolution * MB_Intensity;
 
-    // Peripheral radial falloff: soften motion blur towards the screen center
-    // while preserving full dynamic velocity at the screen edges (foveal focus)
-    float2 normOffset = (uv - 0.5f) * 2.0f;
-    float radialDist = length(normOffset);
-    float radialFactor = lerp(0.25f, 1.0f, smoothstep(0.2f, 1.0f, radialDist));
-    pixelVel *= radialFactor;
-
-    // Automatic 3rd-person hero protection:
-    // If in 3rd person mode (MB_CameraMode < 0.5f), identify the player character and suppress blur
-    if (MB_CameraMode < 0.5f && centerDepth > 1e-7f)
+    // Camera Mode 1: First-Person / Close Aiming:
+    // Heavily dampen camera rotation blur (30% strength) and apply foveal reticle protection
+    // (0% blur in center up to 20% radius, smoothstep out to 70%) to prevent dizziness / kinetosis:
+    if (MB_CameraMode > 0.5f)
     {
-        float horizDist = length(wsPos.xz - MB_HeroPosition.xz);
-        float vertDist = abs(wsPos.y - MB_HeroPosition.y);
-        if (horizDist < 110.0f && vertDist < 130.0f)
+        pixelVel *= 0.30f;
+        float centerAimDist = length((uv - 0.5f) * 2.0f);
+        pixelVel *= smoothstep(0.20f, 0.70f, centerAimDist);
+    }
+    else
+    {
+        // Peripheral radial falloff: soften motion blur towards the screen center
+        // while preserving full dynamic velocity at the screen edges (foveal focus)
+        float2 normOffset = (uv - 0.5f) * 2.0f;
+        float radialDist = length(normOffset);
+        float radialFactor = lerp(0.25f, 1.0f, smoothstep(0.2f, 1.0f, radialDist));
+        pixelVel *= radialFactor;
+
+        // Automatic 3rd-person hero protection:
+        // In 3rd person mode (MB_CameraMode < 0.5f), identify the player character and suppress blur
+        if (centerDepth > 1e-7f)
         {
-            // Core cylinder (75 cm radius): absolute zero motion blur for crisp hero rendering
-            if (horizDist <= 75.0f)
+            float horizDist = length(wsPos.xz - MB_HeroPosition.xz);
+            float vertDist = abs(wsPos.y - MB_HeroPosition.y);
+            if (horizDist < 110.0f && vertDist < 130.0f)
             {
-                pixelVel = float2(0.0f, 0.0f);
-            }
-            else
-            {
-                // Smooth transition zone (75 cm to 110 cm)
-                pixelVel *= smoothstep(75.0f, 110.0f, horizDist);
+                // Core cylinder (75 cm radius): absolute zero motion blur for crisp hero rendering
+                if (horizDist <= 75.0f)
+                {
+                    pixelVel = float2(0.0f, 0.0f);
+                }
+                else
+                {
+                    // Smooth transition zone (75 cm to 110 cm)
+                    pixelVel *= smoothstep(75.0f, 110.0f, horizDist);
+                }
             }
         }
     }

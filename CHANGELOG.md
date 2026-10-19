@@ -1,3 +1,22 @@
+## Build 280
+- **Flackerfreie Kontakt-Umgebungsverdeckung (XeGTAO) für NPCs & Spielfiguren (`CS_PFX_XeGTAO.hlsl`, `XeGTAO.hlsli`, `PS_PFX_AOComposite.hlsl`):**
+  - *Beseitigung des Texturflackerns auf animierten Charakteren:*
+    - In `CS_PFX_XeGTAO.hlsl` wird für alle NPC-Pixel (`g_srcNpcMask > 0.5f`) der zeitliche Rauschindex auf `0` fixiert (`noiseIdx = isNpc ? 0u : g_GTAOConsts.NoiseIndex`). Dadurch rotieren die Sampling-Strahlen auf sich bewegenden Skelett-Meshes nicht mehr von Frame zu Frame, was das frühere hochfrequente Temporal-Flimmern vollständig eliminiert.
+  - *Aufhebung des Receiver-Bypass & Micro-Bias:*
+    - In `XeGTAO.hlsli` wurde der vormalige `skipReceiverAO`-Abbruch entfernt, sodass NPCs nicht mehr nur als Occluder für die Welt, sondern auch als vollwertige Receiver berechnet werden. Ein sanfter Tiefen-Bias (`viewspaceZ *= 0.99820`) schützt animierte Knickstellen und Mundwinkel vor Selbstbeschattungs-Artefakten.
+  - *Ausgewogene Komposition:*
+    - In `PS_PFX_AOComposite.hlsl` erhalten NPCs die berechnete Verdeckung mit einer harmonischen Stärke von 65 % der globalen AO. Augenhöhlen, Nasenflügel, Mundfalten, Kinnlade und Kleidungs-/Rüstungsfalten gewinnen sofort plastische 3D-Tiefe, ohne zu dunkel oder schmutzig zu wirken.
+- **Synchronisierte Kamera-Modi für Motion Blur & Geometrie-Cubemap (`D3D11GraphicsEngine.cpp`, `D3D11PfxRenderer.cpp`, `PS_PFX_MotionBlur.hlsl`):**
+  - *Saubere Engine-gestützte Freecam-Erkennung (`zCCamera::IsFreeLookActive()`):*
+    - Ersetzt die ungenaue 25-Meter-Distanzheuristik durch die direkte Auswertung des echten ZenGin-Engine-Flags `Var_FreeLook` (Adresse `0x008CE42C`).
+    - Marvin-Mode `F6` wird nun ab der ersten Millisekunde und bei 0 Metern Abstand sofort als Freecam erkannt.
+  - *Geometrie-Pfützen-Cubemap folgt sofort der freien Kamera (`CalculateDynamicWorldCubemapOrigin`):*
+    - Sobald Freecam aktiv ist, folgt der Reflexionsursprung unmittelbar der freien Kamera (`camPos`), anstatt bis zu 25 Meter stur am Helden verankert zu bleiben.
+  - *Kristallklares Bild in Freecam & schwindelfreie First-Person-View (`PS_PFX_MotionBlur.hlsl`):*
+    - **Freecam (`MB_CameraMode == 2`):** Vollständiger Early-Out (`0.0% Blur`, keine Rechenlast), optimal für Screenshots, Inspektionsflüge und Mod-Tests.
+    - **First-Person (`MB_CameraMode == 1`):** Reduziert den Rotations-Blur bei Kameradrehungen um 70 % (`pixelVel *= 0.30f`) und etabliert eine zentrale Foveal-Ruhezone (0 % Blur im Ziel-/Fadenkreuzbereich bis 20 % Radius, sanfter Übergang bis 70 %). Verhindert Schwindel und Kinetosis beim Bogen-/Armbrust-Zielen und Umschauen.
+    - **Third-Person (`MB_CameraMode == 0`):** Beibehaltung der vollen filmischen Randdynamik bei 100 % knackscharfem 3D-Heldenschutz (`horizDist <= 75.0f`).
+
 ## Build 279
 - **Verstärkung der Wet-Ground-SSR-Materialreflexionen & farbneutrale Geometrie-Pfützen bei Nacht (`PS_PFX_WetGroundSSR.hlsl`):**
   - *Sichtbare, realistische Bodenmaterial-Reflexionen:*

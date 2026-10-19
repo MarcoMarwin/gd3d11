@@ -57,33 +57,41 @@ void CSPrefilterDepths16x16( uint2 dispatchThreadID : SV_DispatchThreadID, uint2
 [numthreads( XE_GTAO_NUMTHREADS_X, XE_GTAO_NUMTHREADS_Y, 1 )]
 void CSGTAOLow( uint2 pixCoord : SV_DispatchThreadID )
 {
-    XeGTAO_MainPass( pixCoord, 1, 2, SpatioTemporalNoise( pixCoord, g_GTAOConsts.NoiseIndex ), LoadNormal( pixCoord ),
+    bool isNpc = g_srcNpcMask.Load( int3( pixCoord, 0 ) ) > 0.5f;
+    uint noiseIdx = isNpc ? 0u : g_GTAOConsts.NoiseIndex;
+    XeGTAO_MainPass( pixCoord, 1, 2, SpatioTemporalNoise( pixCoord, noiseIdx ), LoadNormal( pixCoord ),
         g_GTAOConsts, g_srcWorkingDepth, g_samplerPointClamp, g_outWorkingAOTerm, g_outWorkingEdges,
-        g_srcNpcMask.Load( int3( pixCoord, 0 ) ) > 0.5f );
+        isNpc );
 }
 
 [numthreads( XE_GTAO_NUMTHREADS_X, XE_GTAO_NUMTHREADS_Y, 1 )]
 void CSGTAOMedium( uint2 pixCoord : SV_DispatchThreadID )
 {
-    XeGTAO_MainPass( pixCoord, 2, 2, SpatioTemporalNoise( pixCoord, g_GTAOConsts.NoiseIndex ), LoadNormal( pixCoord ),
+    bool isNpc = g_srcNpcMask.Load( int3( pixCoord, 0 ) ) > 0.5f;
+    uint noiseIdx = isNpc ? 0u : g_GTAOConsts.NoiseIndex;
+    XeGTAO_MainPass( pixCoord, 2, 2, SpatioTemporalNoise( pixCoord, noiseIdx ), LoadNormal( pixCoord ),
         g_GTAOConsts, g_srcWorkingDepth, g_samplerPointClamp, g_outWorkingAOTerm, g_outWorkingEdges,
-        g_srcNpcMask.Load( int3( pixCoord, 0 ) ) > 0.5f );
+        isNpc );
 }
 
 [numthreads( XE_GTAO_NUMTHREADS_X, XE_GTAO_NUMTHREADS_Y, 1 )]
 void CSGTAOHigh( uint2 pixCoord : SV_DispatchThreadID )
 {
-    XeGTAO_MainPass( pixCoord, 3, 3, SpatioTemporalNoise( pixCoord, g_GTAOConsts.NoiseIndex ), LoadNormal( pixCoord ),
+    bool isNpc = g_srcNpcMask.Load( int3( pixCoord, 0 ) ) > 0.5f;
+    uint noiseIdx = isNpc ? 0u : g_GTAOConsts.NoiseIndex;
+    XeGTAO_MainPass( pixCoord, 3, 3, SpatioTemporalNoise( pixCoord, noiseIdx ), LoadNormal( pixCoord ),
         g_GTAOConsts, g_srcWorkingDepth, g_samplerPointClamp, g_outWorkingAOTerm, g_outWorkingEdges,
-        g_srcNpcMask.Load( int3( pixCoord, 0 ) ) > 0.5f );
+        isNpc );
 }
 
 [numthreads( XE_GTAO_NUMTHREADS_X, XE_GTAO_NUMTHREADS_Y, 1 )]
 void CSGTAOUltra( uint2 pixCoord : SV_DispatchThreadID )
 {
-    XeGTAO_MainPass( pixCoord, 9, 3, SpatioTemporalNoise( pixCoord, g_GTAOConsts.NoiseIndex ), LoadNormal( pixCoord ),
+    bool isNpc = g_srcNpcMask.Load( int3( pixCoord, 0 ) ) > 0.5f;
+    uint noiseIdx = isNpc ? 0u : g_GTAOConsts.NoiseIndex;
+    XeGTAO_MainPass( pixCoord, 9, 3, SpatioTemporalNoise( pixCoord, noiseIdx ), LoadNormal( pixCoord ),
         g_GTAOConsts, g_srcWorkingDepth, g_samplerPointClamp, g_outWorkingAOTerm, g_outWorkingEdges,
-        g_srcNpcMask.Load( int3( pixCoord, 0 ) ) > 0.5f );
+        isNpc );
 }
 
 [numthreads( XE_GTAO_NUMTHREADS_X, XE_GTAO_NUMTHREADS_Y, 1 )]
