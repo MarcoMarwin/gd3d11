@@ -5,6 +5,16 @@
     - `zCMaterial::MaterialFlags` besitzt nun einen wohldefinierten `operator<`, der die 32-Bit-Flags sowie das 33. Bit (`m_bIgnoreSun`) lexikographisch vergleicht.
     - In `D3D11GraphicsEngine.cpp` erfolgt der Vergleich in `std::stable_sort` nun direkt und typsicher über `a.material->GetFlags() < b.material->GetFlags()`, ergänzt um den stabilen Materialnamen-Vergleich.
 
+- **Kompensation des FSR-3-Subpixel-Kamerajitterns im Deferred Pointlight Shading (`ConstantBufferStructs.h`, `D3D11LegacyDeferredShading.cpp`, `PS_DS_PointLightDynShadow.hlsl`, `PS_DS_PointLight.hlsl`):**
+  - *Ursache des Flackerns entfernter Punktlichter:*
+    - Im Standard-Deferred-Rendering von GD3D11 wird der G-Buffer bei aktivem FSR 3 / TAA mit einer gejitterten Projektionsmatrix gerendert.
+    - Während CSM-Schatten (`PS_FP_ShadowMask.hlsl`), Atmosphären-Scattering und Tiled Shading den Jitter-Offset (`JitterOffset = float2(proj._13 * 0.5f, -proj._23 * 0.5f)`) bei der Tiefenrückprojektion (`VSPositionFromDepth`) sauber abziehen, fehlte dieser Offset im `DS_PointLightConstantBuffer` der Legacy-Punktlichter vollständig.
+    - Bei der Tiefenrekonstruktion zuckte die 3D-Weltposition `wsPosition` pro Frame um Bruchteile eines Pixels. Da der Rekonstruktionsfehler linear mit der Distanz zur Kamera skaliert (`z * invProjXY * Jitter`), schwankte die 3D-Position entfernter Geometrie (z. B. bei 30–50 m Abstand) um 2 bis 4 Zentimeter in jedem Frame. Dies führte zu starkem Flimmern an Schatten- und Helligkeitskanten entfernter Fackeln/Laternen.
+  - *Behebung:*
+    - `DS_PointLightConstantBuffer` überträgt nun in den bisher ungenutzten Padding-Bytes bit- und ausrichtungsneutral `float2 PL_JitterOffset`.
+    - `D3D11LegacyDeferredShading.cpp` füllt den Offset direkt aus der Projektionsmatrix (`float2(proj._13 * 0.5f, -proj._23 * 0.5f)`).
+    - `PS_DS_PointLightDynShadow.hlsl` und `PS_DS_PointLight.hlsl` ziehen `PL_JitterOffset` vor der Tiefenrekonstruktion ab (`vTexCoord - PL_JitterOffset`), sodass die abgetastete Weltkoordinate frameübergreifend vollkommen starr und jitter-bereinigt bleibt.
+
 ## Build 281
 - **Individuelle Texturanimations-Geschwindigkeiten für Decals (`decalTexAniFPS`) (`zCDecal.h`, `zCMaterial.h`, `D3D11GraphicsEngine.cpp`):**
   - *Spacer- und ZenGin-getreue Animationsgeschwindigkeit pro Decal:*

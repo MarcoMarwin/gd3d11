@@ -70,6 +70,7 @@ XRESULT D3D11LegacyDeferredShading::DrawPointlightLights(
     {
         auto& proj = Engine::GAPI->GetProjectionMatrix();
         plcb.PL_ProjParams = float4( 1.0f / proj._11, 1.0f / proj._22, proj._43, proj._33 );
+        plcb.PL_JitterOffset = float2( proj._13 * 0.5f, -proj._23 * 0.5f );
     }
     XMStoreFloat4x4( &plcb.PL_InvView, XMMatrixInverse( nullptr, XMLoadFloat4x4( &Engine::GAPI->GetRendererState().TransformState.TransformView ) ) );
 
@@ -124,9 +125,7 @@ XRESULT D3D11LegacyDeferredShading::DrawPointlightLights(
         plcb.PL_ShadowSoftness = settings.PointlightShadowSoftness * 2.0f;
         plcb.PL_ShadowFilterMode = static_cast<uint32_t>( settings.GetPointlightShadowKernelQuality() );
         // Dynamic pointlight shadows also control shadow reception on NPCs.
-        plcb.PL_ShadowFilterPad[0] = settings.UseDynamicPointlightNpcShadows() ? 0u : 1u;
-        plcb.PL_ShadowFilterPad[1] = 0;
-        plcb.PL_ShadowFilterPad[2] = 0;
+        plcb.PL_ShadowFilterPad = settings.UseDynamicPointlightNpcShadows() ? 0u : 1u;
 
         // Preserve PCSS around the camera and hero. Distant lights use a stable
         // four-tap PCF path; the sign is an internal shader quality marker.

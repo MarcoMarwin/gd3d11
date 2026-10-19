@@ -26,7 +26,8 @@ cbuffer DS_PointLightConstantBuffer : register( b0 )
 	float3 PL_LightScreenPos;
 	float PL_ShadowStrength;
 	uint PL_ShadowFilterMode;
-	uint3 PL_ShadowFilterPad;
+	uint PL_ShadowFilterPad;
+	float2 PL_JitterOffset;
 };
 
 //--------------------------------------------------------------------------------------
@@ -49,7 +50,7 @@ struct PS_INPUT
 
 float3 VSPositionFromDepth(float depth, float2 vTexCoord)
 {
-	return ReconstructVSPositionFromDepthReverseZInfinite( depth, vTexCoord, PL_ProjParams.xy ) * PL_ProjParams.z;
+	return ReconstructVSPositionFromDepthReverseZInfinite( depth, vTexCoord - PL_JitterOffset, PL_ProjParams.xy ) * PL_ProjParams.z;
 }
 
 //--------------------------------------------------------------------------------------

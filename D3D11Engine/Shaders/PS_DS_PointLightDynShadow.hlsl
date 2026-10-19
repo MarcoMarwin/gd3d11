@@ -26,7 +26,8 @@ cbuffer DS_PointLightConstantBuffer : register( b0 )
 	float3 PL_LightScreenPos;
 	float PL_ShadowStrength;
 	uint PL_ShadowFilterMode;
-	uint3 PL_ShadowFilterPad;
+	uint PL_ShadowFilterPad;
+	float2 PL_JitterOffset;
 };
 
 //--------------------------------------------------------------------------------------
@@ -51,7 +52,7 @@ struct PS_INPUT
 
 float3 VSPositionFromDepth(float depth, float2 vTexCoord)
 {
-	return ReconstructVSPositionFromDepthReverseZInfinite( depth, vTexCoord, PL_ProjParams.xy ) * PL_ProjParams.z;
+	return ReconstructVSPositionFromDepthReverseZInfinite( depth, vTexCoord - PL_JitterOffset, PL_ProjParams.xy ) * PL_ProjParams.z;
 }
 
 //--------------------------------------------------------------------------------------
@@ -99,7 +100,7 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	// animated casters. Static/world geometry keeps normal shadow reception.
 	float shadow = 1.0f;
 	[branch]
-	if ( npcMaterial <= 0.5f || PL_ShadowFilterPad[0] == 0u )
+	if ( npcMaterial <= 0.5f || PL_ShadowFilterPad == 0u )
 	{
 		shadow = PLS_SampleShadowCube(TX_ShadowCube, SS_Linear, SS_Comp, wsPosition, wsNormal, Pl_PositionWorld, PL_Range, PL_ShadowSoftness, PL_ShadowFilterMode);
 	}

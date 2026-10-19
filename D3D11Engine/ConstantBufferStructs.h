@@ -213,7 +213,8 @@ struct DS_PointLightConstantBuffer {
 
     // Runtime pointlight filter settings; kept in a separate 16-byte block.
     uint32_t PL_ShadowFilterMode;
-    uint32_t PL_ShadowFilterPad[3];
+    uint32_t PL_ShadowFilterPad;
+    float2 PL_JitterOffset;
 };
 
 constexpr int MAX_CSM_CASCADES = 4;
