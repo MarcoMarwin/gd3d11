@@ -1,3 +1,10 @@
+## Build 282
+- **Korrekturpush nach fehlgeschlagenem GitHub-Build für Build 281 (`D3D11GraphicsEngine.cpp`, `zCMaterial.h`):**
+  - *Behebung von Compiler-Fehler C2446 in `DrawDecalList`:*
+    - Bei der Instanz-Sortierung versuchte der ternäre Ausdruck `DWORD flagsA = a.material ? a.material->GetFlags() : 0;` den Rückgabetyp `zCMaterial::MaterialFlags&` mit `0` (`int`) zu typisieren, was unter MSVC C++20 (`Release_G1`) mit `error C2446: ':': no conversion from 'int' to 'zCMaterial::MaterialFlags'` fehlschlug.
+    - `zCMaterial::MaterialFlags` besitzt nun einen wohldefinierten `operator<`, der die 32-Bit-Flags sowie das 33. Bit (`m_bIgnoreSun`) lexikographisch vergleicht.
+    - In `D3D11GraphicsEngine.cpp` erfolgt der Vergleich in `std::stable_sort` nun direkt und typsicher über `a.material->GetFlags() < b.material->GetFlags()`, ergänzt um den stabilen Materialnamen-Vergleich.
+
 ## Build 281
 - **Individuelle Texturanimations-Geschwindigkeiten für Decals (`decalTexAniFPS`) (`zCDecal.h`, `zCMaterial.h`, `D3D11GraphicsEngine.cpp`):**
   - *Spacer- und ZenGin-getreue Animationsgeschwindigkeit pro Decal:*

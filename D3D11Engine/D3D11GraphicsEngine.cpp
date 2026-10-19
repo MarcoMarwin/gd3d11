@@ -12187,15 +12187,20 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
         if ( a.texture != b.texture )
             return a.texture < b.texture;
 
-        DWORD colA = a.material ? a.material->GetColor() : 0;
-        DWORD colB = b.material ? b.material->GetColor() : 0;
+        const auto& nameA = a.material->__GetName();
+        const auto& nameB = b.material->__GetName();
+        std::string_view svA( nameA.ToChar(), nameA.Length() );
+        std::string_view svB( nameB.ToChar(), nameB.Length() );
+        if ( svA != svB )
+            return svA < svB;
+
+        DWORD colA = a.material->GetColor();
+        DWORD colB = b.material->GetColor();
         if ( colA != colB )
             return colA < colB;
 
-        DWORD flagsA = a.material ? a.material->GetFlags() : 0;
-        DWORD flagsB = b.material ? b.material->GetFlags() : 0;
-        if ( flagsA != flagsB )
-            return flagsA < flagsB;
+        if ( a.material->GetFlags() != b.material->GetFlags() )
+            return a.material->GetFlags() < b.material->GetFlags();
 
         return false;
     } );

@@ -178,6 +178,15 @@ public:
             // final bit flag compared manually. Why zEngine, why make this 33 bits ...
             return m_bIgnoreSun == other.m_bIgnoreSun;
         }
+
+        bool operator <( const MaterialFlags& other ) const {
+            auto thisFirst4Bytes = *reinterpret_cast<const uint32_t*>(this);
+            auto otherFirst4Bytes = *reinterpret_cast<const uint32_t*>(&other);
+            if ( thisFirst4Bytes != otherFirst4Bytes ) {
+                return thisFirst4Bytes < otherFirst4Bytes;
+            }
+            return m_bIgnoreSun < other.m_bIgnoreSun;
+        }
     };
 
     __forceinline MaterialFlags& GetFlags() {
