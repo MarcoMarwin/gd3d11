@@ -7,7 +7,7 @@ cbuffer GhostAlphaInfo : register( b0 )
     float GA_Alpha;
     float GA_LightingScale;
     float3 GA_LightingTint;
-    float GA_Pad;
+    float GA_ReactiveFactor;
 };
 
 
@@ -33,12 +33,27 @@ struct PS_INPUT
 //--------------------------------------------------------------------------------------
 // Pixel Shader
 //--------------------------------------------------------------------------------------
-float4 PSMain( PS_INPUT Input ) : SV_TARGET
+struct PS_OUTPUT
 {
-	//float3 screenColor = TX_Scene.Sample(SS_Linear, screenUV).rgb;
-	//float screenLuma = 0.2126 * screenColor.r + 0.7125 * screenColor.g + 0.0722 * screenColor.b;
+    float4 color : SV_TARGET0;
+    float4 reactiveMask : SV_TARGET1;
+};
 
+PS_OUTPUT PSMain( PS_INPUT Input )
+{
 	float4 color = TX_Texture0.Sample(SS_Linear, Input.vTexcoord);
     float lightingScale = max(GA_LightingScale, 0.0f);
-    return float4(color.rgb * lightingScale * GA_LightingTint, color.a * GA_Alpha);
+
+    PS_OUTPUT output;
+    output.color = float4(color.rgb * lightingScale * GA_LightingTint, color.a * GA_Alpha);
+
+    // FSR 3 reactive mask for animated textures and candle flames:
+    // Scale reactivity by flame brightness and alpha so transparent borders don't react unnecessarily,
+    // while the active flame body receives full reactivity to prevent FSR 3 temporal smoothing.
+    float luma = dot(color.rgb, float3(0.299f, 0.587f, 0.114f));
+    float strength = max(luma, color.a * GA_Alpha);
+    float reactive = saturate(strength * GA_ReactiveFactor);
+    output.reactiveMask = float4(reactive, reactive, reactive, 1.0f);
+
+    return output;
 }

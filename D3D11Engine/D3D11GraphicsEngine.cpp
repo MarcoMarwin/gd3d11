@@ -6025,8 +6025,12 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
         graph.AddPass( RG_PASS_NAME("Draw ParticleFX #2"), [&]( RGBuilder& builder, RenderPass& pass ) {
             builder.Read( backBufferHandle );
             builder.Write( backBufferHandle );
+            if ( fsr3ActiveForReactiveMask ) {
+                builder.Read( reactiveMaskResource );
+                builder.Write( reactiveMaskResource );
+            }
 
-            pass.m_executeCallback = [this](const RenderGraph&) {
+            pass.m_executeCallback = [this, fsr3ActiveForReactiveMask, reactiveMaskResource](const RenderGraph& graph) {
                 zCCamera* camera = zCCamera::GetCamera();
                 if ( !camera ) {
                     return;
@@ -6042,8 +6046,12 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
 
                 Engine::GAPI->GetVisibleDecalList( decals );
 
+                auto reactiveMask = fsr3ActiveForReactiveMask ? graph.GetPhysicalTexture( reactiveMaskResource ) : nullptr;
+                ID3D11RenderTargetView* reactiveMaskRTV = (reactiveMask && reactiveMask->GetRenderTargetView())
+                    ? reactiveMask->GetRenderTargetView().Get() : nullptr;
+
                 // Draw stuff like candle-flames
-                DrawDecalList( decals, false );
+                DrawDecalList( decals, false, reactiveMaskRTV );
                 DrawMQuadMarks();
             };
         });
@@ -12000,7 +12008,87 @@ bool D3D11GraphicsEngine::BindShaderForTexture( zCTexture* texture,
 }
 
 /** Draws the given list of decals */
-void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool lighting ) {
+ID3D11BlendState* D3D11GraphicsEngine::GetDecalReactiveBlendState( int alphaFunc ) {
+    auto it = m_DecalReactiveBlendStates.find( alphaFunc );
+    if ( it != m_DecalReactiveBlendStates.end() ) {
+        return it->second.Get();
+    }
+
+    D3D11_BLEND_DESC desc = {};
+    desc.IndependentBlendEnable = TRUE;
+
+    // RenderTarget[0]: Scene HDRBackBuffer (matches Gothic alphaFunc blending)
+    auto& rt0 = desc.RenderTarget[0];
+    rt0.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+
+    switch ( alphaFunc ) {
+    case zMAT_ALPHA_FUNC_BLEND:
+    case zMAT_ALPHA_FUNC_BLEND_TEST:
+        rt0.BlendEnable = TRUE;
+        rt0.SrcBlend = D3D11_BLEND_SRC_ALPHA;
+        rt0.DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+        rt0.BlendOp = D3D11_BLEND_OP_ADD;
+        rt0.SrcBlendAlpha = D3D11_BLEND_ONE;
+        rt0.DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+        rt0.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+        break;
+
+    case zMAT_ALPHA_FUNC_ADD:
+        rt0.BlendEnable = TRUE;
+        rt0.SrcBlend = D3D11_BLEND_ONE;
+        rt0.DestBlend = D3D11_BLEND_ONE;
+        rt0.BlendOp = D3D11_BLEND_OP_ADD;
+        rt0.SrcBlendAlpha = D3D11_BLEND_ONE;
+        rt0.DestBlendAlpha = D3D11_BLEND_ONE;
+        rt0.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+        break;
+
+    case zMAT_ALPHA_FUNC_MUL:
+        rt0.BlendEnable = TRUE;
+        rt0.SrcBlend = D3D11_BLEND_DEST_COLOR;
+        rt0.DestBlend = D3D11_BLEND_ZERO;
+        rt0.BlendOp = D3D11_BLEND_OP_ADD;
+        rt0.SrcBlendAlpha = D3D11_BLEND_DEST_ALPHA;
+        rt0.DestBlendAlpha = D3D11_BLEND_ZERO;
+        rt0.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+        break;
+
+    case zMAT_ALPHA_FUNC_MUL2:
+        rt0.BlendEnable = TRUE;
+        rt0.SrcBlend = D3D11_BLEND_DEST_COLOR;
+        rt0.DestBlend = D3D11_BLEND_SRC_COLOR;
+        rt0.BlendOp = D3D11_BLEND_OP_ADD;
+        rt0.SrcBlendAlpha = D3D11_BLEND_DEST_ALPHA;
+        rt0.DestBlendAlpha = D3D11_BLEND_SRC_ALPHA;
+        rt0.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+        break;
+
+    default:
+        rt0.BlendEnable = FALSE;
+        break;
+    }
+
+    // RenderTarget[1]: FSR3 Reactive Mask (always MAX blend so overlapping decals never reduce reactivity)
+    auto& rt1 = desc.RenderTarget[1];
+    rt1.BlendEnable = TRUE;
+    rt1.SrcBlend = D3D11_BLEND_ONE;
+    rt1.DestBlend = D3D11_BLEND_ONE;
+    rt1.BlendOp = D3D11_BLEND_OP_MAX;
+    rt1.SrcBlendAlpha = D3D11_BLEND_ONE;
+    rt1.DestBlendAlpha = D3D11_BLEND_ONE;
+    rt1.BlendOpAlpha = D3D11_BLEND_OP_MAX;
+    rt1.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED;
+
+    Microsoft::WRL::ComPtr<ID3D11BlendState> blendState;
+    if ( SUCCEEDED( GetDevice()->CreateBlendState( &desc, blendState.GetAddressOf() ) ) ) {
+        m_DecalReactiveBlendStates[alphaFunc] = blendState;
+        return blendState.Get();
+    }
+    return nullptr;
+}
+
+/** Draws the given list of decals */
+void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool lighting, ID3D11RenderTargetView* reactiveMaskRTV ) {
 
     SetDefaultStates();
     TracyD3D11ZoneCGX( "DrawDecalList" );
@@ -12012,11 +12100,18 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
     XMMATRIX view = Engine::GAPI->GetViewMatrixXM();
     Engine::GAPI->SetViewTransformXM( view );  // Update view transform
 
-    // Set up alpha
+    // Set up alpha and render targets
     if ( !lighting ) {
         SetActivePixelShader( PShaderID::PS_Transparency );
         Engine::GAPI->GetRendererState().DepthState.DepthWriteEnabled = false;
         Engine::GAPI->GetRendererState().DepthState.SetDirty();
+        if ( reactiveMaskRTV ) {
+            ID3D11RenderTargetView* rtvs[2] = {
+                HDRBackBuffer->GetRenderTargetView().Get(),
+                reactiveMaskRTV
+            };
+            GetContext()->OMSetRenderTargets( 2, rtvs, DepthStencilBuffer->GetDepthStencilView().Get() );
+        }
     } else {
         SetActivePixelShader( PShaderID::PS_World_NoMV );
     }
@@ -12035,6 +12130,7 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
         int alphaFunc;
         XMFLOAT4X4 worldView;
         bool ignoreDayLight;
+        float reactiveFactor;
     };
     static std::vector<DecalInstance> instances;
     instances.clear();
@@ -12164,26 +12260,63 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
             }
         }
 
+        float reactiveFactor = 0.0f;
+        if ( !lighting && reactiveMaskRTV ) {
+            DWORD texFlags = *reinterpret_cast<const DWORD*>(
+                reinterpret_cast<DWORD>(texture) + GothicMemoryLocations::zCTexture::Offset_Flags );
+            const bool isAnimated = (texFlags & GothicMemoryLocations::zCTexture::Mask_FlagIsAnimated) != 0;
+            const bool isAdditive = (alphaFunc == zMAT_ALPHA_FUNC_ADD);
+
+            if ( isAnimated || isAdditive ) {
+                reactiveFactor = 0.85f;
+            } else {
+                std::string_view texName = texture->GetNameWithoutExtView();
+                auto startsWithNoCase = []( std::string_view str, std::string_view prefix ) {
+                    if ( str.size() < prefix.size() ) return false;
+                    for ( size_t k = 0; k < prefix.size(); ++k ) {
+                        if ( ::tolower( static_cast<unsigned char>(str[k]) ) !=
+                             ::tolower( static_cast<unsigned char>(prefix[k]) ) )
+                            return false;
+                    }
+                    return true;
+                };
+                if ( startsWithNoCase( texName, "fire_" )
+                    || startsWithNoCase( texName, "candle" )
+                    || startsWithNoCase( texName, "flam" )
+                    || startsWithNoCase( texName, "humanburn" ) ) {
+                    reactiveFactor = 0.85f;
+                }
+            }
+        }
         DecalInstance inst;
         inst.material = material;
         inst.texture = texture;
         inst.alphaFunc = alphaFunc;
         inst.ignoreDayLight = d->GetDecalSettings()->IgnoreDayLight != FALSE;
+        inst.reactiveFactor = reactiveFactor;
         XMStoreFloat4x4( &inst.worldView, view * world * offset * scale );
         instances.push_back( inst );
     }
 
     if ( instances.empty() ) {
+        if ( !lighting && reactiveMaskRTV ) {
+            ID3D11RenderTargetView* rtvs[1] = { HDRBackBuffer->GetRenderTargetView().Get() };
+            GetContext()->OMSetRenderTargets( 1, rtvs, DepthStencilBuffer->GetDepthStencilView().Get() );
+            Engine::GAPI->GetRendererState().BlendState.SetDirty();
+            UpdateRenderStates();
+        }
         return;
     }
 
-    // Group instances by render state and active frame texture so that all decals
+    // Group instances by render state, reactivity and active frame texture so that all decals
     // on the same frame can be rendered together in optimal instanced batches.
     std::stable_sort( instances.begin(), instances.end(), []( const DecalInstance& a, const DecalInstance& b ) {
         if ( a.alphaFunc != b.alphaFunc )
             return a.alphaFunc < b.alphaFunc;
         if ( a.ignoreDayLight != b.ignoreDayLight )
             return a.ignoreDayLight < b.ignoreDayLight;
+        if ( a.reactiveFactor != b.reactiveFactor )
+            return a.reactiveFactor < b.reactiveFactor;
         if ( a.texture != b.texture )
             return a.texture < b.texture;
 
@@ -12211,6 +12344,12 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
         if ( XR_FAILED == DecalInstancingBuffer->Init( nullptr, neededBytes,
             D3D11VertexBuffer::B_VERTEXBUFFER, D3D11VertexBuffer::U_DYNAMIC, D3D11VertexBuffer::CA_WRITE ) ) {
             LogError() << "Failed to (re)create decal instance buffer!";
+            if ( !lighting && reactiveMaskRTV ) {
+                ID3D11RenderTargetView* rtvs[1] = { HDRBackBuffer->GetRenderTargetView().Get() };
+                GetContext()->OMSetRenderTargets( 1, rtvs, DepthStencilBuffer->GetDepthStencilView().Get() );
+                Engine::GAPI->GetRendererState().BlendState.SetDirty();
+                UpdateRenderStates();
+            }
             return;
         }
         SetDebugName( DecalInstancingBuffer->GetVertexBuffer().Get(), "DecalInstancingBuffer" );
@@ -12220,6 +12359,12 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
     UINT mappedSize;
     if ( XR_SUCCESS != DecalInstancingBuffer->Map( D3D11VertexBuffer::M_WRITE_DISCARD, &mappedData, &mappedSize ) ) {
         LogError() << "Failed to map decal instance buffer!";
+        if ( !lighting && reactiveMaskRTV ) {
+            ID3D11RenderTargetView* rtvs[1] = { HDRBackBuffer->GetRenderTargetView().Get() };
+            GetContext()->OMSetRenderTargets( 1, rtvs, DepthStencilBuffer->GetDepthStencilView().Get() );
+            Engine::GAPI->GetRendererState().BlendState.SetDirty();
+            UpdateRenderStates();
+        }
         return;
     }
     auto* destData = static_cast<XMFLOAT4X4*>(mappedData);
@@ -12243,7 +12388,7 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
     gacb.GA_Alpha = 1.0f;
     gacb.GA_LightingScale = 1.0f;
     gacb.GA_LightingTint = float3( 1.0f, 1.0f, 1.0f );
-    gacb.GA_Pad = 0.0f;
+    gacb.GA_ReactiveFactor = 0.0f;
     if ( !lighting ) {
         auto saturateDecal = []( float v ) { return v < 0.0f ? 0.0f : ( v > 1.0f ? 1.0f : v ); };
         if ( auto sky = Engine::GAPI->GetSky() ) {
@@ -12265,6 +12410,7 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
     zCTexture* lastTex = nullptr;
     float lastGhostAlpha = gacb.GA_Alpha;
     float lastLightingScale = gacb.GA_LightingScale;
+    float lastReactiveFactor = gacb.GA_ReactiveFactor;
     auto psBufGAI = GetActivePS()->GetBuffer( "GhostAlphaInfo" )
         .Update( &gacb )
         .Bind();
@@ -12274,6 +12420,7 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
         auto texture = instances[i].texture;
         int alphaFunc = instances[i].alphaFunc;
         bool ignoreDayLight = instances[i].ignoreDayLight;
+        float reactiveFactor = instances[i].reactiveFactor;
 
         const auto& firstMatName = material->__GetName();
         std::string_view firstMaterialName = { firstMatName.ToChar(), firstMatName.Length() };
@@ -12287,6 +12434,7 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
             if ( instances[i].texture != texture
                 || instances[i].alphaFunc != alphaFunc
                 || instances[i].ignoreDayLight != ignoreDayLight
+                || instances[i].reactiveFactor != reactiveFactor
                 || material->GetColor() != instances[i].material->GetColor()
                 || material->GetFlags() != instances[i].material->GetFlags() ) {
                 break;
@@ -12297,41 +12445,60 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
 
         if ( !lighting ) {
             const float lightingScale = ignoreDayLight ? 1.0f : ambientDecalLightingScale;
+            bool needsGacbUpdate = false;
             if ( lastLightingScale != lightingScale ) {
                 gacb.GA_LightingScale = lightingScale;
                 gacb.GA_LightingTint = ignoreDayLight
                     ? float3( 1.0f, 1.0f, 1.0f )
                     : ambientDecalLightingTint;
-                psBufGAI.Update( &gacb );
                 lastLightingScale = lightingScale;
+                needsGacbUpdate = true;
+            }
+            if ( lastReactiveFactor != reactiveFactor ) {
+                gacb.GA_ReactiveFactor = reactiveFactor;
+                lastReactiveFactor = reactiveFactor;
+                needsGacbUpdate = true;
+            }
+            if ( needsGacbUpdate ) {
+                psBufGAI.Update( &gacb );
             }
 
-            switch ( alphaFunc ) {
-            case zMAT_ALPHA_FUNC_BLEND:
-            case zMAT_ALPHA_FUNC_BLEND_TEST:
-                Engine::GAPI->GetRendererState().BlendState.SetAlphaBlending();
-                break;
+            if ( reactiveMaskRTV ) {
+                if ( lastAlphaFunc != alphaFunc ) {
+                    ID3D11BlendState* bs = GetDecalReactiveBlendState( alphaFunc );
+                    if ( bs ) {
+                        GetContext()->OMSetBlendState( bs, nullptr, 0xFFFFFFFF );
+                    }
+                    lastAlphaFunc = alphaFunc;
+                }
+            } else {
+                switch ( alphaFunc ) {
+                case zMAT_ALPHA_FUNC_BLEND:
+                case zMAT_ALPHA_FUNC_BLEND_TEST:
+                    Engine::GAPI->GetRendererState().BlendState.SetAlphaBlending();
+                    break;
 
-            case zMAT_ALPHA_FUNC_ADD:
-                Engine::GAPI->GetRendererState().BlendState.SetAdditiveBlending();
-                break;
+                case zMAT_ALPHA_FUNC_ADD:
+                    Engine::GAPI->GetRendererState().BlendState.SetAdditiveBlending();
+                    break;
 
-            case zMAT_ALPHA_FUNC_MUL:
-                Engine::GAPI->GetRendererState().BlendState.SetModulateBlending();
-                break;
+                case zMAT_ALPHA_FUNC_MUL:
+                    Engine::GAPI->GetRendererState().BlendState.SetModulateBlending();
+                    break;
 
-            case zMAT_ALPHA_FUNC_MUL2:
-                Engine::GAPI->GetRendererState().BlendState.SetModulate2Blending();
-                break;
+                case zMAT_ALPHA_FUNC_MUL2:
+                    Engine::GAPI->GetRendererState().BlendState.SetModulate2Blending();
+                    break;
 
-            default:
-                continue;
-            }
+                default:
+                    continue;
+                }
 
-            if ( lastAlphaFunc != alphaFunc ) {
-                Engine::GAPI->GetRendererState().BlendState.SetDirty();
-                UpdateRenderStates();
-                lastAlphaFunc = alphaFunc;
+                if ( lastAlphaFunc != alphaFunc ) {
+                    Engine::GAPI->GetRendererState().BlendState.SetDirty();
+                    UpdateRenderStates();
+                    lastAlphaFunc = alphaFunc;
+                }
             }
         }
 
@@ -12369,6 +12536,12 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
     Context->IASetVertexBuffers( 1, 1, &nullBuf, &nullStride, &nullOffset );
     if ( !lighting ) {
         Context->PSSetShaderResources( 3, 1, s_nullSRVs );
+        if ( reactiveMaskRTV ) {
+            ID3D11RenderTargetView* rtvs[1] = { HDRBackBuffer->GetRenderTargetView().Get() };
+            GetContext()->OMSetRenderTargets( 1, rtvs, DepthStencilBuffer->GetDepthStencilView().Get() );
+            Engine::GAPI->GetRendererState().BlendState.SetDirty();
+            UpdateRenderStates();
+        }
     }
 }
 

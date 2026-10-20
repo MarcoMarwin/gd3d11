@@ -371,7 +371,9 @@ public:
     void OnUIEvent( EUIEvent uiEvent ) override;
 
     /** Draws the given list of decals */
-    void DrawDecalList( const std::vector<zCVob*>& decals, bool lighting );
+    void DrawDecalList( const std::vector<zCVob*>& decals, bool lighting, ID3D11RenderTargetView* reactiveMaskRTV = nullptr );
+
+    ID3D11BlendState* GetDecalReactiveBlendState( int alphaFunc );
 
     /** Draws underwater effects */
     void DrawUnderwaterEffects();
@@ -783,6 +785,7 @@ private:
     std::unique_ptr<D3D11TemporalState> TemporalState;
     std::unique_ptr<RenderToTextureBuffer> RainExclusionMaskBuffer;
     std::unique_ptr<RenderToTextureBuffer> WaterCoverageBuffer;
+    std::unordered_map<int, Microsoft::WRL::ComPtr<ID3D11BlendState>> m_DecalReactiveBlendStates;
     XMFLOAT4X4 m_PrevViewProjMatrix;
     
     INT2 NewResolution;

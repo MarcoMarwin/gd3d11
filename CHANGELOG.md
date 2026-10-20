@@ -1,3 +1,15 @@
+## Build 283
+- **FSR 3 Reactive Mask für animierte TGA-Flammen und Kerzenlichter (`D3D11GraphicsEngine.cpp`, `D3D11GraphicsEngine.h`, `ConstantBufferStructs.h`, `PS_Transparency.hlsl`, `PS_TransparencySkel.hlsl`):**
+  - *Problem:*
+    - Bei aktivem FSR 3 wirken Kerzenflammen und TGA-Feueranimationen unnatürlich starr und eingefroren. Ihre subtile frame-weise Bewegung wird durch die temporale Akkumulation von FSR 3 „glattgebügelt“, da sie auf statischen Objekten (z. B. Kerzenhalter auf Tischen) mit Motion Vector = 0 gerendert werden und FSR 3 den Texturwechsel für Bildrauschen hält.
+  - *Ursache:*
+    - Unbeleuchtete Decals (`DrawDecalList(decals, false)`) im RenderGraph-Pass `Draw ParticleFX #2` banden bisher keine `reactiveMaskResource` und `PS_Transparency.hlsl` gab keine Reaktivitätswerte aus.
+  - *Lösung:*
+    - RenderGraph-Pass `Draw ParticleFX #2` bindet bei aktivem FSR 3 (`fsr3ActiveForReactiveMask`) die `reactiveMaskResource` als RTV 1.
+    - `D3D11GraphicsEngine::GetDecalReactiveBlendState` erzeugt dedizierte BlendStates mit `IndependentBlendEnable = TRUE`: Target 0 blendet den Decal-Inhalt gemäß Gothic-Blendmodus in den Backbuffer, Target 1 schreibt die Reaktivität mit `D3D11_BLEND_OP_MAX`, sodass sich überlagernde Decals die Reaktivität niemals verringern.
+    - Decals mit animierten Texturen (`Mask_FlagIsAnimated`), Flammen-Präfixen (`fire_`, `candle`, `flam`, `humanburn`) oder additivem Blending (`zMAT_ALPHA_FUNC_ADD`) erhalten einen Reaktivitätsfaktor von 0.85 in `GhostAlphaConstantBuffer::GA_ReactiveFactor` (bisheriges Padding-Byte). Statische Decals behalten 0.0 für volle TAA-Stabilität.
+    - In `PS_Transparency.hlsl` wird die Reaktivität proportional zu Helligkeit und Alpha auf `SV_TARGET1` ausgegeben. FSR 3 schaltet an den Flammenpixeln die temporale Akkumulation ab, sodass die minimale, organische Flammenbewegung vollkommen flüssig und scharf erhalten bleibt.
+
 ## Build 282
 - **Korrekturpush nach fehlgeschlagenem GitHub-Build für Build 281 (`D3D11GraphicsEngine.cpp`, `zCMaterial.h`):**
   - *Behebung von Compiler-Fehler C2446 in `DrawDecalList`:*
