@@ -1,3 +1,19 @@
+## Build 284
+- **Beseitigung von Überbelichtung und Kontrastverwaschung unter FSR 3 / State-Cache-Harmonisierung (`D3D11GraphicsEngine.cpp`):**
+  - *Ursache der massiven Aufhellung:*
+    - In Build 283 band `DrawDecalList` für unbeleuchtete Decals bei aktivem FSR 3 die `reactiveMaskRTV` und rief `GetContext()->OMSetBlendState(bs, ...)` direkt auf dem Immediate Context auf, um Decals additiv/transparent in das Bild und mit Reaktivität in die Maske zu zeichnen.
+    - GD3D11 synchronisiert Hardware-Zustände jedoch faul über den Cache `FFBlendStateHash`. Da `DrawDecalList` den internen Zustand `Engine::GAPI->GetRendererState().BlendState` nicht änderte, blieb `FFBlendStateHash` identisch zum Default-Hash.
+    - Nachfolgende Vollbild-Passes (wie `Render HDR` / Tonemapping und PFX-Composition) prüften `blendState.Hash != FFBlendStateHash`, erkannten keine Zustandsänderung und unterließen das Umschalten des Hardware-Blendstates.
+    - Dadurch verblieb der GPU-Hardware-Kontext dauerhaft im Blendmodus `BlendEnable = TRUE`. Vollbild-Blits und Tonemapping wurden additiv bzw. halbtransparent über das bestehende Bild gezeichnet, was zu doppelter Helligkeit, ausgewaschenen Schatten und komplettem Kontrastverlust führte. Unter SMAA trat dies nicht auf, da dort `reactiveMaskRTV == nullptr` war und der Standard-API-Pfad genutzt wurde.
+  - *Behebung:*
+    - **RAII-Guard `ScopedDecalReactiveRestore`:** Sichert vor dem Rendern reaktiver Decals den vorherigen Hardware-BlendState und stellt beim Verlassen der Funktion (auch bei Early-Exits) garantiert den einzelnen RTV (`HDRBackBuffer`), den vorherigen BlendState sowie den Default-BlendState (`BlendEnable = FALSE`) wieder her.
+    - **Cache-Invalidierung:** `FFBlendStateHash` wird explizit auf `0` zurückgesetzt und `BlendState.SetDirty()` aufgerufen, sodass nachfolgende Passes den Hardware-Zustand garantiert synchronisieren.
+    - **Additives Decal-Blending korrigiert:** `GetDecalReactiveBlendState` für `zMAT_ALPHA_FUNC_ADD` nutzt nun `rt0.SrcBlend = D3D11_BLEND_SRC_ALPHA` und `rt0.DestBlendAlpha = D3D11_BLEND_ZERO` analog zu Gothics nativer `SetAdditiveBlending()`-Definition, anstatt unmoduliertem `D3D11_BLEND_ONE`.
+    - **Gezielte Reaktivität:** Reaktivitätsfaktor (0.85) wird ausschließlich auf animierte Texturen und dedizierte Flammen (`fire_`, `candle`, `flam`, `humanburn`) angewendet, um statische additive Decals (wie Lichtkoronen) in der temporalen FSR-3-Akkumulation stabil zu halten.
+    - **Beseitigung des viereckigen Quad-Maskenlecks (`PS_Transparency.hlsl`):**
+      - Wo Decal-Pixel transparent sind (`color.a ~ 0`) oder bei additiven Texturen der schwarze Hintergrund liegt (`max(r,g,b) ~ 0`), wird die Reaktivität per `smoothstep(0.04f, 0.25f, flameBrightness * flameAlpha)` exakt auf 0.0 gesetzt.
+      - Dadurch entfällt das rauschige, viereckige Begrenzungsrechteck des Quads unter FSR 3 Balanced/Performance vollständig: Der Hintergrund hinter transparenten Texturbereichen wird ganz normal temporal geglättet, während der sichtbare Flammenkern seine volle Reaktivität (0.85) behält.
+
 ## Build 283
 - **FSR 3 Reactive Mask für animierte TGA-Flammen und Kerzenlichter (`D3D11GraphicsEngine.cpp`, `D3D11GraphicsEngine.h`, `ConstantBufferStructs.h`, `PS_Transparency.hlsl`, `PS_TransparencySkel.hlsl`):**
   - *Problem:*

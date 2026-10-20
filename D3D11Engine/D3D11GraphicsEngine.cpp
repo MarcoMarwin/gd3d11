@@ -835,6 +835,7 @@ D3D11GraphicsEngine::~D3D11GraphicsEngine() {
     GothicDepthBufferStateInfo::DeleteCachedObjects();
     GothicBlendStateInfo::DeleteCachedObjects();
     GothicRasterizerStateInfo::DeleteCachedObjects();
+    m_DecalReactiveBlendStates.clear();
 
     SAFE_DELETE( InverseUnitSphereMesh );
 
@@ -12035,11 +12036,11 @@ ID3D11BlendState* D3D11GraphicsEngine::GetDecalReactiveBlendState( int alphaFunc
 
     case zMAT_ALPHA_FUNC_ADD:
         rt0.BlendEnable = TRUE;
-        rt0.SrcBlend = D3D11_BLEND_ONE;
+        rt0.SrcBlend = D3D11_BLEND_SRC_ALPHA;
         rt0.DestBlend = D3D11_BLEND_ONE;
         rt0.BlendOp = D3D11_BLEND_OP_ADD;
         rt0.SrcBlendAlpha = D3D11_BLEND_ONE;
-        rt0.DestBlendAlpha = D3D11_BLEND_ONE;
+        rt0.DestBlendAlpha = D3D11_BLEND_ZERO;
         rt0.BlendOpAlpha = D3D11_BLEND_OP_ADD;
         break;
 
@@ -12100,12 +12101,38 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
     XMMATRIX view = Engine::GAPI->GetViewMatrixXM();
     Engine::GAPI->SetViewTransformXM( view );  // Update view transform
 
+    struct ScopedDecalReactiveRestore {
+        D3D11GraphicsEngine* Engine = nullptr;
+        bool Active = false;
+        Microsoft::WRL::ComPtr<ID3D11BlendState> PrevBlendState;
+        FLOAT PrevBlendFactor[4] = {};
+        UINT PrevSampleMask = 0xFFFFFFFF;
+
+        ~ScopedDecalReactiveRestore() {
+            if ( Active && Engine ) {
+                ID3D11RenderTargetView* rtvs[1] = { Engine->HDRBackBuffer->GetRenderTargetView().Get() };
+                Engine->GetContext()->OMSetRenderTargets( 1, rtvs, Engine->DepthStencilBuffer->GetDepthStencilView().Get() );
+                if ( PrevBlendState ) {
+                    Engine->GetContext()->OMSetBlendState( PrevBlendState.Get(), PrevBlendFactor, PrevSampleMask );
+                }
+                Engine->FFBlendStateHash = 0;
+                ::Engine::GAPI->GetRendererState().BlendState.SetDefault();
+                ::Engine::GAPI->GetRendererState().BlendState.SetDirty();
+                Engine->UpdateRenderStates();
+            }
+        }
+    } reactiveRestore;
+
     // Set up alpha and render targets
     if ( !lighting ) {
         SetActivePixelShader( PShaderID::PS_Transparency );
         Engine::GAPI->GetRendererState().DepthState.DepthWriteEnabled = false;
         Engine::GAPI->GetRendererState().DepthState.SetDirty();
         if ( reactiveMaskRTV ) {
+            reactiveRestore.Engine = this;
+            reactiveRestore.Active = true;
+            GetContext()->OMGetBlendState( reactiveRestore.PrevBlendState.GetAddressOf(), reactiveRestore.PrevBlendFactor, &reactiveRestore.PrevSampleMask );
+
             ID3D11RenderTargetView* rtvs[2] = {
                 HDRBackBuffer->GetRenderTargetView().Get(),
                 reactiveMaskRTV
@@ -12265,9 +12292,8 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
             DWORD texFlags = *reinterpret_cast<const DWORD*>(
                 reinterpret_cast<DWORD>(texture) + GothicMemoryLocations::zCTexture::Offset_Flags );
             const bool isAnimated = (texFlags & GothicMemoryLocations::zCTexture::Mask_FlagIsAnimated) != 0;
-            const bool isAdditive = (alphaFunc == zMAT_ALPHA_FUNC_ADD);
 
-            if ( isAnimated || isAdditive ) {
+            if ( isAnimated ) {
                 reactiveFactor = 0.85f;
             } else {
                 std::string_view texName = texture->GetNameWithoutExtView();
@@ -12299,12 +12325,6 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
     }
 
     if ( instances.empty() ) {
-        if ( !lighting && reactiveMaskRTV ) {
-            ID3D11RenderTargetView* rtvs[1] = { HDRBackBuffer->GetRenderTargetView().Get() };
-            GetContext()->OMSetRenderTargets( 1, rtvs, DepthStencilBuffer->GetDepthStencilView().Get() );
-            Engine::GAPI->GetRendererState().BlendState.SetDirty();
-            UpdateRenderStates();
-        }
         return;
     }
 
@@ -12344,12 +12364,6 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
         if ( XR_FAILED == DecalInstancingBuffer->Init( nullptr, neededBytes,
             D3D11VertexBuffer::B_VERTEXBUFFER, D3D11VertexBuffer::U_DYNAMIC, D3D11VertexBuffer::CA_WRITE ) ) {
             LogError() << "Failed to (re)create decal instance buffer!";
-            if ( !lighting && reactiveMaskRTV ) {
-                ID3D11RenderTargetView* rtvs[1] = { HDRBackBuffer->GetRenderTargetView().Get() };
-                GetContext()->OMSetRenderTargets( 1, rtvs, DepthStencilBuffer->GetDepthStencilView().Get() );
-                Engine::GAPI->GetRendererState().BlendState.SetDirty();
-                UpdateRenderStates();
-            }
             return;
         }
         SetDebugName( DecalInstancingBuffer->GetVertexBuffer().Get(), "DecalInstancingBuffer" );
@@ -12359,12 +12373,6 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
     UINT mappedSize;
     if ( XR_SUCCESS != DecalInstancingBuffer->Map( D3D11VertexBuffer::M_WRITE_DISCARD, &mappedData, &mappedSize ) ) {
         LogError() << "Failed to map decal instance buffer!";
-        if ( !lighting && reactiveMaskRTV ) {
-            ID3D11RenderTargetView* rtvs[1] = { HDRBackBuffer->GetRenderTargetView().Get() };
-            GetContext()->OMSetRenderTargets( 1, rtvs, DepthStencilBuffer->GetDepthStencilView().Get() );
-            Engine::GAPI->GetRendererState().BlendState.SetDirty();
-            UpdateRenderStates();
-        }
         return;
     }
     auto* destData = static_cast<XMFLOAT4X4*>(mappedData);
@@ -12536,12 +12544,6 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
     Context->IASetVertexBuffers( 1, 1, &nullBuf, &nullStride, &nullOffset );
     if ( !lighting ) {
         Context->PSSetShaderResources( 3, 1, s_nullSRVs );
-        if ( reactiveMaskRTV ) {
-            ID3D11RenderTargetView* rtvs[1] = { HDRBackBuffer->GetRenderTargetView().Get() };
-            GetContext()->OMSetRenderTargets( 1, rtvs, DepthStencilBuffer->GetDepthStencilView().Get() );
-            Engine::GAPI->GetRendererState().BlendState.SetDirty();
-            UpdateRenderStates();
-        }
     }
 }
 

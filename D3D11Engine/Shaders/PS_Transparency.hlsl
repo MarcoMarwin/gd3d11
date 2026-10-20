@@ -48,11 +48,13 @@ PS_OUTPUT PSMain( PS_INPUT Input )
     output.color = float4(color.rgb * lightingScale * GA_LightingTint, color.a * GA_Alpha);
 
     // FSR 3 reactive mask for animated textures and candle flames:
-    // Scale reactivity by flame brightness and alpha so transparent borders don't react unnecessarily,
-    // while the active flame body receives full reactivity to prevent FSR 3 temporal smoothing.
-    float luma = dot(color.rgb, float3(0.299f, 0.587f, 0.114f));
-    float strength = max(luma, color.a * GA_Alpha);
-    float reactive = saturate(strength * GA_ReactiveFactor);
+    // Isolate visible flame pixels and cleanly zero out transparent/black borders
+    // so FSR 3 can smoothly anti-alias the background without rectangular quad artifacts.
+    float flameBrightness = max(color.r, max(color.g, color.b));
+    float flameAlpha = color.a * GA_Alpha;
+    float visibleContribution = flameBrightness * flameAlpha;
+    float flameMask = smoothstep(0.04f, 0.25f, visibleContribution);
+    float reactive = flameMask * GA_ReactiveFactor;
     output.reactiveMask = float4(reactive, reactive, reactive, 1.0f);
 
     return output;
