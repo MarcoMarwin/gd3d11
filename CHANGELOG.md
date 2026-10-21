@@ -1,3 +1,12 @@
+## Build 287
+- **Motion Blur Egoperspektive (1st-Person) - Reines Translations-Blur beim Laufen & Beseitigung des Radial-Blurs im Stillstand (ConstantBufferStructs.h, D3D11PfxRenderer.cpp, PS_PFX_MotionBlur.hlsl):**
+  - *Problem:*
+    - In der First-Person-Perspektive trat in Build 286 selbst im Stillstand ein massiver radialer Zoom-Blur aus der Bildschirmmitte auf, weil eine manuelle View-Matrix-Manipulation in C++ die Projektionsmatrix korrumpierte.
+  - *Lösung:*
+    - **Mathematisch exakter Stillstand & 0 % Rotations-Blur:** Im Stillstand sowie bei reinen Kopfdrehungen mit der Maus ist die Translationsverschiebung Null (MB_CameraDisplacement == 0), wodurch der Shader sofort per Early-Out abbricht und 0 % Blur erzeugt.
+    - **Reines Lauf-Blur in First-Person:** Nur beim tatsächlichen Vorwärtslaufen, Sprinten oder Strafen wird der Weltpositionsvektor MB_CameraDisplacement angewendet. Es entsteht weiches, physikalisch korrektes Geschwindigkeits-Blur in Laufrichtung.
+    - **Fadenkreuz-Schutzzone:** Die Bildschirmmitte bleibt über einen stufenlosen Fovealfilter (smoothstep(0.15, 0.75)) gestochen scharf, sodass Fadenkreuz und Blickziel nie verwischen.
+    - **Volle 3rd-Person-Qualität:** In der Verfolgerperspektive (MB_CameraMode == 0.0f) bleibt das dynamische Motion Blur inklusive Zylinderschutzzone um den Helden (75 cm / 110 cm) vollständig aktiv.
 ## Build 286
 - **Korrekturpush: Signatur- und Parameteranzahl-Korrektur fÃ¼r `RenderPostFXComposition` (`D3D11GraphicsEngine.cpp`, `D3D11PfxRenderer.h`):**
   - *Ursache des Build-Fehlers in GitHub Actions (Release_G1):*

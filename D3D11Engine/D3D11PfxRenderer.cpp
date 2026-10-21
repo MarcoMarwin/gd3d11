@@ -225,20 +225,33 @@ XRESULT D3D11PfxRenderer::RenderMotionBlur(
         m_MotionBlurHasPrev = true;
     }
 
+    XMFLOAT3 camDisplacement = { 0.0f, 0.0f, 0.0f };
+    if ( m_MotionBlurHasPrev ) {
+        camDisplacement.x = currentCamPos.x - m_MotionBlurPrevCamPos.x;
+        camDisplacement.y = currentCamPos.y - m_MotionBlurPrevCamPos.y;
+        camDisplacement.z = currentCamPos.z - m_MotionBlurPrevCamPos.z;
+
+        float dispSq = camDisplacement.x * camDisplacement.x +
+                       camDisplacement.y * camDisplacement.y +
+                       camDisplacement.z * camDisplacement.z;
+        // Snap sub-millimeter head jitter / standing-still noise (< 2.5 mm) to exact zero:
+        if ( dispSq < 0.25f * 0.25f ) {
+            camDisplacement = { 0.0f, 0.0f, 0.0f };
+        }
+    }
+
     if ( cb.MB_CameraMode == 1.0f ) {
-        // First-Person / Close Aiming (Proposal B):
-        // Isolate translational motion and eliminate camera rotation blur completely (0% rotation blur).
-        // Construct previous view-projection matrix placed at previous camera position,
-        // but with the current frame's camera orientation (zero angular delta):
-        XMMATRIX invViewTrans = invView;
-        invViewTrans.r[3] = XMVectorSetW( XMLoadFloat3( &m_MotionBlurPrevCamPos ), 1.0f );
-        XMMATRIX prevViewTrans = XMMatrixInverse( nullptr, invViewTrans );
-        XMMATRIX prevViewProjTrans = XMMatrixMultiply( XMLoadFloat4x4( &currentProjection ), prevViewTrans );
-        XMStoreFloat4x4( &cb.MB_PrevViewProj, prevViewProjTrans );
+        // First-Person / Close Aiming:
+        // Pure translational velocity blur: 0% rotation blur.
+        // In the pixel shader, velocity is computed by projecting (wsPos + MB_CameraDisplacement)
+        // using the current frame's view-projection matrix (zero angular delta).
+        // If standing still (camDisplacement == 0), velocity is mathematically identically 0.0.
+        XMStoreFloat4x4( &cb.MB_PrevViewProj, currentViewProj );
     } else {
         cb.MB_PrevViewProj = m_MotionBlurPrevViewProj;
     }
 
+    cb.MB_CameraDisplacement = camDisplacement;
     XMStoreFloat4x4( &m_MotionBlurPrevViewProj, currentViewProj );
     m_MotionBlurPrevCamPos = currentCamPos;
     m_MotionBlurPrevCamForward = currentCamForward;

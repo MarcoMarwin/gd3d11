@@ -15,9 +15,7 @@ cbuffer MotionBlurConstantBuffer : register(b0)
     float2 MB_InvResolution;
 
     float MB_MaxBlurRadius;
-    float MB_Pad0;
-    float MB_Pad1;
-    float MB_Pad2;
+    float3 MB_CameraDisplacement;
 };
 
 SamplerState SS_Linear : register(s0);
@@ -40,6 +38,14 @@ float2 CalculatePixelVelocity(float2 uv, float depth, out float3 wsPos)
     if (depth <= 1e-7f)
     {
         // Sky: treat as pure direction (w = 0) so only rotation applies
+        // In 1st-person (MB_CameraMode == 1.0f), rotation blur is eliminated and
+        // distant sky at infinity has zero translational parallax:
+        if (MB_CameraMode > 0.5f && MB_CameraMode < 1.5f)
+        {
+            wsPos = float3(0.0f, 0.0f, 0.0f);
+            return float2(0.0f, 0.0f);
+        }
+
         float4 clip = float4(uv.x * 2.0f - 1.0f, (1.0f - uv.y) * 2.0f - 1.0f, 0.0f, 1.0f);
         float4 worldDir = mul(clip, MB_InvViewProj);
         wsPos = worldDir.xyz;
@@ -62,7 +68,22 @@ float2 CalculatePixelVelocity(float2 uv, float depth, out float3 wsPos)
         }
 
         wsPos = world.xyz / world.w;
-        float4 prevClip = mul(float4(wsPos, 1.0f), MB_PrevViewProj);
+
+        // In 1st-person (MB_CameraMode == 1.0f):
+        // Pure translational velocity blur: add camera displacement in world space
+        // and project with the current frame view-projection matrix (MB_PrevViewProj == currentViewProj).
+        // If standing still (MB_CameraDisplacement == 0), velocity is mathematically 0.0.
+        float3 reprojectPos = wsPos;
+        if (MB_CameraMode > 0.5f && MB_CameraMode < 1.5f)
+        {
+            if (length(MB_CameraDisplacement) < 0.25f)
+            {
+                return float2(0.0f, 0.0f);
+            }
+            reprojectPos += MB_CameraDisplacement;
+        }
+
+        float4 prevClip = mul(float4(reprojectPos, 1.0f), MB_PrevViewProj);
         if (abs(prevClip.w) < 1e-7f)
             return float2(0.0f, 0.0f);
 
@@ -86,6 +107,14 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
         return float4(centerScene, 1.0f);
     }
 
+    // Camera Mode 1: First-Person standing still check (early out):
+    // If camera displacement is zero or below 2.5 mm threshold (standing still or looking around with mouse),
+    // immediately return crisp unblurred center scene (0% blur):
+    if (MB_CameraMode > 0.5f && length(MB_CameraDisplacement) < 0.25f)
+    {
+        return float4(centerScene, 1.0f);
+    }
+
     float centerDepth = TX_Depth.Load(int3(pixelCoord, 0)).r;
 
     float3 wsPos = float3(0.0f, 0.0f, 0.0f);
@@ -94,9 +123,7 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     // Convert UV velocity to pixel displacement, scaled by intensity:
     float2 pixelVel = velocityUV * MB_Resolution * MB_Intensity;
 
-    // Camera Mode 1: First-Person / Close Aiming (Proposal B):
-    // Rotational blur is already mathematically zero (eliminated via translational-only reprojection matrix).
-    // For translational velocity (walking/running/strafing), apply smooth foveal reticle protection:
+    // Camera Mode 1: First-Person / Close Aiming:
     // Screen center / reticle is kept crystal clear (0% blur at center, smoothstep up to 100% in periphery)
     // so crosshairs and focus targets remain perfectly sharp while ground and walls streak dynamically:
     if (MB_CameraMode > 0.5f)

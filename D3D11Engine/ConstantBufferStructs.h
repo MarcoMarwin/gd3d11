@@ -486,9 +486,7 @@ struct MotionBlurConstantBuffer {
     DirectX::XMFLOAT2 MB_InvResolution;
 
     float MB_MaxBlurRadius;
-    float MB_Pad0;
-    float MB_Pad1;
-    float MB_Pad2;
+    DirectX::XMFLOAT3 MB_CameraDisplacement;
 };
 
 static_assert( sizeof(MotionBlurConstantBuffer) == 192, "MotionBlurConstantBuffer must be exactly 192 bytes" );
