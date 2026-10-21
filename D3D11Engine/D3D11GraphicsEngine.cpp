@@ -2535,7 +2535,8 @@ XRESULT D3D11GraphicsEngine::OnBeginFrame() {
 #ifdef BUILD_SPACER_NET
     rendererState.RendererSettings.EnableInactiveFpsLock = false;
 #endif //  BUILD_SPACERNET
-    if ( !m_isWindowActive && rendererState.RendererSettings.EnableInactiveFpsLock ) {
+    bool windowInactive = !m_isWindowActive || ( OutputWindow && IsIconic( OutputWindow ) );
+    if ( windowInactive && rendererState.RendererSettings.EnableInactiveFpsLock ) {
         m_FrameLimiter->SetLimit( 20 );
         m_FrameLimiter->Start();
     } else if ( !rendererState.RendererSettings.EnableVSync && rendererState.RendererSettings.FpsLimit != 0 ) {
@@ -2934,10 +2935,18 @@ XRESULT D3D11GraphicsEngine::Present() {
     }
 
     UINT presentFlags = 0u;
-    if ( m_flipWithTearing && !vsync ) {
+    bool isOccludedOrMinimized = ( OutputWindow && IsIconic( OutputWindow ) );
+    if ( m_flipWithTearing && !vsync && !isOccludedOrMinimized ) {
         presentFlags |= DXGI_PRESENT_ALLOW_TEARING;
     }
     HRESULT hr = SwapChain->Present( vsync ? 1u : 0u, presentFlags );
+
+    if ( hr == DXGI_STATUS_OCCLUDED ) {
+        // Window is completely occluded or minimized to taskbar. Yield CPU/GPU time gracefully:
+        Sleep( 10 );
+        PresentPending = false;
+        return XR_SUCCESS;
+    }
 
     if ( hr == DXGI_ERROR_DEVICE_REMOVED ) {
         switch ( GetDevice()->GetDeviceRemovedReason() ) {
@@ -2967,6 +2976,11 @@ XRESULT D3D11GraphicsEngine::Present() {
         default:
             LogWarnBox() << "Device Removed! (Unknown reason)";
         }
+    } else if ( hr == DXGI_ERROR_INVALID_CALL ) {
+        // Can occur transiently during window mode or minimize transitions with tearing flags:
+        LogWarn() << "SwapChain::Present returned DXGI_ERROR_INVALID_CALL (transient window state transition).";
+        PresentPending = false;
+        return XR_SUCCESS;
     } else if ( FAILED( hr ) ) {
         LogError() << "SwapChain::Present failed! HRESULT: " << std::hex << hr;
         PresentPending = false;
@@ -5347,6 +5361,12 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
         return XR_FAILED;
     }
 
+    if ( OutputWindow && IsIconic( OutputWindow ) ) {
+        // Window is minimized on the taskbar. Do not traverse BSP or submit 3D geometry while minimized:
+        PresentPending = false;
+        return XR_SUCCESS;
+    }
+
     SetDefaultStates();
     m_FrameNeedsJitter = false;
 
@@ -7307,14 +7327,38 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
 
     auto tempBuffer = PfxRenderer->GetTempBuffer();
 
-    // Copy backbuffer
-    PfxRenderer->CopyTextureToRTV(
-        HDRBackBuffer->GetShaderResView(),
-        tempBuffer->GetRenderTargetView(),
-        GetResolution() );
+    const auto& rendererSettings = Engine::GAPI->GetRendererState().RendererSettings;
+    const bool isOutdoor = Engine::GAPI->GetLoadedWorldInfo()
+        && Engine::GAPI->GetLoadedWorldInfo()->BspTree
+        && Engine::GAPI->GetLoadedWorldInfo()->BspTree->GetBspTreeMode() == zBSP_MODE_OUTDOOR;
+    const bool compositionHeightFog = rendererSettings.DrawFog && isOutdoor;
+
+    if ( compositionHeightFog && PfxRenderer && GetDepthBuffer() ) {
+        // Save old rendertargets so OM state is preserved exactly like CopyTextureToRTV
+        Microsoft::WRL::ComPtr<ID3D11RenderTargetView> oldRTV;
+        Microsoft::WRL::ComPtr<ID3D11DepthStencilView> oldDSV;
+        GetContext()->OMGetRenderTargets( 1, oldRTV.GetAddressOf(), oldDSV.GetAddressOf() );
+
+        // Pre-compose atmospheric heightfog / night veil / rain veil directly into tempBuffer (TX_Scene).
+        // This ensures reflections and refractions on water naturally see the exact fogged scene
+        // using the modern postfx composition shader, without altering the main backbuffer.
+        PfxRenderer->RenderPostFXComposition(
+            tempBuffer->GetRenderTargetView().Get(),
+            HDRBackBuffer->GetShaderResView().Get(),
+            nullptr,
+            GetDepthBuffer()->GetShaderResView().Get(),
+            true );
+
+        GetContext()->OMSetRenderTargets( 1, oldRTV.GetAddressOf(), oldDSV.Get() );
+        SetDefaultStates();
+    } else {
+        // Copy backbuffer
+        PfxRenderer->CopyTextureToRTV(
+            HDRBackBuffer->GetShaderResView(),
+            tempBuffer->GetRenderTargetView(),
+            GetResolution() );
+    }
     CopyDepthStencil();
-
-
 
     XMMATRIX view = Engine::GAPI->GetViewMatrixXM();
     Engine::GAPI->SetViewTransformXM( view );  // Update view transform
@@ -7325,7 +7369,6 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
     SetupVS_ExMeshDrawCall();
     SetupVS_ExConstantBuffer();
 
-    const auto& rendererSettings = Engine::GAPI->GetRendererState().RendererSettings;
     const float totalTime = Engine::GAPI->GetTotalTime();
     WaterAnimationTimeConstantBuffer waterTimes = {};
     // M_TotalTime keeps the existing UV animation alive. Only the vertex-wave
@@ -11767,12 +11810,22 @@ void D3D11GraphicsEngine::UpdateFocus( HWND hWnd, bool focus_state )
         return;
     }
 
-    // Activation messages can be queued while Windows is still switching the
-    // foreground window (especially when returning via a mouse click after
-    // Alt+Tab). Only treat the game as active once it really owns the
-    // foreground window. This prevents stale activation messages from
-    // re-clipping the cursor and feeding the native input path too early.
-    const bool effectiveFocus = focus_state && GetForegroundWindow() == hWnd;
+    bool effectiveFocus = false;
+    if ( focus_state && !IsIconic( hWnd ) ) {
+        HWND fg = GetForegroundWindow();
+        HWND root = GetAncestor( hWnd, GA_ROOT );
+        // Window is active if it or its root ancestor is the foreground window,
+        // or if foreground is temporarily transitioning (nullptr), or if it holds keyboard focus:
+        if ( fg == hWnd || ( root && fg == root ) || fg == nullptr || GetFocus() == hWnd ) {
+            effectiveFocus = true;
+        } else {
+            // When activated via Alt+Tab or mouse click, Windows may deliver the activation
+            // message slightly before GetForegroundWindow() has updated its internal state.
+            // If the window is visible and not minimized, honor the explicit focus_state:
+            effectiveFocus = ( IsWindowVisible( hWnd ) != FALSE );
+        }
+    }
+
     if ( m_isWindowActive == effectiveFocus ) {
         return;
     }
@@ -11822,10 +11875,13 @@ LRESULT D3D11GraphicsEngine::OnWindowMessage( HWND hWnd, UINT msg, WPARAM wParam
     switch ( msg ) {
         case WM_ACTIVATEAPP: UpdateFocus( hWnd, wParam != FALSE ); break;
         case WM_NCACTIVATE: UpdateFocus( hWnd, !!wParam ); break;
-        case WM_ACTIVATE: UpdateFocus( hWnd, !!LOWORD( wParam ) ); break;
+        case WM_ACTIVATE: UpdateFocus( hWnd, LOWORD( wParam ) != WA_INACTIVE ); break;
         case WM_SETFOCUS: UpdateFocus( hWnd, true ); break;
         case WM_KILLFOCUS: UpdateFocus( hWnd, false ); break;
-        case WM_WINDOWPOSCHANGED: UpdateClipCursor( hWnd ); break;
+        case WM_WINDOWPOSCHANGED:
+            UpdateFocus( hWnd, !IsIconic( hWnd ) && ( GetForegroundWindow() == hWnd || GetFocus() == hWnd ) );
+            UpdateClipCursor( hWnd );
+            break;
     }
     return 0;
 }

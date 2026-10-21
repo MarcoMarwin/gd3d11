@@ -5187,87 +5187,85 @@ LRESULT GothicAPI::OnWindowMessage( HWND hWnd, UINT msg, WPARAM wParam, LPARAM l
         return DefWindowProc( hWnd, msg, wParam, lParam );
     }
 
-    switch ( msg ) {
-    case WM_KEYDOWN:
-        Engine::GraphicsEngine->OnKeyDown( wParam );
-        switch ( wParam ) {
-            //#define DUMP_CLASSDEF 1
-#if DUMP_CLASSDEF
-        case VK_NUMPAD9:
-        {
-            if ( !oCGame::GetGame()
-                || !oCGame::GetGame()->_zCSession_world
-                || !oCGame::GetGame()->_zCSession_world->GetGlobalVobTree() ) {
-                break;
-            }
-            zCTree<zCVob>* vobTree = oCGame::GetGame()->_zCSession_world->GetGlobalVobTree();
-            std::unordered_map<std::string, uint32_t> items = {};
-            TraverseVobTree( vobTree, [&]( zCVob* vob ) {
-                zCClassDef* classDef = reinterpret_cast<zCObject*>(vob)->_GetClassDef();
-                while ( classDef ) {
-                    items[classDef->className.ToChar()] = (uint32_t)classDef;
-                    classDef = classDef->baseClassDef;
-                }
-            } );
-
-            std::stringstream ss;
-            for ( auto& kvp : items ) {
-                ss.str( std::string{} );
-                ss << "static const unsigned int " << kvp.first << " = 0x00" << std::hex << kvp.second << ";";
-                LogInfo() << ss.str();
-            }
-            break;
-       
-#endif
-        case VK_F11:
-            Engine::GraphicsEngine->OnUIEvent( BaseGraphicsEngine::EUIEvent::UI_OpenSettings );
-            break;
-
-        case VK_ESCAPE:
-            Engine::GraphicsEngine->OnUIEvent( BaseGraphicsEngine::EUIEvent::UI_ClosedSettings );
-            break;
-
-        }
-        default:
-            if ( Engine::ImGuiHandle->GetIsActive() ) {
-                // do not delegate input further if settings is open
-                Engine::ImGuiHandle->OnWindowMessage( hWnd, msg, wParam, lParam );
-                return DefWindowProc( hWnd, msg, wParam, lParam );
-            }
-        break;
-    case WM_KEYUP:
-        if ( Engine::ImGuiHandle->GetIsActive() ) {
-            // do not delegate input further if settings is open
-            Engine::ImGuiHandle->OnWindowMessage( hWnd, msg, wParam, lParam );
-            return DefWindowProc( hWnd, msg, wParam, lParam );
-        }
-    // Disable any painting that zengine might be doing
-    case WM_PAINT:
-    case WM_NCPAINT:
-        return DefWindowProc( hWnd, msg, wParam, lParam );
-
-#ifdef BUILD_SPACER
-    case WM_SIZE:
-        // Reset resolution to windowsize
-        Engine::GraphicsEngine->SetWindow( hWnd );
-        break;
-#endif
-    }
-
-    // This is only processed when the bar is activated, so just call this here
+    // Always notify ImGui and GraphicsEngine so focus, clipping, and UI states stay synchronized:
     Engine::ImGuiHandle->OnWindowMessage( hWnd, msg, wParam, lParam );
-    // Engine::AntTweakBar->OnWindowMessage( hWnd, msg, wParam, lParam );
     Engine::GraphicsEngine->OnWindowMessage( hWnd, msg, wParam, lParam );
 
+    // Handle renderer-specific hotkeys:
+    if ( msg == WM_KEYDOWN ) {
+        Engine::GraphicsEngine->OnKeyDown( wParam );
+        if ( wParam == VK_F11 ) {
+            Engine::GraphicsEngine->OnUIEvent( BaseGraphicsEngine::EUIEvent::UI_OpenSettings );
+            return 0;
+        }
+        if ( wParam == VK_ESCAPE && Engine::ImGuiHandle->GetIsActive() ) {
+            Engine::GraphicsEngine->OnUIEvent( BaseGraphicsEngine::EUIEvent::UI_ClosedSettings );
+            return 0;
+        }
+    }
+
+    // Disable any GDI painting that zengine might attempt over the D3D11 swapchain:
+    if ( msg == WM_PAINT || msg == WM_NCPAINT ) {
+        return DefWindowProc( hWnd, msg, wParam, lParam );
+    }
+
 #ifdef BUILD_SPACER
-    if ( msg == WM_RBUTTONDOWN )
-        return 0; // We handle this ourselfes, because we need the ability to hold down the RMB
+    if ( msg == WM_SIZE ) {
+        // Reset resolution to window size
+        Engine::GraphicsEngine->SetWindow( hWnd );
+    }
+    if ( msg == WM_RBUTTONDOWN ) {
+        return 0; // Handled directly in spacer
+    }
 #endif
+
+    // When settings or an interactive UI is active, consume gameplay input messages so the hero
+    // doesn't attack/jump while interacting with the menu.
+    // System, lifecycle, focus, and activation messages MUST always reach OriginalGothicWndProc!
+    if ( Engine::ImGuiHandle->GetIsActive() ) {
+        bool isInputMessage = false;
+        switch ( msg ) {
+            case WM_KEYDOWN:
+            case WM_KEYUP:
+            case WM_CHAR:
+            case WM_DEADCHAR:
+            case WM_SYSCHAR:
+            case WM_UNICHAR:
+            case WM_LBUTTONDOWN:
+            case WM_LBUTTONUP:
+            case WM_LBUTTONDBLCLK:
+            case WM_RBUTTONDOWN:
+            case WM_RBUTTONUP:
+            case WM_RBUTTONDBLCLK:
+            case WM_MBUTTONDOWN:
+            case WM_MBUTTONUP:
+            case WM_MBUTTONDBLCLK:
+            case WM_MOUSEWHEEL:
+            case WM_MOUSEHWHEEL:
+            case WM_MOUSEMOVE:
+                isInputMessage = true;
+                break;
+            case WM_SYSKEYDOWN:
+            case WM_SYSKEYUP:
+                // Do not block Alt+Tab (VK_TAB) or Alt+F4 (VK_F4) - Windows needs them:
+                if ( wParam != VK_TAB && wParam != VK_F4 ) {
+                    isInputMessage = true;
+                }
+                break;
+            default:
+                break;
+        }
+
+        if ( isInputMessage ) {
+            return DefWindowProc( hWnd, msg, wParam, lParam );
+        }
+    }
 
     if ( OriginalGothicWndProc ) {
         return CallWindowProc( (WNDPROC)OriginalGothicWndProc, hWnd, msg, wParam, lParam );
-    } else
-        return 0;
+    } else {
+        return DefWindowProc( hWnd, msg, wParam, lParam );
+    }
 }
 
 /** Recursive helper function to draw the BSP-Tree */

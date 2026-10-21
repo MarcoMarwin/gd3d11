@@ -105,7 +105,8 @@ static DepthOfFieldConstantBuffer BuildDepthOfFieldConstants( float adaptiveFocu
     cb.DoF_FocusDistance = std::max( settings.DoFFocusDistance, 0.001f );
     cb.DoF_FocusRange = std::max( settings.DoFFocusRange, 0.001f );
     const float strengthScale = std::clamp( settings.DoFBokehRadius / 8.0f, 0.004375f, 4.0f );
-    const float nearBlurBlend = std::clamp( adaptiveFocusBlend, 0.0f, 1.0f );
+    const bool isDialogActive = Engine::GAPI && !Engine::GAPI->DialogFinished();
+    const float nearBlurBlend = isDialogActive ? 0.0f : std::clamp( adaptiveFocusBlend, 0.0f, 1.0f );
     // Adaptive focusing affects only the near field. The configured far blur
     // and its focus distance remain untouched at all times.
     cb.DoF_BokehRadius = 8.0f * strengthScale;
@@ -206,23 +207,23 @@ void D3D11PFX_DepthOfField::UpdateAdaptiveFocus( float configuredNearDistance ) 
     m_PreviousCameraForward = cameraForward;
     m_HasPreviousCameraPose = true;
 
-    const bool dialogActive = !Engine::GAPI->DialogFinished();
+    const bool dialogActive = Engine::GAPI && !Engine::GAPI->DialogFinished();
     if ( !dialogActive && cameraStill ) {
         m_CameraStationaryElapsed = std::min( m_CameraStationaryElapsed + deltaTime, 1.0f );
     } else {
         m_CameraStationaryElapsed = 0.0f;
     }
     const bool cameraStationaryFocus = !dialogActive && m_CameraStationaryElapsed >= 0.25f;
-    const bool suppressNearBlur = m_NpcFocusSuppressed || cameraStationaryFocus;
+    const bool suppressNearBlur = dialogActive || m_NpcFocusSuppressed || cameraStationaryFocus;
 
     if ( suppressNearBlur != m_AutoFocusSuppressed ) {
         m_AutoFocusSuppressed = suppressNearBlur;
         m_AutoFocusTransitionStart = m_AutoFocusBlend;
         m_AutoFocusTransitionElapsed = 0.0f;
-        // Camera-stationary autofocus reacts quickly; NPC focus and every
+        // Camera-stationary autofocus reacts quickly; NPC focus, dialogs, and every
         // return to configured blur retain their deliberately slower timing.
         const bool cameraOnlySuppression = suppressNearBlur
-            && cameraStationaryFocus && !m_NpcFocusSuppressed;
+            && cameraStationaryFocus && !m_NpcFocusSuppressed && !dialogActive;
         m_AutoFocusTransitionDuration = cameraOnlySuppression ? 1.0f : 2.0f;
     }
 

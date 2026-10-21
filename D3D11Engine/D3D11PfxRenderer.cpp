@@ -156,34 +156,6 @@ XRESULT D3D11PfxRenderer::RenderMotionBlur(
     XMFLOAT3 currentCamForward;
     XMStoreFloat3( &currentCamForward, currentCamForwardXM );
 
-    // Automatic Camera Cut & Discontinuity Detection:
-    // If the camera moved > 1.5m in a single frame or rotated > 25 degrees (cos < 0.90),
-    // treat as instantaneous cut and reset history to prevent cut streaks.
-    if ( m_MotionBlurHasPrev ) {
-        XMVECTOR prevCamPosXM = XMLoadFloat3( &m_MotionBlurPrevCamPos );
-        XMVECTOR prevCamForwardXM = XMLoadFloat3( &m_MotionBlurPrevCamForward );
-        float posDistSq = XMVectorGetX( XMVector3LengthSq( currentCamPosXM - prevCamPosXM ) );
-        float cosAngle = XMVectorGetX( XMVector3Dot( currentCamForwardXM, prevCamForwardXM ) );
-
-        if ( posDistSq > 150.0f * 150.0f || cosAngle < 0.90f ) {
-            m_MotionBlurHasPrev = false;
-        }
-    }
-
-    if ( !m_MotionBlurHasPrev ) {
-        XMStoreFloat4x4( &m_MotionBlurPrevViewProj, currentViewProj );
-        m_MotionBlurPrevCamPos = currentCamPos;
-        m_MotionBlurPrevCamForward = currentCamForward;
-        m_MotionBlurHasPrev = true;
-    }
-    cb.MB_PrevViewProj = m_MotionBlurPrevViewProj;
-    XMStoreFloat4x4( &m_MotionBlurPrevViewProj, currentViewProj );
-    m_MotionBlurPrevCamPos = currentCamPos;
-    m_MotionBlurPrevCamForward = currentCamForward;
-
-    cb.MB_CameraPosition = currentCamPos;
-    cb.MB_Intensity = 0.40f;
-
     // Automatic Camera Mode and Hero Detection:
     zCVob* player = Engine::GAPI->GetPlayerVob();
     bool isFreecam = zCCamera::IsFreeLookActive();
@@ -204,6 +176,55 @@ XRESULT D3D11PfxRenderer::RenderMotionBlur(
     } else {
         cb.MB_CameraMode = 2.0f; // Freecam (MARVIN F6 or no player)
     }
+
+    // Automatic Camera Cut & Discontinuity Detection:
+    // If the camera moved > 1.5m in a single frame or rotated > 25 degrees (cos < 0.90),
+    // treat as instantaneous cut and reset history to prevent cut streaks.
+    // In First-Person (MB_CameraMode == 1.0f), camera rotation is isolated and creates 0% blur,
+    // so only large position jumps (> 1.5m) trigger a cut reset.
+    if ( m_MotionBlurHasPrev ) {
+        XMVECTOR prevCamPosXM = XMLoadFloat3( &m_MotionBlurPrevCamPos );
+        XMVECTOR prevCamForwardXM = XMLoadFloat3( &m_MotionBlurPrevCamForward );
+        float posDistSq = XMVectorGetX( XMVector3LengthSq( currentCamPosXM - prevCamPosXM ) );
+        float cosAngle = XMVectorGetX( XMVector3Dot( currentCamForwardXM, prevCamForwardXM ) );
+
+        bool cutDetected = ( posDistSq > 150.0f * 150.0f );
+        if ( cb.MB_CameraMode != 1.0f && cosAngle < 0.90f ) {
+            cutDetected = true;
+        }
+
+        if ( cutDetected ) {
+            m_MotionBlurHasPrev = false;
+        }
+    }
+
+    if ( !m_MotionBlurHasPrev ) {
+        XMStoreFloat4x4( &m_MotionBlurPrevViewProj, currentViewProj );
+        m_MotionBlurPrevCamPos = currentCamPos;
+        m_MotionBlurPrevCamForward = currentCamForward;
+        m_MotionBlurHasPrev = true;
+    }
+
+    if ( cb.MB_CameraMode == 1.0f ) {
+        // First-Person / Close Aiming (Proposal B):
+        // Isolate translational motion and eliminate camera rotation blur completely (0% rotation blur).
+        // Construct previous view-projection matrix placed at previous camera position,
+        // but with the current frame's camera orientation (zero angular delta):
+        XMMATRIX invViewTrans = invView;
+        invViewTrans.r[3] = XMVectorSetW( XMLoadFloat3( &m_MotionBlurPrevCamPos ), 1.0f );
+        XMMATRIX prevViewTrans = XMMatrixInverse( nullptr, invViewTrans );
+        XMMATRIX prevViewProjTrans = XMMatrixMultiply( XMLoadFloat4x4( &currentProjection ), prevViewTrans );
+        XMStoreFloat4x4( &cb.MB_PrevViewProj, prevViewProjTrans );
+    } else {
+        cb.MB_PrevViewProj = m_MotionBlurPrevViewProj;
+    }
+
+    XMStoreFloat4x4( &m_MotionBlurPrevViewProj, currentViewProj );
+    m_MotionBlurPrevCamPos = currentCamPos;
+    m_MotionBlurPrevCamForward = currentCamForward;
+
+    cb.MB_CameraPosition = currentCamPos;
+    cb.MB_Intensity = 0.40f;
 
     const INT2 resolution = engine->GetResolution();
     cb.MB_Resolution = XMFLOAT2( (float)std::max( resolution.x, 1 ), (float)std::max( resolution.y, 1 ) );

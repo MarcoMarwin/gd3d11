@@ -59,7 +59,8 @@ SSRTraceResult SSRCore_TraceWorldRay(
     float projectionZ, float projectionW,
     float maxDistance, int maxSteps, int refineSteps,
     float startBias, float thickness, float edgeFadeWidth,
-    float jitterStrength = 0.0f)
+    float jitterStrength = 0.0f,
+    bool quadraticSteps = false)
 {
     SSRTraceResult result = SSRCore_MissResult();
     float3 rayDirection = normalize(directionWS);
@@ -90,8 +91,14 @@ SSRTraceResult SSRCore_TraceWorldRay(
 
     [loop]
     for (int stepIndex = 0; stepIndex < maxSteps; ++stepIndex) {
-        float3 currentPosition = previousPosition + rayDirection * stepLength;
-        travelled += stepLength;
+        float s = (float)(stepIndex + 1) / max((float)maxSteps, 1.0f);
+        float nextTravelled = quadraticSteps
+            ? (startOffset + maxDistance * s * s)
+            : (travelled + stepLength);
+        float currentStepSize = nextTravelled - travelled;
+        float3 currentPosition = originWS + rayDirection * nextTravelled;
+        travelled = nextTravelled;
+        stepThickness = max(thickness, currentStepSize * 0.85f);
         float2 currentUV;
         float currentClipW;
         if (!SSRCore_ProjectWorldToUV(currentPosition, viewProj, currentUV, currentClipW)) return result;
@@ -151,10 +158,11 @@ SSRTraceResult SSRCore_TraceWorldRay(
                     }
                 }
 
-            if (refinedGap < thickness) {
+            float hitThreshold = max(thickness, currentStepSize * 0.35f);
+            if (refinedGap < hitThreshold) {
                 float edgeFade = SSRCore_CalculateEdgeFade(refinedUV, edgeFadeWidth);
                 float distanceFade = saturate(1.0f - travelled / maxDistance);
-                float contactFade = saturate((thickness - refinedGap) / max(thickness * 0.40f, 1.0f));
+                float contactFade = saturate((hitThreshold - refinedGap) / max(hitThreshold * 0.40f, 1.0f));
                 contactFade = smoothstep(0.0f, 1.0f, contactFade);
                 result.hit = 1.0f;
                 result.hitUV = refinedUV;

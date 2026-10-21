@@ -1252,17 +1252,21 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     float footCavityPresence = CalculateFootCavityOcclusion(wsPosition, geometricWSNormal);
     surfaceColor = lerp(surfaceColor, surfaceColor * 0.65f, footCavityPresence * 0.75f);
 
-    float materialMicrostructure = lerp(0.115f, 0.045f, puddleMask);
-    float2 baseNormalDistortion = float2(staticDistortion.x * 0.55f, staticDistortion.y * 0.85f);
-    float3 materialWetNormal = normalize(
-        wsNormal + float3(baseNormalDistortion.x, 0.0f, baseNormalDistortion.y) * materialMicrostructure);
-    float3 puddlePlaneNormal = normalize(
-        lerp(puddleGeometricWSNormal, float3(0.0f, 1.0f, 0.0f), 0.78f));
     float ringNormalStrength = lerp(0.085f, 0.145f, puddleMask);
     float ringShapeStrength = saturate(
         ringVisibility * lerp(0.38f, 0.32f, puddleMask) +
         centralImpactVisibility * lerp(0.42f, 0.18f, puddleMask));
     float2 rainNormalDistortion = rippleDistortion * ringNormalStrength * (1.0f + ringShapeStrength);
+
+    float materialMicrostructure = lerp(0.115f, 0.045f, puddleMask);
+    float2 baseNormalDistortion = float2(staticDistortion.x * 0.55f, staticDistortion.y * 0.85f);
+    float3 materialWetNormal = normalize(
+        wsNormal + float3(
+            baseNormalDistortion.x * materialMicrostructure + rainNormalDistortion.x,
+            0.0f,
+            baseNormalDistortion.y * materialMicrostructure + rainNormalDistortion.y));
+    float3 puddlePlaneNormal = normalize(
+        lerp(puddleGeometricWSNormal, float3(0.0f, 1.0f, 0.0f), 0.78f));
 
     // Organische Oberflächenspannung nach dem Regen:
     // Auch wenn keine Tropfen mehr fallen, bleibt eine hauchzarte Mikro-Wellung auf der Pfütze,

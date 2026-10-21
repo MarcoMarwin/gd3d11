@@ -94,14 +94,15 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     // Convert UV velocity to pixel displacement, scaled by intensity:
     float2 pixelVel = velocityUV * MB_Resolution * MB_Intensity;
 
-    // Camera Mode 1: First-Person / Close Aiming:
-    // Heavily dampen camera rotation blur (30% strength) and apply foveal reticle protection
-    // (0% blur in center up to 20% radius, smoothstep out to 70%) to prevent dizziness / kinetosis:
+    // Camera Mode 1: First-Person / Close Aiming (Proposal B):
+    // Rotational blur is already mathematically zero (eliminated via translational-only reprojection matrix).
+    // For translational velocity (walking/running/strafing), apply smooth foveal reticle protection:
+    // Screen center / reticle is kept crystal clear (0% blur at center, smoothstep up to 100% in periphery)
+    // so crosshairs and focus targets remain perfectly sharp while ground and walls streak dynamically:
     if (MB_CameraMode > 0.5f)
     {
-        pixelVel *= 0.30f;
         float centerAimDist = length((uv - 0.5f) * 2.0f);
-        pixelVel *= smoothstep(0.20f, 0.70f, centerAimDist);
+        pixelVel *= smoothstep(0.15f, 0.75f, centerAimDist);
     }
     else
     {
