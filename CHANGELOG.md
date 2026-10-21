@@ -6,6 +6,26 @@
   - *Behebung:*
     - In `D3D11PfxRenderer.h` wurden fÃ¼r die beiden Masken-Parameter Standardwerte `= nullptr` hinterlegt.
     - In `D3D11GraphicsEngine.cpp` werden beim Pre-Compose-Aufruf nun alle 7 Parameter explizit Ã¼bergeben (`..., nullptr, nullptr`), sodass beide RTVs fÃ¼r den Wasser-Prepass sauber auf `nullptr` gebunden werden und die Funktion in allen Ãœbersetzungseinheiten kompatibel ist.
+- **Motion Blur Egoperspektive (1st-Person) – Korrektur der Kamera-Distanz-Erkennung & History-Reset (`D3D11PfxRenderer.cpp`, `D3D11PfxRenderer.h`):**
+  - *Problem:*
+    - In der Egoperspektive griff die First-Person-Kameraerkennung `distToPlayerSq < 80.0f * 80.0f` nicht, weil die 3D-Distanz zur Spielerwurzel (Füße) im Stehen ca. 160 cm beträgt (160^2 = 25600 > 6400). Die Kamera fiel daher fälschlich in den 3rd-Person-Modus zurück, wodurch bei schnellen Kopfdrehungen weiterhin Rotationsunschärfe auftrat.
+  - *Lösung:*
+    - **Kopf-/Augen-Distanzprüfung:** Distanzprüfung misst nun gegen die Kopfhöhe (`playerPos + (0, 160, 0)`) mit `< 90^2` sowie den horizontalen XZ-Versatz `< 65^2`. Dadurch wird die First-Person-Kamera bei jedem Blickwinkel und jeder Neigung zuverlässig erkannt.
+    - **Moduswechsel-Erkennung:** `m_MotionBlurPrevCameraMode` setzt die Bildhistorie bei Wechsel zwischen Ego- und Verfolgerperspektive zurück, um Streaking-Artefakte beim Umschalten vollständig zu verhindern.
+- **Wasser-SSR bei Regen – Bereinigung der Ozean-Reflexion & Farbkörper (`PS_Water.hlsl`):**
+  - *Problem:*
+    - Bei Tagregen wirkte offenes Wasser wie eine graue, trübe Suppe mit unnatürlich hellen Geometriereflexionen. Um Boote und Stege herum fiel der Nah-Reflexionsschutz als dunkler Rand extrem auf, weil die offene Wasserfläche durch eine künstliche Mindestreflexions-Klammer (`max(oceanFresnel, 0.32f)`) und Graumischung übermäßig aufgehellt wurde.
+  - *Lösung:*
+    - **Natürliche Fresnel-Kurve:** Die künstliche Mindest-Fresnel-Klammer im Regen wurde restlos entfernt. Die Reflexionsstärke folgt bei Tag und Nacht der natürlichen physikalischen Fresnel-Kurve (~8.5 % im Nahbereich).
+    - **Ozeanischer Tiefenkörper:** Der Streufarbwert `oceanScatterRain` wurde von hellem Graumatsch auf tiefes, stimmungsvolles Schiefer-Türkis umgestellt (`(0.028, 0.058, 0.072)`).
+    - **Nahtlose Boot-Übergänge:** Der Nahschutz an Booten (`skyOccluded`) und die offene See besitzen nun dieselbe natürliche dunkle Luminanz, wodurch die harte dunkle Kante vollständig entfällt. Redundante Althacks und Doppelmultiplikatoren wurden aufgeräumt.
+- **WetGround-SSR Pfützen – Himmelsdämpfung bei Tagregen & physikalischer Bodenanschluss (`PS_PFX_WetGroundSSR.hlsl`):**
+  - *Problem:*
+    - Tagsüber bei Regen spiegelten Pfützen auf dunklen Wegen (z. B. Hafenschlamm) den bewölkten Taghimmel aus der Geometrie-Cubemap ungebremst hell wider und wirkten wie grelle Scheinwerfer oder aufgeklebte Folienspiegel.
+  - *Lösung:*
+    - **Gezielte Tag-Regen-Himmelsdämpfung:** In `SamplePuddleWorldCubemap` wird der nach oben gerichtete Himmelsvektor der Cubemap bei Tagregen um 30 % gedämpft (`daySkyDimming = lerp(1.0f, 0.70f, ...)`), während Gebäude, Schiffe und Mauern ihre volle Kontraststärke behalten.
+    - **Bereinigung des Tag-Dunstschleiers:** Die künstliche Bodendunst-Beimischung (`hazeColor`) wurde tagsüber von 0.50 auf 0.32 gesenkt (nachts bleibt sie unverändert auf 0.175).
+    - **Natürlicher Bodenanschluss:** Der Mindest-Fresnel bei steilem Blick von oben wurde korrigiert (`max(puddleFresnelBase, 0.04f)` und `lerp(0.065f, 0.22f, ...)`), sodass zu ~71 % der dunkle, nasse Boden durchscheint und die Pfütze wie eine echte wassergefüllte Vertiefung wirkt.
 ## Build 285
 - **Renderer-seitige Absicherung gegen Alt+Tab- und Task-Switch-AbstÃ¼rze (`GothicAPI.cpp`, `D3D11GraphicsEngine.cpp`):**
   - *Problem:*

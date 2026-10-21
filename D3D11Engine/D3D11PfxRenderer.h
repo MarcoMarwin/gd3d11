@@ -192,5 +192,6 @@ std::unique_ptr<DepthStencilPool> m_depthStencilPool;
     DirectX::XMFLOAT4X4 m_MotionBlurPrevViewProj = {};
     DirectX::XMFLOAT3 m_MotionBlurPrevCamPos = {};
     DirectX::XMFLOAT3 m_MotionBlurPrevCamForward = {};
+    float m_MotionBlurPrevCameraMode = -1.0f;
     bool m_MotionBlurHasPrev = false;
 };

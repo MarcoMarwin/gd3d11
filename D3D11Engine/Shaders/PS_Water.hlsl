@@ -267,9 +267,10 @@ float3 ApplyHorizonAtmosphereVeil(float3 skyColor, float3 rayDir, float nightBle
     float3 rainVeilTone = lerp(dayRainTone, nightFogTone * 0.75f, nightBlend);
     float3 veilColor = lerp(nightFogTone, rainVeilTone, rainBlend);
 
+    // Der Schleier wirkt physikalisch korrekt NUR am Horizont (horizonBand) und legt sich
+    // niemals als omnidirektionale, truebe Milchschicht ueber den gesamten Himmel oder steile Reflexionen.
     float veilOpacity = saturate(
-        horizonBand * nightBlend * (1.0f - rainBlend * 0.40f) * 0.78f
-        + rainBlend * lerp(0.40f, 0.65f, nightBlend));
+        horizonBand * lerp(nightBlend * 0.78f, 0.45f, rainBlend));
 
     return lerp(skyColor, veilColor, veilOpacity);
 }
@@ -1083,13 +1084,14 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     // diffuse-texture contrast into the reflection. Legacy keeps its original
     // response below.
     float3 oceanCubeOnlyReflectionColor = cube * lerp(1.0f, diffuse, 0.28f);
-    float lum = dot(cube, WATER_LUMA_WEIGHTS);
-    float3 gray = lum.xxx;
-    float3 dayRain = lerp(gray * .46f, float3(.18, .20, .21), .55f) * lerp(1, max(AC_LowCloudRainColor, 0), .30f);
+    // Das Fallback nutzt bei Tag und Nacht die dynamische Himmels-Cubemap (cube).
+    // Bei Regen bleibt die Wolkenzeichnung und der Kontrast der Cubemap voll erhalten,
+    // statt durch flaechigen Grauschlamm oder leuchtendes Zyan trueb und milchig zu wirken.
+    float3 dayRain = cube * lerp(1.0f, 0.88f, rainAmount);
     float3 clearNight = cube;
     float nightFogBrightness = lerp(1.0f, max(0.0f, AC_NightFogBrightness), saturate(AC_EnableNightAtmosphere));
     float3 nightFogTone = float3(0.048f, 0.072f, 0.108f) * nightFogBrightness;
-    float3 oceanNightRainFallback = lerp(float3(0.015f, 0.022f, 0.032f), nightFogTone, 0.70f);
+    float3 oceanNightRainFallback = cube * lerp(1.0f, 0.92f, rainAmount);
 
     float3 skyNormal = normalize(lerp(wf, float3(0, 1, 0), .46f));
     float3 skyDir = reflect(viewDirection, skyNormal);
@@ -1240,7 +1242,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             // In near field or near occluders (boats, docks), strictly retain dark geometry miss fallback.
             // On open water or in rain, smoothly fallback to ambient horizon rain veil/sky to prevent dark blotches.
             float occluderProtection = skyOccluded;
-            float boatDistanceProtection = (1.0f - farEnvironmentFallbackBlend) * (1.0f - rainAmount * 0.85f);
+            float boatDistanceProtection = (1.0f - farEnvironmentFallbackBlend);
             float nearProtection = max(boatDistanceProtection, occluderProtection);
             geoColor = lerp(fallback, geometryMissFallback, nearProtection);
         }
@@ -1250,18 +1252,10 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float rainVis = 1.0f;
     if (geoValid > .5f)
     {
-        // 360-Grad-Regenschleier NUR bei tatsaechlichem Regen (rainAmount > 0).
-        // Bei klarem Wetter/Nacht bleibt die gespiegelte Geometrie 100% natuerlich dunkel und unverfaelscht!
-        [branch]
-        if (rainAmount > 0.01f)
-        {
-            float fogDist = length(geoWorld - Input.vWorldPosition) + length(Input.vWorldPosition - RI_CameraPosition);
-            float3 dayRainTone = lerp(float3(0.18f, 0.20f, 0.22f), max(AC_LowCloudRainColor, 0.0f), 0.35f);
-            float3 rainVeilTone = lerp(dayRainTone, nightFogTone * 0.75f, nightAmount);
-            float rainVeilDist = 1.0f - exp(-max(fogDist - 600.0f, 0.0f) * 0.00014f);
-            float rainVeilOpacity = saturate(rainAmount * (rainVeilDist * 0.90f + 0.08f));
-            processedReflection = lerp(processedReflection, rainVeilTone, rainVeilOpacity);
-        }
+        // Da TX_Scene vor dem Wasserpass via RenderPostFXComposition bereits den vollstaendigen
+        // echten Regennebel und Hoehendunst enthaelt, besitzt die gespiegelte Geometrie (Inseln, Klippen)
+        // bereits die exakte, natuerlich dunkle Silhouette. Ein kuenstliches Uebermalen mit einem
+        // zweiten Regenschleier entfaellt, wodurch helle und truebe Reflexionen bei Regen verhindert werden.
 
         // Subtile Tag-Streuung bei klarem Wetter
         processedReflection = lerp(
@@ -1318,7 +1312,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     {
         float waterEdgeOcclusion = saturate(trace.edgeOcclusionWeight * 1.6f);
         float occluderProtection = skyOccluded;
-        float boatDistanceProtection = (1.0f - farEnvironmentFallbackBlend) * (1.0f - rainAmount * 0.85f);
+        float boatDistanceProtection = (1.0f - farEnvironmentFallbackBlend);
         float nearProtection = max(boatDistanceProtection, occluderProtection);
         float flatGeometryMiss = (1.0f - isUpwardSkyRay) * nearProtection;
         float nearGeometryMiss = nearProtection * (1.0f - skyAllowed);
@@ -1430,9 +1424,11 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             float3(0.056f, 0.104f, 0.108f),
             float3(0.038f, 0.158f, 0.136f),
             oceanClimate);
+        // In rain, the water body retains a deep, moody oceanic slate-teal profile
+        // instead of collapsing into a chalky, muddy grey soup.
         float3 oceanScatterRain = lerp(
-            float3(0.055f, 0.068f, 0.072f),
-            float3(0.042f, 0.092f, 0.088f),
+            float3(0.028f, 0.058f, 0.072f),
+            float3(0.022f, 0.078f, 0.082f),
             oceanClimate);
         float3 oceanScatterNight = lerp(
             float3(0.006f, 0.014f, 0.027f),
@@ -1486,10 +1482,9 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             * oceanSkyAvailability;
         float oceanUncoveredWeight = 1.0f - saturate(
             oceanGeometryCoverage + oceanSkyWeight);
-        float effectiveFallbackBlend = lerp(
-            farEnvironmentFallbackBlend,
-            max(farEnvironmentFallbackBlend, 0.90f),
-            rainAmount * (1.0f - skyOccluded));
+        // Im Nah- und Mittelbereich ueberlagert bei Regen kein kuenstlicher 90%-Fallback das Wasser;
+        // die echten Bildschirm- und Himmelsreflexionen bleiben klar und ungetruebt.
+        float effectiveFallbackBlend = farEnvironmentFallbackBlend;
         float oceanCubeFallbackWeight = oceanUncoveredWeight
             * effectiveFallbackBlend;
         float oceanEnvironmentWeight = oceanSkyWeight
@@ -1551,8 +1546,11 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             oceanBaseFresnel,
             lerp(0.20f, 0.85f, SmootherStep01(saturate(reflectFresnel))),
             nightAmount);
-        float oceanRainFresnel = lerp(oceanFresnel, max(oceanFresnel, 0.32f), rainAmount);
-        float effectiveOceanFresnel = lerp(oceanRainFresnel, oceanGeometryNightFresnel, oceanGeometryCoverage);
+        // Bei Tag und Nacht folgt die Reflexionsstaerke der natuerlichen physikalischen Fresnel-Kurve.
+        // Nachts verhindert der kalibrierte Nachtboden das Absaufen von Geometrie.
+        // Kuenstliche Mindestreflexions-Klammern bei Tagregen entfallen, sodass das Meer seine tiefe,
+        // natuerliche Ozeanfarbe behÃ¤lt, nicht zur grauen Suppe wird und an Booten nahtlos anschliesst.
+        float effectiveOceanFresnel = lerp(oceanFresnel, oceanGeometryNightFresnel, oceanGeometryCoverage);
 
         // Fresnel and the water angle control total reflection energy.
         // Coverage above only chooses geometry versus environment color.
@@ -1561,8 +1559,6 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             * max(ssrStrength, 0.0f)
             * oceanShore
             * waterTopSide);
-        // In rain, water surface retains full reflectivity instead of fading into the dark water volume.
-        oceanReflectionAmount *= lerp(1.0f, 0.98f, rainAmount * (1.0f - nightAmount));
         // Keep more volumetric body in the middle distance and restrain only
         // the extreme live-sky handoff near the horizon.
         float standardMidDistance = SmootherStep01(saturate((waterViewDistance - 5500.0f) / 15000.0f))

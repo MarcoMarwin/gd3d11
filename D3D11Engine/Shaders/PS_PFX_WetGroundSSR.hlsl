@@ -860,7 +860,7 @@ float3 SamplePuddleWorldCubemap(float3 rayDirection, float3 wsPosition, float re
     float turbidityAmount = lerp(0.24f, 0.32f, rainWeight);
     float nightAmount = GetAmbientNightWeight();
     // Dunstfarbe passt sich nachts an die Dunkelheit an (verhindert milchig-helles Glühen im Dunkeln):
-    float3 hazeColor = WG_RainFogColor * 0.50f * lerp(1.0f, 0.35f, nightAmount);
+    float3 hazeColor = WG_RainFogColor * lerp(0.32f, 0.175f, nightAmount);
     float3 cubeColor = lerp(
         rawCubeReflection,
         max(rawCubeReflection * 0.70f, hazeColor),
@@ -872,7 +872,19 @@ float3 SamplePuddleWorldCubemap(float3 rayDirection, float3 wsPosition, float re
     float postRainSaturation = lerp(0.68f, 1.0f, rainWeight);
     cubeColor = lerp(float3(cubeLuma, cubeLuma, cubeLuma), cubeColor, postRainSaturation);
 
-    // 4. Nachtdarstellung der Geometrie-Cubemap (klare Geometrie-Silhouetten, dezent kühl ohne Blaustich):
+    // 4. Tag- und Nachtabstimmung der Geometrie-Cubemap:
+    // Tagsüber bei Regen: Der offene Himmel in der Cubemap ist bei bedecktem Wetter sehr hell (weiß-grau).
+    // Gezielte Dämpfung des nach oben gerichteten Himmelsdoms verhindert grell leuchtende Pfützenflecken,
+    // während Gebäude, Mauern und VOBs am Horizont ihre volle Zeichnung behalten:
+    float dayRainWeight = rainWeight * (1.0f - nightAmount);
+    if (dayRainWeight > 0.001f)
+    {
+        float skyHemisphere = smoothstep(0.05f, 0.40f, cubeRayDir.y);
+        float daySkyDimming = lerp(1.0f, 0.70f, dayRainWeight * skyHemisphere);
+        cubeColor *= daySkyDimming;
+    }
+
+    // Nachtdarstellung der Geometrie-Cubemap (klare Geometrie-Silhouetten, dezent kühl ohne Blaustich):
     float nightWeight = nightAmount;
     if (nightWeight > 0.001f)
     {
@@ -1346,11 +1358,11 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
             // while the underlying wet ground (surfaceColor) naturally shows through based on Fresnel.
             float puddleFresnelBase = pow(
                 1.0f - saturate(dot(-viewRay, puddleWetNormal)), 3.0f);
-            float puddleFresnel = max(puddleFresnelBase, 0.14f);
+            float puddleFresnel = max(puddleFresnelBase, 0.04f);
 
             puddleReflectionBlend = saturate(
                 puddleWetMask * slopeWaterFade
-                * lerp(0.11f, 0.22f, puddleFresnel) * WG_Strength * 4.10f
+                * lerp(0.065f, 0.22f, puddleFresnel) * WG_Strength * 4.10f
                 * max(WG_PuddleReflectionsStrength, 0.0f)) * puddleSourceWeight
                 * (1.0f - footCavityPresence * 0.90f);
 

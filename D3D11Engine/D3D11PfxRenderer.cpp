@@ -111,6 +111,7 @@ void D3D11PfxRenderer::ResetMotionBlurHistory() {
     m_MotionBlurHasPrev = false;
     m_MotionBlurPrevCamPos = {};
     m_MotionBlurPrevCamForward = {};
+    m_MotionBlurPrevCameraMode = -1.0f;
 }
 
 /** Renders modern cinematic motion blur */
@@ -166,16 +167,35 @@ XRESULT D3D11PfxRenderer::RenderMotionBlur(
         // Target chest height for hero proximity test:
         XMStoreFloat3( &cb.MB_HeroPosition, XMVectorAdd( playerPos, XMVectorSet( 0.0f, 90.0f, 0.0f, 0.0f ) ) );
 
+        // First-person / close aim detection:
+        // In first person, the camera is placed at the player's head/eyes (~160cm above the feet).
+        // The horizontal offset to the player's root is < 65cm, while 3D distance to the head is < 90cm.
+        // In 3rd person, the camera is positioned behind the player (horizontal offset >= 150cm).
+        XMVECTOR headPos = XMVectorAdd( playerPos, XMVectorSet( 0.0f, 160.0f, 0.0f, 0.0f ) );
+        float distToHeadSq = XMVectorGetX( XMVector3LengthSq( currentCamPosXM - headPos ) );
+        XMVECTOR diffXZ = XMVectorSetY( currentCamPosXM - playerPos, 0.0f );
+        float distXZSq = XMVectorGetX( XMVector3LengthSq( diffXZ ) );
+        float deltaY = currentCamPos.y - XMVectorGetY( playerPos );
+
+        bool isFirstPerson = ( distToHeadSq < 90.0f * 90.0f ) ||
+                             ( distXZSq < 65.0f * 65.0f && deltaY >= 40.0f && deltaY <= 240.0f );
+
         if ( distToPlayerSq > 2500.0f * 2500.0f ) {
             cb.MB_CameraMode = 2.0f; // Detached / distant cutscene camera (full 0% blur)
-        } else if ( distToPlayerSq < 80.0f * 80.0f ) {
-            cb.MB_CameraMode = 1.0f; // 1st-person / close aim view
+        } else if ( isFirstPerson ) {
+            cb.MB_CameraMode = 1.0f; // 1st-person / close aim view (0% rotation blur, velocity blur only)
         } else {
             cb.MB_CameraMode = 0.0f; // 3rd-person (hero protected from blurring)
         }
     } else {
         cb.MB_CameraMode = 2.0f; // Freecam (MARVIN F6 or no player)
     }
+
+    // Camera mode change detection (e.g. switching between 1st person and 3rd person):
+    if ( m_MotionBlurPrevCameraMode >= 0.0f && cb.MB_CameraMode != m_MotionBlurPrevCameraMode ) {
+        m_MotionBlurHasPrev = false;
+    }
+    m_MotionBlurPrevCameraMode = cb.MB_CameraMode;
 
     // Automatic Camera Cut & Discontinuity Detection:
     // If the camera moved > 1.5m in a single frame or rotated > 25 degrees (cos < 0.90),
