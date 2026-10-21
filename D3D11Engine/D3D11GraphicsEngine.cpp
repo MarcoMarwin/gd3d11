@@ -7347,7 +7347,9 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
             HDRBackBuffer->GetShaderResView().Get(),
             nullptr,
             GetDepthBuffer()->GetShaderResView().Get(),
-            true );
+            true,
+            nullptr,
+            nullptr );
 
         GetContext()->OMSetRenderTargets( 1, oldRTV.GetAddressOf(), oldDSV.Get() );
         SetDefaultStates();

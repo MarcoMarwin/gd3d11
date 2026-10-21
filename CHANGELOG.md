@@ -1,3 +1,11 @@
+## Build 286
+- **Korrekturpush: Signatur- und Parameteranzahl-Korrektur fÃ¼r `RenderPostFXComposition` (`D3D11GraphicsEngine.cpp`, `D3D11PfxRenderer.h`):**
+  - *Ursache des Build-Fehlers in GitHub Actions (Release_G1):*
+    - In `D3D11GraphicsEngine.cpp` (Zeile 7345) wurde beim Vorab-Rendern der PFX-Komposition in `tempBuffer` (`TX_Scene`) die Funktion `PfxRenderer->RenderPostFXComposition` mit 5 Parametern aufgerufen.
+    - `D3D11PfxRenderer.h` deklarierte jedoch 7 Parameter, wobei die beiden FSR3-Masken-Targets (`transparencyAndCompositionMaskRTV` und `reactiveMaskRTV`) keine Standardwerte (`= nullptr`) besaÃŸen. Dies fÃ¼hrte im CI-Build zu Fehler `C2660: 'D3D11PfxRenderer::RenderPostFXComposition': function does not take 5 arguments`.
+  - *Behebung:*
+    - In `D3D11PfxRenderer.h` wurden fÃ¼r die beiden Masken-Parameter Standardwerte `= nullptr` hinterlegt.
+    - In `D3D11GraphicsEngine.cpp` werden beim Pre-Compose-Aufruf nun alle 7 Parameter explizit Ã¼bergeben (`..., nullptr, nullptr`), sodass beide RTVs fÃ¼r den Wasser-Prepass sauber auf `nullptr` gebunden werden und die Funktion in allen Ãœbersetzungseinheiten kompatibel ist.
 ## Build 285
 - **Renderer-seitige Absicherung gegen Alt+Tab- und Task-Switch-AbstÃ¼rze (`GothicAPI.cpp`, `D3D11GraphicsEngine.cpp`):**
   - *Problem:*

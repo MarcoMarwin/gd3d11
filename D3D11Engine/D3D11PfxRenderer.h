@@ -119,8 +119,8 @@ public:
                                      ID3D11ShaderResourceView* godraysSRV,
                                      ID3D11ShaderResourceView* depthSRV,
                                      bool compositionHeightFog,
-                                     ID3D11RenderTargetView* transparencyAndCompositionMaskRTV,
-                                     ID3D11RenderTargetView* reactiveMaskRTV );
+                                     ID3D11RenderTargetView* transparencyAndCompositionMaskRTV = nullptr,
+                                     ID3D11RenderTargetView* reactiveMaskRTV = nullptr );
 
     XRESULT RenderXeGTAO( ID3D11ShaderResourceView* depthSRV,
                             ID3D11ShaderResourceView* normalsSRV,
