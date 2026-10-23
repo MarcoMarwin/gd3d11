@@ -65,7 +65,7 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     
     int visIsQuadPoly = int(step(10.0, float(Input.type)));
     int visOrientation = Input.type - (10 * visIsQuadPoly);
-    float sizeScale = (0.5 * float(visIsQuadPoly)) + 0.5;
+    float sizeScale = 1.0;
     if (visOrientation == 2)
     {
         rightVector = Input.vSize;
@@ -97,7 +97,7 @@ VS_OUTPUT VSMain( VS_INPUT Input )
         rightVector = rightVector * Input.vSize.x * sizeScale;
         upVector = upVector * Input.vSize.y * sizeScale;
         
-        position += float3(Input.vSize.x * 0.5, -Input.vSize.y * 0.5, 0.0) * float(1 - visIsQuadPoly);
+
     }
     
     position += rightVector * vr[Input.vertexID];

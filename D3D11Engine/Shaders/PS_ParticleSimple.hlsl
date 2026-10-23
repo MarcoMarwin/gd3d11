@@ -34,7 +34,8 @@ float4 AdaptParticleLighting(float4 color, float particleLightingScale)
     float night = disableParticleNightDimming ? 0.0f : GetAmbientNightWeight();
     float rain = disableParticleRainAlphaReduction ? 0.0f : max(saturate(AC_RainFXWeight), saturate(AC_SceneWettness));
     const bool groundFog = particleLightingScale > 1.5f && particleLightingScale < 2.5f;
-    const bool waterParticle = particleLightingScale >= 2.5f;
+    const bool waterParticle = particleLightingScale >= 2.5f && particleLightingScale < 3.5f;
+    const bool alphaTestParticle = particleLightingScale >= 3.5f;
     const float enabledStrength = saturate(AC_EnableParticleLighting * AC_ParticleLightingStrength);
     const float regularStrength = enabledStrength * saturate(particleLightingScale);
     const float nightStrength = waterParticle ? enabledStrength : regularStrength;
@@ -65,13 +66,22 @@ float4 AdaptParticleLighting(float4 color, float particleLightingScale)
         color.rgb = saturate((color.rgb - waterContrastPivot)
             * waterNightContrast + waterContrastPivot);
     }
-    float rainAlpha = lerp(1.0f, 0.24f, rain);
-    color.a *= lerp(1.0f, rainAlpha, rainStrength);
+    if (!alphaTestParticle)
+    {
+        float rainAlpha = lerp(1.0f, 0.24f, rain);
+        color.a *= lerp(1.0f, rainAlpha, rainStrength);
+    }
     return color;
 }
 float4 PSMain( PS_INPUT Input ) : SV_TARGET
 {
     float4 color = TX_Texture0.Sample(SS_Linear, Input.vTexcoord);
+    const bool alphaTestParticle = Input.vParticleLightingScale >= 3.5f;
+    if (alphaTestParticle)
+    {
+        clip(color.a - 0.20f);
+        color.a = saturate((color.a - 0.20f) / 0.30f);
+    }
     color *= Input.vDiffuse;
 #ifdef USE_FFDATA
     color *= cbFFData.textureFactor;

@@ -269,11 +269,21 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
     }
     bool IsLargeAreaParticleName( std::string name ) {
         name = ToLowerMaterialName( std::move( name ) );
-        return name.find( "mfx_snow_exp" ) != std::string::npos
-            || name.find( "leaves" ) != std::string::npos;
+        return name.find( "snow" ) != std::string::npos
+            || name.find( "leaf" ) != std::string::npos
+            || name.find( "leaves" ) != std::string::npos
+            || name.find( "laub" ) != std::string::npos;
     }
     bool IsLargeAreaParticleVob( zCVob* source ) {
     if ( !source ) return false;
+
+    const zTBBox3D bbox = source->GetBBox();
+    const float dimX = std::abs( bbox.Max.x - bbox.Min.x );
+    const float dimY = std::abs( bbox.Max.y - bbox.Min.y );
+    const float dimZ = std::abs( bbox.Max.z - bbox.Min.z );
+    if ( dimX >= 1500.0f || dimY >= 1500.0f || dimZ >= 1500.0f ) {
+        return true;
+    }
 
     std::string name = source->GetName();
     zCVisual* visual = source->GetVisual();
@@ -2552,12 +2562,45 @@ void GothicAPI::GetVisibleParticleEffectsList( std::vector<zCVob*>& pfxList ) {
         for ( auto const& it : ParticleEffectVobs ) {
             const bool keepGroundFogVisible = IsGroundFogParticleVob( it );
             const bool keepLargeAreaParticleVisible = IsLargeAreaParticleVob( it );
-            if ( !keepLargeAreaParticleVisible && XMVector3Greater(
-                    XMVector3LengthSq( it->GetPositionWorldXM() - camPos ), vVfxRangeSq ) ) {
-                // VisualFXDrawRadius remains the distance cutoff for normal particle effects.
-                // Large-area snow and leaves emitters must stay active independently of
-                // their Vob origin so their complete emitter population can be maintained.
-                continue;
+            if ( !keepLargeAreaParticleVisible ) {
+                if ( XMVector3Greater( XMVector3LengthSq( it->GetPositionWorldXM() - camPos ), vVfxRangeSq ) ) {
+                    continue;
+                }
+            } else {
+                // For large-area effects (snow, leaves), measure distance to the bounding box volume,
+                // so the complete falling volume reaching the player remains active.
+                const zTBBox3D bbox = it->GetBBox();
+                XMFLOAT3 camPosF;
+                XMStoreFloat3( &camPosF, camPos );
+
+                float distSqToBBox = 0.0f;
+                if ( camPosF.x < bbox.Min.x ) {
+                    const float d = bbox.Min.x - camPosF.x;
+                    distSqToBBox += d * d;
+                } else if ( camPosF.x > bbox.Max.x ) {
+                    const float d = camPosF.x - bbox.Max.x;
+                    distSqToBBox += d * d;
+                }
+
+                if ( camPosF.y < bbox.Min.y ) {
+                    const float d = bbox.Min.y - camPosF.y;
+                    distSqToBBox += d * d;
+                } else if ( camPosF.y > bbox.Max.y ) {
+                    const float d = camPosF.y - bbox.Max.y;
+                    distSqToBBox += d * d;
+                }
+
+                if ( camPosF.z < bbox.Min.z ) {
+                    const float d = bbox.Min.z - camPosF.z;
+                    distSqToBBox += d * d;
+                } else if ( camPosF.z > bbox.Max.z ) {
+                    const float d = camPosF.z - bbox.Max.z;
+                    distSqToBBox += d * d;
+                }
+
+                if ( distSqToBBox > visualFxRange * visualFxRange ) {
+                    continue;
+                }
             }
 
             INT clipFlags = EGothicCullFlags::CullSides;
@@ -4353,6 +4396,7 @@ void GothicAPI::DrawParticleFX( zCVob* source, zCParticleFX* fx, ParticleFrameDa
             IsWaterfallParticleTexture( texture );
         const int sourceBlendMode = static_cast<int>(fx->GetEmitter()->GetVisAlphaFunc());
         const int blendMode = sourceBlendMode;
+        const bool alphaTestParticle = (blendMode == zRND_ALPHA_FUNC_NONE || blendMode == zRND_ALPHA_FUNC_TEST);
 
         const bool groundFogParticle =
             IsGroundFogParticleVob( source )
@@ -4372,10 +4416,8 @@ void GothicAPI::DrawParticleFX( zCVob* source, zCParticleFX* fx, ParticleFrameDa
             && IsPfxFlameTexture( texture ) ) {
             std::string pfxName = "";
             if ( source ) {
-                if ( const char* vobObjName = source->GetObjectName() ) {
-                    pfxName += ToLowerMaterialName( vobObjName );
-                    pfxName += " ";
-                }
+                pfxName += ToLowerMaterialName( source->GetName() );
+                pfxName += " ";
             }
             zCVisual* vis = source ? source->GetVisual() : reinterpret_cast<zCVisual*>( fx );
             if ( vis ) {
@@ -4422,6 +4464,12 @@ void GothicAPI::DrawParticleFX( zCVob* source, zCParticleFX* fx, ParticleFrameDa
             case zRND_ALPHA_FUNC_MUL:
                 inf.BlendState.SetModulateBlending();
                 inf.BlendMode = zRND_ALPHA_FUNC_MUL;
+                break;
+
+            case zRND_ALPHA_FUNC_NONE:
+            case zRND_ALPHA_FUNC_TEST:
+                inf.BlendState.SetAlphaBlending();
+                inf.BlendMode = blendMode;
                 break;
 
             default:
@@ -4507,7 +4555,11 @@ void GothicAPI::DrawParticleFX( zCVob* source, zCParticleFX* fx, ParticleFrameDa
             }
 
             color.w = std::max( color.w, 0.0f );
-            if ( groundFogParticle ) {
+            if ( alphaTestParticle ) {
+                // Particles with visalphafunc NONE or TEST are solid matter (e.g. snowflakes).
+                // Keep alpha solid; particle lifespan is visually governed by size shrink.
+                color.w = 1.0f;
+            } else if ( groundFogParticle ) {
                 // The particle VS gamma-encodes alpha for legacy effects. Undo it
                 // here only for translucent ground fog so its original linear
                 // emitter opacity survives the shader path.
@@ -4536,7 +4588,9 @@ void GothicAPI::DrawParticleFX( zCVob* source, zCParticleFX* fx, ParticleFrameDa
             ii.particleLightingScale = (realisticFireType == 1) ? -2.0f
                 : ((realisticFireType == 2) ? -3.0f
                 : (emissiveParticle ? -1.0f
-                : (groundFogParticle ? 2.0f : (waterfallParticle ? 3.0f : 1.0f))));
+                : (groundFogParticle ? 2.0f
+                : (waterfallParticle ? 3.0f
+                : (alphaTestParticle ? 4.0f : 1.0f)))));
 
             if ( fx->GetEmitter()->GetVisAlignment() == 2 ) {
                 if ( zCVob* connectedVob = fx->GetConnectedVob() ) {

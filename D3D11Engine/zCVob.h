@@ -167,6 +167,10 @@ public:
         return __GetObjectName().ToChar();
     }
 
+    const char* GetObjectName() {
+        return __GetObjectName().ToChar();
+    }
+
     /** Returns the world-position of this vob */
     XMFLOAT3 GetPositionWorld() const {
         // Get the data right off the memory to save a function call
