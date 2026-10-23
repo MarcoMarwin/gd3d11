@@ -1,3 +1,24 @@
+## Build 290
+- **Realistische Feuerpartikel (Flipbooks) fuer Wandfackeln, Kamine & Lagerfeuer – Behebung des Textur-Ladefehlers, direkte PFX-Erkennung & saubere F11 Advanced-Menue-Integration (`D3D11Texture.cpp`, `D3D11GraphicsEngine.cpp`, `GothicAPI.cpp`, `GothicGraphicsState.h`, `ImGuiShim.cpp`):**
+  - *Problem:*
+    - Wandfackeln, Kaminflammen und Lagerfeuer sahen trotz Aktivierung von Build 288 im Spiel exakt wie vorher aus.
+    - Die Ursachen lagen in zwei Fehlern:
+      1. **Textur-Ladefehler via VDFS (`D3D11Texture::Init`):** `CampfireFlipbookTexture` und `TorchFlipbookTexture` wurden mit dem relativen Pfad `"system\\GD3D11\\Textures\\Fire_Campfire.dds"` initialisiert. Da `is_absolute()` `false` lieferte, leitete `D3D11Texture::Init` die Datei an das virtuelle Dateisystem von Gothic (`zFILE_VDFS`). Da die neuen DDS-Flipbooks jedoch lose Dateien auf der Festplatte sind (nicht in einem `.VDF`-Archiv verpackt), schlug `vdfsFile->Exists()` fehl. Die Flipbook-Texturen wurden auf `nullptr` zurueckgesetzt und `bindParticleTexture` griff in jedem Frame lautlos auf die alte Gothic-Textur (`humanburn.tga`) zurueck.
+      2. **Unvollstaendige PFX-Erkennung (`GothicAPI.cpp`):** `FIRE_HOT.pfx` (der Standard-Effekt fuer Kamine und grosses Feuer) fehlte komplett in der Bedingung. Zudem wurde bei vorhandenem `source`-Vob nur `source->GetVisual()` geprueft und `fx` (`zCParticleFX*`) ignoriert.
+    - Zusaetzlich war die Option zuvor im F11-Hauptmenue platziert und lief unabhaengig vom Master-Schalter fuer erweiterte Einstellungen.
+  - *Loesung:*
+    - **Dateisystem-Pfadaufloesung vor VDFS-Fallback (`D3D11Texture.cpp` & `D3D11GraphicsEngine.cpp`):** `D3D11Texture::Init` prueft relative Pfade nun zuerst gegen das Spielverzeichnis (`Engine::GAPI->GetStartDirectory()`) auf der physischen Festplatte, bevor auf VDFS zurueckgegriffen wird. `D3D11GraphicsEngine` uebergibt zudem explizit den vollstaendigen Pfad. Beide 64-Frame-Flipbooks (`Fire_Campfire.dds`, `Fire_Torch.dds`) werden nun fehlerfrei geladen und gebunden.
+    - **Direkte Erkennung der drei Gothic-Feuer-PFX (`GothicAPI.cpp`):** `DrawParticleFX` prueft den Visual-Namen direkt von `fx` (`zCParticleFX*`) und ordnet die drei Original-PFX-Effekte sauber zu:
+      1. `FIRE_HOT.pfx`: Kaminflammen / heisses Feuer -> Campfire-Flipbook (`realisticFireType = 1`, `Fire_Campfire.dds`)
+      2. `FIRE_MEDIUM.pfx` (und `TORCH.pfx`): Wandfackeln -> Torch-Flipbook (`realisticFireType = 2`, `Fire_Torch.dds`)
+      3. `FIRE.pfx`: Lagerfeuerflammen -> Campfire-Flipbook (`realisticFireType = 1`, `Fire_Campfire.dds`)
+    - **Funken- & Rauch-Schutz:** Funken (`FIRE_SPARKS.pfx`, `FIRETAIL.tga`) und Rauch (`FIRE_SMOKE.pfx`, `FIRESMOKE.tga`) sind explizit von der Flipbook-Ersetzung ausgenommen und behalten ihr originales Partikelverhalten.
+    - **Erweiterte Flammentextur-Erkennung (`IsPfxFlameTexture`):** Erfasst neben `humanburn` auch mod-spezifische Flammen-Texturen (`flam`, `fire`), schliesst Rauch, Schweife, Funken und Flares jedoch zuverlaessig aus.
+    - **Integration in das F11 Advanced-Menue (`ImGuiShim.cpp`, `GothicGraphicsState.h`, `GothicAPI.cpp`):**
+      - Der Schalter wurde sauber aus dem F11-Hauptmenue entfernt und in die Tabelle der erweiterten Effekte (`##AdvancedAdditionalEffects`) im Advanced-Menue verlegt.
+      - Volle Unterstuetzung aller 4 Sprachen (Englisch, Deutsch, Polnisch, Russisch) mit kurzem, praegnantem Tooltip.
+      - Saubere Koppelung: Realistisches Feuer laeuft nur dann, wenn "Erweiterte Einstellungen aktivieren" (`AdvancedPerformanceOptions`) eingeschaltet ist (`GetEffectiveRealisticFireParticles()` prueft `DrawParticleEffects && AdvancedPerformanceOptions && AdvancedRealisticFireParticles`).
+      - Speicherung in `UserSettings.ini` unter der Kategorie `[Advanced]` als `Advanced_RealisticFireParticles` inklusive automatischer Rueckwaertskompatibilitaet fuer aeltere Einstellungen.
 ## Build 289
 - **Großflächen-Partikeleffekte (Schneefall `MFX_SNOW_EXP*`, fallendes Laub `LEAVES` & Ambient-PFX) – Volle Partikeldichte, BBox-Culling, Quad-Shader-Fix & Opaque Alpha-Testing (`GothicAPI.cpp`, `VS_ParticlePoint.hlsl`, `PS_ParticleSimple.hlsl`):**
   - *Problem:*

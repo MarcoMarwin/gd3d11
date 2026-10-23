@@ -96,10 +96,22 @@ XRESULT D3D11Texture::Init( const std::string& file ) {
     }
 
     Microsoft::WRL::ComPtr<ID3D11Texture2D> res;
-    if ( std::filesystem::path( file ).is_absolute() ) {
+    std::filesystem::path filePath( file );
+    if ( !filePath.is_absolute() ) {
+        if ( Toolbox::FileExists( file ) ) {
+            filePath = std::filesystem::absolute( filePath );
+        } else if ( Engine::GAPI && !Engine::GAPI->GetStartDirectory().empty() ) {
+            std::filesystem::path candidate = std::filesystem::path( Engine::GAPI->GetStartDirectory() ) / filePath;
+            if ( Toolbox::FileExists( candidate.string() ) ) {
+                filePath = candidate;
+            }
+        }
+    }
+
+    if ( filePath.is_absolute() && Toolbox::FileExists( filePath.string() ) ) {
         LE( CreateDDSTextureFromFileEx(
             engine->GetDevice().Get(),
-            Toolbox::ToWideChar( file.c_str() ).c_str(),
+            Toolbox::ToWideChar( filePath.string().c_str() ).c_str(),
             0,  // maxsize (0 means no limit)
             D3D11_USAGE_IMMUTABLE,
             D3D11_BIND_SHADER_RESOURCE,

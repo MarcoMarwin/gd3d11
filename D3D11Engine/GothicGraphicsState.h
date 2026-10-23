@@ -697,6 +697,7 @@ struct GothicRendererSettings {
         AdvancedNightEnhance = true;
         AdvancedCityWindowTransparency = true;
         AdvancedBacklitVegetation = true;
+        AdvancedRealisticFireParticles = true;
         GrassDetailsLevel = 4;
         RainPuddles = true;
 
@@ -733,7 +734,6 @@ struct GothicRendererSettings {
         DoFNearBlurDistance = 150.0f;
         DoFNearBlurStrength = 2.0f;
         EnableMotionBlur = true;
-        EnableRealisticFireParticles = true;
 
         WindEffectsEnabled = EWindEffectsState::ENABLED;
         HeroAffectsObjects = true;
@@ -1297,7 +1297,7 @@ struct GothicRendererSettings {
     float DoFNearBlurDistance;
     float DoFNearBlurStrength;
     bool EnableMotionBlur;
-    bool EnableRealisticFireParticles;
+    bool AdvancedRealisticFireParticles;
     bool SortRenderQueue;
     EPointLightShadowMode EnablePointlightShadows;
     // ABI padding for removed pointlight update controls. These fields must
@@ -1529,7 +1529,7 @@ struct GothicRendererSettings {
     }
 
     bool GetEffectiveRealisticFireParticles() const {
-        return DrawParticleEffects && EnableRealisticFireParticles;
+        return DrawParticleEffects && AdvancedPerformanceOptions && AdvancedRealisticFireParticles;
     }
 
 

@@ -350,7 +350,18 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
     }
 
     bool IsPfxFlameTexture( zCTexture* texture ) {
-        return HasTextureNamePrefix( texture, "humanburn" );
+        if ( !texture ) return false;
+        std::string name = ToLowerMaterialName( texture->GetName() );
+        const size_t slash = name.find_last_of( "\\/" );
+        if ( slash != std::string::npos )
+            name.erase( 0, slash + 1 );
+        if ( name.find( "smoke" ) != std::string::npos || name.find( "smk" ) != std::string::npos
+            || name.find( "tail" ) != std::string::npos || name.find( "spark" ) != std::string::npos
+            || name.find( "flare" ) != std::string::npos || name.find( "glow" ) != std::string::npos )
+            return false;
+        return name.rfind( "humanburn", 0 ) == 0
+            || name.rfind( "flam", 0 ) == 0
+            || (name.rfind( "fire", 0 ) == 0 && name.find( "firetail" ) == std::string::npos);
     }
 
     bool IsTgaFlameTexture( zCTexture* texture ) {
@@ -4409,34 +4420,41 @@ void GothicAPI::DrawParticleFX( zCVob* source, zCParticleFX* fx, ParticleFrameDa
         const bool emissiveParticle = !groundFogParticle && !waterfallParticle
             && IsEmissiveParticleTexture( texture, sourceBlendMode );
         const float particleRainWeight = std::clamp( GetRainFXWeight(), 0.0f, 1.0f );
-        int realisticFireType = 0; // 0 = default, 1 = campfire, 2 = torch
+        int realisticFireType = 0; // 0 = default, 1 = campfire/fireplace, 2 = torch
         if ( RendererState.RendererSettings.GetEffectiveRealisticFireParticles()
             && !IsNpcOrAttachedVob( source )
             && blendMode == zRND_ALPHA_FUNC_ADD
             && IsPfxFlameTexture( texture ) ) {
             std::string pfxName = "";
-            if ( source ) {
-                pfxName += ToLowerMaterialName( source->GetName() );
-                pfxName += " ";
-            }
-            zCVisual* vis = source ? source->GetVisual() : reinterpret_cast<zCVisual*>( fx );
-            if ( vis ) {
-                if ( const char* objName = vis->GetObjectName() ) {
-                    pfxName += ToLowerMaterialName( objName );
+            if ( fx ) {
+                if ( const char* objName = reinterpret_cast<zCVisual*>( fx )->GetObjectName() ) {
+                    pfxName = ToLowerMaterialName( objName );
                 }
             }
-            if ( pfxName.find( "fire_medium" ) != std::string::npos
-                || pfxName.find( "torch" ) != std::string::npos ) {
-                realisticFireType = 2; // Torch
-            } else if ( pfxName.find( "fire.pfx" ) != std::string::npos
-                || pfxName.find( "fire_camp" ) != std::string::npos
-                || pfxName.find( "fireplace" ) != std::string::npos
-                || pfxName == "fire"
-                || pfxName.find( "fire " ) != std::string::npos
-                || pfxName.rfind( " fire" ) != std::string::npos ) {
-                realisticFireType = 1; // Campfire
+            if ( pfxName.empty() && source && source->GetVisual() ) {
+                if ( const char* objName = source->GetVisual()->GetObjectName() ) {
+                    pfxName = ToLowerMaterialName( objName );
+                }
+            }
+
+            // Die drei PFX-Namen fuer Gothic-Feuereffekte:
+            // 1. FIRE_HOT.pfx: Kaminflammen / heisses grosses Feuer -> Campfire-Flipbook (Type 1)
+            // 2. FIRE_MEDIUM.pfx / TORCH.pfx: Wandfackeln -> Torch-Flipbook (Type 2)
+            // 3. FIRE.pfx: Lagerfeuerflammen -> Campfire-Flipbook (Type 1)
+            if ( pfxName.find( "spark" ) == std::string::npos ) {
+                if ( pfxName.find( "fire_hot" ) != std::string::npos ) {
+                    realisticFireType = 1; // Kaminflammen
+                } else if ( pfxName.find( "fire_medium" ) != std::string::npos
+                    || pfxName.find( "torch" ) != std::string::npos ) {
+                    realisticFireType = 2; // Wandfackeln
+                } else if ( pfxName.find( "fire.pfx" ) != std::string::npos
+                    || pfxName == "fire"
+                    || pfxName.find( "fire_camp" ) != std::string::npos ) {
+                    realisticFireType = 1; // Lagerfeuerflammen
+                }
             }
         }
+
         const ParticleBatchKey batchKey = { texture, blendMode, realisticFireType };
 
         std::vector<ParticleInstanceInfo>* part = nullptr;
@@ -8118,7 +8136,8 @@ XRESULT GothicAPI::SaveMenuSettings( const std::string& file ) {
     WritePrivateProfileStringA( "Effects", "WaterReflectionsStrength", float_to_string( s.SSRStrength, 2 ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "WaterWaves", std::to_string( s.AdvancedWaterAnimation ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "MotionBlur", std::to_string( s.EnableMotionBlur ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Effects", "RealisticFireParticles", std::to_string( s.EnableRealisticFireParticles ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "RealisticFireParticles", nullptr, ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "Advanced_RealisticFireParticles", nullptr, ini.c_str() );
     WritePrivateProfileStringA( "Effects", "RainPuddles", std::to_string( s.RainPuddles ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "DynamicClouds", std::to_string( s.EnableDynamicClouds ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "SurfaceDetail", std::to_string( s.AllowNormalmaps ? TRUE : FALSE ).c_str(), ini.c_str() );
@@ -8162,6 +8181,7 @@ XRESULT GothicAPI::SaveMenuSettings( const std::string& file ) {
     WritePrivateProfileStringA( "Advanced", "BacklitVegetation", std::to_string( s.AdvancedBacklitVegetation ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Advanced", "VegetationInteraction", std::to_string( s.HeroAffectsObjects ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Advanced", "RainRendering", std::to_string( s.EnableRain ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Advanced", "Advanced_RealisticFireParticles", std::to_string( s.AdvancedRealisticFireParticles ? TRUE : FALSE ).c_str(), ini.c_str() );
 
     return XR_SUCCESS;
 }
@@ -8267,7 +8287,6 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
         s.AdvancedWaterAnimation = GetPrivateProfileBoolA(
             "Effects", "WaterWaves", ds.AdvancedWaterAnimation, ini );
         s.EnableMotionBlur = GetPrivateProfileBoolA( "Effects", "MotionBlur", ds.EnableMotionBlur, ini );
-        s.EnableRealisticFireParticles = GetPrivateProfileBoolA( "Effects", "RealisticFireParticles", ds.EnableRealisticFireParticles, ini );
         s.RainPuddles = GetPrivateProfileBoolA( "Effects", "RainPuddles", ds.RainPuddles, ini );
         s.EnableDynamicClouds = GetPrivateProfileBoolA( "Effects", "DynamicClouds", ds.EnableDynamicClouds, ini );
         const bool surfaceDetail = GetPrivateProfileBoolA(
@@ -8288,6 +8307,7 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
         s.AdvancedBacklitVegetation = ds.AdvancedBacklitVegetation;
         s.HeroAffectsObjects = true;
         s.EnableRain = ds.EnableRain;
+        s.AdvancedRealisticFireParticles = ds.AdvancedRealisticFireParticles;
         if ( s.AdvancedPerformanceOptions ) {
             s.AdvancedNightEnhance = GetPrivateProfileBoolA(
                 "Advanced", "AtmosphericNight", s.AdvancedNightEnhance, ini );
@@ -8299,6 +8319,15 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
                 "Advanced", "VegetationInteraction", s.HeroAffectsObjects, ini );
             s.EnableRain = GetPrivateProfileBoolA(
                 "Advanced", "RainRendering", s.EnableRain, ini );
+            s.AdvancedRealisticFireParticles = GetPrivateProfileBoolA(
+                "Advanced", "Advanced_RealisticFireParticles",
+                GetPrivateProfileBoolA( "Advanced", "RealisticFireParticles",
+                    GetPrivateProfileBoolA( "Effects", "Advanced_RealisticFireParticles",
+                        GetPrivateProfileBoolA( "Effects", "RealisticFireParticles",
+                            s.AdvancedRealisticFireParticles, ini ),
+                        ini ),
+                    ini ),
+                ini );
         }
 
         // [Shadows]

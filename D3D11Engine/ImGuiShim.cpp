@@ -820,6 +820,7 @@ namespace {
         settings.AdvancedNightEnhance = true;
         settings.AdvancedCityWindowTransparency = true;
         settings.AdvancedBacklitVegetation = true;
+        settings.AdvancedRealisticFireParticles = true;
         settings.XegtaoSettings = XeGTAOConfig{};
         // Vegetation Push is an Advanced-only override. Its normal/default
         // value is enabled and is not owned by any graphics preset.
@@ -849,6 +850,7 @@ struct GraphicsPresetComparable {
     bool AdvancedNightEnhance;
     bool AdvancedCityWindowTransparency;
     bool AdvancedBacklitVegetation;
+    bool AdvancedRealisticFireParticles;
     int XegtaoQuality;
     int XegtaoDenoise;
     float XegtaoRadius;
@@ -892,6 +894,7 @@ GraphicsPresetComparable MakeGraphicsPresetComparable(
         advancedActive ? s.AdvancedNightEnhance : true,
         advancedActive ? s.AdvancedCityWindowTransparency : true,
         advancedActive ? s.AdvancedBacklitVegetation : true,
+        advancedActive ? s.AdvancedRealisticFireParticles : true,
         advancedActive ? s.XegtaoSettings.QualityLevel : defaultXegtao.QualityLevel,
         advancedActive ? s.XegtaoSettings.DenoisePasses : defaultXegtao.DenoisePasses,
         advancedActive ? s.XegtaoSettings.Radius : defaultXegtao.Radius,
@@ -929,6 +932,7 @@ bool GraphicsPresetComparableEqual(
         && a.AdvancedNightEnhance == b.AdvancedNightEnhance
         && a.AdvancedCityWindowTransparency == b.AdvancedCityWindowTransparency
         && a.AdvancedBacklitVegetation == b.AdvancedBacklitVegetation
+        && a.AdvancedRealisticFireParticles == b.AdvancedRealisticFireParticles
         && a.XegtaoQuality == b.XegtaoQuality
         && a.XegtaoDenoise == b.XegtaoDenoise
         && std::abs( a.XegtaoRadius - b.XegtaoRadius ) < 0.0001f
@@ -1440,6 +1444,14 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"W\u0142\u0105cza opady deszczu w \u015Bwiecie gry.",
                 u8"\u041E\u0442\u043E\u0431\u0440\u0430\u0436\u0430\u0435\u0442 \u0434\u043E\u0436\u0434\u044C \u0432 \u0438\u0433\u0440\u043E\u0432\u043E\u043C \u043C\u0438\u0440\u0435." ) );
 
+            advancedRow( Tr( "Realistic Fire", u8"Realistisches Feuer", u8"Realistyczny ogie\u0144", u8"\u0420\u0435\u0430\u043B\u0438\u0441\u0442\u0438\u0447\u043D\u044B\u0439 \u043E\u0433\u043E\u043D\u044C" ) );
+            MenuCheckbox( "##AdvancedRealisticFire", &settings.AdvancedRealisticFireParticles );
+            ImGui::SetItemTooltip( "%s", Tr(
+                "Enables modern flipbook flames for campfires and torches.",
+                u8"Aktiviert moderne Flipbook-Flammen f\u00FCr Lagerfeuer und Wandfackeln.",
+                u8"W\u0142\u0105cza nowoczesne p\u0142omienie flipbook dla ognisk i pochodni.",
+                u8"\u0412\u043A\u043B\u044E\u0447\u0430\u0435\u0442 \u0441\u043E\u0432\u0440\u0435\u043C\u0435\u043D\u043D\u044B\u0435 \u0444\u043B\u0438\u043F\u0431\u0443\u043A-\u043F\u043B\u0430\u043C\u0435\u043D\u0430 \u0434\u043B\u044F \u043A\u043E\u0441\u0442\u0440\u043E\u0432 \u0438 \u0444\u0430\u043A\u0435\u043B\u043E\u0432." ) );
+
             ImGui::EndTable();
             }
 
@@ -1921,13 +1933,6 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"Erzeugt filmische Bewegungsunsch\u00E4rfe bei Bewegung und Kameradrehungen.",
                 u8"Stosuje filmowe rozmycie w ruchu podczas poruszania si\u0119 i obrotu kamery.",
                 u8"\u041F\u0440\u0438\u043C\u0435\u043D\u044F\u0435\u0442 \u0440\u0430\u0437\u043C\u044B\u0442\u0438\u0435 \u0432 \u0434\u0432\u0438\u0436\u0435\u043D\u0438\u0438 \u043F\u0440\u0438 \u043F\u043E\u0432\u043E\u0440\u043E\u0442\u0435 \u043A\u0430\u043C\u0435\u0440\u044B." ) );
-            ImText( Tr( "Realistic Fire", u8"Realistisches Feuer", u8"Realistyczny ogie\u0144", u8"\u0420\u0435\u0430\u043B\u0438\u0441\u0442\u0438\u0447\u043D\u044B\u0439 \u043E\u0433\u043E\u043D\u044C" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
-            MenuCheckbox( "##Enable Realistic Fire", &settings.EnableRealisticFireParticles );
-            ImGui::SetItemTooltip( "%s", Tr(
-                "Enables modern soft-particle flipbook flames for campfires and wall torches.",
-                u8"Aktiviert moderne Soft-Particle-Flipbook-Flammen f\u00FCr Lagerfeuer und Wandfackeln.",
-                u8"W\u0142\u0105cza nowoczesne p\u0142omienie flipbook z mi\u0119kkimi cz\u0105steczkami dla ognisk i pochodni.",
-                u8"\u0412\u043A\u043B\u044E\u0447\u0430\u0435\u0442 \u0441\u043E\u0432\u0440\u0435\u043C\u0435\u043D\u043D\u044B\u0435 \u0444\u043B\u0438\u043F\u0431\u0443\u043A-\u0447\u0430\u0441\u0442\u0438\u0446\u044B \u043F\u043B\u0430\u043C\u0435\u043D\u0438." ) );
             ImGui::EndGroup();
         }
 
