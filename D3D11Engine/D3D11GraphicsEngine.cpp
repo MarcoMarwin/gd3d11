@@ -1765,6 +1765,14 @@ XRESULT D3D11GraphicsEngine::Init() {
     WhiteTexture = std::make_unique<D3D11Texture>();
     uint32_t whitePixel = 0xFFFFFFFF;
     WhiteTexture->Init( {1,1}, D3D11Texture::ETextureFormat::TF_B8G8R8A8, 1, &whitePixel, "FULL_WHITE_ALPHA_OPAQUE.static-memory");
+    CampfireFlipbookTexture = std::make_unique<D3D11Texture>();
+    if ( FAILED( CampfireFlipbookTexture->Init( "system\\GD3D11\\Textures\\Fire_Campfire.dds" ) ) ) {
+        CampfireFlipbookTexture.reset();
+    }
+    TorchFlipbookTexture = std::make_unique<D3D11Texture>();
+    if ( FAILED( TorchFlipbookTexture->Init( "system\\GD3D11\\Textures\\Fire_Torch.dds" ) ) ) {
+        TorchFlipbookTexture.reset();
+    }
 
     InverseUnitSphereMesh = new GMesh;
     InverseUnitSphereMesh->LoadMesh( "system\\GD3D11\\meshes\\icoSphere.obj" );
@@ -11683,6 +11691,28 @@ ID3D11ShaderResourceView* D3D11GraphicsEngine::GetSceneDepthHierarchySRV() const
     return PfxRenderer ? PfxRenderer->GetSceneDepthHierarchySRV() : nullptr;
 }
 
+ID3D11ShaderResourceView* D3D11GraphicsEngine::GetCampfireFlipbookSRV() {
+    if ( !CampfireFlipbookTexture ) {
+        CampfireFlipbookTexture = std::make_unique<D3D11Texture>();
+        if ( FAILED( CampfireFlipbookTexture->Init( "system\\GD3D11\\Textures\\Fire_Campfire.dds" ) ) ) {
+            CampfireFlipbookTexture.reset();
+            return nullptr;
+        }
+    }
+    return CampfireFlipbookTexture ? CampfireFlipbookTexture->GetShaderResourceView().Get() : nullptr;
+}
+
+ID3D11ShaderResourceView* D3D11GraphicsEngine::GetTorchFlipbookSRV() {
+    if ( !TorchFlipbookTexture ) {
+        TorchFlipbookTexture = std::make_unique<D3D11Texture>();
+        if ( FAILED( TorchFlipbookTexture->Init( "system\\GD3D11\\Textures\\Fire_Torch.dds" ) ) ) {
+            TorchFlipbookTexture.reset();
+            return nullptr;
+        }
+    }
+    return TorchFlipbookTexture ? TorchFlipbookTexture->GetShaderResourceView().Get() : nullptr;
+}
+
 /** Renders the shadowmaps for a pointlight */
 void XM_CALLCONV D3D11GraphicsEngine::RenderShadowCube(
     FXMVECTOR position, float range,
@@ -13014,7 +13044,19 @@ void D3D11GraphicsEngine::DrawFrameParticles(
     Context->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP );
     UpdateRenderStates();
 
-    const auto bindParticleTexture = []( zCTexture* texture, const ParticleRenderInfo& renderInfo ) {
+    const auto bindParticleTexture = [this]( zCTexture* texture, const ParticleRenderInfo& renderInfo ) {
+        if ( renderInfo.EffectType != 0 ) {
+            ID3D11ShaderResourceView* fireSRV = nullptr;
+            if ( renderInfo.EffectType == 1 ) {
+                fireSRV = GetCampfireFlipbookSRV();
+            } else if ( renderInfo.EffectType == 2 ) {
+                fireSRV = GetTorchFlipbookSRV();
+            }
+            if ( fireSRV ) {
+                Context->PSSetShaderResources( 0, 1, &fireSRV );
+                return true;
+            }
+        }
         // Use a replacement only when it is fully available; otherwise the
         // original particle texture remains the safe fallback.
         if ( renderInfo.TextureOverrideRequired && !renderInfo.TextureOverride )
@@ -13028,6 +13070,11 @@ void D3D11GraphicsEngine::DrawFrameParticles(
         }
         return false;
     };
+
+    ID3D11ShaderResourceView* depthSRV = GetDepthBufferCopy() ? GetDepthBufferCopy()->GetShaderResView().Get() : nullptr;
+    if ( depthSRV ) {
+        Context->PSSetShaderResources( 1, 1, &depthSRV );
+    }
 
     for ( auto const& textureParticleRenderInfo : pvecAdd ) {
         zCTexture* tx = std::get<0>( textureParticleRenderInfo );
@@ -13043,6 +13090,11 @@ void D3D11GraphicsEngine::DrawFrameParticles(
         EnsureTempVertexBufferSize( TempParticlesVertexBuffer, sizeof( ParticleInstanceInfo ) * instances.size() );
         TempParticlesVertexBuffer->UpdateBuffer( &instances[0], sizeof( ParticleInstanceInfo ) * instances.size() );
         DrawVertexBufferInstanced( TempParticlesVertexBuffer.get(), 4, instances.size(), sizeof( ParticleInstanceInfo ) );
+    }
+
+    if ( depthSRV ) {
+        ID3D11ShaderResourceView* nullSRV = nullptr;
+        Context->PSSetShaderResources( 1, 1, &nullSRV );
     }
 
     // Keep waterfall particles out of the compressed scene target. They are

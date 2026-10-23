@@ -9,6 +9,7 @@
 //--------------------------------------------------------------------------------------
 SamplerState SS_Linear : register( s0 );
 Texture2D	TX_Texture0 : register( t0 );
+Texture2D<float> TX_DepthBuffer : register( t1 );
 
 //--------------------------------------------------------------------------------------
 // Input / Output structures
@@ -43,7 +44,24 @@ PS_OUTPUT PSMain( PS_INPUT Input )
 	bool waterfallOverlayEnabled = false;
 
 
-	if (Input.vParticleLightingScale >= 0.0f)
+	if (Input.vParticleLightingScale < -1.5f)
+	{
+		// Realistic fire particles (campfire / torch):
+		// 1. Soft particles: smooth depth fade against static scene geometry
+		uint depthWidth, depthHeight;
+		TX_DepthBuffer.GetDimensions(depthWidth, depthHeight);
+		int2 depthPixel = clamp(int2(Input.vPosition.xy), int2(0, 0), int2((int)depthWidth - 1, (int)depthHeight - 1));
+		float sceneRawDepth = TX_DepthBuffer.Load(int3(depthPixel, 0));
+		float sceneLinearZ = 1.0f / max(sceneRawDepth, 1e-8f);
+		float particleZ = abs(Input.vViewPosition.z);
+		float depthDelta = sceneLinearZ - particleZ;
+		color.a *= saturate(depthDelta / 25.0f);
+
+		// 2. Blackbody HDR bloom core
+		float flameCore = saturate(color.r * color.g * 1.8f);
+		color.rgb += float3(1.2f, 0.95f, 0.6f) * (flameCore * flameCore * 3.5f * color.a);
+	}
+	else if (Input.vParticleLightingScale >= 0.0f)
 	{
 		float nightParticle = GetAmbientNightWeight();
 		float rainParticle = max(saturate(AC_RainFXWeight), saturate(AC_SceneWettness));

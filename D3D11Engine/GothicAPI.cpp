@@ -4365,7 +4365,37 @@ void GothicAPI::DrawParticleFX( zCVob* source, zCParticleFX* fx, ParticleFrameDa
         const bool emissiveParticle = !groundFogParticle && !waterfallParticle
             && IsEmissiveParticleTexture( texture, sourceBlendMode );
         const float particleRainWeight = std::clamp( GetRainFXWeight(), 0.0f, 1.0f );
-        const ParticleBatchKey batchKey = { texture, blendMode };
+        int realisticFireType = 0; // 0 = default, 1 = campfire, 2 = torch
+        if ( RendererState.RendererSettings.GetEffectiveRealisticFireParticles()
+            && !IsNpcOrAttachedVob( source )
+            && blendMode == zRND_ALPHA_FUNC_ADD
+            && IsPfxFlameTexture( texture ) ) {
+            std::string pfxName = "";
+            if ( source ) {
+                if ( const char* vobObjName = source->GetObjectName() ) {
+                    pfxName += ToLowerMaterialName( vobObjName );
+                    pfxName += " ";
+                }
+            }
+            zCVisual* vis = source ? source->GetVisual() : reinterpret_cast<zCVisual*>( fx );
+            if ( vis ) {
+                if ( const char* objName = vis->GetObjectName() ) {
+                    pfxName += ToLowerMaterialName( objName );
+                }
+            }
+            if ( pfxName.find( "fire_medium" ) != std::string::npos
+                || pfxName.find( "torch" ) != std::string::npos ) {
+                realisticFireType = 2; // Torch
+            } else if ( pfxName.find( "fire.pfx" ) != std::string::npos
+                || pfxName.find( "fire_camp" ) != std::string::npos
+                || pfxName.find( "fireplace" ) != std::string::npos
+                || pfxName == "fire"
+                || pfxName.find( "fire " ) != std::string::npos
+                || pfxName.rfind( " fire" ) != std::string::npos ) {
+                realisticFireType = 1; // Campfire
+            }
+        }
+        const ParticleBatchKey batchKey = { texture, blendMode, realisticFireType };
 
         std::vector<ParticleInstanceInfo>* part = nullptr;
         if ( !suppressLegacyWaterRing ) {
@@ -4381,6 +4411,7 @@ void GothicAPI::DrawParticleFX( zCVob* source, zCParticleFX* fx, ParticleFrameDa
                     texture, &inf.TextureOverrideRequired )
                 : nullptr;
             inf.IsWaterfall = waterfallParticle;
+            inf.EffectType = realisticFireType;
 
             switch ( blendMode ) {
             case zRND_ALPHA_FUNC_ADD:
@@ -4449,7 +4480,14 @@ void GothicAPI::DrawParticleFX( zCVob* source, zCParticleFX* fx, ParticleFrameDa
             // Generate instance info
             part->emplace_back();
             ParticleInstanceInfo& ii = part->back();
-            ii.scale = float3( p->Size.x, p->Size.y, 0.f );
+            float animPhase = 0.0f;
+            if ( realisticFireType != 0 ) {
+                const float totalTime = fx->GetPrivateTotalTime() ? *fx->GetPrivateTotalTime() : 0.0f;
+                const float ptrHash = static_cast<float>( reinterpret_cast<uintptr_t>( p ) % 1024 ) / 1024.0f;
+                animPhase = std::fmod( (totalTime / 2.13333f) + ptrHash, 1.0f );
+                if ( animPhase < 0.0f ) animPhase += 1.0f;
+            }
+            ii.scale = float3( p->Size.x, p->Size.y, animPhase );
 
             // Construct world matrix
             ii.drawMode = fx->GetEmitter()->GetVisAlignment();
@@ -4495,8 +4533,10 @@ void GothicAPI::DrawParticleFX( zCVob* source, zCParticleFX* fx, ParticleFrameDa
             // Values above one are scoped markers; the shaders still use full
             // lighting strength but select separate night floors for dense
             // ground fog and water particles.
-            ii.particleLightingScale = emissiveParticle ? -1.0f
-                : (groundFogParticle ? 2.0f : (waterfallParticle ? 3.0f : 1.0f));
+            ii.particleLightingScale = (realisticFireType == 1) ? -2.0f
+                : ((realisticFireType == 2) ? -3.0f
+                : (emissiveParticle ? -1.0f
+                : (groundFogParticle ? 2.0f : (waterfallParticle ? 3.0f : 1.0f))));
 
             if ( fx->GetEmitter()->GetVisAlignment() == 2 ) {
                 if ( zCVob* connectedVob = fx->GetConnectedVob() ) {
@@ -8024,6 +8064,7 @@ XRESULT GothicAPI::SaveMenuSettings( const std::string& file ) {
     WritePrivateProfileStringA( "Effects", "WaterReflectionsStrength", float_to_string( s.SSRStrength, 2 ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "WaterWaves", std::to_string( s.AdvancedWaterAnimation ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "MotionBlur", std::to_string( s.EnableMotionBlur ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "RealisticFireParticles", std::to_string( s.EnableRealisticFireParticles ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "RainPuddles", std::to_string( s.RainPuddles ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "DynamicClouds", std::to_string( s.EnableDynamicClouds ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "SurfaceDetail", std::to_string( s.AllowNormalmaps ? TRUE : FALSE ).c_str(), ini.c_str() );
@@ -8172,6 +8213,7 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
         s.AdvancedWaterAnimation = GetPrivateProfileBoolA(
             "Effects", "WaterWaves", ds.AdvancedWaterAnimation, ini );
         s.EnableMotionBlur = GetPrivateProfileBoolA( "Effects", "MotionBlur", ds.EnableMotionBlur, ini );
+        s.EnableRealisticFireParticles = GetPrivateProfileBoolA( "Effects", "RealisticFireParticles", ds.EnableRealisticFireParticles, ini );
         s.RainPuddles = GetPrivateProfileBoolA( "Effects", "RainPuddles", ds.RainPuddles, ini );
         s.EnableDynamicClouds = GetPrivateProfileBoolA( "Effects", "DynamicClouds", ds.EnableDynamicClouds, ini );
         const bool surfaceDetail = GetPrivateProfileBoolA(

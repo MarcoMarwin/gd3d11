@@ -733,6 +733,7 @@ struct GothicRendererSettings {
         DoFNearBlurDistance = 150.0f;
         DoFNearBlurStrength = 2.0f;
         EnableMotionBlur = true;
+        EnableRealisticFireParticles = true;
 
         WindEffectsEnabled = EWindEffectsState::ENABLED;
         HeroAffectsObjects = true;
@@ -1296,6 +1297,7 @@ struct GothicRendererSettings {
     float DoFNearBlurDistance;
     float DoFNearBlurStrength;
     bool EnableMotionBlur;
+    bool EnableRealisticFireParticles;
     bool SortRenderQueue;
     EPointLightShadowMode EnablePointlightShadows;
     // ABI padding for removed pointlight update controls. These fields must
@@ -1525,6 +1527,11 @@ struct GothicRendererSettings {
     bool GetEffectiveMotionBlur() const {
         return EnableMotionBlur;
     }
+
+    bool GetEffectiveRealisticFireParticles() const {
+        return DrawParticleEffects && EnableRealisticFireParticles;
+    }
+
 
     bool GetEffectiveRain() const {
         // The Advanced checkbox directly controls rain rendering.

@@ -416,6 +416,8 @@ public:
     D3D11Texture* GetDistortionTexture() const { return DistortionTexture.get(); }
     D3D11Texture* GetBlueNoiseTexture() const { return BlueNoiseTexture.get(); }
     D3D11Texture* GetWhiteTexture() const { return WhiteTexture.get(); }
+    ID3D11ShaderResourceView* GetCampfireFlipbookSRV();
+    ID3D11ShaderResourceView* GetTorchFlipbookSRV();
 
     RenderToTextureBuffer* GetVelocityBuffer() const { return VelocityBuffer.get(); }
     D3D11TemporalState* GetTemporalState() const { return TemporalState.get(); }
@@ -507,6 +509,8 @@ protected:
     std::unique_ptr<D3D11Texture> DistortionTexture;
     std::unique_ptr<D3D11Texture> WhiteTexture;
     std::unique_ptr<D3D11Texture> BlueNoiseTexture;
+    std::unique_ptr<D3D11Texture> CampfireFlipbookTexture;
+    std::unique_ptr<D3D11Texture> TorchFlipbookTexture;
 
     /** Shadowing */
     std::vector<VobInfo*> RenderedVobs;

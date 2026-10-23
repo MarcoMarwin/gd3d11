@@ -1,3 +1,14 @@
+## Build 288
+- **Realistische Feuerpartikel (Unreal Engine / EmberGen Flipbooks) für Lagerfeuer & Wandfackeln (`GothicAPI.cpp`, `GothicGraphicsState.h`, `ImGuiShim.cpp`, `WorldObjects.h`, `D3D11GraphicsEngine.h/.cpp`, `VS_ParticlePoint.hlsl`, `PS_ParticleDistortion.hlsl`):**
+  - *Problem:*
+    - Gothic 2 nutzt standardmäßig einfache, sich kreuzende Billboard-Quads mit statischen oder groben 2D-Texturen (`humanburn.tga`), die beim Schneiden mit Feuerholz, Kaminen oder Wänden harte, unschöne Schnittkanten erzeugen und flach wirken.
+  - *Lösung:*
+    - **64-Frame Fluid-Simulation-Flipbooks:** Für Lagerfeuer (`FIRE.pfx`) und Wandfackeln (`FIRE_MEDIUM.pfx` / `TORCH.pfx`) wurden fotorealistische 64-Frame-Flipbook-Simulationen ($8 \times 8$ Grid) im hochauflösenden BC7-Format (`Fire_Campfire.dds`, `Fire_Torch.dds`) integriert.
+    - **Soft Particles:** Fließende Tiefenausblendung (Depth Fade) gegen statische Weltgeometrie (`sceneLinearZ - particleZ`) verhindert harte Schnittkanten an Kaminsteinen, Holzscheiten und Mauerwerk vollständig.
+    - **HDR Blackbody Bloom Core:** Der Flammenkern erzeugt einen physikalischen Glüheffekt, der nahtlos mit dem GD3D11-Bloom-Postprocessing interagiert.
+    - **Selektive PFX-Batch-Trennung:** Brennende NPCs, Monster, Zauber und Wasser-/Nebelsprays bleiben unverändert und unbeeinflusst (`IsNpcOrAttachedVob`-Filter & C++ Batching via `EffectType`).
+    - **F11-Menü & INI-Steuerung:** Einstellbar über das F11-Menü (`Realistic Fire` / `Realistisches Feuer`) mit automatischer INI-Persistenz (`RealisticFireParticles = 1`) und unterbrechungsfreiem Fallback auf Original-Partikel bei fehlenden Texturen.
+
 ## Build 287
 - **Motion Blur Egoperspektive (1st-Person) - Reines Translations-Blur beim Laufen & Beseitigung des Radial-Blurs im Stillstand (ConstantBufferStructs.h, D3D11PfxRenderer.cpp, PS_PFX_MotionBlur.hlsl):**
   - *Problem:*
