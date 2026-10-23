@@ -28,20 +28,17 @@ class zCQuadMark;
 struct MaterialInfo;
 
 struct ParticleBatchKey {
-    ParticleBatchKey( zCTexture* texture = nullptr, int blendMode = zRND_ALPHA_FUNC_BLEND, int effectType = 0 )
-        : Texture( texture ), BlendMode( blendMode ), EffectType( effectType ) {}
+    ParticleBatchKey( zCTexture* texture = nullptr, int blendMode = zRND_ALPHA_FUNC_BLEND )
+        : Texture( texture ), BlendMode( blendMode ) {}
 
     zCTexture* Texture;
     int BlendMode;
-    int EffectType = 0;
 
     bool operator<( const ParticleBatchKey& other ) const {
         const std::less<zCTexture*> pointerLess;
         if ( pointerLess( Texture, other.Texture ) ) return true;
         if ( pointerLess( other.Texture, Texture ) ) return false;
-        if ( BlendMode < other.BlendMode ) return true;
-        if ( other.BlendMode < BlendMode ) return false;
-        return EffectType < other.EffectType;
+        return BlendMode < other.BlendMode;
     }
 };
 
@@ -51,7 +48,6 @@ struct ParticleRenderInfo {
     zCTexture* TextureOverride = nullptr;
     bool TextureOverrideRequired = false;
     bool IsWaterfall = false;
-    int EffectType = 0;
 };
 
 struct ParticleInstanceInfo {

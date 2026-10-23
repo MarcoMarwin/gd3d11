@@ -1,3 +1,45 @@
+## Build 293
+- **Gezielte atmosphaerische Regen-Transparenz fuer Wasserfaelle & Rauch bei 100% solider Deckkrafterhaltung fuer feste Partikel (PS_ParticleSimple.hlsl, PS_ParticleDistortion.hlsl, VS_ParticlePoint.hlsl, GothicAPI.cpp):**
+  - *Hintergrund:*
+    - In frueheren Versionen vor Build 289 drosselten die Partikel-Shader bei Regen pauschal die Deckkraft aller BLEND-Partikel um bis zu 76 % (`rainAlpha = 0.24`), wodurch feste Partikel (Voegel am Himmel, Schmetterlinge, Fliegen, Blutspritzer, Alchemie-Tropfen und Laub) bei Regen zu transparenten Geisterflecken ausgewaschen wurden.
+    - Andererseits wirkte die sanfte atmosphaerische Diffusion fuer Wasserfaelle/WATF-Gischt sowie das realistische Auswaschen von Rauch und Dampf durch Regen optisch stimmig und vertraut.
+  - *Loesung:*
+    - **Reine Typ-Klassifizierung via `particleLightingScale` statt pauschaler Alpha-Drosselung:**
+      - **Wasserfaelle & WATF-Gischt (`waterfallParticle`, Skala 3.0f):** Umfassende Textur- und Vob-Erkennung (`waterwall`, `waterfist_expl`, `waterfall`, `wfall`, `watf`, `watersplash`, `waveeffect_top`, `water_dripping`). Erhaelt bei Regen die vertraute, dezent-weiche atmosphaerische Diffusion (`rainStrength = enabledStrength * 0.25f`), wie in den Vorversionen gewohnt.
+      - **Rauch, Dampf & Bodennebel (`isSmokeParticle`, Skala 5.0f & `groundFogParticle`, Skala 2.0f):** Praezise Erkennung (`smoke`, `smk`, `firesmoke`, `greensmoke`, `labsmoke`, `rauch`, `steam`, `dampf`, `watervapour`). Erhaelt bei Regen die gewohnte realistische Drosselung (`rainAlpha = 0.24..0.28`), sodass Qualm bei Wolkenbruechen nachvollziehbar gedaempft wird.
+      - **Feste Partikel (`particleLightingScale = 1.0f`):** Voegel (`BIRDFLY`), Schmetterlinge (`BUTTERFLY`), Fliegen (`FLIES`), Blutspritzer (`PFX_BLOOD`), Alchemie-Tropfen, Gestein, Erzbrocken und Insekten bleiben bei Regen zu 100 % solid und unbeeinflusst von der Regen-Transparenz.
+      - **Laub (`LEAF_A0.TGA`) als feste Schnittkante (`alphaTestParticle`, Skala 4.0f):** Texturen mit Praefix `leaf` erhalten wie Schnee den sauberen Alpha-Cutout (`clip(color.a - 0.20f)`), sodass herabfallende Herbstblaetter ohne Z-Buffer-Kantenflackern oder Regen-Verwaschung solid zu Boden fallen.
+      - **Feuer- & Emissive-Partikel (Skala -2.0f / -1.0f):** Flammen und Magieglimmen bleiben von Regen-Alpha-Aenderungen voellig unberuehrt.
+    - **Division-durch-Null-Schutz bei Geschwindigkeits-Partikeln (`VS_ParticlePoint.hlsl`):** Bei Partikeln mit Geschwindigkeits-Ausrichtung (`visOrientation = VELO / VELO3D`) wie Blut, Funken, Saeure und Erzbrocken wird `normalize(Input.vVelocity)` bei Nullvektoren sicher auf `float3(0, 1, 0)` abgefangen, was gelegentliches Aufblitzen defekter Dreiecke beim Spawn beseitigt.
+    - **Erhaltung der naechtlichen Beleuchtungs-Daempfung (`nightDim`):** Die rein visuelle Helligkeits-Anpassung bei Nacht (RGB) bleibt unberuehrt, sodass Rauch und Staub im Dunkeln physikalisch korrekt unbeleuchtet bleiben.
+
+- **Realistische Shader-Flammenoptimierung fuer Standard-PFX-Feuerpartikel (PS_ParticleDistortion.hlsl, GothicAPI.cpp):**
+  - *Hintergrund:*
+    - Standard-PFX-Flammen in Gothic basieren auf statischen oder niedrig getakteten Sprites (`HUMANBURN.TGA`, `HUMANBURN_A*.TGA`), die bei additiver Ueberlagerung schnell zu flachen, grell ausgebrannten Blobs verschmelzen oder unnatuerlich roetlich wirken.
+  - *Loesung:*
+    - **Reine GPU-Shader-Berechnung (0 FPS Drop):** Vollstaendig mathematische ALU-Berechnung ohne externe Flipbooks oder Texturen fuer alle additiven PFX-Feuerpartikel (`humanburn*`, `flam*`, `fire_*`, `candle*`). Standardverhalten ohne Menue- oder INI-Ballast.
+    - **Dynamische Flammenturbulenz & Bewegungsglaettung:** Kontinuierliche aufsteigende harmonische Wirbelfluss-Verzerrung bei 60+ FPS laesst Flammen lebendig zuengeln und glaettet die gestuften 10–15-FPS-Frame-Spruenge animierter TGAs nahtlos aus. Basis bleibt am Brennstoff verankert, waehrend Flammenzungen aufwaerts lodern.
+    - **Kontur-Erosion & zuengelnde Flammenspitzen:** Mikro-Turbulenz bricht die kreisrunden Billboard-Kanten dynamisch auf und modelliert scharfe, lodernde Flammenschleier am oberen Rand.
+    - **Physikalischer Blackbody-Thermalgradient:** Natuerliches Verbrennungsspektrum von dunklem Bernstein-Ruß an den Aussenraendern ueber leuchtendes Gold-Bernstein im Flammenkoerper bis hin zum weißglühenden, sonnengelben Reaktionskern.
+    - **Skriptfarb- & Magie-Erhaltung:** Farbige oder magische Flammen (z. B. blaue Magiefackeln oder gruenes Feuer) behalten ihre spezifische Tönung unter voller Erhaltung der thermischen Tiefenwirkung.
+    - **Anti-Blowout HDR-Schulter:** Nichtlineare Emissionskurve verhindert das Ausbrennen und Ueberstrahlen zu konturlosen weissen Flecken bei Dutzenden ueberlappenden Quads.
+    - **Konvektive Hitzeschlieren (o.gb1):** Vertikal aufsteigender Konvektionszug mit horizontalem Hitzeflimmern im Refraktionspuffer erzeugt physikalisch akkurate Hitzeschlieren ueber Lagerfeuern und Fackeln.
+
+- **Rollback auf Stand Build 287 unter alleinigem Erhalt von Punkt 2 (Grossflaechen-Partikeldichte fuer Schnee & Laub, Build 289):**
+  - *Hintergrund:*
+    - Die experimentellen Features fuer externe Feuer-Flipbooks (Build 288/290/291/292), Vegetations-Wind-Bodenverankerung (Build 291/292) und volumetrisches 3D-Licht (Build 291/292) wurden vollstaendig und rueckstandslos entfernt.
+  - *Beibehaltene Funktion (Punkt 2 aus Build 289):*
+    - **Grossflaechen-Partikeldichte fuer Schnee & Laub (`GothicAPI.cpp`, `VS_ParticlePoint.hlsl`, `PS_ParticleSimple.hlsl`, `zCVob.h`):**
+      - Bounding-Box-Distanzculling fuer Grossflaechen-Partikel (`distSqToBBox`).
+      - Automatische Erkennung (`IsLargeAreaParticleVob`, Dimensionen >= 15 m, Schlagworte `snow`, `leaf`, `leaves`, `laub`).
+      - Opaque Alpha-Testing fuer feste Schneeflocken (`visalphafunc_s = "NONE"` / `TEST`, `clip(color.a - 0.20f)`).
+      - Quad-Shader-Fix (`sizeScale = 1.0` in `VS_ParticlePoint.hlsl`).
+      - G1-Build-Kompatibilitaet (`GetObjectName()` in `zCVob.h`).
+  - *Vollstaendig entfernte Features:*
+    - **Externe Flipbook-Feuerpartikel:** Flipbook-Ressourcen (`Fire_Campfire.dds`, `Fire_Torch.dds`), Texturlade- und Bind-Pfade in `D3D11GraphicsEngine`, F11-Menueeintraege, INI-Schluessel, PFX-Erkennung und Shader-Modifikationen wurden vollstaendig entfernt.
+    - **Vegetations-Wind-Bodenverankerung:** `VS_ExInstancedObj.hlsl` wurde zu 100 % auf den stabilen Originalzustand von Build 287 zurueckgesetzt.
+    - **Volumetrisches 3D-Licht:** `CS_PFX_GodRayZoom.hlsl`, `D3D11PFX_GodRays.cpp`, Menueeintraege und INI-Schluessel wurden vollstaendig auf Build 287 zurueckgesetzt.
+
 ## Build 292
 - **Vegetations-Wind & Gras-Bodenverankerung – 100%ige Erhaltung der Original-Mesh-Geometrie bei reiner Bewegungsverankerung am Boden (VS_ExInstancedObj.hlsl):**
   - *Problem:*

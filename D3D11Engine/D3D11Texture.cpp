@@ -96,30 +96,10 @@ XRESULT D3D11Texture::Init( const std::string& file ) {
     }
 
     Microsoft::WRL::ComPtr<ID3D11Texture2D> res;
-    std::filesystem::path filePath( file );
-    if ( !filePath.is_absolute() ) {
-        if ( Toolbox::FileExists( file ) ) {
-            filePath = std::filesystem::absolute( filePath );
-        } else {
-            const std::string fileStr = filePath.string();
-            const bool hasSystemPrefix = (fileStr.rfind( "system\\", 0 ) == 0 || fileStr.rfind( "system/", 0 ) == 0);
-            if ( hasSystemPrefix && Toolbox::FileExists( fileStr.substr( 7 ) ) ) {
-                filePath = std::filesystem::absolute( fileStr.substr( 7 ) );
-            } else if ( Engine::GAPI && !Engine::GAPI->GetStartDirectory().empty() ) {
-                const std::filesystem::path startDir( Engine::GAPI->GetStartDirectory() );
-                if ( Toolbox::FileExists( (startDir / filePath).string() ) ) {
-                    filePath = startDir / filePath;
-                } else if ( hasSystemPrefix && Toolbox::FileExists( (startDir / fileStr.substr( 7 )).string() ) ) {
-                    filePath = startDir / fileStr.substr( 7 );
-                }
-            }
-        }
-    }
-
-    if ( filePath.is_absolute() && Toolbox::FileExists( filePath.string() ) ) {
+    if ( std::filesystem::path( file ).is_absolute() ) {
         LE( CreateDDSTextureFromFileEx(
             engine->GetDevice().Get(),
-            Toolbox::ToWideChar( filePath.string().c_str() ).c_str(),
+            Toolbox::ToWideChar( file.c_str() ).c_str(),
             0,  // maxsize (0 means no limit)
             D3D11_USAGE_IMMUTABLE,
             D3D11_BIND_SHADER_RESOURCE,

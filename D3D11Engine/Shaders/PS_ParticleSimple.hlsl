@@ -35,13 +35,10 @@ float4 AdaptParticleLighting(float4 color, float particleLightingScale)
     float rain = disableParticleRainAlphaReduction ? 0.0f : max(saturate(AC_RainFXWeight), saturate(AC_SceneWettness));
     const bool groundFog = particleLightingScale > 1.5f && particleLightingScale < 2.5f;
     const bool waterParticle = particleLightingScale >= 2.5f && particleLightingScale < 3.5f;
-    const bool alphaTestParticle = particleLightingScale >= 3.5f;
+    const bool smokeParticle = particleLightingScale >= 4.5f && particleLightingScale < 5.5f;
     const float enabledStrength = saturate(AC_EnableParticleLighting * AC_ParticleLightingStrength);
     const float regularStrength = enabledStrength * saturate(particleLightingScale);
     const float nightStrength = waterParticle ? enabledStrength : regularStrength;
-    // Preserve the former 0.25 water-particle rain response while allowing
-    // its night lighting to use the full renderer strength.
-    const float rainStrength = waterParticle ? enabledStrength * 0.25f : regularStrength;
     const float nightFloor = (groundFog || waterParticle) ? 0.10f : 0.24f;
     const float nightTintStrength = waterParticle ? 1.0f : 0.80f;
     color.rgb = ApplyAmbientNightTint(color.rgb, night * nightStrength * nightTintStrength);
@@ -66,17 +63,22 @@ float4 AdaptParticleLighting(float4 color, float particleLightingScale)
         color.rgb = saturate((color.rgb - waterContrastPivot)
             * waterNightContrast + waterContrastPivot);
     }
-    if (!alphaTestParticle)
+    if (smokeParticle || groundFog)
     {
         float rainAlpha = lerp(1.0f, 0.24f, rain);
-        color.a *= lerp(1.0f, rainAlpha, rainStrength);
+        color.a *= lerp(1.0f, rainAlpha, enabledStrength);
+    }
+    else if (waterParticle)
+    {
+        float rainAlpha = lerp(1.0f, 0.24f, rain);
+        color.a *= lerp(1.0f, rainAlpha, enabledStrength * 0.25f);
     }
     return color;
 }
 float4 PSMain( PS_INPUT Input ) : SV_TARGET
 {
     float4 color = TX_Texture0.Sample(SS_Linear, Input.vTexcoord);
-    const bool alphaTestParticle = Input.vParticleLightingScale >= 3.5f;
+    const bool alphaTestParticle = Input.vParticleLightingScale >= 3.5f && Input.vParticleLightingScale < 4.5f;
     if (alphaTestParticle)
     {
         clip(color.a - 0.20f);

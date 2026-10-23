@@ -209,9 +209,11 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
     bool IsSmokeName( std::string name ) {
         name = ToLowerMaterialName( std::move( name ) );
         return name.find( "smoke" ) != std::string::npos
+            || name.find( "smk" ) != std::string::npos
             || name.find( "rauch" ) != std::string::npos
             || name.find( "steam" ) != std::string::npos
-            || name.find( "dampf" ) != std::string::npos;
+            || name.find( "dampf" ) != std::string::npos
+            || name.find( "watervapour" ) != std::string::npos;
     }
 
     bool IsSmokeParticleTexture( zCTexture* texture ) {
@@ -316,10 +318,29 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
         const std::string name = ToLowerMaterialName( texture->GetNameWithoutExt() );
         return name.find( "waterwall" ) != std::string::npos
             || name.find( "waterfist_expl" ) != std::string::npos
-            || name.find( "waterfall_a0" ) != std::string::npos
-            || name.find( "watersplash2" ) != std::string::npos
-            || name.find( "watersplash3" ) != std::string::npos
-            || name.find( "waveeffect_top" ) != std::string::npos;
+            || name.find( "waterfall" ) != std::string::npos
+            || name.find( "wfall" ) != std::string::npos
+            || name.find( "watf" ) != std::string::npos
+            || name.find( "watersplash" ) != std::string::npos
+            || name.find( "waveeffect_top" ) != std::string::npos
+            || name.find( "water_dripping" ) != std::string::npos;
+    }
+
+    bool IsWaterfallParticleVob( zCVob* source ) {
+        if ( !source )
+            return false;
+
+        std::string name = source->GetName();
+        if ( zCVisual* visual = source->GetVisual() ) {
+            name += " ";
+            if ( const char* objectName = visual->GetObjectName() ) {
+                name += objectName;
+            }
+        }
+        name = ToLowerMaterialName( std::move( name ) );
+        return name.find( "watf" ) != std::string::npos
+            || name.find( "waterfall" ) != std::string::npos
+            || name.find( "wfall" ) != std::string::npos;
     }
 
     bool IsEmissiveParticleTexture( zCTexture* texture, int blendMode ) {
@@ -350,18 +371,13 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
     }
 
     bool IsPfxFlameTexture( zCTexture* texture ) {
-        if ( !texture ) return false;
-        std::string name = ToLowerMaterialName( texture->GetName() );
-        const size_t slash = name.find_last_of( "\\/" );
-        if ( slash != std::string::npos )
-            name.erase( 0, slash + 1 );
-        if ( name.find( "smoke" ) != std::string::npos || name.find( "smk" ) != std::string::npos
-            || name.find( "tail" ) != std::string::npos || name.find( "spark" ) != std::string::npos
-            || name.find( "flare" ) != std::string::npos || name.find( "glow" ) != std::string::npos )
+        if ( !texture || IsSmokeParticleTexture( texture ) )
             return false;
-        return name.rfind( "humanburn", 0 ) == 0
-            || name.rfind( "flam", 0 ) == 0
-            || (name.rfind( "fire", 0 ) == 0 && name.find( "firetail" ) == std::string::npos);
+
+        return HasTextureNamePrefix( texture, "humanburn" )
+            || HasTextureNamePrefix( texture, "flam" )
+            || HasTextureNamePrefix( texture, "fire_" )
+            || HasTextureNamePrefix( texture, "candle" );
     }
 
     bool IsTgaFlameTexture( zCTexture* texture ) {
@@ -4404,10 +4420,12 @@ void GothicAPI::DrawParticleFX( zCVob* source, zCParticleFX* fx, ParticleFrameDa
         // Keep the legacy PFX simulation alive, but do not build render data
         // for its obsolete WaterRing texture.
         const bool waterfallParticle =
-            IsWaterfallParticleTexture( texture );
+            IsWaterfallParticleTexture( texture )
+            || IsWaterfallParticleVob( source );
         const int sourceBlendMode = static_cast<int>(fx->GetEmitter()->GetVisAlphaFunc());
         const int blendMode = sourceBlendMode;
-        const bool alphaTestParticle = (blendMode == zRND_ALPHA_FUNC_NONE || blendMode == zRND_ALPHA_FUNC_TEST);
+        const bool alphaTestParticle = (blendMode == zRND_ALPHA_FUNC_NONE || blendMode == zRND_ALPHA_FUNC_TEST)
+            || HasTextureNamePrefix( texture, "leaf" );
 
         const bool groundFogParticle =
             IsGroundFogParticleVob( source )
@@ -4419,73 +4437,15 @@ void GothicAPI::DrawParticleFX( zCVob* source, zCParticleFX* fx, ParticleFrameDa
             || IsSmokeParticleTexture( texture );
         const bool emissiveParticle = !groundFogParticle && !waterfallParticle
             && IsEmissiveParticleTexture( texture, sourceBlendMode );
-        const float particleRainWeight = std::clamp( GetRainFXWeight(), 0.0f, 1.0f );
-        int realisticFireType = 0; // 0 = default, 1 = campfire/fireplace, 2 = torch
-        if ( RendererState.RendererSettings.GetEffectiveRealisticFireParticles()
-            && !IsNpcOrAttachedVob( source )
-            && blendMode == zRND_ALPHA_FUNC_ADD
-            && IsPfxFlameTexture( texture ) ) {
-            std::string identifier = "";
-            if ( fx ) {
-                if ( const char* objName = reinterpret_cast<zCVisual*>( fx )->GetObjectName() ) {
-                    identifier += " ";
-                    identifier += objName;
-                }
-            }
-            if ( source ) {
-                identifier += " ";
-                identifier += source->GetName();
-                if ( zCVisual* vis = source->GetVisual() ) {
-                    if ( const char* objName = vis->GetObjectName() ) {
-                        identifier += " ";
-                        identifier += objName;
-                    }
-                }
-                for ( zCVob* parent = source->GetVobParent(); parent; parent = parent->GetVobParent() ) {
-                    identifier += " ";
-                    identifier += parent->GetName();
-                    if ( zCVisual* pvis = parent->GetVisual() ) {
-                        if ( const char* objName = pvis->GetObjectName() ) {
-                            identifier += " ";
-                            identifier += objName;
-                        }
-                    }
-                }
-            }
-            identifier = ToLowerMaterialName( std::move( identifier ) );
-
-            const bool isTorch = identifier.find( "torch" ) != std::string::npos
-                || identifier.find( "fackel" ) != std::string::npos
-                || identifier.find( "candle" ) != std::string::npos
-                || identifier.find( "kerze" ) != std::string::npos
-                || identifier.find( "fire_medium" ) != std::string::npos;
-
-            const bool isCampfireOrFireplace = identifier.find( "fire_hot" ) != std::string::npos
-                || identifier.find( "camp" ) != std::string::npos
-                || identifier.find( "kamin" ) != std::string::npos
-                || identifier.find( "fireplace" ) != std::string::npos
-                || identifier.find( "ofen" ) != std::string::npos
-                || identifier.find( "kessel" ) != std::string::npos
-                || identifier.find( "fire.pfx" ) != std::string::npos;
-
-            if ( isTorch ) {
-                realisticFireType = 2; // Torch flipbook
-            } else if ( isCampfireOrFireplace ) {
-                realisticFireType = 1; // Campfire flipbook
-            } else {
-                // Size-based classification for anonymous Spacer VOBs:
-                // Torches and sconces have small particle dimensions (typically width < 40 cm).
-                // Campfires and fireplaces have larger particle dimensions (width >= 40 cm).
-                const float flameWidth = pfx ? pfx->Size.x : 0.0f;
-                if ( flameWidth > 0.0f && flameWidth < 40.0f ) {
-                    realisticFireType = 2; // Torch flipbook
-                } else {
-                    realisticFireType = 1; // Campfire flipbook (safe default for general fires)
-                }
-            }
-        }
-
-        const ParticleBatchKey batchKey = { texture, blendMode, realisticFireType };
+        const bool isFlameParticle = (blendMode == zRND_ALPHA_FUNC_ADD)
+            && !smokeOrFogParticle
+            && IsPfxFlameTexture( texture );
+        const bool isSmokeParticle = !alphaTestParticle
+            && !isFlameParticle
+            && !waterfallParticle
+            && !groundFogParticle
+            && smokeOrFogParticle;
+        const ParticleBatchKey batchKey = { texture, blendMode };
 
         std::vector<ParticleInstanceInfo>* part = nullptr;
         if ( !suppressLegacyWaterRing ) {
@@ -4501,7 +4461,6 @@ void GothicAPI::DrawParticleFX( zCVob* source, zCParticleFX* fx, ParticleFrameDa
                     texture, &inf.TextureOverrideRequired )
                 : nullptr;
             inf.IsWaterfall = waterfallParticle;
-            inf.EffectType = realisticFireType;
 
             switch ( blendMode ) {
             case zRND_ALPHA_FUNC_ADD:
@@ -4549,170 +4508,85 @@ void GothicAPI::DrawParticleFX( zCVob* source, zCParticleFX* fx, ParticleFrameDa
             break;
         }
 
-        if ( realisticFireType != 0 ) {
-            // Keep the CPU simulation of all particles completely alive:
-            float minHeight = 1e9f;
-            XMFLOAT3 flameRootPos = {};
-            float maxParticleWidth = 0.0f;
-            float maxParticleHeight = 0.0f;
-            bool foundParticle = false;
+        for ( p = pfx; p; p = p->Next ) {
+            for ( ;;) {
+                kill = p->Next;
+                if ( kill && (kill->LifeSpan < *fx->GetPrivateTotalTime()) ) {
+                    if ( kill->PolyStrip )
+                        zCObject_Release( kill->PolyStrip );
 
-            for ( p = pfx; p; p = p->Next ) {
-                for ( ;;) {
-                    kill = p->Next;
-                    if ( kill && (kill->LifeSpan < *fx->GetPrivateTotalTime()) ) {
-                        if ( kill->PolyStrip )
-                            zCObject_Release( kill->PolyStrip );
-
-                        p->Next = kill->Next;
-                        kill->Next = *reinterpret_cast<zTParticle**>(GothicMemoryLocations::GlobalObjects::s_globFreePart);
-                        *reinterpret_cast<zTParticle**>(GothicMemoryLocations::GlobalObjects::s_globFreePart) = kill;
-                        continue;
-                    }
-                    break;
-                }
-
-                if ( p->PolyStrip && !suppressLegacyWaterRing ) {
-                    PolyStripVisuals.insert( p->PolyStrip );
-                }
-
-                // Update particle simulation:
-                fx->UpdateParticle( p );
-
-                // Track the root position (lowest active particle WS) and size:
-                if ( p->PositionWS.y < minHeight ) {
-                    minHeight = p->PositionWS.y;
-                    flameRootPos = p->PositionWS;
-                    foundParticle = true;
-                }
-                maxParticleWidth = std::max( maxParticleWidth, p->Size.x );
-                maxParticleHeight = std::max( maxParticleHeight, p->Size.y );
-            }
-
-            if ( foundParticle ) {
-                const float totalTime = fx->GetPrivateTotalTime() ? *fx->GetPrivateTotalTime() : 0.0f;
-                // Coherent phase across this emitter, unique hash per emitter to avoid global lockstep:
-                const float emitterHash = static_cast<float>( reinterpret_cast<uintptr_t>( fx ) % 1024 ) / 1024.0f;
-                float animPhase = std::fmod( (totalTime / 2.13333f) + emitterHash, 1.0f );
-                if ( animPhase < 0.0f ) animPhase += 1.0f;
-
-                part->emplace_back();
-                ParticleInstanceInfo& ii = part->back();
-
-                float halfWidth = 0.0f;
-                float halfHeight = 0.0f;
-
-                if ( realisticFireType == 2 ) {
-                    // Wall torch / Candle: clean slender flame anchored at the torch wick
-                    halfWidth = std::clamp( maxParticleWidth * 0.75f, 10.0f, 16.0f );
-                    halfHeight = std::clamp( maxParticleHeight * 1.10f, 18.0f, 28.0f );
-                } else {
-                    // Campfire / Fireplace: full roaring flame anchored at the wood logs
-                    halfWidth = std::clamp( maxParticleWidth * 0.90f, 28.0f, 48.0f );
-                    halfHeight = std::clamp( maxParticleHeight * 1.25f, 38.0f, 62.0f );
-                }
-
-                ii.drawMode = 0; // Pure upright cylindrical camera billboard
-                ii.scale = float3( halfWidth, halfHeight, animPhase );
-                ii.position = flameRootPos;
-                ii.position.y += halfHeight; // Anchor bottom edge firmly onto the logs/torch
-                ii.color = float4( 1.0f, 1.0f, 1.0f, 0.95f );
-                ii.velocity = float3( 0.0f, 1.0f, 0.0f );
-                ii.particleLightingScale = (realisticFireType == 1) ? -2.0f : -3.0f;
-            }
-        } else {
-            for ( p = pfx; p; p = p->Next ) {
-                for ( ;;) {
-                    kill = p->Next;
-                    if ( kill && (kill->LifeSpan < *fx->GetPrivateTotalTime()) ) {
-                        if ( kill->PolyStrip )
-                            zCObject_Release( kill->PolyStrip );
-
-                        p->Next = kill->Next;
-                        kill->Next = *reinterpret_cast<zTParticle**>(GothicMemoryLocations::GlobalObjects::s_globFreePart);
-                        *reinterpret_cast<zTParticle**>(GothicMemoryLocations::GlobalObjects::s_globFreePart) = kill;
-                        continue;
-                    }
-                    break;
-                }
-
-                if ( p->PolyStrip && !suppressLegacyWaterRing ) {
-                    PolyStripVisuals.insert( p->PolyStrip );
-                };
-
-                if ( suppressLegacyWaterRing ) {
-                    fx->UpdateParticle( p );
+                    p->Next = kill->Next;
+                    kill->Next = *reinterpret_cast<zTParticle**>(GothicMemoryLocations::GlobalObjects::s_globFreePart);
+                    *reinterpret_cast<zTParticle**>(GothicMemoryLocations::GlobalObjects::s_globFreePart) = kill;
                     continue;
                 }
-
-                // Generate instance info
-                part->emplace_back();
-                ParticleInstanceInfo& ii = part->back();
-                ii.scale = float3( p->Size.x, p->Size.y, 0.0f );
-
-                // Construct world matrix
-                ii.drawMode = fx->GetEmitter()->GetVisAlignment();
-                if ( fx->GetEmitter()->GetVisIsQuadPoly() ) {
-                    ii.drawMode += 10;
-                }
-
-                float4 color;
-                color.x = p->Color.x / 255.0f;
-                color.y = p->Color.y / 255.0f;
-                color.z = p->Color.z / 255.0f;
-
-                if ( fx->GetEmitter()->GetVisTexAniIsLooping() != 2 ) { // 2 seems to be some magic case with sinus smoothing
-                    color.w = std::min( p->Alpha, 255.0f ) / 255.0f;
-                } else {
-                    color.w = std::min( (zCParticleFX::SinSmooth( fabs( (p->Alpha - fx->GetEmitter()->GetVisAlphaStart()) * fx->GetEmitter()->GetAlphaDist() ) ) * p->Alpha) / 255.0f, 1.0f );
-                }
-
-                color.w = std::max( color.w, 0.0f );
-                if ( alphaTestParticle ) {
-                    // Particles with visalphafunc NONE or TEST are solid matter (e.g. snowflakes).
-                    // Keep alpha solid; particle lifespan is visually governed by size shrink.
-                    color.w = 1.0f;
-                } else if ( groundFogParticle ) {
-                    // The particle VS gamma-encodes alpha for legacy effects. Undo it
-                    // here only for translucent ground fog so its original linear
-                    // emitter opacity survives the shader path.
-                    color.w = std::pow( color.w, 1.0f / 2.2f );
-                    // Ground fog targets 35% final visibility while dry and retains
-                    // 70% of that final visibility during full rain. These factors are
-                    // inverse-gamma compensated because VS_ParticlePoint raises alpha
-                    // again later in the particle shader path.
-                    color.w *= std::lerp( 0.62052346f, 0.52765277f, particleRainWeight );
-                } else if ( smokeOrFogParticle ) {
-                    // Regular smoke and fog preserve the current 50% final visibility
-                    // while dry and retain 70% of that dry visibility during full rain.
-                    color.w *= std::lerp( 0.7297401f, 0.62052346f, particleRainWeight );
-                } else if ( waterfallParticle ) {
-                    // Preserve the current water-particle opacity while dry and reduce
-                    // it smoothly to 50% final opacity during full rain.
-                    color.w *= std::lerp( 1.0f, 0.7297401f, particleRainWeight );
-                }
-
-                ii.position = p->PositionWS;
-                ii.color = color;
-                ii.velocity = p->Vel;
-                // Values above one are scoped markers; the shaders still use full
-                // lighting strength but select separate night floors for dense
-                // ground fog and water particles.
-                ii.particleLightingScale = (emissiveParticle ? -1.0f
-                    : (groundFogParticle ? 2.0f
-                    : (waterfallParticle ? 3.0f
-                    : (alphaTestParticle ? 4.0f : 1.0f))));
-
-                if ( fx->GetEmitter()->GetVisAlignment() == 2 ) {
-                    if ( zCVob* connectedVob = fx->GetConnectedVob() ) {
-                        XMFLOAT4X4* worldMatrix = connectedVob->GetWorldMatrixPtr();
-                        ii.scale = float3( worldMatrix->m[0][0] * p->Size.x, worldMatrix->m[1][0] * p->Size.x, worldMatrix->m[2][0] * p->Size.x );
-                        ii.velocity = float3( worldMatrix->m[0][2] * p->Size.y, worldMatrix->m[1][2] * p->Size.y, worldMatrix->m[2][2] * p->Size.y );
-                    }
-                }
-
-                fx->UpdateParticle( p );
+                break;
             }
+
+            if ( p->PolyStrip && !suppressLegacyWaterRing ) {
+                PolyStripVisuals.insert( p->PolyStrip );
+            };
+
+            if ( suppressLegacyWaterRing ) {
+                fx->UpdateParticle( p );
+                continue;
+            }
+
+            // Generate instance info
+            part->emplace_back();
+            ParticleInstanceInfo& ii = part->back();
+            ii.scale = float3( p->Size.x, p->Size.y, 0.f );
+
+            // Construct world matrix
+            ii.drawMode = fx->GetEmitter()->GetVisAlignment();
+            if ( fx->GetEmitter()->GetVisIsQuadPoly() ) {
+                ii.drawMode += 10;
+            }
+
+            float4 color;
+            color.x = p->Color.x / 255.0f;
+            color.y = p->Color.y / 255.0f;
+            color.z = p->Color.z / 255.0f;
+
+            if ( fx->GetEmitter()->GetVisTexAniIsLooping() != 2 ) { // 2 seems to be some magic case with sinus smoothing
+                color.w = std::min( p->Alpha, 255.0f ) / 255.0f;
+            } else {
+                color.w = std::min( (zCParticleFX::SinSmooth( fabs( (p->Alpha - fx->GetEmitter()->GetVisAlphaStart()) * fx->GetEmitter()->GetAlphaDist() ) ) * p->Alpha) / 255.0f, 1.0f );
+            }
+
+            color.w = std::max( color.w, 0.0f );
+            if ( alphaTestParticle ) {
+                // Particles with visalphafunc NONE or TEST (and solid matter like leaves) are solid.
+                // Keep alpha solid; particle lifespan is visually governed by size shrink.
+                color.w = 1.0f;
+            } else if ( groundFogParticle ) {
+                // The particle VS gamma-encodes alpha for legacy effects. Undo it
+                // here for translucent ground fog so its original linear emitter opacity survives.
+                color.w = std::pow( color.w, 1.0f / 2.2f );
+            }
+
+            ii.position = p->PositionWS;
+            ii.color = color;
+            ii.velocity = p->Vel;
+            // Values above one are scoped markers; the shaders still use full
+            // lighting strength but select separate night floors for dense
+            // ground fog and water particles.
+            ii.particleLightingScale = isFlameParticle ? -2.0f
+                : (emissiveParticle ? -1.0f
+                : (groundFogParticle ? 2.0f
+                : (waterfallParticle ? 3.0f
+                : (alphaTestParticle ? 4.0f
+                : (isSmokeParticle ? 5.0f : 1.0f)))));
+
+            if ( fx->GetEmitter()->GetVisAlignment() == 2 ) {
+                if ( zCVob* connectedVob = fx->GetConnectedVob() ) {
+                    XMFLOAT4X4* worldMatrix = connectedVob->GetWorldMatrixPtr();
+                    ii.scale = float3( worldMatrix->m[0][0] * p->Size.x, worldMatrix->m[1][0] * p->Size.x, worldMatrix->m[2][0] * p->Size.x );
+                    ii.velocity = float3( worldMatrix->m[0][2] * p->Size.y, worldMatrix->m[1][2] * p->Size.y, worldMatrix->m[2][2] * p->Size.y );
+                }
+            }
+
+            fx->UpdateParticle( p );
         }
     }
 
@@ -8230,8 +8104,6 @@ XRESULT GothicAPI::SaveMenuSettings( const std::string& file ) {
     WritePrivateProfileStringA( "Effects", "WaterReflectionsStrength", float_to_string( s.SSRStrength, 2 ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "WaterWaves", std::to_string( s.AdvancedWaterAnimation ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "MotionBlur", std::to_string( s.EnableMotionBlur ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Effects", "RealisticFireParticles", nullptr, ini.c_str() );
-    WritePrivateProfileStringA( "Effects", "Advanced_RealisticFireParticles", nullptr, ini.c_str() );
     WritePrivateProfileStringA( "Effects", "RainPuddles", std::to_string( s.RainPuddles ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "DynamicClouds", std::to_string( s.EnableDynamicClouds ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "SurfaceDetail", std::to_string( s.AllowNormalmaps ? TRUE : FALSE ).c_str(), ini.c_str() );
@@ -8275,8 +8147,6 @@ XRESULT GothicAPI::SaveMenuSettings( const std::string& file ) {
     WritePrivateProfileStringA( "Advanced", "BacklitVegetation", std::to_string( s.AdvancedBacklitVegetation ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Advanced", "VegetationInteraction", std::to_string( s.HeroAffectsObjects ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Advanced", "RainRendering", std::to_string( s.EnableRain ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Advanced", "Advanced_RealisticFireParticles", std::to_string( s.AdvancedRealisticFireParticles ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Advanced", "Advanced_VolumetricLightShafts", std::to_string( s.AdvancedVolumetricGodRays ? TRUE : FALSE ).c_str(), ini.c_str() );
 
     return XR_SUCCESS;
 }
@@ -8402,7 +8272,6 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
         s.AdvancedBacklitVegetation = ds.AdvancedBacklitVegetation;
         s.HeroAffectsObjects = true;
         s.EnableRain = ds.EnableRain;
-        s.AdvancedRealisticFireParticles = ds.AdvancedRealisticFireParticles;
         if ( s.AdvancedPerformanceOptions ) {
             s.AdvancedNightEnhance = GetPrivateProfileBoolA(
                 "Advanced", "AtmosphericNight", s.AdvancedNightEnhance, ini );
@@ -8414,21 +8283,6 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
                 "Advanced", "VegetationInteraction", s.HeroAffectsObjects, ini );
             s.EnableRain = GetPrivateProfileBoolA(
                 "Advanced", "RainRendering", s.EnableRain, ini );
-            s.AdvancedRealisticFireParticles = GetPrivateProfileBoolA(
-                "Advanced", "Advanced_RealisticFireParticles",
-                GetPrivateProfileBoolA( "Advanced", "RealisticFireParticles",
-                    GetPrivateProfileBoolA( "Effects", "Advanced_RealisticFireParticles",
-                        GetPrivateProfileBoolA( "Effects", "RealisticFireParticles",
-                            s.AdvancedRealisticFireParticles, ini ),
-                        ini ),
-                    ini ),
-                ini );
-            s.AdvancedVolumetricGodRays = GetPrivateProfileBoolA(
-                "Advanced", "Advanced_VolumetricLightShafts",
-                GetPrivateProfileBoolA( "Advanced", "VolumetricLightShafts",
-                    s.AdvancedVolumetricGodRays, ini ),
-                ini );
-            s.NormalizeGodRayMode( FeatureLevel10Compatibility );
         }
 
         // [Shadows]

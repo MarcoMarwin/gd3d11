@@ -73,7 +73,8 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     }
     else if (visOrientation == 3)
     {
-        float3 velYPos = normalize(Input.vVelocity);
+        float velSq = dot(Input.vVelocity, Input.vVelocity);
+        float3 velYPos = velSq > 1.0e-6f ? normalize(Input.vVelocity) : float3(0.0f, 1.0f, 0.0f);
         float3 velXPos = normalize(cross(planeNormal, velYPos));
 
         rightVector = velXPos * Input.vSize.x * sizeScale;
@@ -81,7 +82,8 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     }
     else if (visOrientation == 1)
     {
-        float3 velYPos = normalize(Input.vVelocity);
+        float velSq = dot(Input.vVelocity, Input.vVelocity);
+        float3 velYPos = velSq > 1.0e-6f ? normalize(Input.vVelocity) : float3(0.0f, 1.0f, 0.0f);
         float3 velXPos = normalize(cross(planeNormal, velYPos));
         velYPos = normalize(cross(planeNormal, velXPos));
 
@@ -108,17 +110,7 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     Output.vViewPosition = mul(float4(position, 1.0f), frame.M_View).xyz;
     Output.vDiffuse = float4(Input.vDiffuse.rgb, pow(Input.vDiffuse.a, 2.2f));
     float2 baseTexcoord = float2(tu[Input.vertexID], tv[Input.vertexID]);
-    if (Input.vParticleLightingScale < -1.5f)
-    {
-        float frameIndex = clamp(floor(frac(Input.vSize.z) * 64.0f), 0.0f, 63.0f);
-        float frameCol = fmod(frameIndex, 8.0f);
-        float frameRow = floor(frameIndex / 8.0f);
-        Output.vTexcoord = (baseTexcoord + float2(frameCol, frameRow)) * 0.125f;
-    }
-    else
-    {
-        Output.vTexcoord = baseTexcoord;
-    }
+    Output.vTexcoord = baseTexcoord;
     Output.vNormalVS = float3(0.0f, 0.0f, 0.0f);
     Output.vTexcoord2 = baseTexcoord;
     Output.vParticleLightingScale = Input.vParticleLightingScale;

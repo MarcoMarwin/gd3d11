@@ -697,8 +697,6 @@ struct GothicRendererSettings {
         AdvancedNightEnhance = true;
         AdvancedCityWindowTransparency = true;
         AdvancedBacklitVegetation = true;
-        AdvancedRealisticFireParticles = true;
-        AdvancedVolumetricGodRays = true;
         GrassDetailsLevel = 4;
         RainPuddles = true;
 
@@ -1298,7 +1296,6 @@ struct GothicRendererSettings {
     float DoFNearBlurDistance;
     float DoFNearBlurStrength;
     bool EnableMotionBlur;
-    bool AdvancedRealisticFireParticles;
     bool SortRenderQueue;
     EPointLightShadowMode EnablePointlightShadows;
     // ABI padding for removed pointlight update controls. These fields must
@@ -1498,7 +1495,6 @@ struct GothicRendererSettings {
     // lower levels keep a uniform share at every distance. Larger connected
     // polygons remain untouched.
     int GrassDetailsLevel;
-    bool AdvancedVolumetricGodRays;
     bool GetEffectiveWaterAnimation() const {
         return AdvancedWaterAnimation;
     }
@@ -1530,15 +1526,6 @@ struct GothicRendererSettings {
         return EnableMotionBlur;
     }
 
-    bool GetEffectiveVolumetricGodRays() const {
-        return !AdvancedPerformanceOptions || AdvancedVolumetricGodRays;
-    }
-
-    bool GetEffectiveRealisticFireParticles() const {
-        return DrawParticleEffects && (!AdvancedPerformanceOptions || AdvancedRealisticFireParticles);
-    }
-
-
     bool GetEffectiveRain() const {
         // The Advanced checkbox directly controls rain rendering.
         // Advanced off keeps the normal/default presentation (enabled);
@@ -1567,7 +1554,7 @@ struct GothicRendererSettings {
             GodRayMode = E_GodRayMode::GODRAYS_OFF;
             return;
         }
-        GodRayMode = (featureLevel10Compatibility || !GetEffectiveVolumetricGodRays())
+        GodRayMode = featureLevel10Compatibility
             ? E_GodRayMode::GODRAYS_LOW
             : E_GodRayMode::GODRAYS_HIGH;
     }
