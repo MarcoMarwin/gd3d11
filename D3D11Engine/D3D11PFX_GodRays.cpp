@@ -534,7 +534,7 @@ XRESULT D3D11PFX_GodRays::RenderVolumetricToTexture(
     cb.GRV_ShadowmapSize = std::max( sunCB.SQ_ShadowmapSize, 1.0f );
     cb.GRV_FogHeight = settings.FogHeight;
     cb.GRV_HeightFalloff = settings.FogHeightFalloff;
-    cb.GRV_GlobalDensity = std::max( settings.FogGlobalDensity, 0.00012f );
+    cb.GRV_GlobalDensity = std::max( settings.FogGlobalDensity, 0.000045f );
     cb.GRV_WeightZNear = 0.0f;
     cb.GRV_WeightZFar = std::max( cb.GRV_MaxDistance * 0.55f, 1.0f );
     cb.GRV_RainFogHeight = cb.GRV_FogHeight;
@@ -554,7 +554,7 @@ XRESULT D3D11PFX_GodRays::RenderVolumetricToTexture(
 #endif
     cb.GRV_RainWeight = std::clamp( atmosphere.AC_RainFXWeight, 0.0f, 1.0f );
     cb.GRV_SunVisibility = std::clamp( mainLightVis, 0.0f, 1.0f ) * GetRainSkyVisibility();
-    cb.GRV_Strength = std::max( settings.GodRayStrength, 0.0f ) * smoothHorizonFade;
+    cb.GRV_Strength = std::max( settings.GodRayStrength, 0.0f ) * smoothHorizonFade * 0.75f;
     cb.GRV_FrameIndex = static_cast<uint32_t>(std::max( Engine::GAPI->GetTimeSeconds(), 0.0f ) * 60.0f);
     cb.GRV_NumCascades = static_cast<uint32_t>( shadowMaps->GetRuntimeCsmCascadeCount() );
     cb.GRV_PreviousViewProjection = m_PreviousViewProjection;

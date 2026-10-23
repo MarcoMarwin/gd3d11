@@ -38,8 +38,8 @@ struct PS_OUTPUT
 //--------------------------------------------------------------------------------------
 PS_OUTPUT PSMain( PS_INPUT Input )
 {
-	float4 color = TX_Texture0.Sample(SS_Linear, Input.vTexcoord);
-	color *= Input.vDiffuse;
+	float4 texColor = TX_Texture0.Sample(SS_Linear, Input.vTexcoord);
+	float4 color;
 	bool waterParticle = false;
 	bool waterfallOverlayEnabled = false;
 
@@ -47,6 +47,11 @@ PS_OUTPUT PSMain( PS_INPUT Input )
 	if (Input.vParticleLightingScale < -1.5f)
 	{
 		// Realistic fire particles (campfire / torch):
+		// Keep authentic simulated flame coloration from the flipbook texture.
+		// Never tint with Gothic's legacy reddish script color.
+		color.rgb = texColor.rgb;
+		color.a = texColor.a * saturate(Input.vDiffuse.a);
+
 		// 1. Soft particles: smooth depth fade against static scene geometry
 		uint depthWidth, depthHeight;
 		TX_DepthBuffer.GetDimensions(depthWidth, depthHeight);
@@ -55,14 +60,17 @@ PS_OUTPUT PSMain( PS_INPUT Input )
 		float sceneLinearZ = 1.0f / max(sceneRawDepth, 1e-8f);
 		float particleZ = abs(Input.vViewPosition.z);
 		float depthDelta = sceneLinearZ - particleZ;
-		color.a *= saturate(depthDelta / 25.0f);
+		color.a *= saturate(depthDelta / 18.0f);
 
-		// 2. Blackbody HDR bloom core
-		float flameCore = saturate(color.r * color.g * 1.8f);
-		color.rgb += float3(1.2f, 0.95f, 0.6f) * (flameCore * flameCore * 3.5f * color.a);
+		// 2. Subtle HDR warm bloom core (restrained and natural, not overblown)
+		float flameCore = saturate(color.r * color.g * 1.4f);
+		color.rgb += float3(1.1f, 0.9f, 0.5f) * (flameCore * flameCore * 0.40f * color.a);
 	}
-	else if (Input.vParticleLightingScale >= 0.0f)
+	else
 	{
+		color = texColor * Input.vDiffuse;
+		if (Input.vParticleLightingScale >= 0.0f)
+		{
 		float nightParticle = GetAmbientNightWeight();
 		float rainParticle = max(saturate(AC_RainFXWeight), saturate(AC_SceneWettness));
 		const bool groundFog = Input.vParticleLightingScale > 1.5f
@@ -109,6 +117,7 @@ PS_OUTPUT PSMain( PS_INPUT Input )
 		float rainAlpha = lerp(1.0f, 0.28f, rainParticle);
 		color.a *= lerp(1.0f, rainAlpha, rainLightingStrength);
 	}
+	}
 	
 	PS_OUTPUT o;
 	// Waterfall particles are composited later in a full-precision overlay.
@@ -121,7 +130,14 @@ PS_OUTPUT PSMain( PS_INPUT Input )
 	// Center the UV
 	float2 uvCenter = Input.vTexcoord2 - 0.5f;
 	float weight = dot(color.rgb, float3(0.333f, 0.333f, 0.333f)) * pow(color.a, 1/4.0f);
-	weight *= 2.5f; // Scale the distortion down a bit
+	if (Input.vParticleLightingScale < -1.5f)
+	{
+		weight *= 0.35f; // Gentle atmospheric heat shimmer without harsh spiky rays
+	}
+	else
+	{
+		weight *= 2.5f; // Scale the distortion down a bit
+	}
 	weight *= min(1.0f, Input.vPosition.z * 8.0f);
 	
 	// Store the direction to the center of the uv-plane as distortion

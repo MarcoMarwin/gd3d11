@@ -280,7 +280,6 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     float grassRootWeight = 1.0f;
     float terrainTreeProfile = 1.0f;
     float grassShearProfile = 0.0f;
-    float3 groundProjectionOffset = 0.0f;
 
 #if WIND_META_SRV
     [branch] if (windMetadataEnabled > 0.5f)
@@ -314,20 +313,13 @@ VS_OUTPUT VSMain( VS_INPUT Input )
                 localGroundPlane.xyz, rootColumnTopWorldPosition) + localGroundPlane.w;
             float rootVisibleHeight = max(rootTopHeightAboveGround, 0.001f);
 
-            // If the vertex is submerged below the ground plane, snap its world position
-            // directly onto the terrain surface. This eliminates underground waving and
-            // anchors the bottom edge of the visible grass quad firmly at the soil line.
-            if (rootTopHeightAboveGround > 0.05f && rootHeightAboveGround < 0.0f
-                && -rootHeightAboveGround <= metaHeightRange * 1.5f)
-            {
-                groundProjectionOffset = -localGroundPlane.xyz * rootHeightAboveGround;
-                rootHeightAboveGround = 0.0f;
-            }
-
+            // Pure motion-weight anchoring: DO NOT modify the vertex resting position.
+            // Resting mesh geometry remains 100% identical to the authored 3D asset.
+            // Vertices below the ground plane or in the bottom collar receive zero wind displacement.
             float rigidRootCollar = min(5.0f, rootVisibleHeight * 0.08f);
-            grassRootWeight = saturate(
-                (rootHeightAboveGround - rigidRootCollar)
-                / max(rootVisibleHeight - rigidRootCollar, 0.001f));
+            grassRootWeight = (rootHeightAboveGround > rigidRootCollar)
+                ? saturate((rootHeightAboveGround - rigidRootCollar) / max(rootVisibleHeight - rigidRootCollar, 0.001f))
+                : 0.0f;
             terrainRootWeight = grassRootWeight;
         }
         else
@@ -423,12 +415,10 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     // the instance transform so rotating a vegetation VOB in the Spacer does
     // not rotate the wind along with the mesh.
     float3 worldPos = mul(float4(position, 1.0), Input.InstanceWorldMatrix).xyz
-        + groundProjectionOffset
         + currentWorldWindOffset;
     
     // Calculate previous world position for motion vectors
     float3 prevWorldPos = mul(float4(prevPosition, 1.0), Input.InstancePrevWorldMatrix).xyz
-        + groundProjectionOffset
         + previousWorldWindOffset;
 
     Output.vPosition = mul(float4(worldPos, 1.0), frame.M_ViewProj);

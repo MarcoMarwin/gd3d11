@@ -1,3 +1,29 @@
+## Build 292
+- **Vegetations-Wind & Gras-Bodenverankerung – 100%ige Erhaltung der Original-Mesh-Geometrie bei reiner Bewegungsverankerung am Boden (VS_ExInstancedObj.hlsl):**
+  - *Problem:*
+    - In Build 291 wurden Vertices unterhalb der Bodenebene entlang der Gelaendenormale flach auf die Terrainoberflaeche projiziert (`groundProjectionOffset`). Dadurch wurde die urspruengliche 3D-Form der Grasmodelle und Pflanzen im Ruhezustand gestaucht und deformiert.
+  - *Loesung:*
+    - **Vollstaendige Entfernung der Geometrieverzerrung:** `groundProjectionOffset` wurde ersatzlos entfernt. Die Ruhelage (`worldPos` und `prevWorldPos`) der Vegetations-Vertices bleibt zu 100 % identisch mit den originalen 3D-Assets.
+    - **Reine Bewegungsunterdrueckung am Bodenkontakt:** Vertices, die sich an oder unterhalb der Bodenschnittlinie befinden (`rootHeightAboveGround <= rigidRootCollar`), erhalten einen Windbewegungsfaktor von exakt 0.00 (`grassRootWeight = 0.0f`). Sie bewegen sich bei Wind ueberhaupt nicht, waehrend der sichtbare Teil darueber organisch aufwaerts weht.
+
+- **Realistische Feuereffekte (Campfire & Torch Flipbooks) – Natuerliche Farbgebung ohne Gothic-Skripttoenung, Einzel-Billboard-Verankerung, sanfter Bloom-Kern & dezent-realistische Hitzeverzerrung (PS_ParticleDistortion.hlsl, GothicAPI.cpp):**
+  - *Problem:*
+    - In Build 291 wurden bis zu 40–50 Flipbook-Partikel pro Feuer-Emitter additiv uebereinandergezeichnet, jedes mit zufaelliger Animationsphase (`ptrHash`), extremer Bloom-Kern-Multiplikation (3.5x) und uebertriebener Hitzeverzerrung (2.5x). Dies fuehrte zu einem grellen, ausgebrannten weissen Feuerball mit radialen Verzerrungsstacheln.
+    - Wandfackeln sahen unnatuerlich blutrot aus, weil die Textur mit Gothics altem Partikelskript-Farbwert (`visTexColorStart_S`, stark reduzierter Gruen- und Blauanteil) multipliziert wurde.
+  - *Loesung:*
+    - **Farbtreue der Flipbooks:** Fuer realistische Feuer (`vParticleLightingScale < -1.5f`) wird die natuerliche Farbgebung der DDS-Textur erhalten; keine Verfaelschung durch Gothic-Skriptfarben mehr. Wandfackeln und Lagerfeuer leuchten im warmen, natuerlichen Gold-Orange.
+    - **Verankertes Einzel-Billboard pro Emitter (Unreal-Engine-Prinzip):** Statt 50 voller Flammenflipbooks, die uebereinander in den Himmel schweben, wird pro Emitter genau ein perfekt ausgerichtetes, stehendes Zylinder-Billboard am Fuss des Feuers (Holzscheite bzw. Fackelspitze) verankert.
+    - **Synchronisierte fluessige Animation:** Alle Frames laufen kontinuierlich und synchron mit der Emitter-Zeit; kein Flimmern oder Phasen-Chaos mehr.
+    - **Dezenter Bloom-Kern & feine Hitzeschlieren:** Der Bloom-Multiplikator wurde von 3.5x auf 0.40x zurueckgenommen, und die Hitzeverzerrung erzeugt weiche, natuerliche Luftschlieren ueber der Flamme statt aggressiver Bildzerreissung.
+
+- **Volumetrisches Licht (3D Atmospheric Light Shafts) – Dezente, atmosphaerische Abstimmung ohne Ueberstrahlung und Ausbleichen (CS_PFX_GodRayZoom.hlsl, D3D11PFX_GodRays.cpp):**
+  - *Problem:*
+    - Die volumetrischen Lichtstrahlen aus Build 291 ueberstrahlten die gesamte Szene extrem (Volumetrie 100 %, Radial 50 %, hohe Vorwaertsstreuung und Basisdichte), wodurch das Bild beim Blick in Richtung Himmel oder Sonne weiss ausgewaschen wurde.
+  - *Loesung:*
+    - **Ausgewogene Combine-Gewichtung:** Volumetrische Lichtstrahlen werden nun dezent mit 0.30 gewichtet, der 2D-Radial-Glare mit 0.20.
+    - **Feinere Phasenfunktion & Dichte:** Der Vorwaertsstreuungspeak (Mie) wurde sanft gedeckelt (g = 0.40, max 2.5) und die isotrope Grundstreuung reduziert. Die Basis-Nebelpartikeldichte wurde um ca. 60 % verringert.
+    - Sonnenstrahlen durch Baumkronen und Fenster wirken nun weich, transparent und atmosphaerisch elegant ("dezent schoen").
+
 ## Build 291
 - **Vegetations-Wind & Gras-Bodenverankerung â€“ Feste Verankerung an der Bodenschnittlinie, Beseitigung unterirdischer Wedelbewegungen & robuster Kollisions-Fallback (VS_ExInstancedObj.hlsl):**
   - *Problem:*

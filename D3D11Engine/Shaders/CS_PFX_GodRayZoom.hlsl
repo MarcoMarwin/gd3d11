@@ -216,8 +216,9 @@ void CSCombine( uint3 DTid : SV_DispatchThreadID )
         volumetric = foundCompatible > 0.5f ? bestVolumetric : 0.0f;
     }
     float3 radialContribution = max( TX_RadialGodRays.SampleLevel( SS_CombineClamp, fullUV, 0 ).rgb, 0.0f );
-    const float volumetricContributionStrength = 1.0f;
-    const float radialContributionStrength = 0.50f;
+    // Tamed atmospheric balance: delicate volumetric light shafts without scene bleaching
+    const float volumetricContributionStrength = 0.30f;
+    const float radialContributionStrength = 0.20f;
     OutputTexture[DTid.xy] = float4(
         volumetric * volumetricContributionStrength + radialContribution * radialContributionStrength,
         1.0f );
@@ -279,11 +280,10 @@ float CornetteShanksPhase( float cosTheta, float g )
 
 float VolumetricPhase( float cosTheta )
 {
-    // Blend forward Mie scattering (g = 0.52) with an isotropic baseline (0.28)
-    // so light shafts remain clearly visible across the entire 3D scene from side angles.
-    const float g = 0.52f;
-    const float isotropicWeight = 0.28f;
-    float mie = CornetteShanksPhase( cosTheta, g );
+    // Soft forward Mie scattering with subtle side-angle visibility (no overblown glare)
+    const float g = 0.40f;
+    const float isotropicWeight = 0.15f;
+    float mie = min( CornetteShanksPhase( cosTheta, g ), 2.5f );
     return lerp( mie, 1.0f, isotropicWeight );
 }
 

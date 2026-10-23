@@ -4549,106 +4549,170 @@ void GothicAPI::DrawParticleFX( zCVob* source, zCParticleFX* fx, ParticleFrameDa
             break;
         }
 
-        for ( p = pfx; p; p = p->Next ) {
-            for ( ;;) {
-                kill = p->Next;
-                if ( kill && (kill->LifeSpan < *fx->GetPrivateTotalTime()) ) {
-                    if ( kill->PolyStrip )
-                        zCObject_Release( kill->PolyStrip );
+        if ( realisticFireType != 0 ) {
+            // Keep the CPU simulation of all particles completely alive:
+            float minHeight = 1e9f;
+            XMFLOAT3 flameRootPos = {};
+            float maxParticleWidth = 0.0f;
+            float maxParticleHeight = 0.0f;
+            bool foundParticle = false;
 
-                    p->Next = kill->Next;
-                    kill->Next = *reinterpret_cast<zTParticle**>(GothicMemoryLocations::GlobalObjects::s_globFreePart);
-                    *reinterpret_cast<zTParticle**>(GothicMemoryLocations::GlobalObjects::s_globFreePart) = kill;
+            for ( p = pfx; p; p = p->Next ) {
+                for ( ;;) {
+                    kill = p->Next;
+                    if ( kill && (kill->LifeSpan < *fx->GetPrivateTotalTime()) ) {
+                        if ( kill->PolyStrip )
+                            zCObject_Release( kill->PolyStrip );
+
+                        p->Next = kill->Next;
+                        kill->Next = *reinterpret_cast<zTParticle**>(GothicMemoryLocations::GlobalObjects::s_globFreePart);
+                        *reinterpret_cast<zTParticle**>(GothicMemoryLocations::GlobalObjects::s_globFreePart) = kill;
+                        continue;
+                    }
+                    break;
+                }
+
+                if ( p->PolyStrip && !suppressLegacyWaterRing ) {
+                    PolyStripVisuals.insert( p->PolyStrip );
+                }
+
+                // Update particle simulation:
+                fx->UpdateParticle( p );
+
+                // Track the root position (lowest active particle WS) and size:
+                if ( p->PositionWS.y < minHeight ) {
+                    minHeight = p->PositionWS.y;
+                    flameRootPos = p->PositionWS;
+                    foundParticle = true;
+                }
+                maxParticleWidth = std::max( maxParticleWidth, p->Size.x );
+                maxParticleHeight = std::max( maxParticleHeight, p->Size.y );
+            }
+
+            if ( foundParticle ) {
+                const float totalTime = fx->GetPrivateTotalTime() ? *fx->GetPrivateTotalTime() : 0.0f;
+                // Coherent phase across this emitter, unique hash per emitter to avoid global lockstep:
+                const float emitterHash = static_cast<float>( reinterpret_cast<uintptr_t>( fx ) % 1024 ) / 1024.0f;
+                float animPhase = std::fmod( (totalTime / 2.13333f) + emitterHash, 1.0f );
+                if ( animPhase < 0.0f ) animPhase += 1.0f;
+
+                part->emplace_back();
+                ParticleInstanceInfo& ii = part->back();
+
+                float halfWidth = 0.0f;
+                float halfHeight = 0.0f;
+
+                if ( realisticFireType == 2 ) {
+                    // Wall torch / Candle: clean slender flame anchored at the torch wick
+                    halfWidth = std::clamp( maxParticleWidth * 0.75f, 10.0f, 16.0f );
+                    halfHeight = std::clamp( maxParticleHeight * 1.10f, 18.0f, 28.0f );
+                } else {
+                    // Campfire / Fireplace: full roaring flame anchored at the wood logs
+                    halfWidth = std::clamp( maxParticleWidth * 0.90f, 28.0f, 48.0f );
+                    halfHeight = std::clamp( maxParticleHeight * 1.25f, 38.0f, 62.0f );
+                }
+
+                ii.drawMode = 0; // Pure upright cylindrical camera billboard
+                ii.scale = float3( halfWidth, halfHeight, animPhase );
+                ii.position = flameRootPos;
+                ii.position.y += halfHeight; // Anchor bottom edge firmly onto the logs/torch
+                ii.color = float4( 1.0f, 1.0f, 1.0f, 0.95f );
+                ii.velocity = float3( 0.0f, 1.0f, 0.0f );
+                ii.particleLightingScale = (realisticFireType == 1) ? -2.0f : -3.0f;
+            }
+        } else {
+            for ( p = pfx; p; p = p->Next ) {
+                for ( ;;) {
+                    kill = p->Next;
+                    if ( kill && (kill->LifeSpan < *fx->GetPrivateTotalTime()) ) {
+                        if ( kill->PolyStrip )
+                            zCObject_Release( kill->PolyStrip );
+
+                        p->Next = kill->Next;
+                        kill->Next = *reinterpret_cast<zTParticle**>(GothicMemoryLocations::GlobalObjects::s_globFreePart);
+                        *reinterpret_cast<zTParticle**>(GothicMemoryLocations::GlobalObjects::s_globFreePart) = kill;
+                        continue;
+                    }
+                    break;
+                }
+
+                if ( p->PolyStrip && !suppressLegacyWaterRing ) {
+                    PolyStripVisuals.insert( p->PolyStrip );
+                };
+
+                if ( suppressLegacyWaterRing ) {
+                    fx->UpdateParticle( p );
                     continue;
                 }
-                break;
-            }
 
-            if ( p->PolyStrip && !suppressLegacyWaterRing ) {
-                PolyStripVisuals.insert( p->PolyStrip );
-            };
+                // Generate instance info
+                part->emplace_back();
+                ParticleInstanceInfo& ii = part->back();
+                ii.scale = float3( p->Size.x, p->Size.y, 0.0f );
 
-            if ( suppressLegacyWaterRing ) {
-                fx->UpdateParticle( p );
-                continue;
-            }
-
-            // Generate instance info
-            part->emplace_back();
-            ParticleInstanceInfo& ii = part->back();
-            float animPhase = 0.0f;
-            if ( realisticFireType != 0 ) {
-                const float totalTime = fx->GetPrivateTotalTime() ? *fx->GetPrivateTotalTime() : 0.0f;
-                const float ptrHash = static_cast<float>( reinterpret_cast<uintptr_t>( p ) % 1024 ) / 1024.0f;
-                animPhase = std::fmod( (totalTime / 2.13333f) + ptrHash, 1.0f );
-                if ( animPhase < 0.0f ) animPhase += 1.0f;
-            }
-            ii.scale = float3( p->Size.x, p->Size.y, animPhase );
-
-            // Construct world matrix
-            ii.drawMode = fx->GetEmitter()->GetVisAlignment();
-            if ( fx->GetEmitter()->GetVisIsQuadPoly() ) {
-                ii.drawMode += 10;
-            }
-
-            float4 color;
-            color.x = p->Color.x / 255.0f;
-            color.y = p->Color.y / 255.0f;
-            color.z = p->Color.z / 255.0f;
-
-            if ( fx->GetEmitter()->GetVisTexAniIsLooping() != 2 ) { // 2 seems to be some magic case with sinus smoothing
-                color.w = std::min( p->Alpha, 255.0f ) / 255.0f;
-            } else {
-                color.w = std::min( (zCParticleFX::SinSmooth( fabs( (p->Alpha - fx->GetEmitter()->GetVisAlphaStart()) * fx->GetEmitter()->GetAlphaDist() ) ) * p->Alpha) / 255.0f, 1.0f );
-            }
-
-            color.w = std::max( color.w, 0.0f );
-            if ( alphaTestParticle ) {
-                // Particles with visalphafunc NONE or TEST are solid matter (e.g. snowflakes).
-                // Keep alpha solid; particle lifespan is visually governed by size shrink.
-                color.w = 1.0f;
-            } else if ( groundFogParticle ) {
-                // The particle VS gamma-encodes alpha for legacy effects. Undo it
-                // here only for translucent ground fog so its original linear
-                // emitter opacity survives the shader path.
-                color.w = std::pow( color.w, 1.0f / 2.2f );
-                // Ground fog targets 35% final visibility while dry and retains
-                // 70% of that final visibility during full rain. These factors are
-                // inverse-gamma compensated because VS_ParticlePoint raises alpha
-                // again later in the particle shader path.
-                color.w *= std::lerp( 0.62052346f, 0.52765277f, particleRainWeight );
-            } else if ( smokeOrFogParticle ) {
-                // Regular smoke and fog preserve the current 50% final visibility
-                // while dry and retain 70% of that dry visibility during full rain.
-                color.w *= std::lerp( 0.7297401f, 0.62052346f, particleRainWeight );
-            } else if ( waterfallParticle ) {
-                // Preserve the current water-particle opacity while dry and reduce
-                // it smoothly to 50% final opacity during full rain.
-                color.w *= std::lerp( 1.0f, 0.7297401f, particleRainWeight );
-            }
-
-            ii.position = p->PositionWS;
-            ii.color = color;
-            ii.velocity = p->Vel;
-            // Values above one are scoped markers; the shaders still use full
-            // lighting strength but select separate night floors for dense
-            // ground fog and water particles.
-            ii.particleLightingScale = (realisticFireType == 1) ? -2.0f
-                : ((realisticFireType == 2) ? -3.0f
-                : (emissiveParticle ? -1.0f
-                : (groundFogParticle ? 2.0f
-                : (waterfallParticle ? 3.0f
-                : (alphaTestParticle ? 4.0f : 1.0f)))));
-
-            if ( fx->GetEmitter()->GetVisAlignment() == 2 ) {
-                if ( zCVob* connectedVob = fx->GetConnectedVob() ) {
-                    XMFLOAT4X4* worldMatrix = connectedVob->GetWorldMatrixPtr();
-                    ii.scale = float3( worldMatrix->m[0][0] * p->Size.x, worldMatrix->m[1][0] * p->Size.x, worldMatrix->m[2][0] * p->Size.x );
-                    ii.velocity = float3( worldMatrix->m[0][2] * p->Size.y, worldMatrix->m[1][2] * p->Size.y, worldMatrix->m[2][2] * p->Size.y );
+                // Construct world matrix
+                ii.drawMode = fx->GetEmitter()->GetVisAlignment();
+                if ( fx->GetEmitter()->GetVisIsQuadPoly() ) {
+                    ii.drawMode += 10;
                 }
-            }
 
-            fx->UpdateParticle( p );
+                float4 color;
+                color.x = p->Color.x / 255.0f;
+                color.y = p->Color.y / 255.0f;
+                color.z = p->Color.z / 255.0f;
+
+                if ( fx->GetEmitter()->GetVisTexAniIsLooping() != 2 ) { // 2 seems to be some magic case with sinus smoothing
+                    color.w = std::min( p->Alpha, 255.0f ) / 255.0f;
+                } else {
+                    color.w = std::min( (zCParticleFX::SinSmooth( fabs( (p->Alpha - fx->GetEmitter()->GetVisAlphaStart()) * fx->GetEmitter()->GetAlphaDist() ) ) * p->Alpha) / 255.0f, 1.0f );
+                }
+
+                color.w = std::max( color.w, 0.0f );
+                if ( alphaTestParticle ) {
+                    // Particles with visalphafunc NONE or TEST are solid matter (e.g. snowflakes).
+                    // Keep alpha solid; particle lifespan is visually governed by size shrink.
+                    color.w = 1.0f;
+                } else if ( groundFogParticle ) {
+                    // The particle VS gamma-encodes alpha for legacy effects. Undo it
+                    // here only for translucent ground fog so its original linear
+                    // emitter opacity survives the shader path.
+                    color.w = std::pow( color.w, 1.0f / 2.2f );
+                    // Ground fog targets 35% final visibility while dry and retains
+                    // 70% of that final visibility during full rain. These factors are
+                    // inverse-gamma compensated because VS_ParticlePoint raises alpha
+                    // again later in the particle shader path.
+                    color.w *= std::lerp( 0.62052346f, 0.52765277f, particleRainWeight );
+                } else if ( smokeOrFogParticle ) {
+                    // Regular smoke and fog preserve the current 50% final visibility
+                    // while dry and retain 70% of that dry visibility during full rain.
+                    color.w *= std::lerp( 0.7297401f, 0.62052346f, particleRainWeight );
+                } else if ( waterfallParticle ) {
+                    // Preserve the current water-particle opacity while dry and reduce
+                    // it smoothly to 50% final opacity during full rain.
+                    color.w *= std::lerp( 1.0f, 0.7297401f, particleRainWeight );
+                }
+
+                ii.position = p->PositionWS;
+                ii.color = color;
+                ii.velocity = p->Vel;
+                // Values above one are scoped markers; the shaders still use full
+                // lighting strength but select separate night floors for dense
+                // ground fog and water particles.
+                ii.particleLightingScale = (emissiveParticle ? -1.0f
+                    : (groundFogParticle ? 2.0f
+                    : (waterfallParticle ? 3.0f
+                    : (alphaTestParticle ? 4.0f : 1.0f))));
+
+                if ( fx->GetEmitter()->GetVisAlignment() == 2 ) {
+                    if ( zCVob* connectedVob = fx->GetConnectedVob() ) {
+                        XMFLOAT4X4* worldMatrix = connectedVob->GetWorldMatrixPtr();
+                        ii.scale = float3( worldMatrix->m[0][0] * p->Size.x, worldMatrix->m[1][0] * p->Size.x, worldMatrix->m[2][0] * p->Size.x );
+                        ii.velocity = float3( worldMatrix->m[0][2] * p->Size.y, worldMatrix->m[1][2] * p->Size.y, worldMatrix->m[2][2] * p->Size.y );
+                    }
+                }
+
+                fx->UpdateParticle( p );
+            }
         }
     }
 
