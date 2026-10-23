@@ -1,3 +1,13 @@
+## Build 294
+- **Vollstaendige Beseitigung der weissen Quad-Blobs bei Feuerpartikeln durch Rueckkehr zu Gothics nativen PFX-Flammentexturen und additiver Farbueberlagerung (PS_ParticleDistortion.hlsl, GothicAPI.cpp):**
+  - *Hintergrund:*
+    - Der experimentelle prozedurale Flammen-Shader (EvaluateBlackbodyThermal in PS_ParticleDistortion.hlsl) ignorierte Gothics native animierte Flammentexturen (HUMANBURN.TGA, FLAM*.TGA) und berechnete auf den Partikel-Quads eine dichte mathematische Flammenemission. Bei der additiven Ueberlagerung von Dutzenden Emitter-Quads (z. B. Lagerfeuer, Fackeln) im R8G8B8A8_UNORM-Partikelpuffer uebersteuerte die Summenhelligkeit sofort auf maximales Weiss (1.0, 1.0, 1.0), wodurch Lagerfeuer und Flammen als blendend weisse, gestufte Quad-Blobs dargestellt wurden.
+  - *Loesung:*
+    - **Vollstaendiger Rueckbau der prozeduralen Flammenberechnung:** Der gesamte experimentelle Zweig (if (Input.vParticleLightingScale < -1.5f)) und die EvaluateBlackbodyThermal-Funktion wurden aus PS_ParticleDistortion.hlsl restlos entfernt.
+    - **Rueckkehr zum stabilen nativen Verhalten (Stand Build 287):** Feuer- und Emissive-Partikel (emissiveParticle, particleLightingScale = -1.0f) tasten wie gewohnt ihre Originaltextur (TX_Texture0) ab und multiplizieren die native Emitter- und Vertexfarbe (Input.vDiffuse), wodurch Gothics authentische Flammenanimationen, Glutfarben und weiche Alpharaender unveraendert zur Geltung kommen.
+    - **Bereinigung in GothicAPI.cpp:** Die Sonderfall-Erkennung isFlameParticle (-2.0f) wurde entfernt; Flammen werden sauber als emissiveParticle (-1.0f) eingestuft.
+    - **Erhalt der selektiven Regen-Transparenz:** Die in Build 293 eingefuehrte gezielte Drosselung fuer Wasserfaelle und Rauch sowie der volle Schutz fuer feste Partikel (Laub, Blut, Insekten) bleiben unberuehrt erhalten.
+
 ## Build 293
 - **Gezielte atmosphaerische Regen-Transparenz fuer Wasserfaelle & Rauch bei 100% solider Deckkrafterhaltung fuer feste Partikel (PS_ParticleSimple.hlsl, PS_ParticleDistortion.hlsl, VS_ParticlePoint.hlsl, GothicAPI.cpp):**
   - *Hintergrund:*

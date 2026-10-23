@@ -4437,11 +4437,7 @@ void GothicAPI::DrawParticleFX( zCVob* source, zCParticleFX* fx, ParticleFrameDa
             || IsSmokeParticleTexture( texture );
         const bool emissiveParticle = !groundFogParticle && !waterfallParticle
             && IsEmissiveParticleTexture( texture, sourceBlendMode );
-        const bool isFlameParticle = (blendMode == zRND_ALPHA_FUNC_ADD)
-            && !smokeOrFogParticle
-            && IsPfxFlameTexture( texture );
         const bool isSmokeParticle = !alphaTestParticle
-            && !isFlameParticle
             && !waterfallParticle
             && !groundFogParticle
             && smokeOrFogParticle;
@@ -4571,12 +4567,11 @@ void GothicAPI::DrawParticleFX( zCVob* source, zCParticleFX* fx, ParticleFrameDa
             // Values above one are scoped markers; the shaders still use full
             // lighting strength but select separate night floors for dense
             // ground fog and water particles.
-            ii.particleLightingScale = isFlameParticle ? -2.0f
-                : (emissiveParticle ? -1.0f
+            ii.particleLightingScale = emissiveParticle ? -1.0f
                 : (groundFogParticle ? 2.0f
                 : (waterfallParticle ? 3.0f
                 : (alphaTestParticle ? 4.0f
-                : (isSmokeParticle ? 5.0f : 1.0f)))));
+                : (isSmokeParticle ? 5.0f : 1.0f))));
 
             if ( fx->GetEmitter()->GetVisAlignment() == 2 ) {
                 if ( zCVob* connectedVob = fx->GetConnectedVob() ) {
