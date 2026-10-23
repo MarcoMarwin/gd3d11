@@ -1765,18 +1765,12 @@ XRESULT D3D11GraphicsEngine::Init() {
     WhiteTexture = std::make_unique<D3D11Texture>();
     uint32_t whitePixel = 0xFFFFFFFF;
     WhiteTexture->Init( {1,1}, D3D11Texture::ETextureFormat::TF_B8G8R8A8, 1, &whitePixel, "FULL_WHITE_ALPHA_OPAQUE.static-memory");
-    const std::string campfirePath = Engine::GAPI && !Engine::GAPI->GetStartDirectory().empty()
-        ? (Engine::GAPI->GetStartDirectory() + "\\system\\GD3D11\\Textures\\Fire_Campfire.dds")
-        : "system\\GD3D11\\Textures\\Fire_Campfire.dds";
     CampfireFlipbookTexture = std::make_unique<D3D11Texture>();
-    if ( FAILED( CampfireFlipbookTexture->Init( campfirePath ) ) ) {
+    if ( FAILED( CampfireFlipbookTexture->Init( "system\\GD3D11\\Textures\\Fire_Campfire.dds" ) ) ) {
         CampfireFlipbookTexture.reset();
     }
-    const std::string torchPath = Engine::GAPI && !Engine::GAPI->GetStartDirectory().empty()
-        ? (Engine::GAPI->GetStartDirectory() + "\\system\\GD3D11\\Textures\\Fire_Torch.dds")
-        : "system\\GD3D11\\Textures\\Fire_Torch.dds";
     TorchFlipbookTexture = std::make_unique<D3D11Texture>();
-    if ( FAILED( TorchFlipbookTexture->Init( torchPath ) ) ) {
+    if ( FAILED( TorchFlipbookTexture->Init( "system\\GD3D11\\Textures\\Fire_Torch.dds" ) ) ) {
         TorchFlipbookTexture.reset();
     }
 
@@ -5581,7 +5575,8 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
         * (3.0f - 2.0f * godRayRainTransition);
     const float godRayRainVisibility = 1.0f - godRayRainSmoothOcclusion;
     const bool godRayAtmosphereVisible = godRaySky
-        && godRaySky->GetAtmosphereSettings().LightDirection.y > 0.0f
+        && godRaySky->GetMainLightDirection().y > 0.0f
+        && godRaySky->GetMainLightVisibility() > 0.0001f
         && rendererState.RendererSettings.GodRayStrength > 0.0f
         && godRayRainVisibility > 0.0f;
     bool compositionGodRays = (rendererState.RendererSettings.AreGodRaysEnabled()
@@ -11700,10 +11695,7 @@ ID3D11ShaderResourceView* D3D11GraphicsEngine::GetSceneDepthHierarchySRV() const
 ID3D11ShaderResourceView* D3D11GraphicsEngine::GetCampfireFlipbookSRV() {
     if ( !CampfireFlipbookTexture ) {
         CampfireFlipbookTexture = std::make_unique<D3D11Texture>();
-        const std::string campfirePath = Engine::GAPI && !Engine::GAPI->GetStartDirectory().empty()
-            ? (Engine::GAPI->GetStartDirectory() + "\\system\\GD3D11\\Textures\\Fire_Campfire.dds")
-            : "system\\GD3D11\\Textures\\Fire_Campfire.dds";
-        if ( FAILED( CampfireFlipbookTexture->Init( campfirePath ) ) ) {
+        if ( FAILED( CampfireFlipbookTexture->Init( "system\\GD3D11\\Textures\\Fire_Campfire.dds" ) ) ) {
             CampfireFlipbookTexture.reset();
             return nullptr;
         }
@@ -11714,10 +11706,7 @@ ID3D11ShaderResourceView* D3D11GraphicsEngine::GetCampfireFlipbookSRV() {
 ID3D11ShaderResourceView* D3D11GraphicsEngine::GetTorchFlipbookSRV() {
     if ( !TorchFlipbookTexture ) {
         TorchFlipbookTexture = std::make_unique<D3D11Texture>();
-        const std::string torchPath = Engine::GAPI && !Engine::GAPI->GetStartDirectory().empty()
-            ? (Engine::GAPI->GetStartDirectory() + "\\system\\GD3D11\\Textures\\Fire_Torch.dds")
-            : "system\\GD3D11\\Textures\\Fire_Torch.dds";
-        if ( FAILED( TorchFlipbookTexture->Init( torchPath ) ) ) {
+        if ( FAILED( TorchFlipbookTexture->Init( "system\\GD3D11\\Textures\\Fire_Torch.dds" ) ) ) {
             TorchFlipbookTexture.reset();
             return nullptr;
         }

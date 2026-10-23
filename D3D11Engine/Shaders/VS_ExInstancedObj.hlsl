@@ -277,9 +277,10 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     float3 currentWorldWindOffset = 0.0f;
     float3 previousWorldWindOffset = 0.0f;
     float terrainRootWeight = 1.0f;
-    float signedTerrainShear = 1.0f;
+    float grassRootWeight = 1.0f;
     float terrainTreeProfile = 1.0f;
     float grassShearProfile = 0.0f;
+    float3 groundProjectionOffset = 0.0f;
 
 #if WIND_META_SRV
     [branch] if (windMetadataEnabled > 0.5f)
@@ -293,30 +294,49 @@ VS_OUTPUT VSMain( VS_INPUT Input )
 
     const float validGroundPlane = step(
         1.0e-8f, dot(localGroundPlane.xyz, localGroundPlane.xyz));
-    if (grassShearProfile > 0.5f && validGroundPlane > 0.5f)
+    const float metaHeightRange = max(localMaxHeight - localMinHeight, 0.001f);
+    const float localHeightNorm = saturate((Input.vPosition.y - localMinHeight) / metaHeightRange);
+
+    if (grassShearProfile > 0.5f)
     {
-        float3 rootTestWorldPosition = mul(
-            float4(Input.vPosition, 1.0f), Input.InstanceWorldMatrix).xyz;
-        float rootHeightAboveGround = dot(
-            localGroundPlane.xyz, rootTestWorldPosition) + localGroundPlane.w;
-        float3 rootColumnTopWorldPosition = mul(
-            float4(Input.vPosition.x, localMaxHeight, Input.vPosition.z, 1.0f),
-            Input.InstanceWorldMatrix).xyz;
-        float rootVisibleHeight = max(
-            dot(localGroundPlane.xyz, rootColumnTopWorldPosition)
-                + localGroundPlane.w,
-            0.001f);
-        terrainTreeProfile = 1.0f - grassShearProfile;
-        float rigidRootCollar = min(5.0f, rootVisibleHeight * 0.08f);
-        terrainRootWeight = saturate(
-            (rootHeightAboveGround - rigidRootCollar)
-            / max(rootVisibleHeight - rigidRootCollar, 0.001f));
-        // A bounded signed factor makes a coarse two-triangle grass card an
-        // affine shear around the terrain plane. Its interpolated soil crossing
-        // is therefore stationary. The bound prevents malformed placements
-        // from recreating the former large inverse-deformation artifacts.
-        signedTerrainShear = clamp(
-            rootHeightAboveGround / rootVisibleHeight, -0.35f, 1.25f);
+        terrainTreeProfile = 0.0f;
+
+        if (validGroundPlane > 0.5f)
+        {
+            float3 rootTestWorldPosition = mul(
+                float4(Input.vPosition, 1.0f), Input.InstanceWorldMatrix).xyz;
+            float rootHeightAboveGround = dot(
+                localGroundPlane.xyz, rootTestWorldPosition) + localGroundPlane.w;
+            float3 rootColumnTopWorldPosition = mul(
+                float4(Input.vPosition.x, localMaxHeight, Input.vPosition.z, 1.0f),
+                Input.InstanceWorldMatrix).xyz;
+            float rootTopHeightAboveGround = dot(
+                localGroundPlane.xyz, rootColumnTopWorldPosition) + localGroundPlane.w;
+            float rootVisibleHeight = max(rootTopHeightAboveGround, 0.001f);
+
+            // If the vertex is submerged below the ground plane, snap its world position
+            // directly onto the terrain surface. This eliminates underground waving and
+            // anchors the bottom edge of the visible grass quad firmly at the soil line.
+            if (rootTopHeightAboveGround > 0.05f && rootHeightAboveGround < 0.0f
+                && -rootHeightAboveGround <= metaHeightRange * 1.5f)
+            {
+                groundProjectionOffset = -localGroundPlane.xyz * rootHeightAboveGround;
+                rootHeightAboveGround = 0.0f;
+            }
+
+            float rigidRootCollar = min(5.0f, rootVisibleHeight * 0.08f);
+            grassRootWeight = saturate(
+                (rootHeightAboveGround - rigidRootCollar)
+                / max(rootVisibleHeight - rigidRootCollar, 0.001f));
+            terrainRootWeight = grassRootWeight;
+        }
+        else
+        {
+            // Fallback for grass on geometry without a collision plane (bridges, docks, etc.):
+            // anchor strictly at the local mesh base so it never drifts uniformly.
+            grassRootWeight = localHeightNorm;
+            terrainRootWeight = localHeightNorm;
+        }
     }
     }
 #endif
@@ -390,7 +410,7 @@ VS_OUTPUT VSMain( VS_INPUT Input )
         currentWorldWindOffset *= interactionWindScale;
         previousWorldWindOffset *= interactionWindScale;
         const float rootFactor = lerp(
-            signedTerrainShear,
+            grassRootWeight,
             1.0f,
             terrainTreeProfile);
         currentWorldWindOffset *= rootFactor;
@@ -403,10 +423,12 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     // the instance transform so rotating a vegetation VOB in the Spacer does
     // not rotate the wind along with the mesh.
     float3 worldPos = mul(float4(position, 1.0), Input.InstanceWorldMatrix).xyz
+        + groundProjectionOffset
         + currentWorldWindOffset;
     
     // Calculate previous world position for motion vectors
     float3 prevWorldPos = mul(float4(prevPosition, 1.0), Input.InstancePrevWorldMatrix).xyz
+        + groundProjectionOffset
         + previousWorldWindOffset;
 
     Output.vPosition = mul(float4(worldPos, 1.0), frame.M_ViewProj);

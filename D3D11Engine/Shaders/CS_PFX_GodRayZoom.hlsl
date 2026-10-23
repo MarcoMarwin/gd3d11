@@ -216,9 +216,10 @@ void CSCombine( uint3 DTid : SV_DispatchThreadID )
         volumetric = foundCompatible > 0.5f ? bestVolumetric : 0.0f;
     }
     float3 radialContribution = max( TX_RadialGodRays.SampleLevel( SS_CombineClamp, fullUV, 0 ).rgb, 0.0f );
-    const float volumetricContributionStrength = 0.35f;
+    const float volumetricContributionStrength = 1.0f;
+    const float radialContributionStrength = 0.50f;
     OutputTexture[DTid.xy] = float4(
-        volumetric * volumetricContributionStrength + radialContribution,
+        volumetric * volumetricContributionStrength + radialContribution * radialContributionStrength,
         1.0f );
 }
 #elif VOLUMETRIC_GODRAYS
@@ -267,11 +268,33 @@ float GRV_Noise( uint2 p )
     return frac( 52.9829189f * frac( dot( float2( p ) + GRV_FrameIndex, float2( 0.06711056f, 0.00583715f ) ) ) );
 }
 
+float CornetteShanksPhase( float cosTheta, float g )
+{
+    float g2 = g * g;
+    float cosTheta2 = cosTheta * cosTheta;
+    float denom = 1.0f + g2 - 2.0f * g * cosTheta;
+    float num = 1.0f + cosTheta2;
+    return (1.5f * (1.0f - g2) / (2.0f + g2)) * num / max( pow( abs( denom ), 1.5f ), 0.0001f );
+}
+
+float VolumetricPhase( float cosTheta )
+{
+    // Blend forward Mie scattering (g = 0.52) with an isotropic baseline (0.28)
+    // so light shafts remain clearly visible across the entire 3D scene from side angles.
+    const float g = 0.52f;
+    const float isotropicWeight = 0.28f;
+    float mie = CornetteShanksPhase( cosTheta, g );
+    return lerp( mie, 1.0f, isotropicWeight );
+}
+
 float GRV_Density( float3 worldPos, float distanceToCamera, float fogHeight, float falloff, float density, float nearDistance, float farDistance )
 {
     float heightDensity = exp( -max( worldPos.y - fogHeight, 0.0f ) * max( falloff, 0.000001f ) );
-    float distanceWeight = saturate( (distanceToCamera - nearDistance) / max( farDistance - nearDistance, 1.0f ) );
-    return max( density, 0.0f ) * heightDensity * distanceWeight;
+    // Smooth near fade (first 60 units / 60cm) to prevent camera near-plane slicing
+    float nearFade = saturate( distanceToCamera / 60.0f );
+    // Smooth far fade near the shadow cascade boundary
+    float farFade = 1.0f - smoothstep( farDistance * 0.80f, farDistance, distanceToCamera );
+    return max( density, 0.0f ) * heightDensity * nearFade * farFade;
 }
 
 float GRV_ShadowVisibility( float3 worldPos )
@@ -315,8 +338,8 @@ void CSVolumetric( uint3 DTid : SV_DispatchThreadID )
     float jitter = GRV_Noise( DTid.xy );
     float transmittance = 1.0f;
     float scattering = 0.0f;
-    float cosTheta = saturate( dot( viewDirectionWS, normalize( GRV_LightDirectionWS ) ) );
-    float phase = pow( cosTheta, 10.0f );
+    float cosTheta = dot( viewDirectionWS, normalize( GRV_LightDirectionWS ) );
+    float phase = VolumetricPhase( cosTheta );
     float cloudTransmission = 1.0f;
     uint cloudWidth;
     uint cloudHeight;

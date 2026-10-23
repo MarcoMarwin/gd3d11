@@ -821,6 +821,7 @@ namespace {
         settings.AdvancedCityWindowTransparency = true;
         settings.AdvancedBacklitVegetation = true;
         settings.AdvancedRealisticFireParticles = true;
+        settings.AdvancedVolumetricGodRays = true;
         settings.XegtaoSettings = XeGTAOConfig{};
         // Vegetation Push is an Advanced-only override. Its normal/default
         // value is enabled and is not owned by any graphics preset.
@@ -851,6 +852,7 @@ struct GraphicsPresetComparable {
     bool AdvancedCityWindowTransparency;
     bool AdvancedBacklitVegetation;
     bool AdvancedRealisticFireParticles;
+    bool AdvancedVolumetricGodRays;
     int XegtaoQuality;
     int XegtaoDenoise;
     float XegtaoRadius;
@@ -895,6 +897,7 @@ GraphicsPresetComparable MakeGraphicsPresetComparable(
         advancedActive ? s.AdvancedCityWindowTransparency : true,
         advancedActive ? s.AdvancedBacklitVegetation : true,
         advancedActive ? s.AdvancedRealisticFireParticles : true,
+        advancedActive ? s.AdvancedVolumetricGodRays : true,
         advancedActive ? s.XegtaoSettings.QualityLevel : defaultXegtao.QualityLevel,
         advancedActive ? s.XegtaoSettings.DenoisePasses : defaultXegtao.DenoisePasses,
         advancedActive ? s.XegtaoSettings.Radius : defaultXegtao.Radius,
@@ -933,6 +936,7 @@ bool GraphicsPresetComparableEqual(
         && a.AdvancedCityWindowTransparency == b.AdvancedCityWindowTransparency
         && a.AdvancedBacklitVegetation == b.AdvancedBacklitVegetation
         && a.AdvancedRealisticFireParticles == b.AdvancedRealisticFireParticles
+        && a.AdvancedVolumetricGodRays == b.AdvancedVolumetricGodRays
         && a.XegtaoQuality == b.XegtaoQuality
         && a.XegtaoDenoise == b.XegtaoDenoise
         && std::abs( a.XegtaoRadius - b.XegtaoRadius ) < 0.0001f
@@ -1443,6 +1447,18 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"Zeigt Regen in der Spielwelt an.",
                 u8"W\u0142\u0105cza opady deszczu w \u015Bwiecie gry.",
                 u8"\u041E\u0442\u043E\u0431\u0440\u0430\u0436\u0430\u0435\u0442 \u0434\u043E\u0436\u0434\u044C \u0432 \u0438\u0433\u0440\u043E\u0432\u043E\u043C \u043C\u0438\u0440\u0435." ) );
+
+            bool volumetricGodRays = settings.AdvancedVolumetricGodRays;
+            advancedRow( Tr( "Volumetric Light", u8"Volumetrisches Licht", u8"\u015Awiat\u0142o wolumetryczne", u8"\u041E\u0431\u044A\u0451\u043C\u043D\u044B\u0439 \u0441\u0432\u0435\u0442" ) );
+            if ( MenuCheckbox( "##AdvancedVolumetricGodRays", &volumetricGodRays ) ) {
+                settings.AdvancedVolumetricGodRays = volumetricGodRays;
+                settings.NormalizeGodRayMode( FeatureLevel10Compatibility );
+            }
+            ImGui::SetItemTooltip( "%s", Tr(
+                "Renders true 3D volumetric light shafts in the atmosphere.",
+                u8"Berechnet echte 3D-volumetrische Lichtstrahlen in der Atmosph\u00E4re.",
+                u8"Renderuje prawdziwe promienie \u015Bwiat\u0142a w atmosferze.",
+                u8"\u041E\u0442\u043E\u0431\u0440\u0430\u0436\u0430\u0435\u0442 \u043D\u0430\u0441\u0442\u043E\u044F\u0449\u0438\u0435 3D-\u043B\u0443\u0447\u0438 \u0441\u0432\u0435\u0442\u0430 \u0432 \u0430\u0442\u043C\u043E\u0441\u0444\u0435\u0440\u0435." ) );
 
             advancedRow( Tr( "Realistic Fire", u8"Realistisches Feuer", u8"Realistyczny ogie\u0144", u8"\u0420\u0435\u0430\u043B\u0438\u0441\u0442\u0438\u0447\u043D\u044B\u0439 \u043E\u0433\u043E\u043D\u044C" ) );
             MenuCheckbox( "##AdvancedRealisticFire", &settings.AdvancedRealisticFireParticles );

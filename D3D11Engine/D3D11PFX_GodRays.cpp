@@ -492,27 +492,15 @@ XRESULT D3D11PFX_GodRays::RenderVolumetricToTexture(
     if ( !engine || !sky || !shadowMaps || !csm || !csm->GetShaderResourceView() )
         return XR_FAILED;
     const auto& atmosphere = sky->GetAtmosphereCB();
-    if ( sky->GetAtmosphereSettings().LightDirection.y <= 0.0f || atmosphere.AC_SunVisibility <= 0.0001f )
-        return XR_SUCCESS;
-    // The low-sun volumetric look remains unchanged through 30 degrees of elevation.
-    // Above that, fade only the volumetric contribution while keeping radial godrays,
-    // low clouds and the FL10 path untouched. At 53 degrees the expensive volumetric
-    // and temporal passes are fully unnecessary and the combined path falls back to radial.
-    constexpr float volumetricSunFadeStart = 0.50f;
-    constexpr float volumetricSunFadeEnd = 0.80f;
-    const float sunHeight = std::clamp( atmosphere.AC_LightPos.y, 0.0f, 1.0f );
-    if ( sunHeight >= volumetricSunFadeEnd ) {
+    const XMFLOAT3 mainLightDir = sky->GetMainLightDirection();
+    const float mainLightVis = sky->GetMainLightVisibility();
+    if ( mainLightDir.y <= 0.0f || mainLightVis <= 0.0001f ) {
         ResetTemporalHistory();
         return XR_SUCCESS;
     }
-    float volumetricSunFade = 1.0f;
-    if ( sunHeight > volumetricSunFadeStart ) {
-        const float fadeT = std::clamp(
-            (sunHeight - volumetricSunFadeStart) / (volumetricSunFadeEnd - volumetricSunFadeStart),
-            0.0f, 1.0f );
-        const float smoothFade = fadeT * fadeT * (3.0f - 2.0f * fadeT);
-        volumetricSunFade = 1.0f - smoothFade;
-    }
+    // Smooth horizon fade-in when light source is within 2.5 degrees of horizon
+    const float horizonFade = std::clamp( mainLightDir.y / 0.045f, 0.0f, 1.0f );
+    const float smoothHorizonFade = horizonFade * horizonFade * (3.0f - 2.0f * horizonFade);
     const auto& settings = Engine::GAPI->GetRendererState().RendererSettings;
     auto& context = engine->GetContext();
     const INT2 resolution = engine->GetResolution();
@@ -533,9 +521,15 @@ XRESULT D3D11PFX_GodRays::RenderVolumetricToTexture(
     for ( int i = 0; i < MAX_CSM_CASCADES; ++i )
         cb.GRV_ShadowViewProj[i] = sunCB.SQ_ShadowViewProj[i];
     cb.GRV_LightColor = sunCB.SQ_LightColor;
-    cb.GRV_LightColor.x *= settings.GodRayColorMod.x;
-    cb.GRV_LightColor.y *= settings.GodRayColorMod.y;
-    cb.GRV_LightColor.z *= settings.GodRayColorMod.z;
+    if ( sky->IsMoonLightActive() ) {
+        cb.GRV_LightColor.x = 0.55f * settings.SunLightColor.x;
+        cb.GRV_LightColor.y = 0.70f * settings.SunLightColor.y;
+        cb.GRV_LightColor.z = 1.00f * settings.SunLightColor.z;
+    } else {
+        cb.GRV_LightColor.x *= settings.GodRayColorMod.x;
+        cb.GRV_LightColor.y *= settings.GodRayColorMod.y;
+        cb.GRV_LightColor.z *= settings.GodRayColorMod.z;
+    }
     cb.GRV_LightDirectionWS = sky->GetMainLightDirection();
     cb.GRV_ShadowmapSize = std::max( sunCB.SQ_ShadowmapSize, 1.0f );
     cb.GRV_FogHeight = settings.FogHeight;
@@ -559,8 +553,8 @@ XRESULT D3D11PFX_GodRays::RenderVolumetricToTexture(
     }
 #endif
     cb.GRV_RainWeight = std::clamp( atmosphere.AC_RainFXWeight, 0.0f, 1.0f );
-    cb.GRV_SunVisibility = std::clamp( atmosphere.AC_SunVisibility, 0.0f, 1.0f ) * GetRainSkyVisibility();
-    cb.GRV_Strength = std::max( settings.GodRayStrength, 0.0f ) * volumetricSunFade;
+    cb.GRV_SunVisibility = std::clamp( mainLightVis, 0.0f, 1.0f ) * GetRainSkyVisibility();
+    cb.GRV_Strength = std::max( settings.GodRayStrength, 0.0f ) * smoothHorizonFade;
     cb.GRV_FrameIndex = static_cast<uint32_t>(std::max( Engine::GAPI->GetTimeSeconds(), 0.0f ) * 60.0f);
     cb.GRV_NumCascades = static_cast<uint32_t>( shadowMaps->GetRuntimeCsmCascadeCount() );
     cb.GRV_PreviousViewProjection = m_PreviousViewProjection;
@@ -700,10 +694,6 @@ XRESULT D3D11PFX_GodRays::RenderCombinedToTexture(
         *outGodRaysSRV = m_RadialGodRaysResult->GetShaderResView().Get();
         return XR_SUCCESS;
     }
-    if ( !radialSRV ) {
-        *outGodRaysSRV = volumetricSRV;
-        return XR_SUCCESS;
-    }
     D3D11GraphicsEngine* engine = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
     if ( !engine )
         return XR_FAILED;
@@ -720,7 +710,7 @@ XRESULT D3D11PFX_GodRays::RenderCombinedToTexture(
     combineCS->Apply();
     ID3D11ShaderResourceView* inputs[4] = {
         volumetricSRV,
-        m_RadialGodRaysResult->GetShaderResView().Get(),
+        radialSRV ? m_RadialGodRaysResult->GetShaderResView().Get() : nullptr,
         m_VolumetricDepthHistory[m_VolumetricHistoryIndex]->GetShaderResView().Get(),
         depthCopy
     };

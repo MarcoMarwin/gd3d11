@@ -698,6 +698,7 @@ struct GothicRendererSettings {
         AdvancedCityWindowTransparency = true;
         AdvancedBacklitVegetation = true;
         AdvancedRealisticFireParticles = true;
+        AdvancedVolumetricGodRays = true;
         GrassDetailsLevel = 4;
         RainPuddles = true;
 
@@ -1497,6 +1498,7 @@ struct GothicRendererSettings {
     // lower levels keep a uniform share at every distance. Larger connected
     // polygons remain untouched.
     int GrassDetailsLevel;
+    bool AdvancedVolumetricGodRays;
     bool GetEffectiveWaterAnimation() const {
         return AdvancedWaterAnimation;
     }
@@ -1528,8 +1530,12 @@ struct GothicRendererSettings {
         return EnableMotionBlur;
     }
 
+    bool GetEffectiveVolumetricGodRays() const {
+        return !AdvancedPerformanceOptions || AdvancedVolumetricGodRays;
+    }
+
     bool GetEffectiveRealisticFireParticles() const {
-        return DrawParticleEffects && AdvancedPerformanceOptions && AdvancedRealisticFireParticles;
+        return DrawParticleEffects && (!AdvancedPerformanceOptions || AdvancedRealisticFireParticles);
     }
 
 
@@ -1561,7 +1567,7 @@ struct GothicRendererSettings {
             GodRayMode = E_GodRayMode::GODRAYS_OFF;
             return;
         }
-        GodRayMode = featureLevel10Compatibility
+        GodRayMode = (featureLevel10Compatibility || !GetEffectiveVolumetricGodRays())
             ? E_GodRayMode::GODRAYS_LOW
             : E_GodRayMode::GODRAYS_HIGH;
     }

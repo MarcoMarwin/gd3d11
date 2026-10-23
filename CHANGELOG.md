@@ -1,3 +1,48 @@
+## Build 291
+- **Vegetations-Wind & Gras-Bodenverankerung â€“ Feste Verankerung an der Bodenschnittlinie, Beseitigung unterirdischer Wedelbewegungen & robuster Kollisions-Fallback (VS_ExInstancedObj.hlsl):**
+  - *Problem:*
+    - In Gothic-Welten versenkte Grasbueschel bewegten sich im Wind bis tief unter die Erde und rutschten am Bodenkontakt hin und her:
+      1. **Unterirdische Gegenbiegung (signedTerrainShear):** Durch einen vorzeichenbehafteten Scherkonstruktor mit clamp(rootHeight / visibleHeight, -0.35f, 1.25f) erhielten Vertices unter der Erde negative Faktoren bis -0.35. Die versenkten Dreiecke wedelten unter der Erde mit bis zu 35 % Amplitude in die entgegengesetzte Windrichtung.
+      2. **Verschobene Nullstelle durch Clamping:** Bei tiefer versenktem Gras (30â€“60 % im Spacer) verhinderte der -0.35-Clamp das Erreichen des Nullpunkts am Erdboden; 10â€“25 % Restbewegung fuehrten zu sichtbarem Rutschen an der Grasnarbe.
+      3. **Fehlender Kollisions-Fallback:** Auf Bruecken, Stegen oder Objekten ohne Terrain-Polygon (validGroundPlane == 0) blieb der Scherverzerrungsfaktor auf 1.0, wodurch das gesamte Grasbuendel gleichmaessig wie ein Eishockey-Puck ueber den Boden glitt.
+  - *Loesung:*
+    - **Terrain-Plane-Projektion fuer versenkte Vertices:** Vertices unterhalb der Bodenebene (rootHeightAboveGround < 0) werden im Vertex-Shader entlang der Gelaendenormale exakt auf die Terrainoberflaeche projiziert (groundProjectionOffset). Unter der Erde verbleibt keinerlei wackelnde oder sichtbare Geometrie mehr.
+    - **Strikte Null-Displacement-Verankerung:** Am Bodenkontaktpunkt gilt ausnahmslos Faktor 0.00000. Die sichtbaren Gras-Quads biegen sich nun erst ab der festen Bodenschnittlinie aufwaerts; kein Rutschen und kein unterirdisches Wedeln mehr.
+    - **Konsistente Motion-Vektoren fuer TAA/FSR:** groundProjectionOffset wird synchron auf worldPos und prevWorldPos angewandt, sodass an der Bodenlinie auch die Bewegungsvektoren exakt 0 betragen (kein Ghosting oder Schlieren).
+    - **Robuster Mesh-Base-Fallback:** Fehlt ein Kollisionspolygon, faellt der Shader sauber auf die lokale Mesh-Basis (localHeightNorm) zurueck, sodass auch auf Bruecken und Holzstegen die Basis absolut fixiert bleibt.
+- **Volumetrische Lichtstrahlen (3D God Rays / Atmospheric Light Shafts) - Vollstaendige Ueberarbeitung der Phasenfunktion, Tageszeit- & Entfernungslogik, Mondstrahlen sowie Advanced-Menue-Integration (CS_PFX_GodRayZoom.hlsl, D3D11PFX_GodRays.cpp, D3D11GraphicsEngine.cpp, GothicGraphicsState.h, GothicAPI.cpp, ImGuiShim.cpp):**
+  - *Problem:*
+    - Die volumetrischen 3D-Lichtstrahlen waren im Spiel praktisch unsichtbar oder wurden durch mehrere Berechnungsfehler fast vollstaendig deaktiviert, sodass im Wesentlichen nur der 2D-Radial-Blur aktiv war:
+      1. **Unrealistische Phasenfunktion (pow(cosTheta, 10.0f)):** Bei Blickwinkeln abseits der Sonne fiel die Intensitaet rapide ab (cos(45)^10 ~ 0.03, bei 90 Grad exakt 0). Lichtstrahlen, die von der Seite durch Baumkronen, Burgfenster oder Schluchten fielen, waren zu 100 % unsichtbar.
+      2. **Kuenstlicher Mittag-Cutoff (sunHeight >= 0.80f):** Zwischen ca. 10:00 und 16:00 Uhr wurde das volumetrische Licht komplett abgeschaltet und der temporale Verlauf verworfen.
+      3. **Nahdistanz-Unterdrueckung (GRV_Density):** Durch einen linearen Distanz-Faktor (distanceToCamera / farDistance) wurde die Dichte unmittelbar vor der Kamera (0 bis 15 m) auf nahezu 0 gedrueckt. Lichtstrahlen direkt um den Spieler herum existierten nicht.
+      4. **Combine-Abschwaechung auf 35 %:** Im Combine-Pass wurde die volumetrische Komponente mit 0.35 skaliert, waehrend der 2D-Radial-Blur mit 100 % dominierte.
+      5. **Blockierte Mondstrahlen bei Nacht:** Durch die Beschraenkung auf AC_SunVisibility und die Sonnenhoehe wurden volumetrische Lichtstrahlen bei Nacht komplett verhindert, obwohl die Directional-Shadowmaps vom Mond gespeist wurden.
+  - *Loesung:*
+    - **Physikalische Phasenfunktion (Cornette-Shanks / Mie-Streuung mit isotropem Anteil):** Ersetzung der pow(cosTheta, 10.0f)-Formel durch eine Cornette-Shanks-Phasenfunktion (g = 0.52) mit isotroper Basis (w_iso = 0.28). Lichtstrahlen sind nun aus jedem Blickwinkel raeumlich plastisch sichtbar.
+    - **Aufhebung des Mittag-Cutoffs & weiche Horizont-Einblendung:** Volumetrische Lichtstrahlen bleiben den gesamten Tag ueber aktiv. Am Horizont blendet ein weicher Uebergang die Strahlen sanft ein.
+    - **Korrekte Nah- und Fern-Daempfung (GRV_Density):** Beseitigung der Nahdistanz-Unterdrueckung. Die Partikeldichte ist nun im Nahbereich stabil (sanfter 60-cm-Fade zur Vermeidung von Kameraschnittkanten) und blendet an den CSM-Kaskadengrenzen harmonisch aus.
+    - **Volle volumetrische Intensitaet & balancierter Radial-Glare:** Volumetrische Lichtstrahlen werden im Combine-Pass zu 100 % (1.0) gewichtet; der 2D-Radial-Blur fungiert als ergaenzender Linsen-Glanzeffekt (0.50). Auch bei ausserhalb des Sichtfelds liegender Lichtquelle wird das volumetrische Licht stets mit voller bilateraler Kantenerkennung hochgerechnet.
+    - **Nacht- & Mondlichtstrahlen:** D3D11PFX_GodRays und der Rendergraph werten GetMainLightDirection() und GetMainLightVisibility() aus. Bei Nacht strahlt das Mondlicht mit kuehlem Silber-Blauton durch dichte Waelder und Ruinen.
+    - **F11 Advanced-Menue & UserSettings.ini Integration:**
+      - Neuer Schalter "Volumetrisches Licht" ("Volumetric Light") unter ##AdvancedAdditionalEffects.
+      - Volle 4-Sprachen-Unterstuetzung (DE, EN, PL, RU) mit praegnantem Tooltip.
+      - Sauber gekoppelt: Echte 3D-Volumetrie ist standardmaessig aktiv; ueber die erweiterten Einstellungen kann bei schwacher Hardware auf klassischen 2D-Radial-Blur umgeschaltet werden.
+      - Gespeichert in UserSettings.ini unter [Advanced] als Advanced_VolumetricLightShafts.
+- **Realistische Feuerpartikel (Flipbooks) fuer Wandfackeln, Kamine & Lagerfeuer – Robuste Multi-Level-Erkennung (Vob-Hierarchie & Partikelgroessen-Fallback), Master-Schalter-Angleichung & saubere DDS-Initialisierung (`D3D11GraphicsEngine.cpp`, `D3D11Texture.cpp`, `GothicAPI.cpp`, `GothicGraphicsState.h`):**
+  - *Problem:*
+    - Im Spiel sahen Wandfackeln, Lagerfeuer und Kamine weiterhin zu 100 % wie die originalen Gothic-Billboard-Partikel aus; das Umschalten im F11 Advanced-Menue bewirkte keinerlei optischen Unterschied:
+      1. **Leere Objektnamen bei dynamischen PFX (`GetObjectName()`):** In ZenGin besitzen dynamisch instanziierte `zCParticleFX`-Objekte im Speicher keinen `objectName` (leerer String `""`). Auch Vob-Visuals fuer PFX liefern `""`. Da die vorherige Pruefung rein auf Namen wie `fire_hot`, `torch` oder `fire.pfx` basierte und keinen Fallback besass, blieb `realisticFireType` permanent auf 0.
+      2. **Koppelung an Master-Schalter:** In `GothicGraphicsState.h` verlangte `GetEffectiveRealisticFireParticles()` zwingend `AdvancedPerformanceOptions && ...`. War der Master-Schalter "Erweiterte Einstellungen aktivieren" oben im Menue nicht explizit aktiv, war das Feature intern selbst bei gesetztem Checkbox-Haken deaktiviert.
+      3. **Pfad-Verdopplung bei Flipbook-Texturen:** `D3D11GraphicsEngine` versuchte absolute Pfade via `GetStartDirectory()` zu konstruieren, was bei Spielstart aus dem `System`-Ordner zu ungueltigen Pfaden fuehrte.
+  - *Loesung:*
+    - **Multi-Level PFX- & Vob-Erkennung (`GothicAPI.cpp`):**
+      - Zuerst werden Vob-Namen (`source->GetName()`), Visual-Namen sowie die gesamte Eltern-Hierarchie (`source->GetVobParent()`) auf Fackel-, Kamin- und Lagerfeuer-Schlagworte geprueft (erfasst z.B. Torch-Holder Meshes `NW_CITY_TORCH` und Fireplace-Vobs).
+      - **Robuster Groessen-Fallback:** Fuer anonyme Spacer-Vobs ohne Namen entscheidet die Partikelbreite des Emitters (`pfx->Size.x`): Flammenbreite $< 40\,\text{cm}$ (typisch 15–30 cm) wird zuverlaessig als Fackel (Typ 2), groessere Flammen ($\ge 40\,\text{cm}$) als Lagerfeuer/Kamin (Typ 1) klassifiziert.
+      - Kein Stumm-Ausfall mehr: Ist realistisches Feuer aktiviert und eine Flammentextur (`humanburn.tga` etc.) erkannt, greift immer das passende Flipbook.
+    - **Angleichung an Master-Schalter-Architektur (`GothicGraphicsState.h`):** `GetEffectiveRealisticFireParticles()` nutzt nun wie alle anderen Advanced-Optionen `!AdvancedPerformanceOptions || AdvancedRealisticFireParticles`.
+    - **Einheitliche Standard-DDS-Initialisierung (`D3D11GraphicsEngine.cpp` & `D3D11Texture.cpp`):** Rueckbau unnoetiger Pfadkonstrukte auf den renderer-weiten Standard `"system\\GD3D11\\Textures\\Fire_Campfire.dds"` und `"system\\GD3D11\\Textures\\Fire_Torch.dds"`. `D3D11Texture::Init` sichert das Auffinden der physischen Texturen unabhaengig vom aktuellen Arbeitsverzeichnis ab.
+
 ## Build 290
 - **Realistische Feuerpartikel (Flipbooks) fuer Wandfackeln, Kamine & Lagerfeuer – Behebung des Textur-Ladefehlers, direkte PFX-Erkennung & saubere F11 Advanced-Menue-Integration (`D3D11Texture.cpp`, `D3D11GraphicsEngine.cpp`, `GothicAPI.cpp`, `GothicGraphicsState.h`, `ImGuiShim.cpp`):**
   - *Problem:*

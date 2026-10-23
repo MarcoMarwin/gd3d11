@@ -100,10 +100,18 @@ XRESULT D3D11Texture::Init( const std::string& file ) {
     if ( !filePath.is_absolute() ) {
         if ( Toolbox::FileExists( file ) ) {
             filePath = std::filesystem::absolute( filePath );
-        } else if ( Engine::GAPI && !Engine::GAPI->GetStartDirectory().empty() ) {
-            std::filesystem::path candidate = std::filesystem::path( Engine::GAPI->GetStartDirectory() ) / filePath;
-            if ( Toolbox::FileExists( candidate.string() ) ) {
-                filePath = candidate;
+        } else {
+            const std::string fileStr = filePath.string();
+            const bool hasSystemPrefix = (fileStr.rfind( "system\\", 0 ) == 0 || fileStr.rfind( "system/", 0 ) == 0);
+            if ( hasSystemPrefix && Toolbox::FileExists( fileStr.substr( 7 ) ) ) {
+                filePath = std::filesystem::absolute( fileStr.substr( 7 ) );
+            } else if ( Engine::GAPI && !Engine::GAPI->GetStartDirectory().empty() ) {
+                const std::filesystem::path startDir( Engine::GAPI->GetStartDirectory() );
+                if ( Toolbox::FileExists( (startDir / filePath).string() ) ) {
+                    filePath = startDir / filePath;
+                } else if ( hasSystemPrefix && Toolbox::FileExists( (startDir / fileStr.substr( 7 )).string() ) ) {
+                    filePath = startDir / fileStr.substr( 7 );
+                }
             }
         }
     }

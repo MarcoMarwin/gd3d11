@@ -4425,32 +4425,62 @@ void GothicAPI::DrawParticleFX( zCVob* source, zCParticleFX* fx, ParticleFrameDa
             && !IsNpcOrAttachedVob( source )
             && blendMode == zRND_ALPHA_FUNC_ADD
             && IsPfxFlameTexture( texture ) ) {
-            std::string pfxName = "";
+            std::string identifier = "";
             if ( fx ) {
                 if ( const char* objName = reinterpret_cast<zCVisual*>( fx )->GetObjectName() ) {
-                    pfxName = ToLowerMaterialName( objName );
+                    identifier += " ";
+                    identifier += objName;
                 }
             }
-            if ( pfxName.empty() && source && source->GetVisual() ) {
-                if ( const char* objName = source->GetVisual()->GetObjectName() ) {
-                    pfxName = ToLowerMaterialName( objName );
+            if ( source ) {
+                identifier += " ";
+                identifier += source->GetName();
+                if ( zCVisual* vis = source->GetVisual() ) {
+                    if ( const char* objName = vis->GetObjectName() ) {
+                        identifier += " ";
+                        identifier += objName;
+                    }
+                }
+                for ( zCVob* parent = source->GetVobParent(); parent; parent = parent->GetVobParent() ) {
+                    identifier += " ";
+                    identifier += parent->GetName();
+                    if ( zCVisual* pvis = parent->GetVisual() ) {
+                        if ( const char* objName = pvis->GetObjectName() ) {
+                            identifier += " ";
+                            identifier += objName;
+                        }
+                    }
                 }
             }
+            identifier = ToLowerMaterialName( std::move( identifier ) );
 
-            // Die drei PFX-Namen fuer Gothic-Feuereffekte:
-            // 1. FIRE_HOT.pfx: Kaminflammen / heisses grosses Feuer -> Campfire-Flipbook (Type 1)
-            // 2. FIRE_MEDIUM.pfx / TORCH.pfx: Wandfackeln -> Torch-Flipbook (Type 2)
-            // 3. FIRE.pfx: Lagerfeuerflammen -> Campfire-Flipbook (Type 1)
-            if ( pfxName.find( "spark" ) == std::string::npos ) {
-                if ( pfxName.find( "fire_hot" ) != std::string::npos ) {
-                    realisticFireType = 1; // Kaminflammen
-                } else if ( pfxName.find( "fire_medium" ) != std::string::npos
-                    || pfxName.find( "torch" ) != std::string::npos ) {
-                    realisticFireType = 2; // Wandfackeln
-                } else if ( pfxName.find( "fire.pfx" ) != std::string::npos
-                    || pfxName == "fire"
-                    || pfxName.find( "fire_camp" ) != std::string::npos ) {
-                    realisticFireType = 1; // Lagerfeuerflammen
+            const bool isTorch = identifier.find( "torch" ) != std::string::npos
+                || identifier.find( "fackel" ) != std::string::npos
+                || identifier.find( "candle" ) != std::string::npos
+                || identifier.find( "kerze" ) != std::string::npos
+                || identifier.find( "fire_medium" ) != std::string::npos;
+
+            const bool isCampfireOrFireplace = identifier.find( "fire_hot" ) != std::string::npos
+                || identifier.find( "camp" ) != std::string::npos
+                || identifier.find( "kamin" ) != std::string::npos
+                || identifier.find( "fireplace" ) != std::string::npos
+                || identifier.find( "ofen" ) != std::string::npos
+                || identifier.find( "kessel" ) != std::string::npos
+                || identifier.find( "fire.pfx" ) != std::string::npos;
+
+            if ( isTorch ) {
+                realisticFireType = 2; // Torch flipbook
+            } else if ( isCampfireOrFireplace ) {
+                realisticFireType = 1; // Campfire flipbook
+            } else {
+                // Size-based classification for anonymous Spacer VOBs:
+                // Torches and sconces have small particle dimensions (typically width < 40 cm).
+                // Campfires and fireplaces have larger particle dimensions (width >= 40 cm).
+                const float flameWidth = pfx ? pfx->Size.x : 0.0f;
+                if ( flameWidth > 0.0f && flameWidth < 40.0f ) {
+                    realisticFireType = 2; // Torch flipbook
+                } else {
+                    realisticFireType = 1; // Campfire flipbook (safe default for general fires)
                 }
             }
         }
@@ -8182,6 +8212,7 @@ XRESULT GothicAPI::SaveMenuSettings( const std::string& file ) {
     WritePrivateProfileStringA( "Advanced", "VegetationInteraction", std::to_string( s.HeroAffectsObjects ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Advanced", "RainRendering", std::to_string( s.EnableRain ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Advanced", "Advanced_RealisticFireParticles", std::to_string( s.AdvancedRealisticFireParticles ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Advanced", "Advanced_VolumetricLightShafts", std::to_string( s.AdvancedVolumetricGodRays ? TRUE : FALSE ).c_str(), ini.c_str() );
 
     return XR_SUCCESS;
 }
@@ -8328,6 +8359,12 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
                         ini ),
                     ini ),
                 ini );
+            s.AdvancedVolumetricGodRays = GetPrivateProfileBoolA(
+                "Advanced", "Advanced_VolumetricLightShafts",
+                GetPrivateProfileBoolA( "Advanced", "VolumetricLightShafts",
+                    s.AdvancedVolumetricGodRays, ini ),
+                ini );
+            s.NormalizeGodRayMode( FeatureLevel10Compatibility );
         }
 
         // [Shadows]
