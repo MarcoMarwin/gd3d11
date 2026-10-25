@@ -80,7 +80,7 @@ float4 DoFSkySpill( Texture2D sceneTex, Texture2D depthTex, SamplerState ss, flo
 
 struct DoFBlurSample
 {
-    float3 geomColor;     // Bilinearly interpolated blurred color
+    float3 geomColor;     // Bilinearly interpolated blurred geometry color
     float  geomCoverage;  // Continuous geometry coverage in [0, 1]
     float  skyAmount;     // Fraction of half-res neighbourhood that is sky in [0, 1]
     float2 skyDir;        // Direction towards sky texels
@@ -97,9 +97,11 @@ DoFBlurSample DoFUpsampleBlur( Texture2D blurTex, SamplerState ss, float2 uv )
     // Gather order:
     // w = Top-Left (0, 0), z = Top-Right (1, 0)
     // x = Bottom-Left (0, 1), y = Bottom-Right (1, 1)
-    float4 bilinear = float4( ( 1.0f - f.x ) * f.y, f.x * f.y, f.x * ( 1.0f - f.y ), ( 1.0f - f.x ) * ( 1.0f - f.y ) );
-    // Hardware bilinear sample ensures continuous color filtering across all resolutions and FSR profiles
+    // Hardware bilinear color sample guarantees continuous filtering across all resolutions,
+    // odd/even scaling factors, and FSR profiles without SIMD/texel-boundary seams or center stripes.
     float3 color = blurTex.SampleLevel( ss, uv, 0 ).rgb;
+
+    float4 bilinear = float4( ( 1.0f - f.x ) * f.y, f.x * f.y, f.x * ( 1.0f - f.y ), ( 1.0f - f.x ) * ( 1.0f - f.y ) );
     float4 a = blurTex.GatherAlpha( ss, uv );
     float4 isSky = step( DOF_SKY_ALPHA_MIN, a );
 
@@ -109,12 +111,23 @@ DoFBlurSample DoFUpsampleBlur( Texture2D blurTex, SamplerState ss, float2 uv )
     float4 tapCoverage = lerp( saturate( a ), saturate( a - DOF_SKY_ALPHA_BASE ), isSky );
 
     float coverageSum = dot( bilinear, tapCoverage );
+    float skyAmount = dot( bilinear, isSky );
+
+    float2 skyDir = float2(
+        ( isSky.z + isSky.y ) - ( isSky.w + isSky.x ),
+        ( isSky.x + isSky.y ) - ( isSky.w + isSky.z )
+    );
+    float skyDirLen = length( skyDir );
+    if ( skyDirLen > 1e-4f )
+        skyDir /= skyDirLen;
+    else
+        skyDir = float2( 0.0f, 0.0f );
 
     DoFBlurSample res;
     res.geomColor = color;
     res.geomCoverage = saturate( coverageSum );
-    res.skyAmount = saturate( dot( bilinear, isSky ) );
-    res.skyDir = float2( 0.0f, 0.0f );
+    res.skyAmount = saturate( skyAmount );
+    res.skyDir = skyDir;
     return res;
 }
 

@@ -2557,3 +2557,7 @@
   - *Wasser-Cubemap:* Stetige Abnahme des Cubemap-Schutzes auf 0 bis 250 Meter (25.000 Einheiten) angepasst fÃ¼r einen organischen Ãœbergang vom Nahbereich zur offenen See.
 
 - Korrekturpush: C2065 'context' undeclared identifier in D3D11PFX_DepthOfField.cpp (RenderPS) durch engine->GetContext() behoben.
+
+- **Build 296: Vollstaendige Beseitigung aller FSR3-DoF-Mittenstreifen (vertikal/horizontal) & Erhaltung weicher Himmelsuebergaenge:**
+  - *DoF (Schaerfentiefe) & FSR3:* Durch hardware-bilineares Farb-Sampling (lurTex.SampleLevel()) in DoFSky.h werden jegliche Rundungsdiskrepanzen zwischen Shader-ALU (rac()) und Texture Mapping Unit an ganzzahligen Texelgrenzen eliminiert. Weder vertikale noch horizontale Mittenstreifen bei FSR 3 Upscaling (Performance / Ultra Performance).
+  - *Weiche Silhouetten-Anti-Aliasing am Himmel:* Bilineare Tiefenabtastung (TX_Depth.SampleLevel()) in CS_PFX_DoF_Composite.hlsl und PS_PFX_DoF_Composite.hlsl sowie symmetrische Randueberblendung (lerp(skyColor, blur.geomColor, blur.geomCoverage)) sorgen fuer saubere, stufenfreie Horizontkonturen ohne Zacken oder Farbabrisse.

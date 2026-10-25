@@ -87,11 +87,10 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 
     float2 depthSize;
     TX_Depth.GetDimensions( depthSize.x, depthSize.y );
-    int2 iCoord = int2( Input.vPosition.xy );
-    int2 maxCoord = int2( depthSize ) - 1;
+    float2 dtexel = 1.0f / depthSize;
 
-    // Point-sample center depth to prevent phantom depth from bilinear filtering between sky (0.0) and geometry
-    float depthC = TX_Depth.Load( int3( clamp( iCoord, int2( 0, 0 ), maxCoord ), 0 ) ).r;
+    // Bilinear depth sample provides smooth sub-pixel anti-aliasing along silhouettes
+    float depthC = TX_Depth.Sample( SS_Linear, Input.vTexcoord ).r;
 
     DoFBlurSample blur = DoFUpsampleBlur( TX_Blur, SS_Linear, Input.vTexcoord );
 
@@ -103,10 +102,10 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
     }
 
     // Geometry: sample 4 cross neighbours for depth
-    float depthL = TX_Depth.Load( int3( clamp( iCoord + int2( -1,  0 ), int2( 0, 0 ), maxCoord ), 0 ) ).r;
-    float depthR = TX_Depth.Load( int3( clamp( iCoord + int2(  1,  0 ), int2( 0, 0 ), maxCoord ), 0 ) ).r;
-    float depthU = TX_Depth.Load( int3( clamp( iCoord + int2(  0, -1 ), int2( 0, 0 ), maxCoord ), 0 ) ).r;
-    float depthD = TX_Depth.Load( int3( clamp( iCoord + int2(  0,  1 ), int2( 0, 0 ), maxCoord ), 0 ) ).r;
+    float depthL = TX_Depth.Sample( SS_Linear, Input.vTexcoord + float2( -dtexel.x, 0.0f ) ).r;
+    float depthR = TX_Depth.Sample( SS_Linear, Input.vTexcoord + float2(  dtexel.x, 0.0f ) ).r;
+    float depthU = TX_Depth.Sample( SS_Linear, Input.vTexcoord + float2( 0.0f, -dtexel.y ) ).r;
+    float depthD = TX_Depth.Sample( SS_Linear, Input.vTexcoord + float2( 0.0f,  dtexel.y ) ).r;
 
     // Far-field erosion: CoC decreases with depth in Reverse-Z, so the minimum far CoC
     // corresponds to the maximum raw depth (closest geometry). This prevents background blur
@@ -125,6 +124,18 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
     float compositeCoC = max( farMinCoC, nearCoC );
 
     float blendFactor = smoothstep( 0.0f, 1.0f, compositeCoC );
-    float3 finalColor = lerp( sharpColor, blur.geomColor, blendFactor );
+
+    // Symmetrical silhouette blending for out-of-focus background geometry meeting the sky:
+    // When out-of-focus geometry (farMinCoC > 0) touches sky texels (skyAmount > 0), the optical blur
+    // blends the blurred geometry with the adjacent sky color, matching the sky-side spill transition exactly.
+    float3 dofColor = blur.geomColor;
+    if ( blur.skyAmount > 0.0f && farMinCoC > 0.01f )
+    {
+        float2 skySampleUV = Input.vTexcoord + blur.skyDir * dtexel * 2.5f;
+        float3 skyColor = TX_Scene.Sample( SS_Linear, skySampleUV ).rgb;
+        dofColor = lerp( skyColor, blur.geomColor, blur.geomCoverage );
+    }
+
+    float3 finalColor = lerp( sharpColor, dofColor, blendFactor );
     return float4( finalColor, 1.0f );
 }
