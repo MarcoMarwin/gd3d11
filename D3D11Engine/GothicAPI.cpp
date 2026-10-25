@@ -4534,7 +4534,11 @@ void GothicAPI::DrawParticleFX( zCVob* source, zCParticleFX* fx, ParticleFrameDa
             ii.scale = float3( p->Size.x, p->Size.y, 0.f );
 
             // Construct world matrix
-            ii.drawMode = fx->GetEmitter()->GetVisAlignment();
+            int visAlignment = fx->GetEmitter()->GetVisAlignment();
+            if ( alphaTestParticle || IsLargeAreaParticleVob( source ) ) {
+                visAlignment = 0;
+            }
+            ii.drawMode = visAlignment;
             if ( fx->GetEmitter()->GetVisIsQuadPoly() ) {
                 ii.drawMode += 10;
             }

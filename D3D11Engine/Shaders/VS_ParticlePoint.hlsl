@@ -65,7 +65,13 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     
     int visIsQuadPoly = int(step(10.0, float(Input.type)));
     int visOrientation = Input.type - (10 * visIsQuadPoly);
+    const bool isSolidFlakeParticle = abs(Input.vParticleLightingScale - 4.0f) < 0.5f;
+    if (isSolidFlakeParticle)
+    {
+        visOrientation = 0;
+    }
     float sizeScale = 1.0;
+    float3 camRightWS = normalize(mul(float4(1.0f, 0.0f, 0.0f, 0.0f), frame.M_InvView).xyz);
     if (visOrientation == 2)
     {
         rightVector = Input.vSize;
@@ -74,8 +80,10 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     else if (visOrientation == 3)
     {
         float velSq = dot(Input.vVelocity, Input.vVelocity);
-        float3 velYPos = velSq > 1.0e-6f ? normalize(Input.vVelocity) : float3(0.0f, 1.0f, 0.0f);
-        float3 velXPos = normalize(cross(planeNormal, velYPos));
+        float3 velYPos = velSq > 1.0e-16f ? normalize(Input.vVelocity) : float3(0.0f, 1.0f, 0.0f);
+        float3 velXPos = cross(planeNormal, velYPos);
+        float lenSqX = dot(velXPos, velXPos);
+        velXPos = lenSqX > 1.0e-12f ? normalize(velXPos) : camRightWS;
 
         rightVector = velXPos * Input.vSize.x * sizeScale;
         upVector = velYPos * Input.vSize.y * sizeScale;
@@ -84,7 +92,9 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     {
         float velSq = dot(Input.vVelocity, Input.vVelocity);
         float3 velYPos = velSq > 1.0e-6f ? normalize(Input.vVelocity) : float3(0.0f, 1.0f, 0.0f);
-        float3 velXPos = normalize(cross(planeNormal, velYPos));
+        float3 velXPos = cross(planeNormal, velYPos);
+        float lenSqX = dot(velXPos, velXPos);
+        velXPos = lenSqX > 1.0e-12f ? normalize(velXPos) : camRightWS;
         velYPos = normalize(cross(planeNormal, velXPos));
 
         rightVector = velXPos * Input.vSize.x * sizeScale;
@@ -93,13 +103,13 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     else
     {
         upVector = float3(0.0f, 1.0f, 0.0f);
-        rightVector = normalize(cross(planeNormal, upVector));
+        float3 right = cross(planeNormal, upVector);
+        float lenSqRight = dot(right, right);
+        rightVector = lenSqRight > 1.0e-12f ? normalize(right) : camRightWS;
         upVector = normalize(cross(planeNormal, rightVector));
         
         rightVector = rightVector * Input.vSize.x * sizeScale;
         upVector = upVector * Input.vSize.y * sizeScale;
-        
-
     }
     
     position += rightVector * vr[Input.vertexID];
