@@ -88,8 +88,9 @@ PS_OUTPUT PSMain( PS_INPUT Input )
 				* waterNightContrast + waterContrastPivot);
 		}
 
-		if (smokeParticle || groundFog)
+		if (groundFog || smokeParticle)
 		{
+			color.a *= 0.35f;
 			float rainAlpha = lerp(1.0f, 0.28f, rainParticle);
 			color.a *= lerp(1.0f, rainAlpha, enabledStrength);
 		}

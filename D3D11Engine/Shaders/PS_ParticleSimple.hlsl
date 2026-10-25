@@ -63,8 +63,9 @@ float4 AdaptParticleLighting(float4 color, float particleLightingScale)
         color.rgb = saturate((color.rgb - waterContrastPivot)
             * waterNightContrast + waterContrastPivot);
     }
-    if (smokeParticle || groundFog)
+    if (groundFog || smokeParticle)
     {
+        color.a *= 0.35f;
         float rainAlpha = lerp(1.0f, 0.24f, rain);
         color.a *= lerp(1.0f, rainAlpha, enabledStrength);
     }

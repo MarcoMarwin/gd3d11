@@ -143,8 +143,9 @@ void CSMain( uint3 DTid : SV_DispatchThreadID )
 #else
     // --- Bokeh spiral blur (48 taps) ---
     float centerLum = dot( centerColor, float3( 0.2126f, 0.7152f, 0.0722f ) );
-    float3 colorAccum = centerColor * ( 1.0f + centerLum * 2.0f );
-    float weightAccum = 1.0f + centerLum * 2.0f;
+    float centerBoost = 1.0f + min( centerLum, 3.0f ) * 2.0f;
+    float3 colorAccum = centerColor * centerBoost;
+    float weightAccum = centerBoost;
 
     [unroll]
     for ( int i = 0; i < SAMPLE_COUNT; i++ )
@@ -167,7 +168,7 @@ void CSMain( uint3 DTid : SV_DispatchThreadID )
         weight *= foregroundReject;
 
         float luminance = dot( sampleColor, float3( 0.2126f, 0.7152f, 0.0722f ) );
-        float boost = isSkySample ? ( 1.0f + min( luminance, 1.0f ) ) : ( 1.0f + luminance * 2.0f );
+        float boost = isSkySample ? ( 1.0f + min( luminance, 1.0f ) ) : ( 1.0f + min( luminance, 3.0f ) * 2.0f );
         weight *= boost;
 
         colorAccum += sampleColor * weight;

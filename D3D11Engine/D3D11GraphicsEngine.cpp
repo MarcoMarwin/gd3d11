@@ -6227,6 +6227,10 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
                     return;
                 }
 
+                if ( backbufferResource->GetRenderTargetView() ) {
+                    GetContext()->OMSetRenderTargets( 1, backbufferResource->GetRenderTargetView().GetAddressOf(), nullptr );
+                }
+
                 PfxRenderer->RenderDepthOfField(
                     backbufferResource->GetShaderResView().Get(),
                     waterMaskTexture->GetShaderResView().Get(),

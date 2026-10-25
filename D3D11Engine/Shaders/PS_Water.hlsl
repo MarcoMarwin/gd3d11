@@ -221,6 +221,24 @@ void AccumulateSkyBackgroundSample(float2 uv, inout float3 sum, inout float w)
     w += 1;
 }
 
+float3 ProjectCelestial(float3 direction)
+{
+    float3 worldPoint = RI_CameraPosition + normalize(direction) * 100000.0f;
+    float4 p = mul(float4(worldPoint, 1), RI_ViewProj);
+    float projectionValid = smoothstep(0.001f, 0.02f, p.w);
+    p.xyz /= max(p.w, 0.001f);
+    float2 uv = p.xy * float2(0.5f, -0.5f) + 0.5f;
+
+    // Fade cloud samples near the viewport border.
+    float2 viewportEdgeDistance = min(uv, 1.0f - uv);
+    float viewportValid = smoothstep(
+        -0.025f,
+        0.025f,
+        min(viewportEdgeDistance.x, viewportEdgeDistance.y));
+    float valid = projectionValid * viewportValid;
+    return float3(saturate(uv), valid);
+}
+
 float3 SampleSkyWithoutCelestialBodies(float2 uv, float3 ray, float3 fallback)
 {
     float3 cur = TX_Scene.SampleLevel(SS_Linear, uv, 0).rgb;
@@ -230,6 +248,14 @@ float3 SampleSkyWithoutCelestialBodies(float2 uv, float3 ray, float3 fallback)
     float moonDiscVisibility = smoothstep(0.0f, 0.08f, saturate(AC_MoonVisibility));
     float sm = smoothstep(0.9962f, 0.9988f, dot(r, normalize(AC_LightPos))) * sunDiscVisibility;
     float mm = smoothstep(0.9925f, 0.9982f, dot(r, normalize(AC_MoonPos))) * moonDiscVisibility;
+    float3 sunP = ProjectCelestial(AC_LightPos.xyz);
+    float3 moonP = ProjectCelestial(AC_MoonPos.xyz);
+    float sunPixelDist = length((uv - sunP.xy) * RI_ViewportSize);
+    float moonPixelDist = length((uv - moonP.xy) * RI_ViewportSize);
+    float sunScreenMask = (1.0f - smoothstep(12.0f, 48.0f, sunPixelDist)) * sunP.z * sunDiscVisibility;
+    float moonScreenMask = (1.0f - smoothstep(8.0f, 32.0f, moonPixelDist)) * moonP.z * moonDiscVisibility;
+    sm = max(sm, sunScreenMask);
+    mm = max(mm, moonScreenMask);
     float m = saturate(max(sm, mm));
     if (m <= 0.0001f) return cur;
 
@@ -275,23 +301,6 @@ float3 ApplyHorizonAtmosphereVeil(float3 skyColor, float3 rayDir, float nightBle
     return lerp(skyColor, veilColor, veilOpacity);
 }
 
-float3 ProjectCelestial(float3 direction)
-{
-    float3 worldPoint = RI_CameraPosition + normalize(direction) * 100000.0f;
-    float4 p = mul(float4(worldPoint, 1), RI_ViewProj);
-    float projectionValid = smoothstep(0.001f, 0.02f, p.w);
-    p.xyz /= max(p.w, 0.001f);
-    float2 uv = p.xy * float2(0.5f, -0.5f) + 0.5f;
-
-    // Fade cloud samples near the viewport border.
-    float2 viewportEdgeDistance = min(uv, 1.0f - uv);
-    float viewportValid = smoothstep(
-        -0.025f,
-        0.025f,
-        min(viewportEdgeDistance.x, viewportEdgeDistance.y));
-    float valid = projectionValid * viewportValid;
-    return float3(saturate(uv), valid);
-}
 
 float EvaluateCelestialGeometryTransmission(float3 celestialProj, float discRadiusPixels)
 {
@@ -300,18 +309,23 @@ float EvaluateCelestialGeometryTransmission(float3 celestialProj, float discRadi
         return 1.0f;
 
     float2 uv = celestialProj.xy;
-    float2 radiusUV = discRadiusPixels / RI_ViewportSize;
+    float2 r1 = (discRadiusPixels * 0.5f) / RI_ViewportSize;
+    float2 r2 = discRadiusPixels / RI_ViewportSize;
 
-    // 5-tap sample: center + 4 compass directions around the celestial disc.
+    // 9-tap smooth sample: center, inner ring (4 diagonal taps), outer ring (4 compass taps).
     // In Gothic's depth buffer, sky is <= 0.000001f (far plane / clear depth),
     // whereas solid scene geometry (terrain, buildings, trees) has depth > 0.000001f.
     float sc = step(TX_Depth.SampleLevel(SS_Linear, uv, 0).r, 0.000001f);
-    float s0 = step(TX_Depth.SampleLevel(SS_Linear, uv + float2( radiusUV.x, 0.0f), 0).r, 0.000001f);
-    float s1 = step(TX_Depth.SampleLevel(SS_Linear, uv + float2(-radiusUV.x, 0.0f), 0).r, 0.000001f);
-    float s2 = step(TX_Depth.SampleLevel(SS_Linear, uv + float2(0.0f,  radiusUV.y), 0).r, 0.000001f);
-    float s3 = step(TX_Depth.SampleLevel(SS_Linear, uv + float2(0.0f, -radiusUV.y), 0).r, 0.000001f);
+    float d0 = step(TX_Depth.SampleLevel(SS_Linear, uv + float2( r1.x,  r1.y), 0).r, 0.000001f);
+    float d1 = step(TX_Depth.SampleLevel(SS_Linear, uv + float2(-r1.x,  r1.y), 0).r, 0.000001f);
+    float d2 = step(TX_Depth.SampleLevel(SS_Linear, uv + float2( r1.x, -r1.y), 0).r, 0.000001f);
+    float d3 = step(TX_Depth.SampleLevel(SS_Linear, uv + float2(-r1.x, -r1.y), 0).r, 0.000001f);
+    float c0 = step(TX_Depth.SampleLevel(SS_Linear, uv + float2( r2.x, 0.0f), 0).r, 0.000001f);
+    float c1 = step(TX_Depth.SampleLevel(SS_Linear, uv + float2(-r2.x, 0.0f), 0).r, 0.000001f);
+    float c2 = step(TX_Depth.SampleLevel(SS_Linear, uv + float2(0.0f,  r2.y), 0).r, 0.000001f);
+    float c3 = step(TX_Depth.SampleLevel(SS_Linear, uv + float2(0.0f, -r2.y), 0).r, 0.000001f);
 
-    float skyCoverage = sc * 0.4f + (s0 + s1 + s2 + s3) * 0.15f;
+    float skyCoverage = sc * 0.20f + (d0 + d1 + d2 + d3) * 0.10f + (c0 + c1 + c2 + c3) * 0.10f;
 
     // When the celestial body is fully on-screen (celestialProj.z == 1), skyCoverage applies directly.
     // Near viewport borders where celestialProj.z smoothly drops to 0, it transitions smoothly
@@ -903,14 +917,10 @@ PS_OUTPUT PSMain(PS_INPUT Input)
 
     float3 viewDirection = normalize(Input.vWorldPosition - RI_CameraPosition);
     float waterViewDistance = abs(Input.vTexcoord2.y);
-    // Preserve the established V0 reflection composition nearby. The guaranteed
-    // environment fallback takes over only in the far field, with one shared
-    // transition for Oceanwater and Legacy water.
-    // 0 to 20m: 100% boat/dock protection in the harbor.
-    // 20m to 220m: smooth s-curve transition, protecting ships in the harbor basin while
-    // blending seamlessly into distant open ocean reflections.
+    // Cubemap protection decreasing steadily from 100% at 0m to 0% at 250m (25000 units),
+    // with one shared transition for Oceanwater and Legacy water.
     float farEnvironmentFallbackBlend = SmootherStep01(saturate(
-        (waterViewDistance - 2000.0f) / 20000.0f));
+        waterViewDistance / 25000.0f));
     float cameraBelowSurface = step(0.5f, WM_CameraUnderwater) * step(0.5f, WM_IsOceanWater);
     float waterTopSide = 1.0f - cameraBelowSurface;
     float waterRainTopSide = 1.0f - step(0.5f, WM_CameraUnderwater);
@@ -1148,7 +1158,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         // Check if ray encountered geometry near the ray and water surface (boat hull, quay wall, dock, cliff)
         float sceneDepth = abs(LinearizeWaterDepth(rawSceneDepth));
         float depthDiff = q.w - sceneDepth;
-        if (sceneDepth >= surfaceViewZ - 350.0f && depthDiff > 80.0f && depthDiff < 450.0f)
+        if (sceneDepth >= surfaceViewZ - 350.0f && depthDiff > 40.0f)
         {
             // Ray is occluded by geometry in direct contact with the reflection path!
             skyOccluded = 1.0f;
@@ -1215,24 +1225,34 @@ PS_OUTPUT PSMain(PS_INPUT Input)
 
     if (ssrActive)
     {
-        trace = SSRCore_TraceWorldRay(
-            TX_Depth, Input.vWorldPosition, geoDir, RI_ViewProj, RI_ViewportSize,
+        trace = SSRCore_TraceWorldRayEx(
+            TX_Depth, TX_MaterialClass,
+            Input.vWorldPosition, geoDir, RI_ViewProj, RI_ViewportSize,
             RI_Projection._43, RI_Projection._33,
             60000.0f, 24, 5, 2.0f, 350.0f, 0.001f, 0.0f, true);
 
         if (trace.hit > 0.5f && trace.confidence > 0.0f)
         {
-            geoValid = 1.0f;
-            geoColor = TX_Scene.SampleLevel(SS_Linear, trace.hitUV, 0).rgb;
-            geoSceneZ = abs(LinearizeWaterDepth(TX_Depth.SampleLevel(SS_Linear, trace.hitUV, 0).r));
-            geoWorld = Input.vWorldPosition + geoDir * geoSceneZ;
-            ssrConfidence = saturate(trace.confidence);
+            if (SampleWaterObjectMask(trace.hitUV) > 0.5f)
+            {
+                trace.hit = 0.0f;
+                trace.confidence = 0.0f;
+            }
+            else
+            {
+                geoValid = 1.0f;
+                geoColor = TX_Scene.SampleLevel(SS_Linear, trace.hitUV, 0).rgb;
+                geoSceneZ = abs(LinearizeWaterDepth(TX_Depth.SampleLevel(SS_Linear, trace.hitUV, 0).r));
+                geoWorld = Input.vWorldPosition + geoDir * geoSceneZ;
+                ssrConfidence = saturate(trace.confidence);
+            }
         }
         else if (trace.edgeOcclusionWeight > 0.001f)
         {
             // Geometry miss where ray went behind foreground occluder (bridge, pier, dock, cliff)
             // Extrude the edge color of that occluding geometry instead of leaking bright sky cubemap.
-            float3 edgeColor = TX_Scene.SampleLevel(SS_Linear, trace.edgeHitUV, 0).rgb;
+            float edgeDepth = TX_Depth.SampleLevel(SS_Linear, trace.edgeHitUV, 0).r;
+            float3 edgeColor = (edgeDepth > 0.000001f) ? TX_Scene.SampleLevel(SS_Linear, trace.edgeHitUV, 0).rgb : geometryMissFallback;
             float edgeFade = saturate(trace.edgeOcclusionWeight * 1.5f);
             geoColor = lerp(geometryMissFallback, edgeColor, edgeFade);
         }
@@ -1355,7 +1375,11 @@ PS_OUTPUT PSMain(PS_INPUT Input)
 
     ssrConfidence = geometrySourceAvailable;
 
-    float glintBlock = saturate(ssrConfidence * 1.45f);
+    float geometryBlocked = max(geoValid, saturate(ssrConfidence * 1.45f));
+    float edgeBlocked = saturate(trace.edgeOcclusionWeight * 1.6f);
+    float skyPathBlocked = saturate(skyOccluded + (1.0f - skyAllowed));
+    float downwardRay = 1.0f - smoothstep(-0.02f, 0.08f, geoDir.y);
+    float glintBlock = saturate(geometryBlocked + edgeBlocked + skyPathBlocked + downwardRay);
     float3 sunProj = ProjectCelestial(AC_LightPos.xyz);
     float3 moonProj = ProjectCelestial(AC_MoonPos.xyz);
     float sunCloudA = ResolveLowCloudLayer(TX_LowClouds.SampleLevel(SS_Linear, sunProj.xy, 0), TX_Scene.SampleLevel(SS_Linear, sunProj.xy, 0).rgb).a * sunProj.z;
@@ -1632,8 +1656,14 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             0.25f,
             saturate((1.0f - oceanGeometryCoverage) * grazingFallbackAmount));
         float glintControl = waterReflectionStrength * oceanShore * oceanFallbackGlintDim;
-        finalColor += lerp(float3(1.2, .6, .2), float3(5, 5, 5), AC_LightPos.y)
+        float3 sunGlint = lerp(float3(1.2, .6, .2), float3(5, 5, 5), AC_LightPos.y)
             * sunSpot * glintControl * 0.82f;
+        float sunGlintLuma = dot(sunGlint, WATER_LUMA_WEIGHTS);
+        if (sunGlintLuma > 1.5f)
+        {
+            sunGlint *= (1.5f + (sunGlintLuma - 1.5f) / (1.0f + (sunGlintLuma - 1.5f))) / sunGlintLuma;
+        }
+        finalColor += sunGlint;
         float3 moonDir = normalize(-AC_MoonPos.xyz);
         float moonSpot = pow(
             saturate(dot(smallRefl, moonDir)),
@@ -1645,7 +1675,13 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             moonCloudTransmission,
             glintBlock,
             1.0f);
-        finalColor += float3(.60f, .70f, 1.00f) * moonSpot * glintControl;
+        float3 moonGlint = float3(.60f, .70f, 1.00f) * moonSpot * glintControl;
+        float moonGlintLuma = dot(moonGlint, WATER_LUMA_WEIGHTS);
+        if (moonGlintLuma > 1.0f)
+        {
+            moonGlint *= (1.0f + (moonGlintLuma - 1.0f) / (1.0f + (moonGlintLuma - 1.0f))) / moonGlintLuma;
+        }
+        finalColor += moonGlint;
         // Preserve regional tint without changing luminance, avoiding harsh neon
         // discoloration in Addonworld by harmonizing post-tint to natural levels.
         float3 effectiveOceanWaterTint = lerp(
@@ -1859,7 +1895,13 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             sunCloudTransmission,
             glintBlock,
             legacyShoreVisibility);
-        legacyColor += lerp(float3(1.2f, 0.6f, 0.2f), float3(5.0f, 5.0f, 5.0f), AC_LightPos.y) * sunSpot;
+        float3 legacySunGlint = lerp(float3(1.2f, 0.6f, 0.2f), float3(5.0f, 5.0f, 5.0f), AC_LightPos.y) * sunSpot;
+        float legacySunLuma = dot(legacySunGlint, WATER_LUMA_WEIGHTS);
+        if (legacySunLuma > 1.5f)
+        {
+            legacySunGlint *= (1.5f + (legacySunLuma - 1.5f) / (1.0f + (legacySunLuma - 1.5f))) / legacySunLuma;
+        }
+        legacyColor += legacySunGlint;
         float moonSpot = pow(saturate(dot(legacyReflectVectorSmall, normalize(-AC_MoonPos.xyz))), 360.0f) * 0.22f;
         moonSpot *= ComputeWaterGlintVisibility(
             AC_MoonPos.y,
@@ -1868,7 +1910,13 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             moonCloudTransmission,
             glintBlock,
             legacyShoreVisibility);
-        legacyColor += float3(0.667f, 0.759f, 1.15f) * moonSpot;
+        float3 legacyMoonGlint = float3(0.667f, 0.759f, 1.15f) * moonSpot;
+        float legacyMoonLuma = dot(legacyMoonGlint, WATER_LUMA_WEIGHTS);
+        if (legacyMoonLuma > 1.0f)
+        {
+            legacyMoonGlint *= (1.0f + (legacyMoonLuma - 1.0f) / (1.0f + (legacyMoonLuma - 1.0f))) / legacyMoonLuma;
+        }
+        legacyColor += legacyMoonGlint;
         // Increase reflected color separation without raising average luminance.
         float legacySkyAvailable =
             (1.0f - legacyStableGeometryConfidence)

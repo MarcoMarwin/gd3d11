@@ -872,17 +872,15 @@ float3 SamplePuddleWorldCubemap(float3 rayDirection, float3 wsPosition, float re
     float postRainSaturation = lerp(0.68f, 1.0f, rainWeight);
     cubeColor = lerp(float3(cubeLuma, cubeLuma, cubeLuma), cubeColor, postRainSaturation);
 
-    // 4. Tag- und Nachtabstimmung der Geometrie-Cubemap:
-    // Tagsüber bei Regen: Der offene Himmel in der Cubemap ist bei bedecktem Wetter sehr hell (weiß-grau).
-    // Gezielte Dämpfung des nach oben gerichteten Himmelsdoms verhindert grell leuchtende Pfützenflecken,
-    // während Gebäude, Mauern und VOBs am Horizont ihre volle Zeichnung behalten:
-    float dayRainWeight = rainWeight * (1.0f - nightAmount);
-    if (dayRainWeight > 0.001f)
-    {
-        float skyHemisphere = smoothstep(0.05f, 0.40f, cubeRayDir.y);
-        float daySkyDimming = lerp(1.0f, 0.70f, dayRainWeight * skyHemisphere);
-        cubeColor *= daySkyDimming;
-    }
+    // 4. Generelle Dämpfung des nach oben gerichteten Himmels in der Geometrie-Cubemap:
+    // Der offene Himmel in der bodennahen Cubemap erzeugt ohne Dämpfung spiegelblanke,
+    // grelle Himmelsflecken. Durch eine generelle Dämpfung der oberen Himmelshalbkugel
+    // (cubeRayDir.y > 0.05f) fügen sich Pfützen sowohl bei Regen als auch bei trockenem,
+    // sonnigem Wetter sowie nachts harmonisch in das Pflaster ein, während Gebäude, Mauern,
+    // Vegetation und VOBs am Horizont ihre volle Zeichnung und Brillanz behalten:
+    float skyHemisphere = smoothstep(0.05f, 0.40f, cubeRayDir.y);
+    float skyDimming = lerp(1.0f, 0.65f, skyHemisphere);
+    cubeColor *= skyDimming;
 
     // Nachtdarstellung der Geometrie-Cubemap (klare Geometrie-Silhouetten, dezent kühl ohne Blaustich):
     float nightWeight = nightAmount;

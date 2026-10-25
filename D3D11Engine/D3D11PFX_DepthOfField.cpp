@@ -378,8 +378,16 @@ XRESULT D3D11PFX_DepthOfField::Render( ID3D11ShaderResourceView* backbuffer, ID3
 
 
 
-    // Blit composite result to backbuffer
-    FxRenderer->CopyTextureToRTV( compositeBuffer->GetShaderResView(), oldRTV, res );
+    // Copy composite result directly to destination backbuffer resource without fullscreen quad rasterization
+    Microsoft::WRL::ComPtr<ID3D11Resource> destResource;
+    if ( oldRTV ) {
+        oldRTV->GetResource( destResource.GetAddressOf() );
+    }
+    if ( destResource && compositeBuffer && compositeBuffer->GetTexture() ) {
+        context->CopyResource( destResource.Get(), compositeBuffer->GetTexture().Get() );
+    } else {
+        FxRenderer->CopyTextureToRTV( compositeBuffer->GetShaderResView(), oldRTV, res );
+    }
 
     engine->GetContext()->OMSetRenderTargets( 1, oldRTV.GetAddressOf(), oldDSV.Get() );
 
@@ -397,8 +405,8 @@ XRESULT D3D11PFX_DepthOfField::RenderCS( ID3D11ShaderResourceView* backbuffer, I
     Microsoft::WRL::ComPtr<ID3D11DepthStencilView> oldDSV;
     context->OMGetRenderTargets( 1, oldRTV.GetAddressOf(), oldDSV.GetAddressOf() );
 
-    ID3D11RenderTargetView* nullRtv = nullptr;
-    engine->GetContext()->OMSetRenderTargets( 1, &nullRtv, nullptr );
+    ID3D11RenderTargetView* nullRtvs[8] = {};
+    engine->GetContext()->OMSetRenderTargets( 8, nullRtvs, nullptr );
 
     auto& rendererSettings = Engine::GAPI->GetRendererState().RendererSettings;
     const INT2 res = engine->GetResolution();
@@ -518,8 +526,16 @@ XRESULT D3D11PFX_DepthOfField::RenderCS( ID3D11ShaderResourceView* backbuffer, I
 
 
 
-    // Blit composite result to backbuffer
-    FxRenderer->CopyTextureToRTV( compositeBuffer->GetShaderResView(), oldRTV, res );
+    // Copy composite result directly to destination backbuffer resource without fullscreen quad rasterization
+    Microsoft::WRL::ComPtr<ID3D11Resource> destResource;
+    if ( oldRTV ) {
+        oldRTV->GetResource( destResource.GetAddressOf() );
+    }
+    if ( destResource && compositeBuffer && compositeBuffer->GetTexture() ) {
+        context->CopyResource( destResource.Get(), compositeBuffer->GetTexture().Get() );
+    } else {
+        FxRenderer->CopyTextureToRTV( compositeBuffer->GetShaderResView(), oldRTV, res );
+    }
 
     engine->GetContext()->OMSetRenderTargets( 1, oldRTV.GetAddressOf(), oldDSV.Get() );
 

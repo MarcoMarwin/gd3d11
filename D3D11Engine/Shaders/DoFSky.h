@@ -78,19 +78,28 @@ float4 DoFSkySpill( Texture2D sceneTex, Texture2D depthTex, SamplerState ss, flo
     return float4( color, DOF_SKY_ALPHA_BASE + coverage );
 }
 
+struct DoFBlurSample
+{
+    float3 geomColor;     // Bilinearly interpolated blurred color
+    float  geomCoverage;  // Continuous geometry coverage in [0, 1]
+    float  skyAmount;     // Fraction of half-res neighbourhood that is sky in [0, 1]
+    float2 skyDir;        // Direction towards sky texels
+};
+
 // Bilinear upsample of the half-res blur with seamless, continuous silhouette filtering.
 // Ensures geometry blur and sky spill meet with continuous coverage and color across edges.
-float4 DoFUpsampleBlur( Texture2D blurTex, SamplerState ss, float2 uv, bool skyPixel )
+DoFBlurSample DoFUpsampleBlur( Texture2D blurTex, SamplerState ss, float2 uv )
 {
     uint2 size;
     blurTex.GetDimensions( size.x, size.y );
     float2 f = frac( uv * float2( size ) - 0.5f );
 
-    // Gather order: x = (-0.5, 0.5), y = (0.5, 0.5), z = (0.5, -0.5), w = (-0.5, -0.5)
+    // Gather order:
+    // w = Top-Left (0, 0), z = Top-Right (1, 0)
+    // x = Bottom-Left (0, 1), y = Bottom-Right (1, 1)
     float4 bilinear = float4( ( 1.0f - f.x ) * f.y, f.x * f.y, f.x * ( 1.0f - f.y ), ( 1.0f - f.x ) * ( 1.0f - f.y ) );
-    float4 r = blurTex.GatherRed( ss, uv );
-    float4 g = blurTex.GatherGreen( ss, uv );
-    float4 b = blurTex.GatherBlue( ss, uv );
+    // Hardware bilinear sample ensures continuous color filtering across all resolutions and FSR profiles
+    float3 color = blurTex.SampleLevel( ss, uv, 0 ).rgb;
     float4 a = blurTex.GatherAlpha( ss, uv );
     float4 isSky = step( DOF_SKY_ALPHA_MIN, a );
 
@@ -99,29 +108,14 @@ float4 DoFUpsampleBlur( Texture2D blurTex, SamplerState ss, float2 uv, bool skyP
     // - Geometry tap: its CoC in [0, 1] (reaches ~1.0 for out-of-focus background)
     float4 tapCoverage = lerp( saturate( a ), saturate( a - DOF_SKY_ALPHA_BASE ), isSky );
 
-    if ( skyPixel )
-    {
-        // For a sky pixel near geometry silhouettes:
-        // Geometry taps contribute their blurred color with full CoC coverage (the source of the spill),
-        // and sky taps contribute their spilled color. Total coverage is continuous across the silhouette.
-        float4 w = bilinear * max( tapCoverage, 1e-4f );
-        float wSum = dot( w, 1.0f );
-        float coverageSum = dot( bilinear, tapCoverage );
-        float3 color = wSum > 1e-4f
-            ? float3( dot( r, w ), dot( g, w ), dot( b, w ) ) / wSum
-            : float3( dot( r, bilinear ), dot( g, bilinear ), dot( b, bilinear ) );
-        return float4( color, coverageSum );
-    }
-    else
-    {
-        // For a geometry pixel:
-        // Geometry taps have full weight 1.0. Sky taps that carry spill from this geometry
-        // contribute proportionally to their spill coverage, preventing hard silhouette cutouts.
-        float4 w = bilinear * lerp( 1.0f, max( tapCoverage, 1e-3f ), isSky );
-        float wSum = dot( w, 1.0f );
-        float3 color = float3( dot( r, w ), dot( g, w ), dot( b, w ) ) / max( wSum, 1e-4f );
-        return float4( color, wSum );
-    }
+    float coverageSum = dot( bilinear, tapCoverage );
+
+    DoFBlurSample res;
+    res.geomColor = color;
+    res.geomCoverage = saturate( coverageSum );
+    res.skyAmount = saturate( dot( bilinear, isSky ) );
+    res.skyDir = float2( 0.0f, 0.0f );
+    return res;
 }
 
 #endif
