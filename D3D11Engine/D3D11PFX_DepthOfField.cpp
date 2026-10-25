@@ -384,7 +384,7 @@ XRESULT D3D11PFX_DepthOfField::Render( ID3D11ShaderResourceView* backbuffer, ID3
         oldRTV->GetResource( destResource.GetAddressOf() );
     }
     if ( destResource && compositeBuffer && compositeBuffer->GetTexture() ) {
-        context->CopyResource( destResource.Get(), compositeBuffer->GetTexture().Get() );
+        engine->GetContext()->CopyResource( destResource.Get(), compositeBuffer->GetTexture().Get() );
     } else {
         FxRenderer->CopyTextureToRTV( compositeBuffer->GetShaderResView(), oldRTV, res );
     }
@@ -532,7 +532,7 @@ XRESULT D3D11PFX_DepthOfField::RenderCS( ID3D11ShaderResourceView* backbuffer, I
         oldRTV->GetResource( destResource.GetAddressOf() );
     }
     if ( destResource && compositeBuffer && compositeBuffer->GetTexture() ) {
-        context->CopyResource( destResource.Get(), compositeBuffer->GetTexture().Get() );
+        engine->GetContext()->CopyResource( destResource.Get(), compositeBuffer->GetTexture().Get() );
     } else {
         FxRenderer->CopyTextureToRTV( compositeBuffer->GetShaderResView(), oldRTV, res );
     }

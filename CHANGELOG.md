@@ -2555,3 +2555,5 @@
   - *Partikel-Deckkraft:* OpazitÃ¤t fÃ¼r Boden- und Rauchnebel einheitlich auf ca. 35 % harmonisiert (PS_ParticleSimple.hlsl, PS_ParticleDistortion.hlsl).
   - *CSM-Schatten (Kaskaden-Schatten):* Fehlerhafte 1-Tap-Penumbra-Dissipation und sprunghaften Blocker-Distanz-Kollaps im PCF-Pfad vollstÃ¤ndig entfernt (ShadowSampling.h). Der Filter nutzt nun direkt den stetigen, symmetrischen Kaskadenradius, wodurch die unschÃ¶ne dunkle Doppelkontur nach dem weichen Schattensausfaden restlos beseitigt wird. Gleichzeitig 5 redundante Textursamples pro Pixel eingespart.
   - *Wasser-Cubemap:* Stetige Abnahme des Cubemap-Schutzes auf 0 bis 250 Meter (25.000 Einheiten) angepasst fÃ¼r einen organischen Ãœbergang vom Nahbereich zur offenen See.
+
+- Korrekturpush: C2065 'context' undeclared identifier in D3D11PFX_DepthOfField.cpp (RenderPS) durch engine->GetContext() behoben.
