@@ -5131,60 +5131,23 @@ namespace {
         const size_t triangleCount = indices.size() / 3;
         info.TriangleCardIds.assign( triangleCount, -1 );
 
-        // Map vertices with identical 3D positions to a canonical spatial ID.
-        // This clusters split wedges (differing normals or UV seams on the same edge)
-        // so that folded V-blades and shared root vertices are matched correctly.
-        const auto quantizeCoord = []( float v ) -> int32_t {
-            return static_cast<int32_t>( std::lround( v * 100.0f ) );
-        };
-
-        struct PosKey {
-            int32_t x, y, z;
-            bool operator==( const PosKey& o ) const {
-                return x == o.x && y == o.y && z == o.z;
-            }
-        };
-        struct PosKeyHash {
-            size_t operator()( const PosKey& k ) const {
-                uint64_t h = 1469598103934665603ull;
-                h = (h ^ static_cast<uint32_t>(k.x)) * 1099511628211ull;
-                h = (h ^ static_cast<uint32_t>(k.y)) * 1099511628211ull;
-                h = (h ^ static_cast<uint32_t>(k.z)) * 1099511628211ull;
-                return static_cast<size_t>(h);
-            }
-        };
-
-        std::unordered_map<PosKey, uint32_t, PosKeyHash> posToCanonical;
-        posToCanonical.reserve( vertices.size() );
-        std::vector<uint32_t> vertexCanonical( vertices.size() );
-        uint32_t nextCanonicalId = 0;
-        for ( size_t i = 0; i < vertices.size(); ++i ) {
-            const auto& p = vertices[i].Position;
-            PosKey k{ quantizeCoord( p.x ), quantizeCoord( p.y ), quantizeCoord( p.z ) };
-            auto it = posToCanonical.find( k );
-            if ( it == posToCanonical.end() ) {
-                it = posToCanonical.emplace( k, nextCanonicalId++ ).first;
-            }
-            vertexCanonical[i] = it->second;
-        }
-
-        std::vector<unsigned int> canonicalUseCount( nextCanonicalId, 0 );
-
-        struct CanonicalEdgeUse {
+        struct EdgeUse {
             size_t FirstTriangle = 0;
             size_t SecondTriangle = 0;
             unsigned int Count = 0;
         };
-        std::unordered_map<uint64_t, CanonicalEdgeUse> canonicalEdges;
-        canonicalEdges.reserve( triangleCount * 2 );
 
-        const auto addCanonicalEdge = [&]( uint32_t a, uint32_t b, size_t triangle ) {
+        std::vector<unsigned int> vertexUseCount( vertices.size(), 0 );
+        std::unordered_map<uint64_t, EdgeUse> edges;
+        edges.reserve( triangleCount * 2 );
+
+        const auto addEdge = [&edges]( uint32_t a, uint32_t b, size_t triangle ) {
             if ( a > b ) {
                 std::swap( a, b );
             }
             const uint64_t key = static_cast<uint64_t>( a )
                 | (static_cast<uint64_t>( b ) << 32);
-            auto& edge = canonicalEdges[key];
+            auto& edge = edges[key];
             if ( edge.Count == 0 ) {
                 edge.FirstTriangle = triangle;
             } else if ( edge.Count == 1 ) {
@@ -5194,32 +5157,39 @@ namespace {
         };
 
         for ( size_t triangle = 0; triangle < triangleCount; ++triangle ) {
-            const uint32_t ia = static_cast<uint32_t>( indices[triangle * 3 + 0] );
-            const uint32_t ib = static_cast<uint32_t>( indices[triangle * 3 + 1] );
-            const uint32_t ic = static_cast<uint32_t>( indices[triangle * 3 + 2] );
-            if ( ia >= vertices.size() || ib >= vertices.size() || ic >= vertices.size() ) {
+            const uint32_t a = static_cast<uint32_t>( indices[triangle * 3 + 0] );
+            const uint32_t b = static_cast<uint32_t>( indices[triangle * 3 + 1] );
+            const uint32_t c = static_cast<uint32_t>( indices[triangle * 3 + 2] );
+            if ( a >= vertices.size() || b >= vertices.size() || c >= vertices.size() ) {
                 info.TriangleCardIds.clear();
                 return;
             }
 
-            const uint32_t cA = vertexCanonical[ia];
-            const uint32_t cB = vertexCanonical[ib];
-            const uint32_t cC = vertexCanonical[ic];
-            if ( cA == cB || cB == cC || cC == cA ) {
-                continue;
-            }
-
-            ++canonicalUseCount[cA];
-            ++canonicalUseCount[cB];
-            ++canonicalUseCount[cC];
-            addCanonicalEdge( cA, cB, triangle );
-            addCanonicalEdge( cB, cC, triangle );
-            addCanonicalEdge( cC, cA, triangle );
+            ++vertexUseCount[a];
+            ++vertexUseCount[b];
+            ++vertexUseCount[c];
+            addEdge( a, b, triangle );
+            addEdge( b, c, triangle );
+            addEdge( c, a, triangle );
         }
 
         std::vector<std::pair<uint64_t, size_t>> cardOrder;
         cardOrder.reserve( triangleCount / 2 );
-        for ( const auto& [_, edge] : canonicalEdges ) {
+
+        const auto tryAddCard = [&]( size_t first, size_t second, const XMFLOAT3& center ) {
+            const int cardId = static_cast<int>( info.Cards.size() );
+            info.Cards.push_back( { first, second, 0 } );
+            info.TriangleCardIds[first] = cardId;
+            info.TriangleCardIds[second] = cardId;
+            cardOrder.emplace_back( HashVegetationCardKey( center, first ),
+                static_cast<size_t>( cardId ) );
+        };
+
+        // -------------------------------------------------------------------------
+        // PASS 1: Index-based quad detection (continuous UVs / shared index edges)
+        // Resolves standard billboard quads where two triangles share vertex indices.
+        // -------------------------------------------------------------------------
+        for ( const auto& [_, edge] : edges ) {
             if ( edge.Count != 2 || edge.FirstTriangle == edge.SecondTriangle ) {
                 continue;
             }
@@ -5231,51 +5201,46 @@ namespace {
                 continue;
             }
 
-            const uint32_t firstCan[] = {
-                vertexCanonical[indices[first * 3 + 0]],
-                vertexCanonical[indices[first * 3 + 1]],
-                vertexCanonical[indices[first * 3 + 2]]
+            const uint32_t firstIndices[] = {
+                static_cast<uint32_t>( indices[first * 3 + 0] ),
+                static_cast<uint32_t>( indices[first * 3 + 1] ),
+                static_cast<uint32_t>( indices[first * 3 + 2] )
             };
-            const uint32_t secondCan[] = {
-                vertexCanonical[indices[second * 3 + 0]],
-                vertexCanonical[indices[second * 3 + 1]],
-                vertexCanonical[indices[second * 3 + 2]]
+            const uint32_t secondIndices[] = {
+                static_cast<uint32_t>( indices[second * 3 + 0] ),
+                static_cast<uint32_t>( indices[second * 3 + 1] ),
+                static_cast<uint32_t>( indices[second * 3 + 2] )
             };
 
-            std::array<uint32_t, 6> allCan = {
-                firstCan[0], firstCan[1], firstCan[2],
-                secondCan[0], secondCan[1], secondCan[2]
+            std::array<uint32_t, 6> allVertices = {
+                firstIndices[0], firstIndices[1], firstIndices[2],
+                secondIndices[0], secondIndices[1], secondIndices[2]
             };
-            std::sort( allCan.begin(), allCan.end() );
-            const auto uniqueEnd = std::unique( allCan.begin(), allCan.end() );
-            if ( std::distance( allCan.begin(), uniqueEnd ) != 4 ) {
+            std::sort( allVertices.begin(), allVertices.end() );
+            const auto uniqueEnd = std::unique( allVertices.begin(), allVertices.end() );
+            if ( std::distance( allVertices.begin(), uniqueEnd ) != 4 ) {
                 continue;
             }
 
             // Vegetation card isolation check:
-            // A standalone card (classic billboard quad) has 4 isolated vertices (sharedCount == 0, freeTipCount == 2).
-            // A low-poly fanned blade (e.g. NW_NATURE_GRASSGROUP_01LP) has 2 free leaf tips, 1 spine vertex,
-            // and at most 1 or 2 base/root vertices shared with other blades in the clump.
-            // Continuous manifold geometry (boxes, terrain) has 0 free tips and sharedCount == 4.
-            unsigned int sharedCount = 0;
-            unsigned int freeTipCount = 0;
-            for ( auto cIt = allCan.begin(); cIt != uniqueEnd; ++cIt ) {
-                unsigned int pairUse = 0;
-                for ( uint32_t idx : firstCan ) pairUse += (idx == *cIt ? 1u : 0u);
-                for ( uint32_t idx : secondCan ) pairUse += (idx == *cIt ? 1u : 0u);
-                if ( canonicalUseCount[*cIt] != pairUse ) {
-                    ++sharedCount;
-                } else if ( pairUse == 1 ) {
-                    ++freeTipCount;
+            // Standard billboard quads have 4 isolated vertices (sharedVertexCount == 0).
+            // Low-poly grass clumps share root/base vertices (sharedVertexCount == 1 or 2).
+            unsigned int sharedVertexCount = 0;
+            for ( auto vertex = allVertices.begin(); vertex != uniqueEnd; ++vertex ) {
+                unsigned int pairUseCount = 0;
+                for ( uint32_t index : firstIndices ) pairUseCount += (index == *vertex ? 1u : 0u);
+                for ( uint32_t index : secondIndices ) pairUseCount += (index == *vertex ? 1u : 0u);
+                if ( vertexUseCount[*vertex] != pairUseCount ) {
+                    ++sharedVertexCount;
                 }
             }
-            if ( sharedCount > 2 || (freeTipCount == 0 && sharedCount > 0) ) {
+            if ( sharedVertexCount > 2 ) {
                 continue;
             }
 
-            const auto& p0 = vertices[indices[first * 3 + 0]].Position;
-            const auto& p1 = vertices[indices[first * 3 + 1]].Position;
-            const auto& p2 = vertices[indices[first * 3 + 2]].Position;
+            const auto& p0 = vertices[firstIndices[0]].Position;
+            const auto& p1 = vertices[firstIndices[1]].Position;
+            const auto& p2 = vertices[firstIndices[2]].Position;
             const float ux = p1.x - p0.x;
             const float uy = p1.y - p0.y;
             const float uz = p1.z - p0.z;
@@ -5289,9 +5254,9 @@ namespace {
                 continue;
             }
 
-            const auto& q0 = vertices[indices[second * 3 + 0]].Position;
-            const auto& q1 = vertices[indices[second * 3 + 1]].Position;
-            const auto& q2 = vertices[indices[second * 3 + 2]].Position;
+            const auto& q0 = vertices[secondIndices[0]].Position;
+            const auto& q1 = vertices[secondIndices[1]].Position;
+            const auto& q2 = vertices[secondIndices[2]].Position;
             const float sux = q1.x - q0.x;
             const float suy = q1.y - q0.y;
             const float suz = q1.z - q0.z;
@@ -5306,24 +5271,137 @@ namespace {
             }
 
             XMFLOAT3 center = {};
-            for ( int i = 0; i < 3; ++i ) {
-                center.x += vertices[indices[first * 3 + i]].Position.x;
-                center.y += vertices[indices[first * 3 + i]].Position.y;
-                center.z += vertices[indices[first * 3 + i]].Position.z;
-                center.x += vertices[indices[second * 3 + i]].Position.x;
-                center.y += vertices[indices[second * 3 + i]].Position.y;
-                center.z += vertices[indices[second * 3 + i]].Position.z;
+            for ( auto vertex = allVertices.begin(); vertex != uniqueEnd; ++vertex ) {
+                center.x += vertices[*vertex].Position.x;
+                center.y += vertices[*vertex].Position.y;
+                center.z += vertices[*vertex].Position.z;
             }
-            center.x *= (1.0f / 6.0f);
-            center.y *= (1.0f / 6.0f);
-            center.z *= (1.0f / 6.0f);
+            center.x *= 0.25f;
+            center.y *= 0.25f;
+            center.z *= 0.25f;
 
-            const int cardId = static_cast<int>( info.Cards.size() );
-            info.Cards.push_back( { first, second, 0 } );
-            info.TriangleCardIds[first] = cardId;
-            info.TriangleCardIds[second] = cardId;
-            cardOrder.emplace_back( HashVegetationCardKey( center, first ),
-                static_cast<size_t>( cardId ) );
+            tryAddCard( first, second, center );
+        }
+
+        // -------------------------------------------------------------------------
+        // PASS 2: Position-based quad detection (separate UVs / per-polygon textures)
+        // For unassigned triangles, find pairs that share an edge in 3D space
+        // (matching 3D vertex positions) to form a connected 2-polygon quad card.
+        // -------------------------------------------------------------------------
+        const auto posClose = []( const XMFLOAT3& a, const XMFLOAT3& b ) -> bool {
+            return std::fabs( a.x - b.x ) < 0.05f
+                && std::fabs( a.y - b.y ) < 0.05f
+                && std::fabs( a.z - b.z ) < 0.05f;
+        };
+
+        std::vector<size_t> unassigned;
+        unassigned.reserve( triangleCount );
+        for ( size_t t = 0; t < triangleCount; ++t ) {
+            if ( info.TriangleCardIds[t] == -1 ) {
+                unassigned.push_back( t );
+            }
+        }
+
+        for ( size_t i = 0; i < unassigned.size(); ++i ) {
+            const size_t first = unassigned[i];
+            if ( info.TriangleCardIds[first] != -1 ) {
+                continue;
+            }
+
+            const XMFLOAT3& p0 = vertices[indices[first * 3 + 0]].Position;
+            const XMFLOAT3& p1 = vertices[indices[first * 3 + 1]].Position;
+            const XMFLOAT3& p2 = vertices[indices[first * 3 + 2]].Position;
+            const XMFLOAT3 firstPos[] = { p0, p1, p2 };
+
+            const float ux = p1.x - p0.x, uy = p1.y - p0.y, uz = p1.z - p0.z;
+            const float vx = p2.x - p0.x, vy = p2.y - p0.y, vz = p2.z - p0.z;
+            const float fnx = uy * vz - uz * vy, fny = uz * vx - ux * vz, fnz = ux * vy - uy * vx;
+            const float fnLenSq = fnx * fnx + fny * fny + fnz * fnz;
+            if ( fnLenSq < 0.000001f ) {
+                continue;
+            }
+
+            size_t bestMatch = size_t( -1 );
+            float bestScore = -2.0f;
+            XMFLOAT3 bestCenter = {};
+
+            for ( size_t j = i + 1; j < unassigned.size(); ++j ) {
+                const size_t second = unassigned[j];
+                if ( info.TriangleCardIds[second] != -1 ) {
+                    continue;
+                }
+
+                const XMFLOAT3& q0 = vertices[indices[second * 3 + 0]].Position;
+                const XMFLOAT3& q1 = vertices[indices[second * 3 + 1]].Position;
+                const XMFLOAT3& q2 = vertices[indices[second * 3 + 2]].Position;
+                const XMFLOAT3 secondPos[] = { q0, q1, q2 };
+
+                const float sux = q1.x - q0.x, suy = q1.y - q0.y, suz = q1.z - q0.z;
+                const float svx = q2.x - q0.x, svy = q2.y - q0.y, svz = q2.z - q0.z;
+                const float snx = suy * svz - suz * svy, sny = suz * sux - sux * suz, snz = sux * svy - suy * svx;
+                const float snLenSq = snx * snx + sny * sny + snz * snz;
+                if ( snLenSq < 0.000001f ) {
+                    continue;
+                }
+
+                int sharedVertices = 0;
+                int freeFirst = -1;
+                for ( int a = 0; a < 3; ++a ) {
+                    bool matched = false;
+                    for ( int b = 0; b < 3; ++b ) {
+                        if ( posClose( firstPos[a], secondPos[b] ) ) {
+                            matched = true;
+                            break;
+                        }
+                    }
+                    if ( matched ) {
+                        ++sharedVertices;
+                    } else {
+                        freeFirst = a;
+                    }
+                }
+                if ( sharedVertices != 2 || freeFirst == -1 ) {
+                    continue;
+                }
+
+                int sharedSecond = 0;
+                int freeSecond = -1;
+                for ( int b = 0; b < 3; ++b ) {
+                    bool matched = false;
+                    for ( int a = 0; a < 3; ++a ) {
+                        if ( posClose( secondPos[b], firstPos[a] ) ) {
+                            matched = true;
+                            break;
+                        }
+                    }
+                    if ( matched ) {
+                        ++sharedSecond;
+                    } else {
+                        freeSecond = b;
+                    }
+                }
+                if ( sharedSecond != 2 || freeSecond == -1 ) {
+                    continue;
+                }
+
+                if ( posClose( firstPos[freeFirst], secondPos[freeSecond] ) ) {
+                    continue;
+                }
+
+                const float dotN = (fnx * snx + fny * sny + fnz * snz) / std::sqrt( fnLenSq * snLenSq );
+                if ( dotN > bestScore ) {
+                    bestScore = dotN;
+                    bestMatch = second;
+
+                    bestCenter.x = (firstPos[0].x + firstPos[1].x + firstPos[2].x + secondPos[freeSecond].x) * 0.25f;
+                    bestCenter.y = (firstPos[0].y + firstPos[1].y + firstPos[2].y + secondPos[freeSecond].y) * 0.25f;
+                    bestCenter.z = (firstPos[0].z + firstPos[1].z + firstPos[2].z + secondPos[freeSecond].z) * 0.25f;
+                }
+            }
+
+            if ( bestMatch != size_t( -1 ) ) {
+                tryAddCard( first, bestMatch, bestCenter );
+            }
         }
 
         std::sort( cardOrder.begin(), cardOrder.end(),
