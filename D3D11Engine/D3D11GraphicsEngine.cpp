@@ -5288,7 +5288,7 @@ namespace {
         // For unassigned triangles, find pairs that share an edge in 3D space
         // (matching 3D vertex positions) to form a connected 2-polygon quad card.
         // -------------------------------------------------------------------------
-        const auto posClose = []( const XMFLOAT3& a, const XMFLOAT3& b ) -> bool {
+        const auto posClose = []( const auto& a, const auto& b ) -> bool {
             return std::fabs( a.x - b.x ) < 0.05f
                 && std::fabs( a.y - b.y ) < 0.05f
                 && std::fabs( a.z - b.z ) < 0.05f;
@@ -5308,10 +5308,10 @@ namespace {
                 continue;
             }
 
-            const XMFLOAT3& p0 = vertices[indices[first * 3 + 0]].Position;
-            const XMFLOAT3& p1 = vertices[indices[first * 3 + 1]].Position;
-            const XMFLOAT3& p2 = vertices[indices[first * 3 + 2]].Position;
-            const XMFLOAT3 firstPos[] = { p0, p1, p2 };
+            const auto& p0 = vertices[indices[first * 3 + 0]].Position;
+            const auto& p1 = vertices[indices[first * 3 + 1]].Position;
+            const auto& p2 = vertices[indices[first * 3 + 2]].Position;
+            const auto firstPos = std::array{ p0, p1, p2 };
 
             const float ux = p1.x - p0.x, uy = p1.y - p0.y, uz = p1.z - p0.z;
             const float vx = p2.x - p0.x, vy = p2.y - p0.y, vz = p2.z - p0.z;
@@ -5331,10 +5331,10 @@ namespace {
                     continue;
                 }
 
-                const XMFLOAT3& q0 = vertices[indices[second * 3 + 0]].Position;
-                const XMFLOAT3& q1 = vertices[indices[second * 3 + 1]].Position;
-                const XMFLOAT3& q2 = vertices[indices[second * 3 + 2]].Position;
-                const XMFLOAT3 secondPos[] = { q0, q1, q2 };
+                const auto& q0 = vertices[indices[second * 3 + 0]].Position;
+                const auto& q1 = vertices[indices[second * 3 + 1]].Position;
+                const auto& q2 = vertices[indices[second * 3 + 2]].Position;
+                const auto secondPos = std::array{ q0, q1, q2 };
 
                 const float sux = q1.x - q0.x, suy = q1.y - q0.y, suz = q1.z - q0.z;
                 const float svx = q2.x - q0.x, svy = q2.y - q0.y, svz = q2.z - q0.z;

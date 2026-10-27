@@ -2579,3 +2579,5 @@
   - *Zwei-Pass-Quad-Erkennung (Pass 1 Index-basiert, Pass 2 Positions-basiert):*
     - **Pass 1 (Quads mit durchgehender Textur / shared Index-Edge):** Exakte, bewaehrte Index-Puffer-Kopplung aus Build 297 mit praeziser sharedVertexCount <= 2 Toleranz. Alle Standard-Grasbueschel (NW_NATURE_GRASSGROUP*, OW_NATURE_BUSH*, OW_GRASS_WINTER*, NW_NATURE_WATERGRASS_56P*, NW_NATG5*) werden zu 100 % sofort als Quads erkannt.
     - **Pass 2 (Quads mit separater Texturierung pro Polygon / separate UV-Wedges):** Fuer unzugeordnete Dreiecke gleicht der Renderer die 3D-Positionen der Kanten ab. Teilen sich zwei Polygone im 3D-Raum genau 2 Vertices (eine gemeinsame Diagonale/Kante) und spannen 4 Eckpunkte auf, werden sie unabhaengig von abweichenden UV- oder Normalenwerten zuverlaessig als ein zusammenhaengendes 2-Dreiecks-Quad gebuendelt und gemeinsam gecullt.
+
+- Korrekturpush: C2440 Konvertierungsfehler 'const float3' nach 'const DirectX::XMFLOAT3&' in AnalyzeVegetationCards fuer G1-Builds behoben durch Verwendung von const auto& und generischem posClose (D3D11GraphicsEngine.cpp).
