@@ -5489,7 +5489,7 @@ namespace {
                     const float fnx = uy * vz - uz * vy, fny = uz * vx - ux * vz, fnz = ux * vy - uy * vx;
                     const float fnLenSq = fnx * fnx + fny * fny + fnz * fnz;
                     if ( fnLenSq >= 0.000001f ) {
-                        unassigned.push_back( { mi, t, { p0, p1, p2 }, fnx, fny, fnz, fnLenSq } );
+                        unassigned.push_back( { mi, t, { XMFLOAT3{ p0.x, p0.y, p0.z }, XMFLOAT3{ p1.x, p1.y, p1.z }, XMFLOAT3{ p2.x, p2.y, p2.z } }, fnx, fny, fnz, fnLenSq } );
                     }
                 }
             }

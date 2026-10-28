@@ -2604,3 +2604,5 @@
       - Graeser und Vegetations-Cards erzwingen im Schattenpass nun ausnahmslos Alpha-Testing (`bindTexture = true`, `isAlpha = true`), ungebundene Festkoerper-Silhouetten sind damit restlos ausgeschlossen.
       - Vegetations-Schatten verwenden direkt den primaeren Indexpuffer (`MeshIndexBuffer`) und dieselbe Culling-Variante (`VegetationCardCull`) wie der Hauptpass, wodurch Geometrie- und Schatten-Culling bitgenau hand in hand gehen.
       - Ausschluss von Vegetation aus der Kaskaden-LOD-Ersetzung (`useShadowLod && !isVegetation`).
+
+- Korrekturpush: C2665 Konvertierungsfehler 'const float3' nach 'DirectX::XMFLOAT3' in AnalyzeVisualVegetationCards fuer G1-Builds behoben (D3D11GraphicsEngine.cpp).
