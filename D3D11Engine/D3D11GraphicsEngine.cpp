@@ -5093,7 +5093,7 @@ namespace {
             ? static_cast<unsigned int>( mesh->ShadowLodIndices.size() ) : 0u;
     }
 
-    uint64_t HashVegetationCardKey( const XMFLOAT3& center, size_t firstTriangle ) {
+    uint64_t HashVegetationCardKey( const XMFLOAT3& center ) {
         // Quantization keeps the order stable when a mesh is loaded through
         // slightly different floating-point paths.  The integer mix spreads
         // retained cards over the whole group instead of keeping the first
@@ -5103,11 +5103,11 @@ namespace {
             return static_cast<uint32_t>( quantized );
         };
         uint64_t hash = 1469598103934665603ull;
-        const uint64_t triangleKey = static_cast<uint64_t>( firstTriangle );
+
         const uint32_t values[] = {
-            quantize( center.x ), quantize( center.y ), quantize( center.z ),
-            static_cast<uint32_t>( triangleKey ),
-            static_cast<uint32_t>( triangleKey >> 32 )
+            quantize( center.x ), quantize( center.y ), quantize( center.z )
+
+
         };
         for ( uint32_t value : values ) {
             hash ^= value;
@@ -5183,10 +5183,10 @@ namespace {
 
         const auto tryAddCard = [&]( size_t first, size_t second, const XMFLOAT3& center ) {
             const int cardId = static_cast<int>( info.Cards.size() );
-            info.Cards.push_back( { first, second, 0 } );
+            info.Cards.push_back( { first, second, 0, center } );
             info.TriangleCardIds[first] = cardId;
             info.TriangleCardIds[second] = cardId;
-            cardOrder.emplace_back( HashVegetationCardKey( center, first ),
+            cardOrder.emplace_back( HashVegetationCardKey( center ),
                 static_cast<size_t>( cardId ) );
         };
 
@@ -5422,6 +5422,233 @@ namespace {
     }
 }
 
+namespace {
+    void AnalyzeVisualVegetationCards( MeshVisualInfo* visual ) {
+        if ( !visual ) {
+            return;
+        }
+
+        std::vector<MeshInfo*> submeshes;
+        for ( auto const& [_, meshes] : visual->MeshesByTexture ) {
+            for ( MeshInfo* mi : meshes ) {
+                if ( mi && mi->PreviousMorphPositions.empty()
+                    && !mi->Vertices.empty() && !mi->Indices.empty()
+                    && mi->Indices.size() % 3 == 0 ) {
+                    if ( std::find( submeshes.begin(), submeshes.end(), mi ) == submeshes.end() ) {
+                        submeshes.push_back( mi );
+                    }
+                }
+            }
+        }
+        if ( submeshes.empty() ) {
+            return;
+        }
+
+        bool anyUnanalyzed = false;
+        for ( MeshInfo* mi : submeshes ) {
+            if ( !mi->VegetationCardCull.AnalysisAttempted ) {
+                anyUnanalyzed = true;
+                break;
+            }
+        }
+        if ( !anyUnanalyzed ) {
+            return;
+        }
+
+        // PASS 1 & 2 per submesh
+        for ( MeshInfo* mi : submeshes ) {
+            AnalyzeVegetationCards( mi->Vertices, mi->Indices, mi->VegetationCardCull );
+        }
+
+        // PASS 3: Cross-mesh position-based quad detection for quads textured per polygon
+        // (where polygon 0 is in Mesh A and polygon 1 is in Mesh B)
+        const auto posClose = []( const auto& a, const auto& b ) -> bool {
+            return std::fabs( a.x - b.x ) < 0.05f
+                && std::fabs( a.y - b.y ) < 0.05f
+                && std::fabs( a.z - b.z ) < 0.05f;
+        };
+
+        struct UnassignedTri {
+            MeshInfo* Mesh = nullptr;
+            size_t Triangle = 0;
+            std::array<XMFLOAT3, 3> Pos;
+            float fnx = 0.0f, fny = 0.0f, fnz = 0.0f;
+            float fnLenSq = 0.0f;
+        };
+
+        std::vector<UnassignedTri> unassigned;
+        for ( MeshInfo* mi : submeshes ) {
+            const size_t triCount = mi->Indices.size() / 3;
+            for ( size_t t = 0; t < triCount; ++t ) {
+                if ( mi->VegetationCardCull.TriangleCardIds[t] == -1 ) {
+                    const auto& p0 = mi->Vertices[mi->Indices[t * 3 + 0]].Position;
+                    const auto& p1 = mi->Vertices[mi->Indices[t * 3 + 1]].Position;
+                    const auto& p2 = mi->Vertices[mi->Indices[t * 3 + 2]].Position;
+                    const float ux = p1.x - p0.x, uy = p1.y - p0.y, uz = p1.z - p0.z;
+                    const float vx = p2.x - p0.x, vy = p2.y - p0.y, vz = p2.z - p0.z;
+                    const float fnx = uy * vz - uz * vy, fny = uz * vx - ux * vz, fnz = ux * vy - uy * vx;
+                    const float fnLenSq = fnx * fnx + fny * fny + fnz * fnz;
+                    if ( fnLenSq >= 0.000001f ) {
+                        unassigned.push_back( { mi, t, { p0, p1, p2 }, fnx, fny, fnz, fnLenSq } );
+                    }
+                }
+            }
+        }
+
+        for ( size_t i = 0; i < unassigned.size(); ++i ) {
+            auto& triA = unassigned[i];
+            if ( triA.Mesh->VegetationCardCull.TriangleCardIds[triA.Triangle] != -1 ) {
+                continue;
+            }
+
+            size_t bestMatch = size_t( -1 );
+            float bestScore = -2.0f;
+            XMFLOAT3 bestCenter = {};
+
+            for ( size_t j = i + 1; j < unassigned.size(); ++j ) {
+                auto& triB = unassigned[j];
+                if ( triA.Mesh == triB.Mesh ) {
+                    continue; // Must be across different submeshes
+                }
+                if ( triB.Mesh->VegetationCardCull.TriangleCardIds[triB.Triangle] != -1 ) {
+                    continue;
+                }
+
+                int sharedVertices = 0;
+                int freeFirst = -1;
+                for ( int a = 0; a < 3; ++a ) {
+                    bool matched = false;
+                    for ( int b = 0; b < 3; ++b ) {
+                        if ( posClose( triA.Pos[a], triB.Pos[b] ) ) {
+                            matched = true;
+                            break;
+                        }
+                    }
+                    if ( matched ) {
+                        ++sharedVertices;
+                    } else {
+                        freeFirst = a;
+                    }
+                }
+                if ( sharedVertices != 2 || freeFirst == -1 ) {
+                    continue;
+                }
+
+                int sharedSecond = 0;
+                int freeSecond = -1;
+                for ( int b = 0; b < 3; ++b ) {
+                    bool matched = false;
+                    for ( int a = 0; a < 3; ++a ) {
+                        if ( posClose( triB.Pos[b], triA.Pos[a] ) ) {
+                            matched = true;
+                            break;
+                        }
+                    }
+                    if ( matched ) {
+                        ++sharedSecond;
+                    } else {
+                        freeSecond = b;
+                    }
+                }
+                if ( sharedSecond != 2 || freeSecond == -1 ) {
+                    continue;
+                }
+
+                if ( posClose( triA.Pos[freeFirst], triB.Pos[freeSecond] ) ) {
+                    continue;
+                }
+
+                const float dotN = (triA.fnx * triB.fnx + triA.fny * triB.fny + triA.fnz * triB.fnz)
+                    / std::sqrt( triA.fnLenSq * triB.fnLenSq );
+                if ( dotN > bestScore ) {
+                    bestScore = dotN;
+                    bestMatch = j;
+                    bestCenter.x = (triA.Pos[0].x + triA.Pos[1].x + triA.Pos[2].x + triB.Pos[freeSecond].x) * 0.25f;
+                    bestCenter.y = (triA.Pos[0].y + triA.Pos[1].y + triA.Pos[2].y + triB.Pos[freeSecond].y) * 0.25f;
+                    bestCenter.z = (triA.Pos[0].z + triA.Pos[1].z + triA.Pos[2].z + triB.Pos[freeSecond].z) * 0.25f;
+                }
+            }
+
+            if ( bestMatch != size_t( -1 ) ) {
+                auto& triB = unassigned[bestMatch];
+                const int cardIdA = static_cast<int>( triA.Mesh->VegetationCardCull.Cards.size() );
+                triA.Mesh->VegetationCardCull.Cards.push_back( { triA.Triangle, triA.Triangle, 0, bestCenter } );
+                triA.Mesh->VegetationCardCull.TriangleCardIds[triA.Triangle] = cardIdA;
+
+                const int cardIdB = static_cast<int>( triB.Mesh->VegetationCardCull.Cards.size() );
+                triB.Mesh->VegetationCardCull.Cards.push_back( { triB.Triangle, triB.Triangle, 0, bestCenter } );
+                triB.Mesh->VegetationCardCull.TriangleCardIds[triB.Triangle] = cardIdB;
+            }
+        }
+
+        // Global visual card ranking:
+        // Group unique 3D cards across all submeshes and assign synchronized SelectionRanks
+        struct VisualCardGroup {
+            XMFLOAT3 Center;
+            uint64_t Hash;
+            std::vector<std::pair<MeshInfo*, size_t>> CardRefs;
+        };
+        std::vector<VisualCardGroup> visualCards;
+
+        for ( MeshInfo* mi : submeshes ) {
+            for ( size_t c = 0; c < mi->VegetationCardCull.Cards.size(); ++c ) {
+                const auto& card = mi->VegetationCardCull.Cards[c];
+                bool merged = false;
+                for ( auto& group : visualCards ) {
+                    bool meshAlreadyInGroup = false;
+                    for ( const auto& ref : group.CardRefs ) {
+                        if ( ref.first == mi ) {
+                            meshAlreadyInGroup = true;
+                            break;
+                        }
+                    }
+                    if ( !meshAlreadyInGroup && posClose( group.Center, card.Center ) ) {
+                        group.CardRefs.push_back( { mi, c } );
+                        merged = true;
+                        break;
+                    }
+                }
+                if ( !merged ) {
+                    visualCards.push_back( { card.Center, HashVegetationCardKey( card.Center ), { { mi, c } } } );
+                }
+            }
+        }
+
+        const size_t totalVisualCards = visualCards.size();
+        if ( totalVisualCards == 0 ) {
+            return;
+        }
+
+        std::vector<size_t> sortOrder( totalVisualCards );
+        for ( size_t i = 0; i < totalVisualCards; ++i ) {
+            sortOrder[i] = i;
+        }
+        std::sort( sortOrder.begin(), sortOrder.end(), [&visualCards]( size_t a, size_t b ) {
+            if ( visualCards[a].Hash != visualCards[b].Hash ) {
+                return visualCards[a].Hash < visualCards[b].Hash;
+            }
+            if ( visualCards[a].Center.x != visualCards[b].Center.x ) {
+                return visualCards[a].Center.x < visualCards[b].Center.x;
+            }
+            if ( visualCards[a].Center.y != visualCards[b].Center.y ) {
+                return visualCards[a].Center.y < visualCards[b].Center.y;
+            }
+            return visualCards[a].Center.z < visualCards[b].Center.z;
+        } );
+
+        for ( size_t rank = 0; rank < totalVisualCards; ++rank ) {
+            const auto& group = visualCards[sortOrder[rank]];
+            for ( const auto& ref : group.CardRefs ) {
+                ref.first->VegetationCardCull.Cards[ref.second].SelectionRank = rank;
+            }
+        }
+
+        for ( MeshInfo* mi : submeshes ) {
+            mi->VegetationCardCull.TotalVisualCards = totalVisualCards;
+        }
+    }
+}
+
 bool D3D11GraphicsEngine::GetVegetationCardCullDraw( MeshInfo* mesh,
     bool shadowIndices, D3D11VertexBuffer*& indexBuffer,
     unsigned int& indexCount ) {
@@ -5459,10 +5686,10 @@ bool D3D11GraphicsEngine::GetVegetationCardCullDraw( MeshInfo* mesh,
         info.BuiltLevel = level;
     }
 
-    const size_t cardCount = info.Cards.size();
-    const size_t keepCount = std::min( cardCount,
-        (cardCount * static_cast<size_t>( level ) + 3u) / 4u );
-    if ( keepCount >= cardCount ) {
+    const size_t totalCards = info.TotalVisualCards > 0 ? info.TotalVisualCards : info.Cards.size();
+    const size_t keepCount = std::min( totalCards,
+        (totalCards * static_cast<size_t>( level ) + 3u) / 4u );
+    if ( keepCount >= totalCards ) {
         return false;
     }
 
@@ -8047,6 +8274,9 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
             const bool grassDetailsVisual =
                 grassDetailsCulling
                 && IsGrassDetailsCullVisual( vobInfo->VisualInfo->VisualName );
+            if ( grassDetailsVisual ) {
+                AnalyzeVisualVegetationCards( reinterpret_cast<MeshVisualInfo*>( vobInfo->VisualInfo ) );
+            }
 
             // Draw the vob
             for ( auto const& materialMesh : vobInfo->VisualInfo->Meshes ) {
@@ -8055,7 +8285,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
                     zCTexture* tex = materialMesh.first->GetTexture();
                     MyDirectDrawSurface7* surface = nullptr;
                     D3D11Texture* engineTex = nullptr;
-                    if ( tex->HasAlphaChannel()
+                    if ( (grassDetailsVisual || tex->HasAlphaChannel())
                         && tex->CacheIn( 0.6f ) == zRES_CACHED_IN && alphaRef > 0.0f
                         && ( surface = tex->GetSurface() ) != nullptr
                         && ( engineTex = surface->GetEngineTexture() ) != nullptr ) {
@@ -8084,12 +8314,12 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
                 }
                 for ( auto const& meshInfo : materialMesh.second ) {
                     D3D11VertexBuffer* drawIndexBuffer =
-                        GetShadowAwareIndexBuffer( meshInfo, isAlpha );
+                        grassDetailsVisual ? meshInfo->MeshIndexBuffer : GetShadowAwareIndexBuffer( meshInfo, isAlpha );
                     unsigned int drawIndexCount =
-                        GetShadowAwareIndexCount( meshInfo, isAlpha );
+                        grassDetailsVisual ? static_cast<unsigned int>( meshInfo->Indices.size() ) : GetShadowAwareIndexCount( meshInfo, isAlpha );
                     const bool grassDetailsCull = grassDetailsVisual
                         && GetVegetationCardCullDraw(
-                            meshInfo, !isAlpha, drawIndexBuffer, drawIndexCount );
+                            meshInfo, false, drawIndexBuffer, drawIndexCount );
                     if ( grassDetailsCull && drawIndexCount == 0 ) {
                         continue;
                     }
@@ -8475,6 +8705,9 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
             const bool grassDetailsVisual =
                 grassDetailsCulling
                 && IsGrassDetailsCullVisual( vobInfo->VisualInfo->VisualName );
+            if ( grassDetailsVisual ) {
+                AnalyzeVisualVegetationCards( reinterpret_cast<MeshVisualInfo*>( vobInfo->VisualInfo ) );
+            }
 
             // Draw the vob1
             for ( auto const& materialMesh : vobInfo->VisualInfo->Meshes ) {
@@ -8483,7 +8716,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
                     zCTexture* tex = materialMesh.first->GetTexture();
                     MyDirectDrawSurface7* surface = nullptr;
                     D3D11Texture* engineTex = nullptr;
-                    if ( tex->HasAlphaChannel()
+                    if ( (grassDetailsVisual || tex->HasAlphaChannel())
                         && tex->CacheIn( 0.6f ) == zRES_CACHED_IN && alphaRef > 0.0f
                         && ( surface = tex->GetSurface() ) != nullptr
                         && ( engineTex = surface->GetEngineTexture() ) != nullptr ) {
@@ -8512,12 +8745,12 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
                 }
                 for ( auto const& meshInfo : materialMesh.second ) {
                     D3D11VertexBuffer* drawIndexBuffer =
-                        GetShadowAwareIndexBuffer( meshInfo, isAlpha );
+                        grassDetailsVisual ? meshInfo->MeshIndexBuffer : GetShadowAwareIndexBuffer( meshInfo, isAlpha );
                     unsigned int drawIndexCount =
-                        GetShadowAwareIndexCount( meshInfo, isAlpha );
+                        grassDetailsVisual ? static_cast<unsigned int>( meshInfo->Indices.size() ) : GetShadowAwareIndexCount( meshInfo, isAlpha );
                     const bool grassDetailsCull = grassDetailsVisual
                         && GetVegetationCardCullDraw(
-                            meshInfo, !isAlpha, drawIndexBuffer, drawIndexCount );
+                            meshInfo, false, drawIndexBuffer, drawIndexCount );
                     if ( grassDetailsCull && drawIndexCount == 0 ) {
                         continue;
                     }
@@ -9163,6 +9396,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
             bool visualHasShadowCards = false;
             if ( shadowVegetationCulling
                 && IsGrassDetailsCullVisual( visual->VisualName ) ) {
+                AnalyzeVisualVegetationCards( visual );
                 for ( const auto& [_, meshes] : visual->MeshesByTexture ) {
                     for ( MeshInfo* mesh : meshes ) {
                         if ( !mesh || !mesh->PreviousMorphPositions.empty() ) continue;
@@ -9324,8 +9558,10 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
                 continue;
             }
 
+            const bool isVegetation = shadowBatch->VegetationCardCull
+                || (staticMeshVisual && IsGrassDetailsCullVisual( staticMeshVisual->VisualName ));
             bool bindTexture = tx
-                && (indoorWindowGlass || tx->HasAlphaChannel() || colorWritesEnabled || meshKey.Material->HasAlphaTest());
+                && (isVegetation || indoorWindowGlass || tx->HasAlphaChannel() || colorWritesEnabled || meshKey.Material->HasAlphaTest());
             const bool isAlpha = bindTexture;
 
             // Bind texture
@@ -9368,7 +9604,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
 
             MeshInfo* mi = meshInfo;
             const bool useShadowLod = params.CascadeIndex >= 2
-                && !isAlpha && GetShadowLodIndexBuffer( mi ) != nullptr;
+                && !isAlpha && !isVegetation && GetShadowLodIndexBuffer( mi ) != nullptr;
             ID3D11Buffer* wantedShadowInstanceBuffer =
                 shadowInstancingBuffer->GetVertexBuffer().Get();
             if ( wantedShadowInstanceBuffer && wantedShadowInstanceBuffer != lastShadowInstanceBuffer ) {
@@ -9391,15 +9627,15 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
             unsigned int numIndices = 0;
             bool vegetationCardCull = false;
             if ( wantsVegetationCardCull ) {
-                ib = GetShadowAwareIndexBuffer( mi, isAlpha );
-                numIndices = GetShadowAwareIndexCount( mi, isAlpha );
+                ib = mi->MeshIndexBuffer;
+                numIndices = static_cast<unsigned int>( mi->Indices.size() );
                 vegetationCardCull = GetVegetationCardCullDraw(
-                    mi, !isAlpha, ib, numIndices );
+                    mi, false, ib, numIndices );
             }
             if ( !vegetationCardCull ) {
-                ib = useShadowLod ? mi->MeshShadowLodIndexBuffer
+                ib = (useShadowLod && !isVegetation) ? mi->MeshShadowLodIndexBuffer
                     : GetShadowAwareIndexBuffer( mi, isAlpha );
-                numIndices = useShadowLod
+                numIndices = (useShadowLod && !isVegetation)
                     ? GetShadowLodIndexCount( mi )
                     : GetShadowAwareIndexCount( mi, isAlpha );
             }
@@ -9836,6 +10072,7 @@ XRESULT D3D11GraphicsEngine::DrawVOBsInstanced() {
                         bool vegetationVisualHasCards = false;
                         if ( vegetationCullingEnabled
                             && IsGrassDetailsCullVisual( smv->VisualName ) ) {
+                            AnalyzeVisualVegetationCards( smv );
                             for ( const auto& [_, meshes] : smv->MeshesByTexture ) {
                                 for ( MeshInfo* mesh : meshes ) {
                                     if ( !mesh || !mesh->PreviousMorphPositions.empty()

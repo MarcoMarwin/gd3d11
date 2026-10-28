@@ -104,6 +104,7 @@ struct VegetationCardCullCard {
     size_t FirstTriangle = 0;
     size_t SecondTriangle = 0;
     size_t SelectionRank = 0;
+    XMFLOAT3 Center = {};
 };
 
 struct VegetationCardCullVariant {
@@ -115,6 +116,7 @@ struct VegetationCardCullVariant {
 struct VegetationCardCullInfo {
     bool AnalysisAttempted = false;
     int BuiltLevel = -1;
+    size_t TotalVisualCards = 0;
     std::vector<int> TriangleCardIds;
     std::vector<VegetationCardCullCard> Cards;
     VegetationCardCullVariant Variant;
