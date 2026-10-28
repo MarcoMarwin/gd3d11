@@ -291,7 +291,12 @@ namespace
         return name;
     }
 
-    bool IsGrassDetailsCullStem( const std::string& stem ) {
+    // -------------------------------------------------------------------------
+    // Vegetation classification: Grass & Korn
+    // -------------------------------------------------------------------------
+
+    // Grass & low bushes: culled by F11 Grass Details slider, backlit by SSS, shears in wind.
+    bool IsGrass( const std::string& stem ) {
         static constexpr const char* grassMarkers[] = {
             "NW_NATURE_GRASSGROUP",
             "OW_NATURE_BUSH_02",
@@ -308,19 +313,13 @@ namespace
         return false;
     }
 
-    bool IsGrassDetailsCullVisual( const std::string& visualName ) {
-        const std::string stem = NormalizeVisualStemForMarker( visualName );
-        return IsGrassDetailsCullStem( stem );
-    }
-
-    // Crops and ferns that receive two-sided backlighting / SSS, but must remain
-    // protected from grass detail card culling to avoid thinning farm fields or ferns.
-    bool IsProtectedBacklitVegetationStem( const std::string& stem ) {
-        static constexpr const char* protectedMarkers[] = {
-            "NW_NATURE_PLANT_03",
-            "NW_KORN"
+    // Wheat / grain crops (farm fields): backlit by SSS, shears in wind, protected from culling.
+    bool IsKorn( const std::string& stem ) {
+        static constexpr const char* kornMarkers[] = {
+            "NW_KORN",
+            "NW_NATURE_PLANT_03"
         };
-        for ( const char* marker : protectedMarkers ) {
+        for ( const char* marker : kornMarkers ) {
             if ( stem.rfind( marker, 0 ) == 0 ) {
                 return true;
             }
@@ -328,11 +327,23 @@ namespace
         return false;
     }
 
-    // Two-sided backlit vegetation family for SSS and transmission lighting:
-    // includes both cullable grass/bushes and protected crops/ferns.
+    // Visual-level feature evaluators:
+    // 1. Grass Details culling: only true grass & low bushes are culled (farm fields stay intact).
+    bool IsGrassDetailsCullVisual( const std::string& visualName ) {
+        const std::string stem = NormalizeVisualStemForMarker( visualName );
+        return IsGrass( stem );
+    }
+
+    // 2. SSS (two-sided backlight transmission): both grass and wheat glow translucently in sunlight.
     bool IsTwoSidedBacklitVegetationVisual( const std::string& visualName ) {
         const std::string stem = NormalizeVisualStemForMarker( visualName );
-        return IsGrassDetailsCullStem( stem ) || IsProtectedBacklitVegetationStem( stem );
+        return IsGrass( stem ) || IsKorn( stem );
+    }
+
+    // 3. Wind physics: both grass and wheat anchor to the terrain ground polygon and shear elastisch.
+    bool IsGrassWindVisual( const std::string& visualName ) {
+        const std::string stem = NormalizeVisualStemForMarker( visualName );
+        return IsGrass( stem ) || IsKorn( stem );
     }
 
     bool IsWindowGlassVisual( const std::string& visualName ) {
@@ -507,12 +518,6 @@ namespace
             || stem.find( "WASSERFALL" ) != std::string::npos;
     }
 
-    bool IsGrassWindVisual( const std::string& visualName ) {
-        const std::string stem = NormalizeVisualStemForMarker( visualName );
-        return stem.find( "GRASS" ) != std::string::npos
-            || stem.find( "KORN" ) != std::string::npos
-            || stem.rfind( "NW_NATG5", 0 ) == 0;
-    }
 
     void FillWaterMaterialInfo( WaterMaterialInfoConstantBuffer& wmcb, zCTexture* texture ) {
         const WorldInfo* world = Engine::GAPI->GetLoadedWorldInfo();

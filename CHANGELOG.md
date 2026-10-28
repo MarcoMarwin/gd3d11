@@ -2581,3 +2581,13 @@
     - **Pass 2 (Quads mit separater Texturierung pro Polygon / separate UV-Wedges):** Fuer unzugeordnete Dreiecke gleicht der Renderer die 3D-Positionen der Kanten ab. Teilen sich zwei Polygone im 3D-Raum genau 2 Vertices (eine gemeinsame Diagonale/Kante) und spannen 4 Eckpunkte auf, werden sie unabhaengig von abweichenden UV- oder Normalenwerten zuverlaessig als ein zusammenhaengendes 2-Dreiecks-Quad gebuendelt und gemeinsam gecullt.
 
 - Korrekturpush: C2440 Konvertierungsfehler 'const float3' nach 'const DirectX::XMFLOAT3&' in AnalyzeVegetationCards fuer G1-Builds behoben durch Verwendung von const auto& und generischem posClose (D3D11GraphicsEngine.cpp).
+
+- **Build 300: Vereinheitlichte Single-Source-of-Truth fuer Vegetations-Klassifizierung (Gras & Korn) in Culling, SSS & Wind-Physik (D3D11GraphicsEngine.cpp):**
+  - *Zwei zentrale botanische Gruppen (IsGrass & IsKorn):* Die verstreuten und fehleranfaelligen Einzellisten wurden durch zwei praezise Prefix-Whitelists ersetzt:
+    - **IsGrass (Graeser & Bodengestruepp):** `NW_NATURE_GRASSGROUP*`, `OW_NATURE_BUSH_02*`, `OW_NATURE_BUSH_03*`, `OW_GRASS_WINTER*`, `NW_NATURE_WATERGRASS_56P*` und `NW_NATG5*`.
+    - **IsKorn (Getreidefelder):** `NW_KORN*` und `NW_NATURE_PLANT_03*`.
+  - *Konsistente Verdrahtung aller Subsysteme:*
+    - **Grass Details Culling:** Duennt bei F11 ausschliesslich `IsGrass` (Graeser & Bodengestruepp) aus. Kornfelder bleiben auf Farmen (Onar, Sekob etc.) zu 100 % dicht stehen und werden niemals ausgeduennt.
+    - **Subsurface Scattering (SSS / Transluzenz):** Sowohl `IsGrass` als auch `IsKorn` erhalten zweiseitige Gegenlicht-Lichtdurchlaessigkeit im Sonnenlicht (`materialClassMarker = -2.0f`).
+    - **Gras-Wind-Physik:** Sowohl `IsGrass` als auch `IsKorn` erhalten das elastische Boden-Scherungsprofil (`GrassShear = 1.0f`) mit Bodenverankerung am Gothic-Terrainpolygon (`WindGroundPlane`), sofern im Welten-Spacer Wind aktiv ist.
+  - *Artefakt-Schutz & Code-Hygiene:* Lose Teilstring-Suchen wurden restlos entfernt; Bodenpfade (z. B. `NW_SEQ_GRASSPATH_01_XL`), Decals und Steinflaechen sind damit zu 100 % immun gegen versehentliches Culling oder SSS-Fehlfarben. Die 180 Zeilen tiefer isoliert liegende Alt-Funktion zwischen den Wasser-Routinen wurde restlos bereinigt.
