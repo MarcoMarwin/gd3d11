@@ -2619,3 +2619,5 @@
   - *Atmosphaerischer Regenschleier - Nahbereichs- & Innenraum-Schutz (PS_PFX_Composition.hlsl, PS_PFX_Heightfog.hlsl):*
     - **Hintergrund:** Bei aktivem Regen legte der Heightfog- und Composition-Pass einen konstanten Grundschleier ueber die gesamte Szene, was auch in Innenraeumen und im Nahbereich zu Kontrastverlust und milchigem Schwarz fuehrte.
     - **Loesung:** Dynamischer Distanz-Fade (rainVeilDistance = smoothstep(800.0f, 3500.0f, rainDistance)) blendet den Regenschleier im Nahbereich unter 8 Metern auf exakt 0.0 aus. Innenraeume behalten tiefes Schwarz und vollen Kontrast, waehrend der atmosphaerische Regendunst im Aussenbereich und am Horizont ab 35 Metern voll erhalten bleibt.
+
+- Korrekturpush: C2039 Fehler 'objectName' kein Member von 'zCMaterial' in BindUntexturedSkeletalMaterial fuer G1-Builds durch mat->__GetName() behoben (D3D11GraphicsEngine.cpp).

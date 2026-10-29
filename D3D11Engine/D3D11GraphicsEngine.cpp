@@ -3555,7 +3555,7 @@ bool D3D11GraphicsEngine::BindUntexturedSkeletalMaterial( zCMaterial* mat, Skele
         }
     }
     if ( mat ) {
-        const char* matName = mat->objectName.ToChar();
+        const char* matName = mat->__GetName().ToChar();
         if ( matName && *matName ) {
             if ( stringContainsCI( matName, "PIR" ) || stringContainsCI( matName, "HAT" ) || stringContainsCI( matName, "HUT" ) ) {
                 isPirateHat = true;
