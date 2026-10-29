@@ -148,7 +148,9 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	float3 rainVeilColor = lerp(HF_RainFogColor, nightRainVeilColor, nightTimeBlend);
 	float reducedRainFogOpacity = saturate(rainFog) * 0.75f;
 	float rainVeilBase = lerp(0.040f, 0.17f, nightTimeBlend);
-	float rainFogOpacity = max(reducedRainFogOpacity, rainVeilBase) * activeWeatherFog;
+	float rainVeilDistance = lerp(smoothstep(800.0f, 3500.0f, worldFogGeometryDistance), 1.0f, skyPixel);
+	float effectiveRainVeilBase = rainVeilBase * rainVeilDistance;
+	float rainFogOpacity = max(reducedRainFogOpacity, effectiveRainVeilBase) * activeWeatherFog;
 	float worldFogEventPresent = step(0.0001f, HF_FogOverride);
 	float rainFogPresent = step(0.0001f, activeWeatherFog);
 	float worldFogReferenceDistance = max(lerp(

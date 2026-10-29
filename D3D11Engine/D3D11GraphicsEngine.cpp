@@ -3515,6 +3515,106 @@ bool D3D11GraphicsEngine::BindTextureNRFX( zCTexture* tex, bool bindShader, bool
     return true;
 }
 
+D3D11Texture* D3D11GraphicsEngine::GetSolidColorTexture( uint32_t bgraColor ) {
+    static std::unordered_map<uint32_t, std::unique_ptr<D3D11Texture>> s_solidColorTextures;
+    auto it = s_solidColorTextures.find( bgraColor );
+    if ( it != s_solidColorTextures.end() ) {
+        return it->second.get();
+    }
+    auto tex = std::make_unique<D3D11Texture>();
+    char nameBuf[64];
+    sprintf_s( nameBuf, "SOLID_COLOR_0x%08X.static-memory", bgraColor );
+    if ( tex->Init( { 1, 1 }, D3D11Texture::ETextureFormat::TF_B8G8R8A8, 1, &bgraColor, nameBuf ) != XR_SUCCESS ) {
+        return GetWhiteTexture();
+    }
+    D3D11Texture* raw = tex.get();
+    s_solidColorTextures.emplace( bgraColor, std::move( tex ) );
+    return raw;
+}
+
+bool D3D11GraphicsEngine::BindUntexturedSkeletalMaterial( zCMaterial* mat, SkeletalVobInfo* vi, float materialClassMarker, bool bindShader ) {
+    uint32_t bgraColor = 0xFF242426; // Authentic dark charcoal leather fallback (RGB: 36, 36, 38)
+    bool isPirateHat = false;
+
+    auto stringContainsCI = []( std::string_view haystack, std::string_view needle ) -> bool {
+        if ( needle.empty() || haystack.size() < needle.size() ) return false;
+        auto it = std::search(
+            haystack.begin(), haystack.end(),
+            needle.begin(), needle.end(),
+            []( char c1, char c2 ) {
+                return std::tolower( static_cast<unsigned char>( c1 ) ) == std::tolower( static_cast<unsigned char>( c2 ) );
+            }
+        );
+        return it != haystack.end();
+    };
+
+    if ( vi && vi->VisualInfo ) {
+        const std::string& visName = vi->VisualInfo->VisualName;
+        if ( stringContainsCI( visName, "PIR" ) ) {
+            isPirateHat = true;
+        }
+    }
+    if ( mat ) {
+        const char* matName = mat->objectName.ToChar();
+        if ( matName && *matName ) {
+            if ( stringContainsCI( matName, "PIR" ) || stringContainsCI( matName, "HAT" ) || stringContainsCI( matName, "HUT" ) ) {
+                isPirateHat = true;
+            }
+        }
+    }
+
+    if ( !isPirateHat && mat ) {
+        uint32_t matColor = mat->GetColor();
+        uint32_t rgb = matColor & 0x00FFFFFF;
+        if ( rgb != 0 && rgb != 0x00FFFFFF ) {
+            bgraColor = matColor | 0xFF000000;
+        }
+    }
+
+    D3D11Texture* solidTex = GetSolidColorTexture( bgraColor );
+    if ( !solidTex || !solidTex->GetShaderResourceView().Get() ) {
+        solidTex = GetWhiteTexture();
+    }
+    if ( !solidTex || !solidTex->GetShaderResourceView().Get() ) {
+        return false;
+    }
+
+    if ( bindShader ) {
+        const bool linZ = (Engine::GAPI->GetRendererState().GraphicsState.FF_GSwitches & GSWITCH_LINEAR_DEPTH) != 0;
+        SetActivePixelShader( linZ ? PShaderID::PS_LinDepth : PShaderID::PS_Diffuse );
+        if ( ActivePS ) {
+            ActivePS->Apply();
+        }
+    }
+
+    MaterialInfo::Buffer materialBuffer = {};
+    materialBuffer.SpecularIntensity = 0.05f; // subtle leather specular highlight
+    materialBuffer.SpecularPower = 20.0f;     // soft leather roughness
+    materialBuffer.NormalmapStrength = 0.0f;
+    materialBuffer.DisplacementFactor = 0.0f;
+    materialBuffer.WetGroundSSRStrength = 0.0f;
+    materialBuffer.Color = float4( 1.0f, 1.0f, 1.0f, materialClassMarker );
+
+    if ( PerObjectMaterialInfoPooledBuffer && GetActivePS() ) {
+        auto allocation = PerObjectMaterialInfoPooledBuffer->Allocate( GetContext().Get(), &materialBuffer, sizeof( materialBuffer ) );
+        UINT firstConstant = allocation.offsetInBytes / 16;
+        UINT numConstants = allocation.sizeInBytes / 16;
+        GetContext()->PSSetConstantBuffers1( 2, 1, &allocation.pBuffer, &firstConstant, &numConstants );
+    }
+
+    ID3D11ShaderResourceView* srvs[3] = {
+        solidTex->GetShaderResourceView().Get(),
+        nullptr, // clear normalmap
+        nullptr  // clear fxmap
+    };
+    GetContext()->PSSetShaderResources( 0, 3, srvs );
+
+    ID3D11ShaderResourceView* nullDisplacement = nullptr;
+    GetContext()->PSSetShaderResources( 13, 1, &nullDisplacement );
+
+    return true;
+}
+
 XRESULT  D3D11GraphicsEngine::DrawSkeletalVertexNormals( SkeletalVobInfo* vi,
     const XMFLOAT4X4& world,
     const std::span<XMFLOAT4X4> transforms, float4 color, float fatness ) {
@@ -3696,13 +3796,13 @@ XRESULT D3D11GraphicsEngine::DrawSkeletalMesh( SkeletalVobInfo* vi,
 
     for ( auto const& itm : dynamic_cast<SkeletalMeshVisualInfo*>(vi->VisualInfo)->SkeletalMeshes ) {
         if ( zCMaterial* mat = itm.first ) {
-            zCTexture* tex;
-            if ( ActivePS && (tex = mat->GetAniTexture()) != nullptr ) {
+            zCTexture* tex = mat->GetAniTexture();
+            if ( ActivePS && tex != nullptr ) {
                 const float materialClassMarker = (vi && vi->Vob)
                     ? (vi->Vob->GetVobType() == zVOB_TYPE_NSC
                         ? -1.0f : WATER_VOB_MATERIAL_CLASS_MARKER)
                     : 0.0f;
-                if ( !BindTextureNRFX( tex, (RenderingStage != DES_GHOST), true, materialClassMarker ) ) {
+                if ( !BindTextureNRFX( tex, (RenderingStage != DES_GHOST), true, materialClassMarker ) ) { continue; } } else if ( ActivePS && tex == nullptr ) { const float marker = (vi && vi->Vob) ? (vi->Vob->GetVobType() == zVOB_TYPE_NSC ? -1.0f : WATER_VOB_MATERIAL_CLASS_MARKER) : 0.0f; if ( !BindUntexturedSkeletalMaterial( mat, vi, marker, (RenderingStage != DES_GHOST) ) ) {
                     continue;
                 }
             }
@@ -3800,8 +3900,8 @@ XRESULT D3D11GraphicsEngine::DrawSkeletalMesh_Layered( SkeletalVobInfo* vi,
 
     for ( auto const& itm : dynamic_cast<SkeletalMeshVisualInfo*>(vi->VisualInfo)->SkeletalMeshes ) {
         if ( zCMaterial* mat = itm.first ) {
-            zCTexture* tex = nullptr;
-            if ( ActivePS && (tex = mat->GetAniTexture()) != nullptr ) {
+            zCTexture* tex = mat->GetAniTexture();
+            if ( ActivePS && tex != nullptr ) {
                 if ( tex->CacheIn( 0.6f ) != zRES_CACHED_IN ) {
                     continue; // we cant determine if we need to draw this, alpha data is only available after loading a texture.
                 }
@@ -4151,7 +4251,22 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
     const bool isMainPass = RenderingStage == DES_MAIN;
     zCTexture* lastTex = nullptr;
     float lastMaterialClassMarker = 999.0f;
-    auto bindTextureForPass = [&]( zCTexture* tex, float materialClassMarker ) {
+    auto bindTextureForPass = [&]( zCTexture* tex, float materialClassMarker, zCMaterial* mat = nullptr, SkeletalVobInfo* vobInfo = nullptr ) {
+        if ( !tex ) {
+            if ( isZPrepass ) {
+                if ( lastTex != nullptr ) {
+                    Context->PSSetShaderResources( 0, 1, s_nullSRVs );
+                    lastTex = nullptr;
+                    Context->PSSetShader( nullptr, nullptr, 0 );
+                    ActivePS = nullptr;
+                }
+                return true;
+            } else {
+                lastTex = nullptr;
+                lastMaterialClassMarker = materialClassMarker;
+                return BindUntexturedSkeletalMaterial( mat, vobInfo, materialClassMarker, isMainPass );
+            }
+        }
         if (tex == lastTex && materialClassMarker == lastMaterialClassMarker)
             return true;
         lastMaterialClassMarker = materialClassMarker;
@@ -4324,9 +4439,9 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
                     }
                     for ( auto const& itm : dynamic_cast<SkeletalMeshVisualInfo*>(vi->VisualInfo)->SkeletalMeshes ) {
                         if ( zCMaterial* mat = itm.first ) {
-                            zCTexture* tex;
-                            if ( wantShader && (tex = mat->GetAniTexture()) != nullptr ) {
-                                if ( !bindTextureForPass( tex, materialClassMarker ) ) {
+                            zCTexture* tex = mat->GetAniTexture();
+                            if ( wantShader ) {
+                                if ( !bindTextureForPass( tex, materialClassMarker, mat, vi ) ) {
                                     continue;
                                 }
                             }

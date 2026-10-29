@@ -7,6 +7,7 @@
 #include "WorldObjects.h"
 #include "zCMaterial.h"
 #include <DirectXPackedVector.h>
+#include <climits>
 #include <chrono>
 #include <vector>
 #include <algorithm>
@@ -26,6 +27,8 @@ namespace {
     constexpr float kNone = -FLT_MAX;
     constexpr float kFar = 1e20f;                  // distance transform: not a site
     constexpr int   kBlurRadius = 2;               // texels; smooths the seaward direction
+    constexpr float kMinIslandSpan = 3500.0f;      // world units (35m); smaller isolated land clusters in water are obstacles, not shores
+    constexpr float kMinIslandArea = 8000000.0f;   // world units² (800m²); smaller isolated footprints don't generate their own circular surf
 
     enum class ETriangleKind { Skip, Water, Ground };
 
@@ -236,6 +239,8 @@ std::unique_ptr<ShoreField> ShoreField::Bake( const std::map<int, std::map<int, 
     std::vector<uint16_t> texels;
     size_t landCount = 0;
     size_t waterCount = 0;
+    size_t filteredObstacleCount = 0;
+    size_t filteredObstacleCells = 0;
     try {
         // Water surface height, then the ground: the highest point under the water is its floor, anything at
         // or above the surface is dry land unless it is a bridge or arch high above a floor
@@ -255,12 +260,117 @@ std::unique_ptr<ShoreField> ShoreField::Bake( const std::map<int, std::map<int, 
         } );
 
         // Classify; `water` becomes the depth, `top`/`floor` the distance-transform inputs
-        std::vector<uint8_t> land( g.Count() );
+        // Initial land classification based on geometry and overhangs
+        std::vector<uint8_t> land( g.Count(), 0 );
         for ( size_t i = 0; i < g.Count(); ++i ) {
-            land[i] = top[i] != kNone && ( floor[i] == kNone || top[i] - floor[i] < kOverhangClearance );
+            land[i] = ( top[i] != kNone && ( floor[i] == kNone || top[i] - floor[i] < kOverhangClearance ) ) ? 1 : 0;
+        }
+
+        // Topological classification: identify isolated land clusters (obstacles/rocks vs true mainland/islands)
+        // Connected component analysis on 8-connected land cells
+        std::vector<uint32_t> labels( g.Count(), 0 );
+        uint32_t nextLabel = 1;
+
+        struct ComponentInfo {
+            size_t cellCount = 0;
+            int minX = INT_MAX;
+            int maxX = INT_MIN;
+            int minZ = INT_MAX;
+            int maxZ = INT_MIN;
+        };
+        std::vector<ComponentInfo> components;
+        components.push_back( {} ); // label 0 is water/unassigned
+
+        std::vector<int> queue;
+        for ( int iz = 0; iz < g.Height; ++iz ) {
+            for ( int x = 0; x < g.Width; ++x ) {
+                const size_t startIdx = g.Index( x, iz );
+                if ( !land[startIdx] || labels[startIdx] != 0 ) continue;
+
+                const uint32_t label = nextLabel++;
+                ComponentInfo info;
+
+                queue.clear();
+                queue.push_back( static_cast<int>( startIdx ) );
+                labels[startIdx] = label;
+
+                size_t head = 0;
+                while ( head < queue.size() ) {
+                    const int curIdx = queue[head++];
+                    const int cx = curIdx % g.Width;
+                    const int cz = curIdx / g.Width;
+
+                    info.cellCount++;
+                    info.minX = std::min( info.minX, cx );
+                    info.maxX = std::max( info.maxX, cx );
+                    info.minZ = std::min( info.minZ, cz );
+                    info.maxZ = std::max( info.maxZ, cz );
+
+                    for ( int dz = -1; dz <= 1; ++dz ) {
+                        const int nz = cz + dz;
+                        if ( nz < 0 || nz >= g.Height ) continue;
+                        for ( int dx = -1; dx <= 1; ++dx ) {
+                            if ( dx == 0 && dz == 0 ) continue;
+                            const int nx = cx + dx;
+                            if ( nx < 0 || nx >= g.Width ) continue;
+
+                            const size_t nIdx = g.Index( nx, nz );
+                            if ( land[nIdx] && labels[nIdx] == 0 ) {
+                                labels[nIdx] = label;
+                                queue.push_back( static_cast<int>( nIdx ) );
+                            }
+                        }
+                    }
+                }
+                components.push_back( info );
+            }
+        }
+
+        // Find the dominant mainland component (largest cell count)
+        uint32_t largestLabel = 0;
+        size_t maxCells = 0;
+        for ( uint32_t l = 1; l < components.size(); ++l ) {
+            if ( components[l].cellCount > maxCells ) {
+                maxCells = components[l].cellCount;
+                largestLabel = l;
+            }
+        }
+
+        // Identify obstacles (isolated clusters smaller than minimum island size)
+        std::vector<bool> isObstacle( components.size(), false );
+        for ( uint32_t l = 1; l < components.size(); ++l ) {
+            if ( l == largestLabel ) continue; // Mainland is always preserved!
+
+            const auto& c = components[l];
+            const float extentX = static_cast<float>( c.maxX - c.minX + 1 ) * g.Cell;
+            const float extentZ = static_cast<float>( c.maxZ - c.minZ + 1 ) * g.Cell;
+            const float maxExtent = std::max( extentX, extentZ );
+            const float area = static_cast<float>( c.cellCount ) * g.Cell * g.Cell;
+
+            if ( maxExtent < kMinIslandSpan && area < kMinIslandArea ) {
+                isObstacle[l] = true;
+                filteredObstacleCells += c.cellCount;
+                filteredObstacleCount++;
+            }
+        }
+
+        // Reclassify obstacle cells: demote from land to shallow water floor
+        for ( size_t i = 0; i < g.Count(); ++i ) {
+            const uint32_t l = labels[i];
+            if ( l > 0 && isObstacle[l] ) {
+                land[i] = 0;
+                // Rock geometry becomes the shallow floor of the water
+                floor[i] = top[i];
+            }
+        }
+        Release( labels );
+        Release( queue );
+
+        // Finalize classification: `water` becomes depth, `top`/`floor` distance-transform inputs
+        for ( size_t i = 0; i < g.Count(); ++i ) {
             float depth = 0.0f;
             if ( !land[i] ) {
-                depth = ( water[i] != kNone && floor[i] != kNone ) ? std::min( water[i] - floor[i], kNoFloorDepth ) : kNoFloorDepth;
+                depth = ( water[i] != kNone && floor[i] != kNone ) ? std::min( std::max( water[i] - floor[i], 0.0f ), kNoFloorDepth ) : kNoFloorDepth;
                 ++waterCount;
             } else {
                 ++landCount;
@@ -315,5 +425,9 @@ std::unique_ptr<ShoreField> ShoreField::Bake( const std::map<int, std::map<int, 
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>( std::chrono::steady_clock::now() - start ).count();
     LogInfo() << "Shore field: " << g.Width << "x" << g.Height << " texels of " << g.Cell << " units, "
               << landCount << " land / " << waterCount << " water, " << ms << " ms";
+    if ( filteredObstacleCount > 0 ) {
+        LogInfo() << "Shore field: filtered " << filteredObstacleCount << " small obstacles/rocks ("
+                  << filteredObstacleCells << " texels) from shore distance transform";
+    }
     return field;
 }

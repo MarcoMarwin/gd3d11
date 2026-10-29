@@ -179,9 +179,11 @@ PS_OUTPUT PSMain( PS_INPUT Input )
     {
         float4 fog = ComputeHeightFog( Input.vTexcoord );
 float expDepth = TX_Depth.Sample( SS_Linear, Input.vTexcoord ).r;
+float skyPixel = 1.0f - step(0.00001f, expDepth);
 float3 rainPosition = VSPositionFromDepth( expDepth, Input.vTexcoord );
 rainPosition = mul( float4( rainPosition, 1 ), HF_InvView ).xyz;
 float3 rainPosOriginal = rainPosition;
+float rainDistance = length(rainPosOriginal - HF_CameraPosition);
 rainPosition -= HF_CameraPosition;
 rainPosition.y -= HF_RainFogHeight;
 float nightTimeBlend = smoothstep(0.0f, 1.0f, saturate(-AC_LightPos.y * 4.0f))
@@ -199,9 +201,11 @@ HF_RainWeightZFar );
 float nightFogBrightness = lerp(1.0f, max(0.0f, AC_NightFogBrightness), saturate(AC_EnableNightAtmosphere));
 float3 nightRainVeilColor = float3(0.12f, 0.18f, 0.27f) * nightFogBrightness / 2.5f;
 float3 rainVeilColor = lerp(HF_RainFogColor, nightRainVeilColor, nightAtmosphereBlend);
-float rainFogOpacity = saturate(rainFog) * 0.60f;
+float rainVeilDistance = lerp(smoothstep(800.0f, 3500.0f, rainDistance), 1.0f, skyPixel);
+float rainFogOpacity = saturate(rainFog) * 0.60f * rainVeilDistance;
 float rainVeilBase = lerp(0.032f, 0.135f, nightAtmosphereBlend);
-float rainVeil = max(rainFogOpacity, rainVeilBase) * activeWeatherFog;
+float effectiveRainVeilBase = rainVeilBase * rainVeilDistance;
+float rainVeil = max(rainFogOpacity, effectiveRainVeilBase) * activeWeatherFog;
         float worldFogEventPresent = step(0.0001f, HF_FogOverride);
         float rainFogPresent = step(0.0001f, activeWeatherFog);
         float worldFogReferenceDistance = max(lerp(

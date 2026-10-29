@@ -50,13 +50,12 @@ PS_OUTPUT PSMain( PS_INPUT Input )
 
 	float3 scene = TX_Scene.Sample(SS_Linear, distUV);
 	
-	// Alpha is just the luminance of the rendered particles
-	float alpha = dot(color.rgb, float3(0.333f, 0.333f, 0.333f)) * 2.0f;
+	// Alpha is the luminance of the rendered particles
+	float alpha = dot(color.rgb, float3(0.333f, 0.333f, 0.333f)) * 1.5f;
 	
     PS_OUTPUT output;
-    output.color = float4(scene + color.rgb, 1);
+    output.color = float4(scene + color.rgb, 1.0f);
     float particleReactive = saturate(alpha * 0.65f);
     output.reactiveMask = float4(particleReactive, particleReactive, particleReactive, particleReactive);
     return output;
 }
-

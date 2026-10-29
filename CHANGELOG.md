@@ -1,4 +1,4 @@
-## Build 294
+﻿## Build 294
 - **Vollstaendige Beseitigung der weissen Quad-Blobs bei Feuerpartikeln durch Rueckkehr zu Gothics nativen PFX-Flammentexturen und additiver Farbueberlagerung (PS_ParticleDistortion.hlsl, GothicAPI.cpp):**
   - *Hintergrund:*
     - Der experimentelle prozedurale Flammen-Shader (EvaluateBlackbodyThermal in PS_ParticleDistortion.hlsl) ignorierte Gothics native animierte Flammentexturen (HUMANBURN.TGA, FLAM*.TGA) und berechnete auf den Partikel-Quads eine dichte mathematische Flammenemission. Bei der additiven Ueberlagerung von Dutzenden Emitter-Quads (z. B. Lagerfeuer, Fackeln) im R8G8B8A8_UNORM-Partikelpuffer uebersteuerte die Summenhelligkeit sofort auf maximales Weiss (1.0, 1.0, 1.0), wodurch Lagerfeuer und Flammen als blendend weisse, gestufte Quad-Blobs dargestellt wurden.
@@ -2606,3 +2606,16 @@
       - Ausschluss von Vegetation aus der Kaskaden-LOD-Ersetzung (`useShadowLod && !isVegetation`).
 
 - Korrekturpush: C2665 Konvertierungsfehler 'const float3' nach 'DirectX::XMFLOAT3' in AnalyzeVisualVegetationCards fuer G1-Builds behoben (D3D11GraphicsEngine.cpp).
+
+- **Build 303: Untexturiertes Skeletal-Mesh-Materialbinding fuer Gregs Piratenhut & Topologische Wellen-Hindernisfilterung im ShoreField (D3D11GraphicsEngine.h, D3D11GraphicsEngine.cpp, ShoreField.cpp):**
+  - *Gregs Piratenhut – Untexturiertes Skeletal-Mesh Binding (`D3D11GraphicsEngine.h`, `D3D11GraphicsEngine.cpp`):*
+    - **Hintergrund:** Bei untexturierten Skeletal-Meshes wie Gregs Piratenhut (`Armor_Pir_H.MDM` bzw. Item `ItAr_Pir_H_Addon`) fehlte ein aktives Material- und Texturbinding, wodurch veraltete Textur-Slots anderer Objekte oder uninitialisierte Farbwerte dargestellt werden konnten.
+    - **Loesung:** Gezieltes Binding eines soliden Leder-Farbwerts (`0xFF242426`) fuer untexturierte Skeletal-Mesh-Instanzen bei Erkennung der Visual- und Material-Schlagworte (`Armor_Pir_H`, `ItAr_Pir_H`, `PIR`, `HAT`, `HUT`). Veraltete Textur-Slots werden sauber zurueckgesetzt, regulaere texturierte Meshes bleiben zu 100 % unbeeinflusst.
+  - *Wellensystem – Topologische Insel- & Hindernis-Filterung (`ShoreField.cpp`):*
+    - **Hintergrund:** Das Kuesten-Distanzfeld (`DistanceTransform2D`) wertete jeden aus dem Wasser ragenden Felsbrocken als Landzelle (`distance == 0`), wodurch Wellenfronten kreisfoermig in 360° auf isolierte Steine im Flachwasser zuliefen (insbesondere absurd rueckwaerts vom Ufer zum Stein).
+    - **Loesung (Option A):** Implementierung einer 8-Neighbor zusammenhaengenden Komponentenanalyse (`Connected Component Analysis`) direkt im Kuesten-Baker (`ShoreField::Bake`).
+    - **Festland- & Insel-Schutz:** Die dominante Hauptlandmasse (`largestLabel`) ist stets geschuetzt. Echte Inseln bleiben ab `kMinIslandSpan >= 35.0 m` oder `kMinIslandArea >= 800 m²` als eigenstaendige Kuesten voll erhalten.
+    - **Meeresboden-Demotierung fuer Hindernisse:** Kleinere Felsen, Riffe und Pfaehle werden aus dem Kuestendistanzfeld entfernt (`land[i] = 0`, `top[i] = kFar`) und stattdessen als flacher Meeresboden (`floor[i] = top[i]`) verbucht. Die Hauptwellen rollen vollkommen glatt am und ueber den Felsen hinweg, waehrend Wassertiefe, Flachwasser-Refraktion und Gischt am Stein unveraendert erhalten bleiben.
+  - *Atmosphaerischer Regenschleier - Nahbereichs- & Innenraum-Schutz (PS_PFX_Composition.hlsl, PS_PFX_Heightfog.hlsl):*
+    - **Hintergrund:** Bei aktivem Regen legte der Heightfog- und Composition-Pass einen konstanten Grundschleier ueber die gesamte Szene, was auch in Innenraeumen und im Nahbereich zu Kontrastverlust und milchigem Schwarz fuehrte.
+    - **Loesung:** Dynamischer Distanz-Fade (rainVeilDistance = smoothstep(800.0f, 3500.0f, rainDistance)) blendet den Regenschleier im Nahbereich unter 8 Metern auf exakt 0.0 aus. Innenraeume behalten tiefes Schwarz und vollen Kontrast, waehrend der atmosphaerische Regendunst im Aussenbereich und am Horizont ab 35 Metern voll erhalten bleibt.

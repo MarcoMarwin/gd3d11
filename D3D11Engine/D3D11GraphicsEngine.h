@@ -197,6 +197,8 @@ public:
 
     /** Sets up texture with normalmap and fxmap for rendering */
     bool BindTextureNRFX( zCTexture* tex, bool bindShader, bool updateMaterialInfo = true, float materialClassMarker = 0.0f );
+    bool BindUntexturedSkeletalMaterial( zCMaterial* mat, SkeletalVobInfo* vi, float materialClassMarker = 0.0f, bool bindShader = true );
+    D3D11Texture* GetSolidColorTexture( uint32_t bgraColor );
 
     /** Draws a skeletal mesh */
     XRESULT DrawSkeletalVertexNormals(SkeletalVobInfo* vi, const XMFLOAT4X4& world, const std::span<XMFLOAT4X4> transforms, float4 color, float fatness =
