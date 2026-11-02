@@ -2621,3 +2621,11 @@
     - **Loesung:** Dynamischer Distanz-Fade (rainVeilDistance = smoothstep(800.0f, 3500.0f, rainDistance)) blendet den Regenschleier im Nahbereich unter 8 Metern auf exakt 0.0 aus. Innenraeume behalten tiefes Schwarz und vollen Kontrast, waehrend der atmosphaerische Regendunst im Aussenbereich und am Horizont ab 35 Metern voll erhalten bleibt.
 
 - Korrekturpush: C2039 Fehler 'objectName' kein Member von 'zCMaterial' in BindUntexturedSkeletalMaterial fuer G1-Builds durch mat->__GetName() behoben (D3D11GraphicsEngine.cpp).
+
+
+- **Build 304: Authentische Texturierung & Obsidianschwarzer Lederfarb-Fallback fuer Gregs Dreispitz (D3D11GraphicsEngine.cpp):**
+  - *Gregs Dreispitz - Dynamische Aufloesung der originalen Piratenleder-Textur (D3D11GraphicsEngine.cpp):*
+    - **Ursachenanalyse:** Das 3D-Modell von Gregs Hut (zm_Frill in ARMOR_PIR_H_ADDON.MDM) besitzt 153 saubere UV-Koordinaten, wurde von Piranha Bytes beim Max-Export jedoch ohne Bitmap-Zuweisung exportiert. Der 1x1-Farb-Fallback aus Build 303 stoppte zwar fehlerhafte Fremdtexturen, wirkte aber wie flach lackiertes, monotones Plastik.
+    - **One-Shot-Texturaufloesung:** BindUntexturedSkeletalMaterial prueft beim ersten Rendern einmalig (s_searchedHatTex = true) dynamisch auf dedizierte Texturen (ARMOR_PIR_H_HAT.TGA, PIR_HAT.TGA, ITAR_PIR_H_ADDON.TGA) und greift im Standardspiel automatisch auf die originale, hochaufloesende Piratenleder-Textur (PIRAT3.TGA / PIRAT3-C.TEX aus Gregs Kapitaensmantel) zurueck. Nachfolgende Frames laufen ohne Allokationen in O(1).
+    - **Vollwertiges Shader-Binding:** Die aufgeloeste Textur wird ueber BindTextureNRFX gebunden, wodurch Gregs Dreispitz echte Lederporen, Faltenwurf, Glanz-Highlights und Normalmapping passend zur Ruestung erhaelt.
+    - **Obsidianschwarzer Lederfarb-Fallback (0xFF111010):** Der einfarbige Fallback fuer untexturierte Skelett-Materialien wurde von dem graeulichen Anthrazitton (0xFF242426, ~14 % Helligkeit) auf ein tiefes, elegantes Obsidianschwarz (RGB: 17, 16, 16, ~6.5 % Helligkeit) kalibriert. Der Farbwert wirkt optisch wie sattes schwarzes Leder und behaelt durch sanfte Glanz- und Ambient-Lichtmodulationen volle plastische Tiefenwirkung.

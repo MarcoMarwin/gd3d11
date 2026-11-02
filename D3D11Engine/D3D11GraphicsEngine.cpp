@@ -3533,7 +3533,7 @@ D3D11Texture* D3D11GraphicsEngine::GetSolidColorTexture( uint32_t bgraColor ) {
 }
 
 bool D3D11GraphicsEngine::BindUntexturedSkeletalMaterial( zCMaterial* mat, SkeletalVobInfo* vi, float materialClassMarker, bool bindShader ) {
-    uint32_t bgraColor = 0xFF242426; // Authentic dark charcoal leather fallback (RGB: 36, 36, 38)
+    uint32_t bgraColor = 0xFF111010; // Deep obsidian black leather fallback (RGB: 17, 16, 16 - non-zero black with subtle form shading)
     bool isPirateHat = false;
 
     auto stringContainsCI = []( std::string_view haystack, std::string_view needle ) -> bool {
@@ -3557,9 +3557,38 @@ bool D3D11GraphicsEngine::BindUntexturedSkeletalMaterial( zCMaterial* mat, Skele
     if ( mat ) {
         const char* matName = mat->__GetName().ToChar();
         if ( matName && *matName ) {
-            if ( stringContainsCI( matName, "PIR" ) || stringContainsCI( matName, "HAT" ) || stringContainsCI( matName, "HUT" ) ) {
+            if ( stringContainsCI( matName, "PIR" ) || stringContainsCI( matName, "HAT" ) || stringContainsCI( matName, "HUT" ) || stringContainsCI( matName, "KOPFTUCH" ) ) {
                 isPirateHat = true;
             }
+        }
+    }
+
+    if ( isPirateHat ) {
+        static zCTexture* s_cachedPirateHatTex = nullptr;
+        static bool s_searchedHatTex = false;
+        if ( !s_searchedHatTex && !Engine::IsShuttingDown() ) {
+            s_searchedHatTex = true;
+            const char* candidateNames[] = {
+                "ARMOR_PIR_H_HAT.TGA",
+                "PIR_HAT.TGA",
+                "ITAR_PIR_H_ADDON.TGA",
+                "PIRAT3.TGA"
+            };
+            for ( const char* name : candidateNames ) {
+                zCTexture* candidate = zCTexture::Load( name );
+                if ( candidate && !Engine::IsShuttingDown() && candidate->CacheIn( 0.6f ) == zRES_CACHED_IN ) {
+                    MyDirectDrawSurface7* surface = candidate->GetSurface();
+                    if ( surface && surface->GetEngineTexture() ) {
+                        s_cachedPirateHatTex = candidate;
+                        LogInfo() << "Resolved authentic pirate hat texture: " << name;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if ( s_cachedPirateHatTex ) {
+            return BindTextureNRFX( s_cachedPirateHatTex, bindShader, true, materialClassMarker );
         }
     }
 
