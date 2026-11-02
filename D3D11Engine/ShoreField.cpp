@@ -197,6 +197,40 @@ namespace {
         }
     }
 
+    /** Smooths water depth with normalized convolution, skipping sentinel deep-water cells (>= 4500)
+        so missing mesh floors or steep dropoffs don't create 1-cell stair-step artifacts. */
+    void BlurDepth( std::vector<float>& depth, const Grid& g, int radius ) {
+        std::vector<float> tmp = depth;
+        for ( int iz = 0; iz < g.Height; ++iz ) {
+            for ( int x = 0; x < g.Width; ++x ) {
+                float sum = 0.0f;
+                float weight = 0.0f;
+                for ( int k = -radius; k <= radius; ++k ) {
+                    const float val = depth[g.Index( std::clamp( x + k, 0, g.Width - 1 ), iz )];
+                    if ( val < 4500.0f ) {
+                        sum += val;
+                        weight += 1.0f;
+                    }
+                }
+                tmp[g.Index( x, iz )] = ( weight > 0.0f ) ? ( sum / weight ) : kNoFloorDepth;
+            }
+        }
+        for ( int iz = 0; iz < g.Height; ++iz ) {
+            for ( int x = 0; x < g.Width; ++x ) {
+                float sum = 0.0f;
+                float weight = 0.0f;
+                for ( int k = -radius; k <= radius; ++k ) {
+                    const float val = tmp[g.Index( x, std::clamp( iz + k, 0, g.Height - 1 ) )];
+                    if ( val < 4500.0f ) {
+                        sum += val;
+                        weight += 1.0f;
+                    }
+                }
+                depth[g.Index( x, iz )] = ( weight > 0.0f ) ? ( sum / weight ) : kNoFloorDepth;
+            }
+        }
+    }
+
     template <typename T>
     void Release( std::vector<T>& v ) { std::vector<T>().swap( v ); }
 }
@@ -354,13 +388,17 @@ std::unique_ptr<ShoreField> ShoreField::Bake( const std::map<int, std::map<int, 
             }
         }
 
-        // Reclassify obstacle cells: demote from land to shallow water floor
+        // Reclassify obstacle cells: demote small isolated clusters from land (so they don't emit circular surf waves)
         for ( size_t i = 0; i < g.Count(); ++i ) {
             const uint32_t l = labels[i];
             if ( l > 0 && isObstacle[l] ) {
                 land[i] = 0;
-                // Rock geometry becomes the shallow floor of the water
-                floor[i] = top[i];
+                // If the obstacle geometry is submerged (top < water), it acts as shallow seabed floor.
+                // If it is above water (dock, pier, pole, moored boat), preserve the real seabed depth under it
+                // instead of creating an artificial 0-depth plateau at the water surface!
+                if ( top[i] != kNone && water[i] != kNone && top[i] < water[i] - kFloorBelowSurface ) {
+                    floor[i] = ( floor[i] == kNone ) ? top[i] : std::max( floor[i], top[i] );
+                }
             }
         }
         Release( labels );
@@ -384,6 +422,9 @@ std::unique_ptr<ShoreField> ShoreField::Bake( const std::map<int, std::map<int, 
             return nullptr;
         }
 
+        // Smooth depth transitions across grid cells and fill missing-floor edge gaps
+        BlurDepth( water, g, kBlurRadius );
+
         DistanceTransform2D( top, g );     // to the nearest land
         DistanceTransform2D( floor, g );   // to the nearest water
         // Signed distance in world units, zero halfway between a land and a water texel
@@ -403,7 +444,7 @@ std::unique_ptr<ShoreField> ShoreField::Bake( const std::map<int, std::map<int, 
                 const int zd = std::max( iz - 1, 0 ), zu = std::min( iz + 1, g.Height - 1 );
                 const float gx = ( floor[g.Index( xr, iz )] - floor[g.Index( xl, iz )] ) / ( static_cast<float>( xr - xl ) * g.Cell );
                 const float gz = ( floor[g.Index( x, zu )] - floor[g.Index( x, zd )] ) / ( static_cast<float>( zu - zd ) * g.Cell );
-                texels[i * 4 + 0] = PackedVector::XMConvertFloatToHalf( top[i] );
+                texels[i * 4 + 0] = PackedVector::XMConvertFloatToHalf( floor[i] );
                 texels[i * 4 + 1] = PackedVector::XMConvertFloatToHalf( water[i] );
                 texels[i * 4 + 2] = PackedVector::XMConvertFloatToHalf( std::clamp( gx, -1.0f, 1.0f ) );
                 texels[i * 4 + 3] = PackedVector::XMConvertFloatToHalf( std::clamp( gz, -1.0f, 1.0f ) );

@@ -740,7 +740,14 @@ float4 WaterShoreField(float2 xz)
 {
     float2 uv = (xz - WM_ShoreFieldMapping.xy) * WM_ShoreFieldMapping.zw;
     if (any(uv < 0.0f) || any(uv > 1.0f)) return float4(30000.0f, 5000.0f, 0.0f, 0.0f);
-    return TX_ShoreField.SampleLevel(SS_Linear, uv, 0);
+    float4 field = TX_ShoreField.SampleLevel(SS_Linear, uv, 0);
+    // Smooth border falloff: prevents hard rectangular cutoff at the world shorefield bounding box
+    float2 edgeDist = min(uv, 1.0f - uv);
+    float edgeFactor = saturate(min(edgeDist.x, edgeDist.y) * 25.0f); // 4% smooth edge margin
+    field.x = lerp(30000.0f, field.x, edgeFactor);
+    field.y = lerp(5000.0f, field.y, edgeFactor);
+    field.zw *= edgeFactor;
+    return field;
 }
 
 struct WaterShore
@@ -821,39 +828,51 @@ WaterSurf WaterSurfAt(WaterShore shore, float2 xz, float time, bool isOcean)
 // (localDepth < 6 cm), so no narrow foam seam / bathtub ring is formed along the shore edge or around objects.
 float WaterSurfFoamAmount(WaterShore shore, WaterSurf surf, float localDepth, float2 xz, float time, bool isOcean, out float aeration)
 {
-    // Organische Schaumfront: Frontlinie mit multi-skalarem Rauschen modulieren, damit natürliche
+    // Effective depth: uses per-pixel localDepth from G-Buffer depth when valid, seamlessly eliminating
+    // coarse grid steps, missing floor holes in the level mesh, or artificial depth steps.
+    float effectiveDepth = (localDepth > 0.1f && localDepth < 4000.0f && shore.depth < 4000.0f)
+        ? lerp(localDepth, shore.depth, 0.35f)
+        : ((localDepth > 0.1f && localDepth < 4000.0f) ? localDepth : shore.depth);
+
+    float breakDepth = (isOcean ? 95.0f : 22.0f) * lerp(0.75f, 1.15f, surf.strength);
+    float foamBreaking = 1.0f - smoothstep(breakDepth * 0.8f, breakDepth, effectiveDepth);
+    float foamNearBreak = smoothstep(breakDepth * 1.7f, breakDepth, effectiveDepth) * (1.0f - foamBreaking);
+
+    // Organische Schaumfront: Frontlinie mit multi-skalarem Rauschen modulieren, damit natuerliche
     // Schaumzungen und Buchten entstehen und keine mathematisch schnurgerade Abrisskante im Bild steht.
     float frontNoise = (WaterFoamNoise(xz / 240.0f + float2(time * 0.025f, -time * 0.018f)) - 0.5f) * 0.038f
                      + (WaterFoamNoise(xz / 80.0f  - float2(time * 0.040f,  time * 0.030f)) - 0.5f) * 0.016f;
-    float frontCycle = surf.cycle + frontNoise * surf.breaking;
+    float frontCycle = surf.cycle + frontNoise * foamBreaking;
 
-    // Weiche, stufenlose Übergangszone an der Vorderkante:
+    // Weiche, stufenlose Uebergangszone an der Vorderkante:
     // Breiter als 1 Pixel, damit keine Treppung (Aliasing) entsteht.
     float front = smoothstep(0.0f, 0.060f, frontCycle);
     float leadingFeather = smoothstep(0.0f, 0.038f, frontCycle);
 
-    float bore = front * exp(-surf.age / 0.9f) * surf.breaking * surf.strength;
-    float trail = front * exp(-surf.age / (isOcean ? 3.2f : 1.4f)) * surf.breaking * surf.strength * 0.62f;
+    float seamSoftening = smoothstep(0.0f, 0.40f, shore.coherence);
+    float bore = front * exp(-surf.age / 0.9f) * foamBreaking * surf.strength * lerp(0.40f, 1.0f, seamSoftening);
+    float trail = front * exp(-surf.age / (isOcean ? 3.2f : 1.4f)) * foamBreaking * surf.strength * 0.62f;
 
-    // Organische Schaumkrone auf den Wellenkämmen (nearBreak):
-    // Zyklische Kamm-Distanz (0.0 am Scheitelpunkt, stufenlos auslaufend über Vorder- und Rückseite).
-    // Dadurch wird der Phasensprung an cycle=0/1 stufenlos überbrückt (keine harte Schnittlinie).
+    // Organische Schaumkrone auf den Wellenkaemmen (nearBreak):
+    // Zyklische Kamm-Distanz (0.0 am Scheitelpunkt, stufenlos auslaufend ueber Vorder- und Rueckseite).
+    // Dadurch wird der Phasensprung an cycle=0/1 stufenlos ueberbrueckt (keine harte Schnittlinie).
     float crestNoise = (WaterFoamNoise(xz / 180.0f + float2(time * 0.020f, -time * 0.015f)) - 0.5f) * 0.025f
                      + (WaterFoamNoise(xz / 60.0f  - float2(time * 0.035f,  time * 0.025f)) - 0.5f) * 0.012f;
     float crestDist = min(surf.cycle, 1.0f - surf.cycle) + crestNoise;
-    float cap = smoothstep(0.065f, 0.010f, crestDist) * surf.nearBreak * surf.strength * 0.55f;
+    float cap = smoothstep(0.065f, 0.010f, crestDist) * foamNearBreak * surf.strength * 0.55f;
 
     float patches = WaterFoamNoise(xz / 520.0f + time * 0.012f);
     float clumps  = WaterFoamNoise(xz / 140.0f + float2(time * 0.020f, -time * 0.015f));
 
     // Dynamic wave swash that runs up the beach with breaking waves
-    float swash = exp(-surf.age / 1.6f) * surf.strength * surf.breaking;
+    float swash = exp(-surf.age / 1.6f) * surf.strength * foamBreaking;
 
     // Gently fade foam out at the very water edge (localDepth < 6 cm) to prevent any sharp seam
     float shoreEdgeFade = smoothstep(0.0f, 6.0f, localDepth);
 
-    // Residue foam in shallows, only active when waves break
-    float residue = (1.0f - smoothstep(0.0f, isOcean ? 32.0f : 15.0f, localDepth)) * lerp(0.2f, 0.5f, patches) * swash;
+    // Residue foam in shallows: combines persistent shallow foam near any shore with wave swash
+    float persistentResidue = (1.0f - smoothstep(0.0f, isOcean ? 65.0f : 25.0f, effectiveDepth)) * lerp(0.20f, 0.45f, patches);
+    float residue = persistentResidue * (0.40f + 0.60f * swash);
 
     // Foam drifting outside the surf zone in loose lines along the shore
     float drift = 0.0f;
@@ -861,7 +880,7 @@ float WaterSurfFoamAmount(WaterShore shore, WaterSurf surf, float localDepth, fl
     {
         float2 lines = xz + shore.seaward * (shore.distance * 2.0f);
         drift = saturate((WaterFoamNoise(lines / 380.0f + float2(time * 0.01f, 0.0f)) - 0.58f) * 3.0f)
-              * 0.30f * smoothstep(2600.0f, 600.0f, shore.distance) * (1.0f - surf.breaking) * shore.coherence;
+              * 0.30f * smoothstep(2600.0f, 600.0f, shore.distance) * (1.0f - foamBreaking) * shore.coherence;
     }
 
     aeration = saturate(bore * 1.2f + trail * 0.6f) * leadingFeather;
@@ -2070,7 +2089,8 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         // Follows the real irregular terrain smoothly without coarse grid drop-offs or premature cutoffs.
         float localDepth = (centerWorldWaterDepth > 0.001f && centerWorldWaterDepth < 5000.0f) ? centerWorldWaterDepth : min(waterThickness, 5000.0f);
 
-        bool nearShore = fieldOn ? (coast.distance < 2600.0f || coast.depth < 160.0f || localDepth < 160.0f) : (localDepth < 65.0f);
+        // Smooth distance and depth falloff for procedural foam; no hard boolean cliff cuts
+        bool nearShore = fieldOn ? (coast.distance < 3200.0f || coast.depth < 250.0f || localDepth < 200.0f) : (localDepth < 65.0f);
         [branch] if (foamFade > 0.001f && nearShore)
         {
             float footprint = max(fwidth(Input.vWorldPosition.x), fwidth(Input.vWorldPosition.z));
@@ -2082,6 +2102,18 @@ PS_OUTPUT PSMain(PS_INPUT Input)
                 foamAmount = WaterSurfFoamAmount(coast, surf, localDepth, Input.vWorldPosition.xz, RI_Time, true, aeration);
                 // The bore carries the foam up the shore; the backwash stretches it along the shore normal
                 foamXZ += coast.seaward * (surf.carried - max(coast.distance, 0.0f) * (1.0f - 1.0f / max(surf.stretch, 0.001f)));
+
+                // Seamless blend into universal shallow water foam beyond the surf zone or in localized shallows
+                // Continuous shore foam blending in shallows, corners, and along harbour walls
+                if (localDepth < 65.0f || coast.distance > 1800.0f)
+                {
+                    float bandFoam = WaterBandFoamAmount(Input.vWorldPosition.xz, localDepth, RI_Time, true, 0.0f);
+                    float cornerWeight = 1.0f - smoothstep(0.05f, 0.50f, coast.coherence);
+                    float shallowWeight = 1.0f - smoothstep(12.0f, 65.0f, localDepth);
+                    float distanceWeight = smoothstep(1800.0f, 2600.0f, coast.distance);
+                    float blend = max(max(shallowWeight * 0.75f, cornerWeight), distanceWeight);
+                    foamAmount = max(foamAmount, lerp(foamAmount, bandFoam, blend));
+                }
             }
             else
             {
