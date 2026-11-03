@@ -30,7 +30,7 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	
 	// Sky detection via depth buffer (reversed-Z: sky has depth == 0.0)
 	float depth = TX_Depth.Sample(SS_Linear, Input.vTexcoord).r;
-	if(!(depth > 0.0f))
+	if ( !(depth > 0.0000001f) )
 	{
 		float cloudAlpha = saturate(TX_LowClouds.Sample(SS_Linear, Input.vTexcoord).a);
 		float cloudTransmission = 1.0f - smoothstep(0.03f, 0.62f, cloudAlpha);

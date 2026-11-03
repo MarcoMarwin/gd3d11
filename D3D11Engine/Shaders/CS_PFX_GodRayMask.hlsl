@@ -24,7 +24,7 @@ void CSMain( uint3 DTid : SV_DispatchThreadID )
     float4 color = TX_Texture0.SampleLevel( SS_Linear, uv, 0 );
     float4 depth = TX_Depth.SampleLevel( SS_Linear, uv, 0 );
 
-    if ( depth.r < 0.00001f ) // likely sky pixel
+    if ( !(depth.r > 0.0000001f) ) // sky pixel (reversed-Z: sky has depth == 0.0)
     {
         float cloudAlpha = saturate(TX_LowClouds.SampleLevel(SS_Linear, uv, 0).a);
         float cloudTransmission = 1.0f - smoothstep(0.03f, 0.62f, cloudAlpha);

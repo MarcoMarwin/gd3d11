@@ -415,24 +415,32 @@ namespace
     XMFLOAT3 GetWindowGlassTint() {
         float daylightFactor = 1.0f;
         float rainFactor = 0.0f;
+        float twilightFactor = 0.0f;
         if ( Engine::GAPI ) {
             if ( GSky* sky = Engine::GAPI->GetSky() ) {
                 const auto& atmosphere = sky->GetAtmosphereCB();
                 const float linearDaylight = std::clamp(
                     (atmosphere.AC_LightPos.y + 0.08f) / 0.20f, 0.0f, 1.0f );
                 daylightFactor = linearDaylight * linearDaylight * (3.0f - 2.0f * linearDaylight);
+                twilightFactor = 4.0f * daylightFactor * (1.0f - daylightFactor);
                 rainFactor = std::clamp( atmosphere.AC_SceneWettness, 0.0f, 1.0f );
             }
         }
 
         // Tint the static replacement with the current atmosphere.
         const XMFLOAT3 clearDayTint( 0.78f, 0.76f, 0.70f );
+        const XMFLOAT3 sunsetTint( 0.95f, 0.62f, 0.34f );
         const XMFLOAT3 rainyDayTint( 0.42f, 0.45f, 0.48f );
         const XMFLOAT3 nightTint( 0.18f, 0.24f, 0.38f );
-        const XMFLOAT3 dayTint(
+        XMFLOAT3 dayTint(
             std::lerp( clearDayTint.x, rainyDayTint.x, rainFactor ),
             std::lerp( clearDayTint.y, rainyDayTint.y, rainFactor ),
             std::lerp( clearDayTint.z, rainyDayTint.z, rainFactor ) );
+        const float warmGlow = twilightFactor * (1.0f - rainFactor * 0.75f);
+        dayTint = XMFLOAT3(
+            std::lerp( dayTint.x, sunsetTint.x, warmGlow ),
+            std::lerp( dayTint.y, sunsetTint.y, warmGlow ),
+            std::lerp( dayTint.z, sunsetTint.z, warmGlow ) );
         return XMFLOAT3(
             std::lerp( nightTint.x, dayTint.x, daylightFactor ),
             std::lerp( nightTint.y, dayTint.y, daylightFactor ),
@@ -6063,7 +6071,12 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
     const float godRayRainSmoothOcclusion = godRayRainTransition * godRayRainTransition
         * (3.0f - 2.0f * godRayRainTransition);
     const float godRayRainVisibility = 1.0f - godRayRainSmoothOcclusion;
+    const float godRaySunFade = godRaySky
+        ? std::clamp( godRaySky->GetAtmosphereSettings().LightDirection.y / 0.08f, 0.0f, 1.0f )
+        : 0.0f;
+    const float godRaySunSmoothFade = godRaySunFade * godRaySunFade * (3.0f - 2.0f * godRaySunFade);
     const bool godRayAtmosphereVisible = godRaySky
+        && godRaySunSmoothFade > 0.0001f
         && godRaySky->GetAtmosphereSettings().LightDirection.y > 0.0f
         && rendererState.RendererSettings.GodRayStrength > 0.0f
         && godRayRainVisibility > 0.0f;
@@ -6083,7 +6096,7 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
         && rendererState.RendererSettings.ResolutionScalePercent <= 100
         && rendererState.RendererSettings.AntiAliasingMode == GothicRendererSettings::AA_FSR3
         && PfxRenderer && PfxRenderer->GetFSR3() && TemporalState;
-    bool compositionNeedsDepth = compositionHeightFog;
+    bool compositionNeedsDepth = compositionHeightFog || compositionGodRays;
     bool compositionActive = compositionGodRays || compositionNeedsDepth;
 
     const bool renderTemporalSkyVelocity = rendererState.RendererSettings.DrawSky
@@ -11754,6 +11767,16 @@ bool D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
         1.02f * sunDirectIntensity * weatherScale,
         1.00f * sunDirectIntensity * weatherScale,
         0.98f * sunDirectIntensity * weatherScale );
+
+    const float twilightFactor = 4.0f * daylight * (1.0f - daylight) * (1.0f - rain * 0.75f);
+    const float3 sunsetLighting(
+        1.12f * sunDirectIntensity * weatherScale,
+        0.75f * sunDirectIntensity * weatherScale,
+        0.48f * sunDirectIntensity * weatherScale );
+    dayLighting = float3(
+        std::lerp( dayLighting.x, sunsetLighting.x, twilightFactor ),
+        std::lerp( dayLighting.y, sunsetLighting.y, twilightFactor ),
+        std::lerp( dayLighting.z, sunsetLighting.z, twilightFactor ) );
 
     float moonVis = std::clamp( atmo.AC_MoonVisibility, 0.0f, 1.0f );
     float nightBrightness = std::clamp( rendererSettings.NightNearBrightness, 0.2f, 2.0f );

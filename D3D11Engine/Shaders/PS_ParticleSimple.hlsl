@@ -24,6 +24,18 @@ struct PS_INPUT
     float vParticleLightingScale : TEXCOORD8;
     float4 vPosition        : SV_POSITION;
 };
+bool IsSoapFoamTexture(Texture2D tex)
+{
+    uint w, h;
+    tex.GetDimensions(w, h);
+    [branch] if (w != 64 || h != 64)
+        return false;
+    // SOAPFOAM.TGA is 64x64 with its asymmetrical foam blob in the upper-left quadrant (UV ~0.25).
+    // The center (0.5) and corners (0.85) are completely transparent empty space.
+    float4 pBlob = tex.SampleLevel(SS_Linear, float2(0.25f, 0.25f), 0);
+    float4 pCorner = tex.SampleLevel(SS_Linear, float2(0.85f, 0.85f), 0);
+    return (pBlob.a > 0.35f) && (pBlob.r > 0.50f) && (pCorner.a < 0.15f);
+}
 float4 AdaptParticleLighting(float4 color, float particleLightingScale)
 {
     if (particleLightingScale < 0.0f)
@@ -90,5 +102,16 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
     color *= cbFFData.textureFactor;
 #endif
     color = AdaptParticleLighting(color, Input.vParticleLightingScale);
+
+    const bool soapFoam = (Input.vParticleLightingScale >= 5.5f && Input.vParticleLightingScale < 6.5f)
+        || IsSoapFoamTexture(TX_Texture0);
+    if (soapFoam)
+    {
+        // Soap foam is non-emissive floor cleaning lather. Scale daytime brightness down
+        // to a natural matte level (35%) and soften opacity (70%) so it sits believably on indoor and shadowed floors.
+        color.rgb *= 0.35f;
+        color.a *= 0.35f;
+    }
+
     return color;
 }

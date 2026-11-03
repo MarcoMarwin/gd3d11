@@ -721,7 +721,11 @@ float WaterBandFoamAmount(float2 posXZ, float depth, float time, bool isOcean, f
     // Natural trailing foam in the wake of the breaking wave crest
     float residue = (1.0f - smoothstep(0.0f, residueDepth, depth)) * lerp(0.15f, 0.40f, patches) * smoothstep(0.02f, 0.25f, phase);
     float swash = (residue + band) * lerp(0.60f, 1.20f, clumps) * (1.0f - isolated * 0.75f);
-    return saturate(swash);
+
+    // Smooth shoreline fadeout: dissolves foam seamlessly into shallow water before dry land,
+    // eliminating any sharp, broken polygon intersection seams against terrain.
+    float shoreEdgeFade = smoothstep(0.0f, 22.0f, depth);
+    return saturate(swash) * shoreEdgeFade;
 }
 
 float WaterFoamRelief(float3 n, float3 lightDir)
@@ -798,15 +802,14 @@ WaterSurf WaterSurfAt(WaterShore shore, float2 xz, float time, bool isOcean)
     float waveSet = 0.5f + 0.5f * sin(waveIndex * 1.3f);   // sets of bigger and smaller waves
     surf.strength = lerp(0.5f, 1.0f, saturate(WaterFoamHash(int2((int)waveIndex, 17)).x * 0.6f + waveSet * 0.4f));
 
-    float breakDepth = (isOcean ? 95.0f : 22.0f) * lerp(0.75f, 1.15f, surf.strength);
+    float breakDepth = (isOcean ? 170.0f : 28.0f) * lerp(0.75f, 1.15f, surf.strength);
     surf.breaking = 1.0f - smoothstep(breakDepth * 0.8f, breakDepth, shore.depth);
-    surf.nearBreak = smoothstep(breakDepth * 1.7f, breakDepth, shore.depth) * (1.0f - surf.breaking);
+    surf.nearBreak = smoothstep(breakDepth * 1.65f, breakDepth, shore.depth) * (1.0f - surf.breaking);
 
-    // The bore pushes the water up the shore quickly; the backwash drains it slowly and streaks the foam
+    // The bore pushes the water up the shore quickly; the backwash drains it smoothly without coordinate distortion
     float push = smoothstep(0.0f, 0.28f, surf.cycle) - smoothstep(0.28f, 1.0f, surf.cycle);
-    surf.carried = (isOcean ? 110.0f : 25.0f) * surf.strength * surf.breaking * push * shore.coherence;
-    float backwash = smoothstep(0.30f, 0.70f, surf.cycle) * (1.0f - smoothstep(0.85f, 1.0f, surf.cycle));
-    surf.stretch = 1.0f + 1.6f * backwash * surf.breaking * shore.coherence * (1.0f - smoothstep(300.0f, 700.0f, shore.distance));
+    surf.carried = (isOcean ? 140.0f : 28.0f) * surf.strength * surf.breaking * push * shore.coherence;
+    surf.stretch = 1.0f;
 
     // Swell: crest at cycle 0, a gentle back and a steep shoreward face. It grows in the shallows and flattens once
     // broken; its set modulation is smooth in the phase, so the slope has no seam where the wave index changes.
@@ -818,7 +821,7 @@ WaterSurf WaterSurfAt(WaterShore shore, float2 xz, float time, bool isOcean)
     float backWeight = smoothstep(0.0f, 0.06f, surf.cycle) * saturate(1.0f - surf.cycle / 0.55f);
     float heightPerCycle = -2.0f * backWeight / 0.55f + 2.0f * faceWeight / 0.18f;
     // CRITICAL: Swell only grows in shallow water (< 700 units = 7m). On deep ocean, amplitude == 0!
-    float amplitude = isOcean ? 22.0f * swellSet * smoothstep(700.0f, 160.0f, shore.depth) * (1.0f - 0.65f * surf.breaking) : 0.0f;
+    float amplitude = isOcean ? 22.0f * swellSet * smoothstep(700.0f, 180.0f, shore.depth) * (1.0f - 0.65f * surf.breaking) : 0.0f;
     surf.swellSlope = shore.seaward * (amplitude * heightPerCycle / wavelength * shore.coherence);
     return surf;
 }
@@ -828,15 +831,14 @@ WaterSurf WaterSurfAt(WaterShore shore, float2 xz, float time, bool isOcean)
 // (localDepth < 6 cm), so no narrow foam seam / bathtub ring is formed along the shore edge or around objects.
 float WaterSurfFoamAmount(WaterShore shore, WaterSurf surf, float localDepth, float2 xz, float time, bool isOcean, out float aeration)
 {
-    // Effective depth: uses per-pixel localDepth from G-Buffer depth when valid, seamlessly eliminating
-    // coarse grid steps, missing floor holes in the level mesh, or artificial depth steps.
-    float effectiveDepth = (localDepth > 0.1f && localDepth < 4000.0f && shore.depth < 4000.0f)
-        ? lerp(localDepth, shore.depth, 0.35f)
-        : ((localDepth > 0.1f && localDepth < 4000.0f) ? localDepth : shore.depth);
+    // Blickwinkelstabile Wassertiefe: shore.depth ist der echte vertikale Weltkoordinaten-Abstand (X,Z)
+    // zum Meeresboden, voellig unabhaengig von Kameraneigung oder Blickwinkel.
+    // localDepth dient nur als Sicherheits-Fallback, falls shore.depth im offenen Ozean keinen Wert hat.
+    float effectiveDepth = (shore.depth < 4000.0f) ? shore.depth : localDepth;
 
-    float breakDepth = (isOcean ? 95.0f : 22.0f) * lerp(0.75f, 1.15f, surf.strength);
+    float breakDepth = (isOcean ? 170.0f : 28.0f) * lerp(0.75f, 1.15f, surf.strength);
     float foamBreaking = 1.0f - smoothstep(breakDepth * 0.8f, breakDepth, effectiveDepth);
-    float foamNearBreak = smoothstep(breakDepth * 1.7f, breakDepth, effectiveDepth) * (1.0f - foamBreaking);
+    float foamNearBreak = smoothstep(breakDepth * 1.65f, breakDepth, effectiveDepth) * (1.0f - foamBreaking);
 
     // Organische Schaumfront: Frontlinie mit multi-skalarem Rauschen modulieren, damit natuerliche
     // Schaumzungen und Buchten entstehen und keine mathematisch schnurgerade Abrisskante im Bild steht.
@@ -850,8 +852,8 @@ float WaterSurfFoamAmount(WaterShore shore, WaterSurf surf, float localDepth, fl
     float leadingFeather = smoothstep(0.0f, 0.038f, frontCycle);
 
     float seamSoftening = smoothstep(0.0f, 0.40f, shore.coherence);
-    float bore = front * exp(-surf.age / 0.9f) * foamBreaking * surf.strength * lerp(0.40f, 1.0f, seamSoftening);
-    float trail = front * exp(-surf.age / (isOcean ? 3.2f : 1.4f)) * foamBreaking * surf.strength * 0.62f;
+    float bore = front * exp(-surf.age / (isOcean ? 1.4f : 0.9f)) * foamBreaking * surf.strength * lerp(0.40f, 1.0f, seamSoftening);
+    float trail = front * exp(-surf.age / (isOcean ? 3.5f : 1.4f)) * foamBreaking * surf.strength * 0.62f;
 
     // Organische Schaumkrone auf den Wellenkaemmen (nearBreak):
     // Zyklische Kamm-Distanz (0.0 am Scheitelpunkt, stufenlos auslaufend ueber Vorder- und Rueckseite).
@@ -859,19 +861,21 @@ float WaterSurfFoamAmount(WaterShore shore, WaterSurf surf, float localDepth, fl
     float crestNoise = (WaterFoamNoise(xz / 180.0f + float2(time * 0.020f, -time * 0.015f)) - 0.5f) * 0.025f
                      + (WaterFoamNoise(xz / 60.0f  - float2(time * 0.035f,  time * 0.025f)) - 0.5f) * 0.012f;
     float crestDist = min(surf.cycle, 1.0f - surf.cycle) + crestNoise;
-    float cap = smoothstep(0.065f, 0.010f, crestDist) * foamNearBreak * surf.strength * 0.55f;
+    float cap = smoothstep(0.065f, 0.010f, crestDist) * foamNearBreak * surf.strength * 0.60f;
 
     float patches = WaterFoamNoise(xz / 520.0f + time * 0.012f);
     float clumps  = WaterFoamNoise(xz / 140.0f + float2(time * 0.020f, -time * 0.015f));
 
     // Dynamic wave swash that runs up the beach with breaking waves
-    float swash = exp(-surf.age / 1.6f) * surf.strength * foamBreaking;
+    float swash = exp(-surf.age / (isOcean ? 2.0f : 1.6f)) * surf.strength * foamBreaking;
 
-    // Gently fade foam out at the very water edge (localDepth < 6 cm) to prevent any sharp seam
-    float shoreEdgeFade = smoothstep(0.0f, 6.0f, localDepth);
+    // Blickwinkelstabiler Uferauslauf: shore.distance ist der echte 2D-Weltabstand (cm) zur Strandlinie,
+    // kombiniert mit dem Subpixel-Mesh-Schutz (localDepth < 14 cm) gegen harte 3D-Polygon-Schnittkanten.
+    float meshEdgeCutProtection = smoothstep(0.0f, 14.0f, localDepth);
+    float shoreEdgeFade = smoothstep(0.0f, 35.0f, shore.distance) * meshEdgeCutProtection;
 
     // Residue foam in shallows: combines persistent shallow foam near any shore with wave swash
-    float persistentResidue = (1.0f - smoothstep(0.0f, isOcean ? 65.0f : 25.0f, effectiveDepth)) * lerp(0.20f, 0.45f, patches);
+    float persistentResidue = (1.0f - smoothstep(0.0f, isOcean ? 75.0f : 25.0f, effectiveDepth)) * lerp(0.20f, 0.45f, patches);
     float residue = persistentResidue * (0.40f + 0.60f * swash);
 
     // Foam drifting outside the surf zone in loose lines along the shore
@@ -2090,7 +2094,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         float localDepth = (centerWorldWaterDepth > 0.001f && centerWorldWaterDepth < 5000.0f) ? centerWorldWaterDepth : min(waterThickness, 5000.0f);
 
         // Smooth distance and depth falloff for procedural foam; no hard boolean cliff cuts
-        bool nearShore = fieldOn ? (coast.distance < 3200.0f || coast.depth < 250.0f || localDepth < 200.0f) : (localDepth < 65.0f);
+        bool nearShore = fieldOn ? (coast.distance < 3200.0f || coast.depth < 280.0f || localDepth < 240.0f) : (localDepth < 65.0f);
         [branch] if (foamFade > 0.001f && nearShore)
         {
             float footprint = max(fwidth(Input.vWorldPosition.x), fwidth(Input.vWorldPosition.z));
@@ -2100,16 +2104,17 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             [branch] if (fieldOn)
             {
                 foamAmount = WaterSurfFoamAmount(coast, surf, localDepth, Input.vWorldPosition.xz, RI_Time, true, aeration);
-                // The bore carries the foam up the shore; the backwash stretches it along the shore normal
-                foamXZ += coast.seaward * (surf.carried - max(coast.distance, 0.0f) * (1.0f - 1.0f / max(surf.stretch, 0.001f)));
+                // Uniform foam advection: foam moves with the wave wash without artificial coordinate stretching into needle stripes
+                foamXZ += coast.seaward * surf.carried;
 
                 // Seamless blend into universal shallow water foam beyond the surf zone or in localized shallows
-                // Continuous shore foam blending in shallows, corners, and along harbour walls
-                if (localDepth < 65.0f || coast.distance > 1800.0f)
+                // Blickwinkelstabile Steuerung ueber weltraumbezogene Kuestenfeld-Werte (coast.depth / coast.distance):
+                float stableCoastDepth = (coast.depth < 4000.0f) ? coast.depth : localDepth;
+                if (stableCoastDepth < 65.0f || coast.distance > 1800.0f)
                 {
-                    float bandFoam = WaterBandFoamAmount(Input.vWorldPosition.xz, localDepth, RI_Time, true, 0.0f);
+                    float bandFoam = WaterBandFoamAmount(Input.vWorldPosition.xz, stableCoastDepth, RI_Time, true, 0.0f);
                     float cornerWeight = 1.0f - smoothstep(0.05f, 0.50f, coast.coherence);
-                    float shallowWeight = 1.0f - smoothstep(12.0f, 65.0f, localDepth);
+                    float shallowWeight = 1.0f - smoothstep(12.0f, 65.0f, stableCoastDepth);
                     float distanceWeight = smoothstep(1800.0f, 2600.0f, coast.distance);
                     float blend = max(max(shallowWeight * 0.75f, cornerWeight), distanceWeight);
                     foamAmount = max(foamAmount, lerp(foamAmount, bandFoam, blend));
@@ -2133,15 +2138,23 @@ PS_OUTPUT PSMain(PS_INPUT Input)
                 float3 dayFoam = ApplyAtmosphericScatteringGround(Input.vWorldPosition, WATER_FOAM_ALBEDO * sunTint * lerp(0.58f, 1.0f, saturate(AC_LightPos.y * 2.0f)));
                 dayFoam = lerp(dayFoam, dot(dayFoam, WATER_LUMA_WEIGHTS).xxx * 0.85f, rainAmount * 0.5f);
                 float3 nightFoam = WATER_FOAM_ALBEDO * (float3(0.035f, 0.045f, 0.07f) + cube * 0.12f);
-                float3 foamLight = lerp(dayFoam, max(nightFoam, sceneClean * 1.35f), nightAmount);
+                float3 foamLight = lerp(dayFoam, nightFoam, nightAmount);
                 float sparkle = pow(saturate(dot(reflect(viewDirection, foamNormal), sunDir)), 60.0f) * 0.20f * saturate(AC_LightPos.y * 3.0f) * foam.thickness;
                 float3 foamColor = foamLight * relief * body + sparkle;
 
+                // Blickwinkelstabiler Ufer-Fadeout mit 3D-Polygon-Schnittkantenschutz:
+                // An der exakten geometrischen Schnittlinie des Wasser-Meshes mit dem Strand-Mesh ist
+                // waterThickness immer exakt 0.0. Durch smoothstep(0.0f, 14.0f, waterThickness) blendet
+                // der Schaum auf den letzten Zentimetern stufenlos auf 0 ab, bevor das 3D-Dreieck des Wassers
+                // endet. Zusammen mit coast.distance verhindert das jeden harten Polygon-Abriss am Sand.
+                float meshCutProtection = smoothstep(0.0f, 14.0f, waterThickness);
+                float shoreEdgeFade = (fieldOn ? smoothstep(0.0f, 35.0f, coast.distance) : 1.0f) * meshCutProtection;
+
                 // Water churned up behind the bores turns milky before any foam sits on it
                 float3 milky = lerp(finalColor, foamLight * lerp(1.0f, waterHue, 0.5f) * 0.8f, 0.5f);
-                finalColor = lerp(finalColor, milky, aeration * 0.32f * foamFade);
-                finalColor *= 1.0f - foam.rim * 0.14f * foamFade;
-                finalColor = lerp(finalColor, foamColor, foam.opacity * foamFade);
+                finalColor = lerp(finalColor, milky, aeration * 0.32f * foamFade * shoreEdgeFade);
+                finalColor *= 1.0f - foam.rim * 0.14f * foamFade * shoreEdgeFade;
+                finalColor = lerp(finalColor, foamColor, foam.opacity * foamFade * shoreEdgeFade);
             }
         }
     }

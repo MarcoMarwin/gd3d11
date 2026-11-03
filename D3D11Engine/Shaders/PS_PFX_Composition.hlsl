@@ -276,6 +276,13 @@ float rainVeil = max(rainFogOpacity, effectiveRainVeilBase) * activeWeatherFog;
     [branch] if ( CC_GodRaysEnabled > 0.5f )
     {
         float3 godrays = TX_GodRays.Sample( SS_Linear, Input.vTexcoord ).rgb;
+#if COMPOSE_HEIGHTFOG
+        // Smoothly fade godrays to 0 before the engine's hard cutoff at sunset (19:00) and sunrise (06:00).
+        // AC_LightPos.y is the world-space sun elevation: <= 0 at night/below horizon, > 0 during daytime.
+        float horizonFade = saturate( AC_LightPos.y / 0.08f );
+        horizonFade = horizonFade * horizonFade * (3.0f - 2.0f * horizonFade);
+        godrays *= horizonFade;
+#endif
         color.rgb += godrays;
     }
 #endif

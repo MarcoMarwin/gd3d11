@@ -4431,6 +4431,9 @@ void GothicAPI::DrawParticleFX( zCVob* source, zCParticleFX* fx, ParticleFrameDa
             IsGroundFogParticleVob( source )
             || IsGroundFogParticleTexture( texture );
 
+        const bool soapFoamParticle =
+            HasTextureNamePrefix( texture, "soapfoam" );
+
         const bool smokeOrFogParticle =
             groundFogParticle
             || IsSmokeParticleVob( source )
@@ -4575,7 +4578,8 @@ void GothicAPI::DrawParticleFX( zCVob* source, zCParticleFX* fx, ParticleFrameDa
                 : (groundFogParticle ? 2.0f
                 : (waterfallParticle ? 3.0f
                 : (alphaTestParticle ? 4.0f
-                : (isSmokeParticle ? 5.0f : 1.0f))));
+                : (isSmokeParticle ? 5.0f
+                : (soapFoamParticle ? 6.0f : 1.0f)))));
 
             if ( fx->GetEmitter()->GetVisAlignment() == 2 ) {
                 if ( zCVob* connectedVob = fx->GetConnectedVob() ) {

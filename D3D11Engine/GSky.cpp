@@ -370,6 +370,10 @@ XRESULT GSky::RenderSky() {
     }
 
     const float rainLightFade = 1.0f - std::clamp( atmosphericRainWeight * 2.0f, 0.0f, 1.0f );
+    // Ensure sun visibility is strictly modulated by physical sun elevation
+    // so it smoothly touches zero right at the horizon without any abrupt cutoff.
+    sunTimeFade *= smoothFade( LightDir.y / 0.08f );
+
     AtmosphereCB.AC_SunVisibility = sunTimeFade * rainLightFade;
     AtmosphereCB.AC_MoonVisibility = moonTimeFade * rainLightFade;
 

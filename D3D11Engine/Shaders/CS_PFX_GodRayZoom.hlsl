@@ -217,8 +217,11 @@ void CSCombine( uint3 DTid : SV_DispatchThreadID )
     }
     float3 radialContribution = max( TX_RadialGodRays.SampleLevel( SS_CombineClamp, fullUV, 0 ).rgb, 0.0f );
     const float volumetricContributionStrength = 0.35f;
+    // 2D radial zoom blur is a screen-space sky effect with no 3D shadow occlusion.
+    // It must strictly apply ONLY to the sky (fullSky > 0.5f).
+    // Solid geometry receives exclusively 3D shadow-mapped volumetric scattering.
     OutputTexture[DTid.xy] = float4(
-        volumetric * volumetricContributionStrength + radialContribution,
+        volumetric * volumetricContributionStrength + radialContribution * fullSky,
         1.0f );
 }
 #elif VOLUMETRIC_GODRAYS
@@ -343,7 +346,10 @@ void CSVolumetric( uint3 DTid : SV_DispatchThreadID )
             break;
     }
     float3 lightColor = max( GRV_LightColor.rgb, 0.0f );
-    float3 result = scattering * lightColor * phase * GRV_SunVisibility * cloudTransmission * GRV_Strength;
+    // Smoothly fade volumetric godrays to 0 before the engine's hard cutoff at sunset (19:00) and sunrise (06:00)
+    float horizonFade = saturate( GRV_LightDirectionWS.y / 0.08f );
+    horizonFade = horizonFade * horizonFade * (3.0f - 2.0f * horizonFade);
+    float3 result = scattering * lightColor * phase * GRV_SunVisibility * cloudTransmission * GRV_Strength * horizonFade;
     OutputTexture[DTid.xy] = float4( result, 1.0f );
 }
 #else

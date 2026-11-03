@@ -38,6 +38,19 @@ namespace {
 		const float lowSun = 1.0f - std::clamp( (sunHeight - 0.05f) / 0.30f, 0.0f, 1.0f );
 		return 1.0f + lowSun * 0.35f;
 	}
+
+	float GetSunHorizonFade() {
+		auto* sky = Engine::GAPI->GetSky();
+		if( !sky )
+			return 1.0f;
+
+		const float sunHeight = sky->GetAtmosphereSettings().LightDirection.y;
+		if( sunHeight <= 0.0f )
+			return 0.0f;
+
+		const float t = std::clamp( sunHeight / 0.08f, 0.0f, 1.0f );
+		return t * t * (3.0f - 2.0f * t);
+	}
 }
 
 D3D11PFX_GodRays::D3D11PFX_GodRays( D3D11PfxRenderer* rnd ) : D3D11PFX_Effect( rnd ) {}
@@ -58,7 +71,7 @@ XRESULT D3D11PFX_GodRays::Render(
     ID3D11ShaderResourceView* backbuffer,
     ID3D11ShaderResourceView* depth,
     ID3D11ShaderResourceView* lowClouds ) {
-    if ( Engine::GAPI->GetSky()->GetAtmosphereSettings().LightDirection.y <= 0 ) {
+    if ( Engine::GAPI->GetSky()->GetAtmosphereSettings().LightDirection.y <= 0 || GetSunHorizonFade() <= 0.0001f ) {
         return XR_SUCCESS; // Don't render the godrays in the night-time
     }
 
@@ -97,7 +110,7 @@ XRESULT D3D11PFX_GodRays::Render(
 	GodRayZoomConstantBuffer gcb = {};
 	gcb.GR_Weight = 1.0f;
 	gcb.GR_Decay = Engine::GAPI->GetRendererState().RendererSettings.GodRayDecay;
-	gcb.GR_Weight = Engine::GAPI->GetRendererState().RendererSettings.GodRayWeight * Engine::GAPI->GetRendererState().RendererSettings.GodRayStrength * GetRainSkyVisibility() * GetLowSunGodRayBoost();
+	gcb.GR_Weight = Engine::GAPI->GetRendererState().RendererSettings.GodRayWeight * Engine::GAPI->GetRendererState().RendererSettings.GodRayStrength * GetRainSkyVisibility() * GetLowSunGodRayBoost() * GetSunHorizonFade();
 	gcb.GR_Density = Engine::GAPI->GetRendererState().RendererSettings.GodRayDensity;
 
 	gcb.GR_Center.x = sunPosition.x / 2.0f + 0.5f;
@@ -199,7 +212,7 @@ XRESULT D3D11PFX_GodRays::RenderCS(
     GodRayZoomConstantBuffer gcb = {};
     gcb.GR_Weight = 1.0f;
     gcb.GR_Decay = Engine::GAPI->GetRendererState().RendererSettings.GodRayDecay;
-    gcb.GR_Weight = Engine::GAPI->GetRendererState().RendererSettings.GodRayWeight * Engine::GAPI->GetRendererState().RendererSettings.GodRayStrength * GetRainSkyVisibility() * GetLowSunGodRayBoost();
+    gcb.GR_Weight = Engine::GAPI->GetRendererState().RendererSettings.GodRayWeight * Engine::GAPI->GetRendererState().RendererSettings.GodRayStrength * GetRainSkyVisibility() * GetLowSunGodRayBoost() * GetSunHorizonFade();
     gcb.GR_Density = Engine::GAPI->GetRendererState().RendererSettings.GodRayDensity;
 
     gcb.GR_Center.x = sunPosition.x / 2.0f + 0.5f;
@@ -299,7 +312,7 @@ XRESULT D3D11PFX_GodRays::RenderToTexture(
 
     *outGodRaysSRV = nullptr;
 
-    if ( Engine::GAPI->GetSky()->GetAtmosphereSettings().LightDirection.y <= 0 )
+    if ( Engine::GAPI->GetSky()->GetAtmosphereSettings().LightDirection.y <= 0 || GetSunHorizonFade() <= 0.0001f )
         return XR_SUCCESS;
 
     D3D11GraphicsEngine* engine = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
@@ -329,7 +342,7 @@ XRESULT D3D11PFX_GodRays::RenderToTexture(
     GodRayZoomConstantBuffer gcb = {};
     gcb.GR_Weight = 1.0f;
     gcb.GR_Decay = Engine::GAPI->GetRendererState().RendererSettings.GodRayDecay;
-    gcb.GR_Weight = Engine::GAPI->GetRendererState().RendererSettings.GodRayWeight * Engine::GAPI->GetRendererState().RendererSettings.GodRayStrength * GetRainSkyVisibility() * GetLowSunGodRayBoost();
+    gcb.GR_Weight = Engine::GAPI->GetRendererState().RendererSettings.GodRayWeight * Engine::GAPI->GetRendererState().RendererSettings.GodRayStrength * GetRainSkyVisibility() * GetLowSunGodRayBoost() * GetSunHorizonFade();
     gcb.GR_Density = Engine::GAPI->GetRendererState().RendererSettings.GodRayDensity;
     gcb.GR_Center.x = sunPosition.x / 2.0f + 0.5f;
     gcb.GR_Center.y = sunPosition.y / -2.0f + 0.5f;
@@ -410,7 +423,7 @@ XRESULT D3D11PFX_GodRays::RenderToTextureCS(
     GodRayZoomConstantBuffer gcb = {};
     gcb.GR_Weight = 1.0f;
     gcb.GR_Decay = Engine::GAPI->GetRendererState().RendererSettings.GodRayDecay;
-    gcb.GR_Weight = Engine::GAPI->GetRendererState().RendererSettings.GodRayWeight * Engine::GAPI->GetRendererState().RendererSettings.GodRayStrength * GetRainSkyVisibility() * GetLowSunGodRayBoost();
+    gcb.GR_Weight = Engine::GAPI->GetRendererState().RendererSettings.GodRayWeight * Engine::GAPI->GetRendererState().RendererSettings.GodRayStrength * GetRainSkyVisibility() * GetLowSunGodRayBoost() * GetSunHorizonFade();
     gcb.GR_Density = Engine::GAPI->GetRendererState().RendererSettings.GodRayDensity;
     gcb.GR_Center.x = sunPosition.x / 2.0f + 0.5f;
     gcb.GR_Center.y = sunPosition.y / -2.0f + 0.5f;
@@ -492,7 +505,7 @@ XRESULT D3D11PFX_GodRays::RenderVolumetricToTexture(
     if ( !engine || !sky || !shadowMaps || !csm || !csm->GetShaderResourceView() )
         return XR_FAILED;
     const auto& atmosphere = sky->GetAtmosphereCB();
-    if ( sky->GetAtmosphereSettings().LightDirection.y <= 0.0f || atmosphere.AC_SunVisibility <= 0.0001f )
+    if ( sky->GetAtmosphereSettings().LightDirection.y <= 0.0f || atmosphere.AC_SunVisibility <= 0.0001f || GetSunHorizonFade() <= 0.0001f )
         return XR_SUCCESS;
     // The low-sun volumetric look remains unchanged through 30 degrees of elevation.
     // Above that, fade only the volumetric contribution while keeping radial godrays,
@@ -559,7 +572,7 @@ XRESULT D3D11PFX_GodRays::RenderVolumetricToTexture(
     }
 #endif
     cb.GRV_RainWeight = std::clamp( atmosphere.AC_RainFXWeight, 0.0f, 1.0f );
-    cb.GRV_SunVisibility = std::clamp( atmosphere.AC_SunVisibility, 0.0f, 1.0f ) * GetRainSkyVisibility();
+    cb.GRV_SunVisibility = std::clamp( atmosphere.AC_SunVisibility, 0.0f, 1.0f ) * GetRainSkyVisibility() * GetSunHorizonFade();
     cb.GRV_Strength = std::max( settings.GodRayStrength, 0.0f ) * volumetricSunFade;
     cb.GRV_FrameIndex = static_cast<uint32_t>(std::max( Engine::GAPI->GetTimeSeconds(), 0.0f ) * 60.0f);
     cb.GRV_NumCascades = static_cast<uint32_t>( shadowMaps->GetRuntimeCsmCascadeCount() );

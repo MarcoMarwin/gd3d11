@@ -217,7 +217,11 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
         // Indirect night illumination is not removed by a direct moon or
         // point-light shadow. Keep a restrained floor so indoor materials and
         // downward-facing geometry do not collapse to black.
-        const float3 nightAmbientColor = float3(0.34f, 0.40f, 0.52f);
+        const float3 coldNightAmbient = float3(0.34f, 0.40f, 0.52f);
+        const float3 warmTwilightAmbient = float3(0.52f, 0.40f, 0.32f);
+        // Twilight afterglow fades as sun dips deeper below horizon (-0.02 to -0.18)
+        const float twilightGlow = smoothstep(-0.18f, -0.02f, AC_LightPos.y) * (1.0f - saturate(AC_RainFXWeight) * 0.75f);
+        const float3 nightAmbientColor = lerp(coldNightAmbient, warmTwilightAmbient, twilightGlow);
         litPixel += diffuse.rgb * nightAmbientColor * 0.035f * worldAO;
 
         const float moonLightStrength = 0.14f;

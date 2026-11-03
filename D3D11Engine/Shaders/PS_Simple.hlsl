@@ -74,7 +74,23 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 		// The IN and OUT meshes carry unrelated vertex lighting; IN variants can
 		// even be black. Use the renderer's day/night glass factor so the same
 		// authored pane remains visible from either side.
-		color.rgb *= cbFFData.textureFactor.rgb;
+		float3 glassTint = cbFFData.textureFactor.rgb;
+
+		// Warm amber glow during dawn / dusk (twilight transition).
+		// The daylight fraction is recovered from the red channel (0.18 at night -> 0.78 at day).
+		float daylightEst = saturate((glassTint.r - 0.18f) / 0.60f);
+		float twilight = 4.0f * daylightEst * (1.0f - daylightEst);
+		float currentWarmth = glassTint.r / max(glassTint.b, 0.01f);
+		if (twilight > 0.001f && currentWarmth < 1.35f)
+		{
+			const float3 sunsetTint = float3(1.10f, 0.72f, 0.38f);
+			const float warmFactor = twilight * 0.75f;
+			glassTint.r = lerp(glassTint.r, sunsetTint.r * (glassTint.r * 1.15f), warmFactor);
+			glassTint.g = lerp(glassTint.g, sunsetTint.g * (glassTint.g * 1.05f), warmFactor);
+			glassTint.b = lerp(glassTint.b, sunsetTint.b * (glassTint.b * 0.75f), warmFactor);
+		}
+
+		color.rgb *= glassTint;
 		return color;
 	}
 	else if (cbFFData.padding.x > 0.5f)

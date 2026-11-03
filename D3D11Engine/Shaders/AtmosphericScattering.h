@@ -161,7 +161,16 @@ float3 ApplyAmbientNightTint(float3 color, float amount)
 {
 	const float luminance = dot(color, float3(0.2126f, 0.7152f, 0.0722f));
 	const float3 coldNightColor = luminance * float3(0.50f, 0.65f, 1.0f);
-	return lerp(color, coldNightColor, saturate(amount));
+	const float3 warmSunsetColor = luminance * float3(1.05f, 0.72f, 0.42f);
+
+	// Twilight peaks when sun is near horizon (daylight ~ 0.5)
+	const float linearDaylight = saturate((AC_LightPos.y + 0.08f) / 0.20f);
+	const float daylight = linearDaylight * linearDaylight * (3.0f - 2.0f * linearDaylight);
+	const float rainMod = 1.0f - saturate(AC_RainFXWeight) * 0.75f;
+	const float twilight = 4.0f * daylight * (1.0f - daylight) * rainMod;
+
+	const float3 nightTarget = lerp(coldNightColor, warmSunsetColor, twilight);
+	return lerp(color, nightTarget, saturate(amount));
 }
 
 float GetRainCloudTransitionWeight()
