@@ -1,4 +1,4 @@
-﻿## Build 294
+## Build 294
 - **Vollstaendige Beseitigung der weissen Quad-Blobs bei Feuerpartikeln durch Rueckkehr zu Gothics nativen PFX-Flammentexturen und additiver Farbueberlagerung (PS_ParticleDistortion.hlsl, GothicAPI.cpp):**
   - *Hintergrund:*
     - Der experimentelle prozedurale Flammen-Shader (EvaluateBlackbodyThermal in PS_ParticleDistortion.hlsl) ignorierte Gothics native animierte Flammentexturen (HUMANBURN.TGA, FLAM*.TGA) und berechnete auf den Partikel-Quads eine dichte mathematische Flammenemission. Bei der additiven Ueberlagerung von Dutzenden Emitter-Quads (z. B. Lagerfeuer, Fackeln) im R8G8B8A8_UNORM-Partikelpuffer uebersteuerte die Summenhelligkeit sofort auf maximales Weiss (1.0, 1.0, 1.0), wodurch Lagerfeuer und Flammen als blendend weisse, gestufte Quad-Blobs dargestellt wurden.
@@ -2661,3 +2661,14 @@
     - **Blickwinkelstabile Schaumberechnung:** WaterSurfFoamAmount nutzt vorrangig die vertikale Kuestenfeld-Tiefe (shore.depth) statt blickwinkelabhaengiger G-Buffer-Distanzen.
     - **Polygon-Schnittkantenschutz an Straenden:** meshCutProtection blendet Schaum an der geometrischen Wasserschnittkante (waterThickness < 14 cm) stufenlos aus und verhindert harte Dreiecksrisse im Sand.
     - **Natuerliche Wischschaum-Drosselung:** Seifenschaum-Partikel (SOAPFOAM.TGA, Skala 6.0f) werden auf matte 35 % Helligkeit und 35 % Deckkraft gedrosselt, um blendend weisse Blobs in Innenraeumen zu verhindern.
+
+- **Build 307: Distanz-SSR & VOB-Spiegelungen auf Wasser, DoF-Horizont-Sky-Separation & Low-Cloud-Luecken- und Dickendynamik (PS_Water.hlsl, SSR.h, CS_PFX_DoF_Composite.hlsl, DoFSky.h, PS_PFX_DoF_Composite.hlsl, AtmosphericScattering.h):**
+  - *Distanz-SSR & VOB-Spiegelungen auf Wasserflaechen (PS_Water.hlsl, SSR.h):*
+    - **Erweitertes Distanz-SSR:** Raymarch-Tiefe auf 70.000 Einheiten skaliert; Vermeidung falscher Actor-Schattenunterdrueckung und Wiederherstellung praeziser VOB-Spiegelungen (Schiffe, Kaimauern, Kisten, Haeuser an Kuesten und Flussufern).
+    - **Distanzabhaengiger Fallback-Uebergang:** Sanfter, kontinuierlicher Uebergang von Screen-Space-Reflections zur Dynamic Sky Cubemap; harmonische Grazing-Angle-Daempfung bei Nacht (`nightCubeDim`).
+  - *Depth of Field (DoF) & Horizont-Sky-Separation (CS_PFX_DoF_Composite.hlsl, DoFSky.h, PS_PFX_DoF_Composite.hlsl):*
+    - **Horizont-Separation:** Praezise Trennung zwischen entfernter Geometrie und Himmelskuppel in den Unschaerfe-Paessen; verhindert fehlerhaftes Auswaschen des Horizonts bei aktiver Tiefenschaerfe.
+  - *AtmosphericScattering & Low Clouds (AtmosphericScattering.h):*
+    - **Aufbrechen des 360-Grad-Horizontbands:** Sanfte Luecken-Ausblendung (`gapFade = saturate(1.0f - broadGaps * 1.25f)`), wodurch zwischen den grossen Wolkenfeldern echter, freier blauer Himmel sichtbar ist.
+    - **Dicken-Dynamik fuer natuerliche Wolkenkoerper:** Nicht-lineare Dichteskalierung (`thickness = lerp(0.60f, 1.75f, ...)`): Wolkenkerne erhalten massiveres Volumen mit vertieften Eigenschatten, waehrend die Raender weich und transparent auslaufen.
+    - **Vollstaendige Artefaktfreiheit:** Stabiler schrittindexbasierter Jitter ohne Richtungsaliasing; restlose Beseitigung jeglicher Zwiebelring-, Scanline- oder Moire-Muster.

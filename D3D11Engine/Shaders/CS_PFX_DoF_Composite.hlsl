@@ -90,15 +90,14 @@ void CSMain( uint3 DTid : SV_DispatchThreadID )
     TX_Depth.GetDimensions( depthSize.x, depthSize.y );
     float2 dtexel = 1.0f / depthSize;
 
-    // Bilinear depth sample provides smooth sub-pixel anti-aliasing along silhouettes
+    // Bilinear depth sample matches Kirides reference and provides smooth sub-pixel anti-aliasing along silhouettes
     float depthC = TX_Depth.SampleLevel( SS_Linear, texcoord, 0 ).r;
-
-    DoFBlurSample blur = DoFUpsampleBlur( TX_Blur, SS_Linear, texcoord );
 
     // Sky: never blurred itself, only covered by the spill of nearby blurred geometry.
     if ( IsSkyDepth( depthC ) )
     {
-        float3 finalColor = blur.geomCoverage > 0.0f ? lerp( sharpColor, blur.geomColor, blur.geomCoverage ) : sharpColor;
+        float4 spill = DoFUpsampleBlur( TX_Blur, SS_Linear, texcoord, true );
+        float3 finalColor = spill.a > 0.0f ? lerp( sharpColor, spill.rgb, saturate( spill.a ) ) : sharpColor;
         OutputComposite[DTid.xy] = float4( finalColor, 1.0f );
         return;
     }
@@ -125,19 +124,10 @@ void CSMain( uint3 DTid : SV_DispatchThreadID )
     float nearCoC = ComputeNearCoCFromDepth( depthC, texcoord ) * ( 1.0f - ReflectionReceiverMask( texcoord ) );
     float compositeCoC = max( farMinCoC, nearCoC );
 
+    // Upsample half-res blur (separating sky texels from geometry texels)
+    float4 blurSample = DoFUpsampleBlur( TX_Blur, SS_Linear, texcoord, false );
+
     float blendFactor = smoothstep( 0.0f, 1.0f, compositeCoC );
-
-    // Symmetrical silhouette blending for out-of-focus background geometry meeting the sky:
-    // When out-of-focus geometry (farMinCoC > 0) touches sky texels (skyAmount > 0), the optical blur
-    // blends the blurred geometry with the adjacent sky color, matching the sky-side spill transition exactly.
-    float3 dofColor = blur.geomColor;
-    if ( blur.skyAmount > 0.0f && farMinCoC > 0.01f )
-    {
-        float2 skySampleUV = texcoord + blur.skyDir * dtexel * 2.5f;
-        float3 skyColor = TX_Scene.SampleLevel( SS_Linear, skySampleUV, 0 ).rgb;
-        dofColor = lerp( skyColor, blur.geomColor, blur.geomCoverage );
-    }
-
-    float3 finalColor = lerp( sharpColor, dofColor, blendFactor );
+    float3 finalColor = lerp( sharpColor, blurSample.rgb, blendFactor );
     OutputComposite[DTid.xy] = float4( finalColor, 1.0f );
 }

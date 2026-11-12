@@ -78,57 +78,31 @@ float4 DoFSkySpill( Texture2D sceneTex, Texture2D depthTex, SamplerState ss, flo
     return float4( color, DOF_SKY_ALPHA_BASE + coverage );
 }
 
-struct DoFBlurSample
+// Bilinear upsample of the half-res blur that keeps sky and geometry texels apart.
+// For a sky pixel, .a is the blend factor (spill coverage); geometry pixels use only .rgb and blend by their CoC.
+float4 DoFUpsampleBlur( Texture2D blurTex, SamplerState ss, float2 uv, bool skyPixel )
 {
-    float3 geomColor;     // Bilinearly interpolated blurred geometry color
-    float  geomCoverage;  // Continuous geometry coverage in [0, 1]
-    float  skyAmount;     // Fraction of half-res neighbourhood that is sky in [0, 1]
-    float2 skyDir;        // Direction towards sky texels
-};
-
-// Bilinear upsample of the half-res blur with seamless, continuous silhouette filtering.
-// Ensures geometry blur and sky spill meet with continuous coverage and color across edges.
-DoFBlurSample DoFUpsampleBlur( Texture2D blurTex, SamplerState ss, float2 uv )
-{
-    uint2 size;
+    float2 size;
     blurTex.GetDimensions( size.x, size.y );
-    float2 f = frac( uv * float2( size ) - 0.5f );
+    float2 f = frac( uv * size - 0.5f );
 
-    // Gather order:
-    // w = Top-Left (0, 0), z = Top-Right (1, 0)
-    // x = Bottom-Left (0, 1), y = Bottom-Right (1, 1)
-    // Hardware bilinear color sample guarantees continuous filtering across all resolutions,
-    // odd/even scaling factors, and FSR profiles without SIMD/texel-boundary seams or center stripes.
-    float3 color = blurTex.SampleLevel( ss, uv, 0 ).rgb;
-
+    // Gather order: x = (-0.5, 0.5), y = (0.5, 0.5), z = (0.5, -0.5), w = (-0.5, -0.5)
     float4 bilinear = float4( ( 1.0f - f.x ) * f.y, f.x * f.y, f.x * ( 1.0f - f.y ), ( 1.0f - f.x ) * ( 1.0f - f.y ) );
+    float4 r = blurTex.GatherRed( ss, uv );
+    float4 g = blurTex.GatherGreen( ss, uv );
+    float4 b = blurTex.GatherBlue( ss, uv );
     float4 a = blurTex.GatherAlpha( ss, uv );
     float4 isSky = step( DOF_SKY_ALPHA_MIN, a );
 
-    // Each tap has an effective blur coverage:
-    // - Sky tap: its computed spill coverage in [0, 1]
-    // - Geometry tap: its CoC in [0, 1] (reaches ~1.0 for out-of-focus background)
-    float4 tapCoverage = lerp( saturate( a ), saturate( a - DOF_SKY_ALPHA_BASE ), isSky );
-
-    float coverageSum = dot( bilinear, tapCoverage );
-    float skyAmount = dot( bilinear, isSky );
-
-    float2 skyDir = float2(
-        ( isSky.z + isSky.y ) - ( isSky.w + isSky.x ),
-        ( isSky.x + isSky.y ) - ( isSky.w + isSky.z )
-    );
-    float skyDirLen = length( skyDir );
-    if ( skyDirLen > 1e-4f )
-        skyDir /= skyDirLen;
-    else
-        skyDir = float2( 0.0f, 0.0f );
-
-    DoFBlurSample res;
-    res.geomColor = color;
-    res.geomCoverage = saturate( coverageSum );
-    res.skyAmount = saturate( skyAmount );
-    res.skyDir = skyDir;
-    return res;
+    float4 w = skyPixel
+        ? bilinear * lerp( smoothstep( 0.0f, 1.0f, saturate( a ) ), a - DOF_SKY_ALPHA_BASE, isSky )
+        : bilinear * lerp( 1.0f, 1e-3f, isSky ); // sky texels only as a fallback for thin geometry
+    float wSum = dot( w, 1.0f );
+    if ( wSum <= 1e-5f )
+    {
+        return skyPixel ? float4( 0.0f, 0.0f, 0.0f, 0.0f ) : blurTex.SampleLevel( ss, uv, 0 );
+    }
+    return float4( float3( dot( r, w ), dot( g, w ), dot( b, w ) ) / wSum, wSum );
 }
 
 #endif

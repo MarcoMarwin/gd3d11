@@ -547,6 +547,11 @@ float2 CalculateWaterActorDisplacement(
 static const float3 WATER_LUMA_WEIGHTS =
     float3(0.2126f, 0.7152f, 0.0722f);
 
+float3 WaterLimitLuma(float3 c, float lumaLimit)
+{
+    return c * min(1.0f, lumaLimit / max(dot(c, WATER_LUMA_WEIGHTS), 0.0001f));
+}
+
 float3 PrepareWaterCubeColor(float3 rawCubeColor, float nightAmount)
 {
     // Dynamic Sky Cubemap already provides physically correct day, dusk,
@@ -1252,23 +1257,15 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             TX_Depth, TX_MaterialClass,
             Input.vWorldPosition, geoDir, RI_ViewProj, RI_ViewportSize,
             RI_Projection._43, RI_Projection._33,
-            60000.0f, 24, 5, 2.0f, 350.0f, 0.001f, 0.0f, true);
+            70000.0f, 24, 5, 2.0f, 350.0f, 0.001f, 0.0f, true);
 
         if (trace.hit > 0.5f && trace.confidence > 0.0f)
         {
-            if (SampleWaterObjectMask(trace.hitUV) > 0.5f)
-            {
-                trace.hit = 0.0f;
-                trace.confidence = 0.0f;
-            }
-            else
-            {
-                geoValid = 1.0f;
-                geoColor = TX_Scene.SampleLevel(SS_Linear, trace.hitUV, 0).rgb;
-                geoSceneZ = abs(LinearizeWaterDepth(TX_Depth.SampleLevel(SS_Linear, trace.hitUV, 0).r));
-                geoWorld = Input.vWorldPosition + geoDir * geoSceneZ;
-                ssrConfidence = saturate(trace.confidence);
-            }
+            geoValid = 1.0f;
+            geoColor = TX_Scene.SampleLevel(SS_Linear, trace.hitUV, 0).rgb;
+            geoSceneZ = abs(LinearizeWaterDepth(TX_Depth.SampleLevel(SS_Linear, trace.hitUV, 0).r));
+            geoWorld = Input.vWorldPosition + geoDir * geoSceneZ;
+            ssrConfidence = saturate(trace.confidence);
         }
         else if (trace.edgeOcclusionWeight > 0.001f)
         {
@@ -1362,41 +1359,18 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         float geometryMissAttenuation = max(waterEdgeOcclusion, max(flatGeometryMiss, nearGeometryMiss));
         skyBack = lerp(skyBack, geometryMissFallback, geometryMissAttenuation * 0.90f);
     }
-    float skyBackLuma = max(dot(skyBack, reflectionLumaWeights), .0001f);
-    float nightEdgeFloor = lerp(
-        .055f,
-        .010f,
-        nightAmount * step(.5f, WM_IsOceanWater));
-    float matchedLuma = max(
-        nightEdgeFloor,
-        processedLuma * lerp(1.42f, 1.00f, nightAmount)
-            + lerp(.025f, .002f, nightAmount));
-    float3 matchedReflection = skyBack * min(
-        1.0f,
-        matchedLuma / skyBackLuma);
+    float nightCubeDim = lerp(1.0f, 0.14f, grazingFallbackAmount);
+    float hitConfidence = geoValid * ssrConfidence;
+    // Kirides-style stable geometry blending: geometry is solid where hit, smoothly fading at outer edges
+    float stableGeometry = saturate(smoothstep(0.22f, 0.72f, hitConfidence) * waterReflectionSuppress * ssrEnabled);
+    float skyAvailable = (1.0f - stableGeometry) * step(0.0001f, skyWeight) * ssrEnabled;
+    float cubeAvailable = 1.0f - saturate(stableGeometry + skyAvailable);
 
-    // Confidence affects coverage, not hit color.
-    float3 hitReflection = lerp(
-        matchedReflection,
-        processedReflection,
-        geometryHit);
-    float3 ssrColor = lerp(
-        skyBack,
-        hitReflection,
-        geometryHit);
+    float3 hitReflection = processedReflection;
+    float3 ssrColor = processedReflection * stableGeometry + skyBack * skyAvailable + fallback * cubeAvailable;
     ssrColor = lerp(fallback, ssrColor, ssrEnabled);
 
-    // Use one confidence weight for ocean geometry availability and color.
-    float geometrySourceAvailable = saturate(
-        geometryHit * waterReflectionSuppress * ssrEnabled);
-    float skySourceAvailable =
-        (1.0f - geometrySourceAvailable)
-        * step(0.0001f, skyWeight)
-        * ssrEnabled;
-    float cubeFallbackAvailable =
-        1.0f - saturate(geometrySourceAvailable + skySourceAvailable);
-
-    ssrConfidence = geometrySourceAvailable;
+    ssrConfidence = hitConfidence;
 
     float geometryBlocked = max(geoValid, saturate(ssrConfidence * 1.45f));
     float edgeBlocked = saturate(trace.edgeOcclusionWeight * 1.6f);
@@ -1512,7 +1486,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
 
         // Use the same stable SSR inputs as Legacy water. Geometry confidence
         // is permissive nearby and fades only in the extreme distance.
-        float oceanNearConfidence = smoothstep(0.045f, 0.30f, geometryHit);
+        float oceanNearConfidence = smoothstep(0.045f, 0.30f, geoValid * ssrConfidence);
         float oceanGeometryDistanceFade = 1.0f - SmootherStep01(saturate(
             (waterViewDistance - 50000.0f) / 25000.0f));
         float oceanGeometryCoverage = oceanNearConfidence
@@ -1596,7 +1570,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         // Bei Tag und Nacht folgt die Reflexionsstaerke der natuerlichen physikalischen Fresnel-Kurve.
         // Nachts verhindert der kalibrierte Nachtboden das Absaufen von Geometrie.
         // Kuenstliche Mindestreflexions-Klammern bei Tagregen entfallen, sodass das Meer seine tiefe,
-        // natuerliche Ozeanfarbe behÃ¤lt, nicht zur grauen Suppe wird und an Booten nahtlos anschliesst.
+        // natuerliche Ozeanfarbe behält, nicht zur grauen Suppe wird und an Booten nahtlos anschliesst.
         float effectiveOceanFresnel = lerp(oceanFresnel, oceanGeometryNightFresnel, oceanGeometryCoverage);
 
         // Fresnel and the water angle control total reflection energy.
@@ -1960,14 +1934,14 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             legacyBaseLuma * lerp(1.30f, 1.12f, nightAmount)
             + lerp(.015f, .004f, nightAmount);
         float3 legacyLimitedCube =
-            fallback * min(1.0f, legacyCubeLumaLimit / legacyRawCubeLuma);
+            WaterLimitLuma(fallback, legacyCubeLumaLimit);
         float legacyLimitedCubeLuma = dot(
             legacyLimitedCube,
             WATER_LUMA_WEIGHTS);
         float3 legacyDesaturatedCube = lerp(
             legacyLimitedCubeLuma.xxx,
             legacyLimitedCube,
-            .38f);
+            .38f) * nightCubeDim;
         float legacyCubeStructureWeight = lerp(
             .28f,
             .72f,
