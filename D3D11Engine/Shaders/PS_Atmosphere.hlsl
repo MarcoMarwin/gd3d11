@@ -58,7 +58,8 @@ float GetMoonTextureMask(float3 worldPosition)
     float4 moonTexture = TX_Texture2.Sample(SS_Linear, saturate(moonUV));
     float moonLuminance = max(moonTexture.r, max(moonTexture.g, moonTexture.b));
     float textureMask = smoothstep(0.005f, 0.03f, moonLuminance);
-    return boundsMask * textureMask * GetRainSkyVisibility();
+    float horizonMask = smoothstep(-0.01f, 0.03f, skyDirection.y);
+    return boundsMask * textureMask * GetRainSkyVisibility() * horizonMask;
 }
 
 float3 ApplyMoonTexture(float3 worldPosition)
@@ -94,11 +95,8 @@ float3 ApplyMoonTexture(float3 worldPosition)
 
 float4 RenderRainCloudDeck(float3 worldPosition)
 {
+	// Build 306 exact upper-hemisphere rain cloud projection:
 	float3 skyDirection = normalize(worldPosition - AC_SpherePosition);
-	float horizonMask = smoothstep(0.0f, 0.085f, skyDirection.y);
-
-	// One broad, seamless Gothic rain cloud deck. The stronger rain fog now
-	// supplies depth; a second fast detail layer looked tiled and artificial.
 	float2 wind = float2(0.00028f, 0.00014f) * AC_Time;
 	float2 parallax = AC_WorldCameraPos.xz * 0.0000012f;
 	float2 cloudUV = skyDirection.xz * 1.55f + wind + parallax + float2(0.17f, 0.43f);
@@ -118,7 +116,19 @@ float4 RenderRainCloudDeck(float3 worldPosition)
 	float3 cloudColor = lerp(nightCloud, dayCloud, dayWeight);
 	cloudColor += float3(0.10f, 0.13f, 0.19f) * AC_MoonVisibility * structure * 0.035f;
 
-	float opacity = saturate((0.98f + structure * 0.02f) * horizonMask);
+	// Soft transition into neutral grey rain haze towards the horizon:
+	// In the upper hemisphere (cameraViewDir.y > 0.08), the look is 100% pure Build 306.
+	// Near the horizon, cloud detail softly merges into distance fog without blue sky leaking.
+	float3 cameraViewDir = normalize(worldPosition - AC_SpherePosition - AC_CameraPos);
+	float3 dayHaze = float3(0.31f, 0.32f, 0.33f);
+	float3 nightHaze = float3(0.025f, 0.035f, 0.050f);
+	float3 rainHaze = lerp(nightHaze, dayHaze, dayWeight);
+	rainHaze += float3(0.08f, 0.11f, 0.16f) * AC_MoonVisibility * 0.025f;
+
+	float horizonHazeBlend = 1.0f - smoothstep(0.00f, 0.08f, cameraViewDir.y);
+	cloudColor = lerp(cloudColor, rainHaze, horizonHazeBlend);
+
+	float opacity = saturate(0.98f + structure * 0.02f);
 	return float4(cloudColor, opacity);
 }
 
@@ -129,29 +139,30 @@ float4 RenderRainCloudDeck(float3 worldPosition)
 // representable values without banding.
 float3 ApplyCompressedSkyDither(float3 color, float2 pixelPosition)
 {
-    [branch]
-    if (AC_AtmosphereDitherEnabled <= 0.5f)
-        return color;
-
-    uint2 noiseCoord = uint2(max(pixelPosition, 0.0f)) & uint2(511u, 511u);
-    float3 noise = TX_AtmosphereBlueNoise.Load(int3(noiseCoord, 0)).rgb * 2.0f - 1.0f;
-
-    float3 valueForExponent = max(color, float3(1.0e-4f, 1.0e-4f, 1.0e-4f));
-    float3 quantum = exp2(floor(log2(valueForExponent)) - float3(6.0f, 6.0f, 5.0f));
-
-    return saturate(color + noise * quantum * 0.5f);
+    if (AC_AtmosphereDitherEnabled > 0.5f)
+    {
+        uint2 noiseCoord = uint2(max(pixelPosition, 0.0f)) & uint2(511u, 511u);
+        float3 noise = TX_AtmosphereBlueNoise.Load(int3(noiseCoord, 0)).rgb * 2.0f - 1.0f;
+        float3 valueForExponent = max(color, float3(1.0e-4f, 1.0e-4f, 1.0e-4f));
+        float3 quantum = exp2(floor(log2(valueForExponent)) - float3(6.0f, 6.0f, 5.0f));
+        return saturate(color + noise * quantum * 0.5f);
+    }
+    return color;
 }
 // Pixel Shader
 //--------------------------------------------------------------------------------------
 float4 PSMain( PS_INPUT Input ) : SV_TARGET
 {
 	float3 atmoColor = ApplyAtmosphericScatteringSky(Input.vWorldPosition) * 2.0f;
+	float3 cameraViewDir = normalize(Input.vWorldPosition - AC_SpherePosition - AC_CameraPos);
+	float clearHorizonMask = smoothstep(0.0f, 0.06f, cameraViewDir.y);
+	float starHorizonMask = smoothstep(0.0f, 0.05f, cameraViewDir.y);
 	
 	float4 clouds = TX_Texture0.Sample(SS_Linear, 0.5f + Input.vWorldPosition.xz / 200000.0f + frac(AC_Time * 0.001f));
 	float4 night = TX_Texture1.Sample(SS_Linear, 0.5f + Input.vWorldPosition.xz / 200000.0f + frac(AC_Time * 0.0001f));
 	clouds.rgb *= lerp(atmoColor, 1.0f, saturate(AC_LightPos.y));
-	night.rgb = lerp(0.0f, night, saturate(-AC_LightPos.y * 4)); // Make sure stars are only visible at night
-	night.rgb *= GetRainSkyVisibility(); // Dense rain clouds fully occlude stars.
+	night.rgb = lerp(0.0f, night.rgb, saturate(-AC_LightPos.y * 4.0f)); // Make sure stars are only visible at night
+	night.rgb *= GetRainSkyVisibility() * starHorizonMask; // Dense rain clouds and horizon mask occlude stars.
 	float moonSkyMask = GetMoonTextureMask(Input.vWorldPosition);
 	night.rgb *= 1.0f - moonSkyMask;
 	// Apply stars before the moon; the moon mask prevents stars from leaking through the lunar disk.
@@ -161,7 +172,7 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	float rainCloudWeight = GetRainCloudTransitionWeight();
 	float clearCloudWeight = 1.0f - rainCloudWeight * 0.85f;
 
-	atmoColor = lerp(atmoColor, clouds.rgb, clouds.a * 0.4f * clearCloudWeight);
+	atmoColor = lerp(atmoColor, clouds.rgb, clouds.a * 0.4f * clearCloudWeight * clearHorizonMask);
 
 	[branch]
 	if (rainCloudWeight > 0.001f)

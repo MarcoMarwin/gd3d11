@@ -277,9 +277,9 @@ float3 SampleSkyWithoutCelestialBodies(float2 uv, float3 ray, float3 fallback)
     return lerp(cur, w > 0.5f ? sum / w : fallback, m);
 }
 
-// AtmosphÃ¤rischer horizontaler Nebelschleier (identisch zur Engine-PFX-Komposition am Horizont).
-// Sorgt dafÃ¼r, dass der nÃ¤chtliche Horizontalschleier und der 360-Grad-Regenschleier
-// nahtlos in die Himmels- und Umgebungsreflexionen einflieÃŸen.
+// Atmosphaerischer horizontaler Nebelschleier (identisch zur Engine-PFX-Komposition am Horizont).
+// Sorgt dafuer, dass der naechtliche Horizontalschleier und der 360-Grad-Regenschleier
+// nahtlos in die Himmels- und Umgebungsreflexionen einfliessen.
 float3 ApplyHorizonAtmosphereVeil(float3 skyColor, float3 rayDir, float nightBlend, float rainBlend)
 {
     float horizonUpward = step(0.0f, rayDir.y);
@@ -304,7 +304,6 @@ float3 ApplyHorizonAtmosphereVeil(float3 skyColor, float3 rayDir, float nightBle
 
 float EvaluateCelestialGeometryTransmission(float3 celestialProj, float discRadiusPixels)
 {
-    [branch]
     if (celestialProj.z <= 0.001f)
         return 1.0f;
 
@@ -820,8 +819,8 @@ WaterSurf WaterSurfAt(WaterShore shore, float2 xz, float time, bool isOcean)
     // broken; its set modulation is smooth in the phase, so the slope has no seam where the wave index changes.
     float swellSet = 0.72f + 0.28f * sin(phase * 1.18f + 1.0f);
     // Stufenlos gerundeter Wellenkamm: Die steile Front rundet sich zum Kamm hin sanft ab,
-    // der sanfte Rücken schließt tangential bei Steigung 0 an.
-    // Dadurch entfällt der Normalensprung an cycle=0 / 1 vollständig (kein harter dunkler Streifen).
+    // der sanfte Ruecken schliesst tangential bei Steigung 0 an.
+    // Dadurch entfaellt der Normalensprung an cycle=0 / 1 vollstaendig (kein harter dunkler Streifen).
     float faceWeight = smoothstep(0.82f, 0.95f, surf.cycle) * (1.0f - smoothstep(0.97f, 1.0f, surf.cycle));
     float backWeight = smoothstep(0.0f, 0.06f, surf.cycle) * saturate(1.0f - surf.cycle / 0.55f);
     float heightPerCycle = -2.0f * backWeight / 0.55f + 2.0f * faceWeight / 0.18f;
@@ -952,8 +951,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float cameraBelowSurface = step(0.5f, WM_CameraUnderwater) * step(0.5f, WM_IsOceanWater);
     float waterTopSide = 1.0f - cameraBelowSurface;
     float waterRainTopSide = 1.0f - step(0.5f, WM_CameraUnderwater);
-    float materialAllows = 1.0f;
-    float ssrEnabled = step(0.5f, AC_EnableSSR) * materialAllows;
+    float ssrEnabled = step(0.5f, AC_EnableSSR);
     float rainAmount = saturate(AC_RainFXWeight) * (1 - step(0.5f, WM_DisableRainEffects));
     float nightAmount = saturate((-AC_LightPos.y + 0.12f) * 2.2f);
     float ssrStrength = max(0, AC_SSRStrength) * ssrEnabled;
@@ -1025,20 +1023,17 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     // Suppress the repeated high-frequency normal pattern with distance across all
     // ocean surfaces. This removes the dark pepper-like reflection pattern and aligns
     // ADDONWORLD wave behavior 1:1 with standard ocean water.
-    float standardOceanDetailMask = oceanMask;
     float oceanDetailDistance = SmootherStep01(saturate(
         (waterViewDistance - 2200.0f) / 18500.0f));
     float smallWaveScale = waveScale * lerp(
         1.0f,
         0.08f,
-        standardOceanDetailMask * oceanDetailDistance);
+        oceanMask * oceanDetailDistance);
     float bigWaveScale = waveScale * lerp(
         1.0f,
         0.46f,
-        standardOceanDetailMask * oceanDetailDistance);
-    // Raise the normal's vertical component with distance. This removes the
-    // dark pepper-like reflection pattern instead of merely shrinking it.
-    float standardOceanNormalFlatten = standardOceanDetailMask * oceanDetailDistance;
+        oceanMask * oceanDetailDistance);
+    float standardOceanNormalFlatten = oceanMask * oceanDetailDistance;
     float oceanNormalVerticalScale = lerp(10.0f, 18.0f, standardOceanNormalFlatten);
     float refrFade = SmootherStep01(saturate((waterThickness - 12) / 98));
     float oceanRefractionEdgeFade = smoothstep(0.0f, 0.060f, 1.0f - screenUV.y);
@@ -1059,7 +1054,6 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     depth = LinearizeWaterDepth(rawDepth);
 
     float refrValid = step(0.000001f, rawDepth);
-    float sceneValid = saturate(refrValid + cameraBelowSurface);
     float3 wf = normalize(
         float3(
             db.x * bigWaveScale + waterRainNormalDistortion.x,
@@ -1091,7 +1085,6 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float3 sceneClean = TX_Scene.Sample(SS_Linear, screenUV).rgb;
     float3 sceneRefr = TX_Scene.Sample(SS_Linear, distUV).rgb;
     float ndv = saturate(dot(-viewDirection, wf));
-    float fresnel = 0.02f + 0.98f * pow(1 - ndv, 5);
     float reflectFresnel = pow(1.0f - ndv, 3.0f);
     float3 reflRay = reflect(viewDirection, wf);
     float3 reflVec = normalize(float3(reflRay.x, max(reflRay.y, 0.002f), reflRay.z));
@@ -1342,35 +1335,21 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         daylightReflectionControl);
     processedLuma = dot(processedReflection, reflectionLumaWeights);
 
-    float geometryHit = saturate(ssrConfidence);
     float skyConf = saturate(skyWeight * lerp(.90f, .80f, rainAmount) * isUpwardSkyRay);
     float3 skyBack = lerp(fallback, skyReflection, skyConf);
 
-    // If SSR missed on geometry (e.g. under bridges, docks, piers, or against steep cliffs),
-    // attenuate the bright sky cubemap fallback towards the local water bed / scene tone.
+    // Attenuate bright sky cubemap fallback towards water bed when SSR misses near geometry:
     if (ssrActive && geoValid < 0.5f)
     {
         float waterEdgeOcclusion = saturate(trace.edgeOcclusionWeight * 1.6f);
-        float occluderProtection = skyOccluded;
-        float boatDistanceProtection = (1.0f - farEnvironmentFallbackBlend);
-        float nearProtection = max(boatDistanceProtection, occluderProtection);
+        float nearProtection = max(1.0f - farEnvironmentFallbackBlend, skyOccluded);
         float flatGeometryMiss = (1.0f - isUpwardSkyRay) * nearProtection;
         float nearGeometryMiss = nearProtection * (1.0f - skyAllowed);
         float geometryMissAttenuation = max(waterEdgeOcclusion, max(flatGeometryMiss, nearGeometryMiss));
         skyBack = lerp(skyBack, geometryMissFallback, geometryMissAttenuation * 0.90f);
     }
     float nightCubeDim = lerp(1.0f, 0.14f, grazingFallbackAmount);
-    float hitConfidence = geoValid * ssrConfidence;
-    // Kirides-style stable geometry blending: geometry is solid where hit, smoothly fading at outer edges
-    float stableGeometry = saturate(smoothstep(0.22f, 0.72f, hitConfidence) * waterReflectionSuppress * ssrEnabled);
-    float skyAvailable = (1.0f - stableGeometry) * step(0.0001f, skyWeight) * ssrEnabled;
-    float cubeAvailable = 1.0f - saturate(stableGeometry + skyAvailable);
-
-    float3 hitReflection = processedReflection;
-    float3 ssrColor = processedReflection * stableGeometry + skyBack * skyAvailable + fallback * cubeAvailable;
-    ssrColor = lerp(fallback, ssrColor, ssrEnabled);
-
-    ssrConfidence = hitConfidence;
+    ssrConfidence = geoValid * ssrConfidence;
 
     float geometryBlocked = max(geoValid, saturate(ssrConfidence * 1.45f));
     float edgeBlocked = saturate(trace.edgeOcclusionWeight * 1.6f);
@@ -1503,11 +1482,8 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             * oceanSkyAvailability;
         float oceanUncoveredWeight = 1.0f - saturate(
             oceanGeometryCoverage + oceanSkyWeight);
-        // Im Nah- und Mittelbereich ueberlagert bei Regen kein kuenstlicher 90%-Fallback das Wasser;
-        // die echten Bildschirm- und Himmelsreflexionen bleiben klar und ungetruebt.
-        float effectiveFallbackBlend = farEnvironmentFallbackBlend;
         float oceanCubeFallbackWeight = oceanUncoveredWeight
-            * effectiveFallbackBlend;
+            * farEnvironmentFallbackBlend;
         float oceanEnvironmentWeight = oceanSkyWeight
             + oceanCubeFallbackWeight;
         float oceanFarSkyAssist = SmootherStep01(saturate(
@@ -1539,15 +1515,12 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         // Slightly desaturate and water-tint geometry reflections in standard
         // ocean water while preserving natural readability across all ocean surfaces.
         float oceanReflectionLuma = dot(oceanReflection, reflectionLumaWeights);
-        float standardReflectionColor = 1.0f;
         oceanReflection = lerp(
             oceanReflection,
             lerp(oceanReflectionLuma.xxx, oceanReflection, 0.76f)
                 * float3(0.95f, 1.00f, 1.02f),
-            standardReflectionColor * oceanGeometryCoverage * 0.36f);
-        // Retain readable reflected geometry without lifting empty SSR areas.
-        float oceanGeometryReadability = standardReflectionColor
-            * oceanGeometryCoverage
+            oceanGeometryCoverage * 0.36f);
+        float oceanGeometryReadability = oceanGeometryCoverage
             * (1.0f - nightAmount * 0.5f);
         oceanReflection *= lerp(1.0f, 1.08f, oceanGeometryReadability);
 
@@ -1570,7 +1543,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         // Bei Tag und Nacht folgt die Reflexionsstaerke der natuerlichen physikalischen Fresnel-Kurve.
         // Nachts verhindert der kalibrierte Nachtboden das Absaufen von Geometrie.
         // Kuenstliche Mindestreflexions-Klammern bei Tagregen entfallen, sodass das Meer seine tiefe,
-        // natuerliche Ozeanfarbe behält, nicht zur grauen Suppe wird und an Booten nahtlos anschliesst.
+        // natuerliche Ozeanfarbe behaelt, nicht zur grauen Suppe wird und an Booten nahtlos anschliesst.
         float effectiveOceanFresnel = lerp(oceanFresnel, oceanGeometryNightFresnel, oceanGeometryCoverage);
 
         // Fresnel and the water angle control total reflection energy.
@@ -1598,7 +1571,6 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         // When F11 Water Reflections is disabled, use the same night-aware
         // cubemap path as Legacy water: cap luminance, desaturate at night and
         // reduce reflection strength while preserving Fresnel and wave angle.
-        float3 oceanAdaptiveCubeOnlyColor = oceanCubeOnlyReflectionColor;
         float oceanCubeFresnelLift = lerp(
             1.16f,
             1.34f,
@@ -1609,7 +1581,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             * hemi;
         float3 oceanCubeOnlyColor = lerp(
             oceanVolume,
-            oceanAdaptiveCubeOnlyColor,
+            oceanCubeOnlyReflectionColor,
             oceanCubeOnlyAmount);
         finalColor = lerp(
             oceanCubeOnlyColor,
@@ -1818,7 +1790,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             legacyColor,
             legacyColorWithSceneHue,
             legacySubmergedColorMask * steepWaterSsrFactor * 0.42f);
-        float cleanLegacyDepthRefracted = LinearizeWaterDepth(TX_Depth.Sample(SS_Linear, legacyDistUV).r);
+        float cleanLegacyDepthRefracted = legacyDepthRefracted;
         float legacyWaterThickness = clamp(
             max(cleanLegacyDepthRefracted - surfaceViewZ, 0.0f) * viewRayScale,
             0.0f,
@@ -1927,9 +1899,6 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         float legacyBaseLuma = max(dot(
             legacyColor,
             WATER_LUMA_WEIGHTS), .0001f);
-        float legacyRawCubeLuma = max(dot(
-            fallback,
-            WATER_LUMA_WEIGHTS), .0001f);
         float legacyCubeLumaLimit =
             legacyBaseLuma * lerp(1.30f, 1.12f, nightAmount)
             + lerp(.015f, .004f, nightAmount);
@@ -2002,13 +1971,12 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             legacyNearSsrFinalColor,
             legacyFarSsrFinalColor,
             farEnvironmentFallbackBlend);
-        float3 legacyAdaptiveCubeOnlyColor = cubeOnlyReflectionColor;
         float legacyCubeOnlyAmount = cubeOnlyReflectionAmount
             * legacyShoreVisibility
             * hemi;
         float3 legacyCubeOnlyColor = lerp(
             legacyColor,
-            legacyAdaptiveCubeOnlyColor,
+            cubeOnlyReflectionColor,
             legacyCubeOnlyAmount);
         float3 legacyFinalColor = lerp(legacyCubeOnlyColor, legacySsrFinalColor, ssrEnabled);
 

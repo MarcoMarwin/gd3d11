@@ -2672,3 +2672,16 @@
     - **Aufbrechen des 360-Grad-Horizontbands:** Sanfte Luecken-Ausblendung (`gapFade = saturate(1.0f - broadGaps * 1.25f)`), wodurch zwischen den grossen Wolkenfeldern echter, freier blauer Himmel sichtbar ist.
     - **Dicken-Dynamik fuer natuerliche Wolkenkoerper:** Nicht-lineare Dichteskalierung (`thickness = lerp(0.60f, 1.75f, ...)`): Wolkenkerne erhalten massiveres Volumen mit vertieften Eigenschatten, waehrend die Raender weich und transparent auslaufen.
     - **Vollstaendige Artefaktfreiheit:** Stabiler schrittindexbasierter Jitter ohne Richtungsaliasing; restlose Beseitigung jeglicher Zwiebelring-, Scanline- oder Moire-Muster.
+- **Build 308: 306-Regenwolkendecken-Projektion mit weichem Horizont-Regendunst & Beseitigung des blauen Horizontstreifens (PS_Atmosphere.hlsl, PS_SkyCubemap.hlsl, AtmosphericScattering.h, PS_Water.hlsl):**
+  - *Regenwolkendecke in oberer Hemisphaere & Horizontabschluss (PS_Atmosphere.hlsl, PS_SkyCubemap.hlsl):*
+    - **100% Build-306-Optik in oberer Hemisphaere:** Die obere Hemisphaere der Regenwolkendecke (RenderRainCloudDeck) nutzt wieder die exakten sphaerischen Koordinaten aus Build 306 (skyDirection = normalize(worldPosition - AC_SpherePosition) und cloudUV = skyDirection.xz * 1.55f + wind + parallax + float2(0.17f, 0.43f)). Skalierung, Dichte, Struktur und plastische Reliefschattierung der Wolken ueber dem Kopf sind 1:1 identisch zu Build 306.
+    - **Weicher Regendunst am Horizont:** Ab ca. 5 Grad Elevation abwaerts blendet die Texturstruktur sanft in neutralgrauen Regendunst (
+ainHaze) ueber (smoothstep(0.00f, 0.08f, cameraViewDir.y)), sodass Randverzerrungen der Kugelprojektion vollstaendig im Regennebel verschwinden.
+    - **Vollstaendiger Schutz vor blauem Taghimmellicht:** Die Deckkraft (opacity = saturate(0.98f + structure * 0.02f)) bleibt auch am Horizont bei 1.0 erhalten. Dadurch kann darunterliegendes blaues Taghimmellicht bei Regen niemals mehr am Horizont durchscheinen.
+    - **Volle Paritaet fuer Wasserspiegelungen:** PS_SkyCubemap.hlsl spiegelt die Logik identisch wider, inklusive abgestimmter naechtlicher Wolkenaufhellung fuer realistische Pfuetzen- und Wasserreflexionen.
+  - *Atmosphaerischer Tag- und Nachthimmel & Low Clouds (AtmosphericScattering.h):*
+    - **Schoenwetter-Himmel 100% unveraendert:** Das Rendern der Regenwolken bleibt isoliert in [branch] if (rainCloudWeight > 0.001f). Bei klarem Wetter wird die Wolkendecke uebersprungen.
+    - **Low Clouds (dynamische Wolken) 1:1 Stand Build 305:** Low-Cloud-Dichte und Raymarching-Parameter entsprechen exakt dem beliebten Stand aus Build 305.
+    - **Unter-Horizont-Farbkonstanz:** Unterhalb des Horizonts verhindert die kontrollierte Streurichtungs-Fixierung das Zusammenbrechen der Lichtstreuung ins Schwarze bei Tag, sodass der Horizont tagsueber natuerlich himmelblau bleibt.
+  - *Wasser-Shader Bereinigung (PS_Water.hlsl):*
+    - Saubere 7-Bit ASCII-Kodierung aller Umlaute und Beibehaltung der sanften Wellenkamm-Rundung ohne Normalenspruenge.

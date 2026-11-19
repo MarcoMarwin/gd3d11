@@ -68,7 +68,8 @@ float GetMoonTextureMask(float3 worldPosition)
     float4 moonTexture = TX_Texture2.Sample(SS_Linear, saturate(moonUV));
     float moonLuminance = max(moonTexture.r, max(moonTexture.g, moonTexture.b));
     float textureMask = smoothstep(0.005f, 0.03f, moonLuminance);
-    return boundsMask * textureMask * GetRainSkyVisibility();
+    float horizonMask = smoothstep(-0.01f, 0.03f, skyDirection.y);
+    return boundsMask * textureMask * GetRainSkyVisibility() * horizonMask;
 }
 
 float3 ApplyMoonTexture(float3 worldPosition)
@@ -101,9 +102,8 @@ float3 ApplyMoonTexture(float3 worldPosition)
 
 float4 RenderRainCloudDeck(float3 worldPosition)
 {
+    // Build 306 exact upper-hemisphere rain cloud projection:
     float3 skyDirection = normalize(worldPosition - AC_SpherePosition);
-    float horizonMask = smoothstep(0.0f, 0.085f, skyDirection.y);
-
     float2 wind = float2(0.00028f, 0.00014f) * AC_Time;
     float2 parallax = AC_WorldCameraPos.xz * 0.0000012f;
     float2 cloudUV = skyDirection.xz * 1.55f + wind + parallax + float2(0.17f, 0.43f);
@@ -119,13 +119,23 @@ float4 RenderRainCloudDeck(float3 worldPosition)
 
     float dayWeight = saturate(AC_LightPos.y * 4.0f + 0.10f);
     float3 dayCloud = lerp(float3(0.24f, 0.25f, 0.25f), float3(0.46f, 0.47f, 0.47f), structure) * lerp(0.88f, 1.06f, relief);
-    // Nächtliche Wolkendecke: Aufgehellt für natürliche nächtliche Himmelsleuchtkraft (Mond-/Nachtatmosphäre),
-    // damit in Pfützen-Reflexionen ein klarer Kontrast zwischen hellem Nachthimmel und dunkler Geometrie entsteht:
+    // Naechtliche Wolkendecke: Aufgehellt fuer natuerliche naechtliche Himmelsleuchtkraft (Mond-/Nachtatmosphaere),
+    // damit in Pfuetzen-Reflexionen ein klarer Kontrast zwischen hellem Nachthimmel und dunkler Geometrie entsteht:
     float3 nightCloud = lerp(float3(0.048f, 0.068f, 0.105f), float3(0.145f, 0.180f, 0.255f), structure);
     float3 cloudColor = lerp(nightCloud, dayCloud, dayWeight);
     cloudColor += float3(0.12f, 0.16f, 0.25f) * AC_MoonVisibility * (0.35f + structure * 0.65f);
 
-    float opacity = saturate((0.98f + structure * 0.02f) * horizonMask);
+    // Soft transition into neutral grey rain haze towards the horizon:
+    float3 cameraViewDir = normalize(worldPosition - AC_SpherePosition - AC_CameraPos);
+    float3 dayHaze = float3(0.31f, 0.32f, 0.33f);
+    float3 nightHaze = float3(0.075f, 0.095f, 0.140f);
+    float3 rainHaze = lerp(nightHaze, dayHaze, dayWeight);
+    rainHaze += float3(0.10f, 0.14f, 0.22f) * AC_MoonVisibility * 0.035f;
+
+    float horizonHazeBlend = 1.0f - smoothstep(0.00f, 0.08f, cameraViewDir.y);
+    cloudColor = lerp(cloudColor, rainHaze, horizonHazeBlend);
+
+    float opacity = saturate(0.98f + structure * 0.02f);
     return float4(cloudColor, opacity);
 }
 
@@ -172,11 +182,14 @@ float4 PSMain(VS_OUTPUT input) : SV_TARGET
 
     float3 atmoColor = ApplyAtmosphericScatteringSky(worldPos) * 2.0f;
 
+    float cubemapHorizonMask = smoothstep(0.0f, 0.06f, dir.y);
+    float starHorizonMask = smoothstep(0.0f, 0.05f, dir.y);
+
     float4 clouds = TX_Texture0.Sample(SS_Linear, 0.5f + worldPos.xz / 200000.0f + frac(AC_Time * 0.001f));
     float4 night = TX_Texture1.Sample(SS_Linear, 0.5f + worldPos.xz / 200000.0f + frac(AC_Time * 0.0001f));
     clouds.rgb *= lerp(atmoColor, 1.0f, saturate(AC_LightPos.y));
-    night.rgb = lerp(0.0f, night, saturate(-AC_LightPos.y * 4.0f));
-    night.rgb *= GetRainSkyVisibility();
+    night.rgb = lerp(0.0f, night.rgb, saturate(-AC_LightPos.y * 4.0f));
+    night.rgb *= GetRainSkyVisibility() * starHorizonMask;
     float moonSkyMask = GetMoonTextureMask(worldPos);
     night.rgb *= 1.0f - moonSkyMask;
     atmoColor += night.rgb * 0.4f;
@@ -185,7 +198,7 @@ float4 PSMain(VS_OUTPUT input) : SV_TARGET
     float rainCloudWeight = GetRainCloudTransitionWeight();
     float clearCloudWeight = 1.0f - rainCloudWeight * 0.85f;
 
-    atmoColor = lerp(atmoColor, clouds.rgb, clouds.a * 0.4f * clearCloudWeight);
+    atmoColor = lerp(atmoColor, clouds.rgb, clouds.a * 0.4f * clearCloudWeight * cubemapHorizonMask);
 
     [branch]
     if (rainCloudWeight > 0.001f)
