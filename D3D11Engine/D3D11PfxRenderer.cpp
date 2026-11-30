@@ -364,8 +364,8 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
     cb.WG_ReflectionsEnabled = 1.0f;
     cb.WG_CubemapCaptureOrigin = engine->GetDynamicWorldCubemapCaptureOrigin();
     cb.WG_CubemapCaptureRadius = 8500.0f;
-    cb.WG_JitterOffset = float2( projection._13 * 0.5f, -projection._23 * 0.5f );
-    cb.WG_JitterPadding = float2( 0.0f, 0.0f );
+    cb.WG_JitterOffset = DirectX::XMFLOAT2( projection._13 * 0.5f, -projection._23 * 0.5f );
+    cb.WG_JitterPadding = DirectX::XMFLOAT2( 0.0f, 0.0f );
     ps->GetBuffer( "WetGroundSSRConstantBuffer" ).Update( &cb ).Bind();
 
     if ( GSky* sky = Engine::GAPI->GetSky() )
