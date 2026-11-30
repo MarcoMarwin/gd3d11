@@ -663,19 +663,47 @@ float3 SamplePuddleWorldCubemap(float3 rayDirection, float3 wsPosition)
 
     float rainWeight = saturate(WG_RainFXWeight);
 
-    // Hardware trilinear mip filtering on 128x128 (5-mip) geometry cube + live sky cube composition.
-    float cubeMipLevel = lerp(2.15f, 1.05f, rainWeight);
-    float4 geomCube = TX_ReflectionCube.SampleLevel(SS_Cube, cubeRayDir, cubeMipLevel);
-    float geomCoverage = saturate(geomCube.a);
-    float3 skyCubeColor = max(TX_SkyCube.SampleLevel(SS_Cube, cubeRayDir, cubeMipLevel).rgb, 0.0f);
+    // 5-tap cone on Mip 0 of 128x128 geometry cube + live sky cube composition.
+    // TX_ReflectionCube stores premultiplied geometry (rgb * alpha, alpha) over (0,0,0,0) sky void,
+    // so unpremultiplying the weighted sum eliminates dark bilinear/mip fringes at geometry silhouettes.
+    float3 upAxis = abs(cubeRayDir.y) < 0.99f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
+    float3 cubeTangent = normalize(cross(upAxis, cubeRayDir));
+    float3 cubeBitangent = cross(cubeRayDir, cubeTangent);
+    float blurSpread = lerp(0.024f, 0.010f, rainWeight);
+
+    float3 sampleDirs[5] = {
+        cubeRayDir,
+        normalize(cubeRayDir + cubeTangent * blurSpread),
+        normalize(cubeRayDir - cubeTangent * blurSpread),
+        normalize(cubeRayDir + cubeBitangent * blurSpread),
+        normalize(cubeRayDir - cubeBitangent * blurSpread)
+    };
+    static const float sampleWeights[5] = { 0.36f, 0.16f, 0.16f, 0.16f, 0.16f };
+
+    float3 geomPremulSum = 0.0f;
+    float geomAlphaSum = 0.0f;
+    [unroll]
+    for (int i = 0; i < 5; ++i)
+    {
+        float4 geomSample = TX_ReflectionCube.SampleLevel(SS_Cube, sampleDirs[i], 0.0f);
+        float sampleAlpha = saturate(geomSample.a);
+        geomPremulSum += max(geomSample.rgb, 0.0f) * sampleWeights[i];
+        geomAlphaSum += sampleAlpha * sampleWeights[i];
+    }
+
+    float3 geomColor = geomAlphaSum > 1e-4f ? (geomPremulSum / geomAlphaSum) : 0.0f;
+    float geomCoverage = smoothstep(0.0f, 0.65f, geomAlphaSum);
+
+    float skyMipLevel = lerp(1.25f, 0.35f, rainWeight);
+    float3 skyCubeColor = max(TX_SkyCube.SampleLevel(SS_Cube, cubeRayDir, skyMipLevel).rgb, 0.0f);
 
     // Attenuate bright upper-hemisphere sky glare while keeping geometry silhouettes crisp.
     float skyHemisphere = smoothstep(0.05f, 0.40f, cubeRayDir.y);
     float skyDimming = lerp(1.0f, 0.65f, skyHemisphere);
-    float3 rawCubeReflection = lerp(skyCubeColor * skyDimming, max(geomCube.rgb, 0.0f), geomCoverage);
+    float3 rawCubeReflection = lerp(skyCubeColor * skyDimming, geomColor, geomCoverage);
 
     // Water turbidity & ground mist veil:
-    float turbidityAmount = lerp(0.24f, 0.32f, rainWeight);
+    float turbidityAmount = lerp(0.16f, 0.24f, rainWeight);
     float nightAmount = GetAmbientNightWeight();
     float3 hazeColor = WG_RainFogColor * lerp(0.32f, 0.175f, nightAmount);
     float3 cubeColor = lerp(

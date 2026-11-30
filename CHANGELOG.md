@@ -1,3 +1,8 @@
+## Build 309
+- **Pfützen-Cubemap-Reflexionen optimiert (PS_PFX_WetGroundSSR.hlsl, D3D11GraphicsEngine.cpp):**
+  - `SamplePuddleWorldCubemap` nutzt wieder ein 5-Tap-Cone-Sampling auf Mip 0 (`128×128`) mit Unpremultiply (`geomPremulSum / geomAlphaSum`) und weichem Silhouetten-Blend (`smoothstep`) gegen die Live-`TX_SkyCube`, um dunkle Mip-/Randartefakte an Gebäude- und Baumkanten zu beseitigen; Trübung leicht auf `lerp(0.16f, 0.24f, rainWeight)` reduziert.
+  - `cubemapMaxRange` auf `25000.0f` (`250 m`) erhöht, Regen-Geometriehelligkeit (`weatherScale`) auf `std::lerp(1.0f, 0.80f, rain)` angehoben und bei Erstaktivierung oder Sprüngen `> 25 m` sofort alle 5 aktiven Cubemap-Faces gerendert, während im Normalbetrieb die `1 Face/Frame`-Amortisierung (`0` Draw Calls im Stillstand) erhalten bleibt.
+
 ## Build 309 (Korrekturpush)
 - **Pointlight-Vergleichssampler (s2) & Wasser-Sampler-Wiederherstellung (D3D11LegacyDeferredShading.cpp, D3D11GraphicsEngine.cpp):**
   - D3D11LegacyDeferredShading::DrawPointlightLights bindet nun explizit DefaultSamplerState (s0) und m_shadowmapSampler (s2, ComparisonFunc = LESS_EQUAL), da DrawWaterSurfaces zuvor s2 mit DefaultSamplerState (COMPARISON_NEVER) überschrieben hatte und dadurch schattierte Pointlights ab ~16–20 m auslöschte.
