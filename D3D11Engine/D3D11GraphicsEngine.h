@@ -434,6 +434,7 @@ public:
 
     auto GetClampSamplerState() -> auto { return ClampSamplerState.Get(); }
     auto GetCubeSamplerState() -> auto { return CubeSamplerState.Get(); }
+    auto GetPointSamplerState() -> auto { return PointSamplerState.Get(); }
     auto GetLinearSamplerState() -> auto { return LinearSamplerState.Get(); }
 
     D3D11ShadowMap* GetShadowMaps() const { return ShadowMaps.get(); }
@@ -478,6 +479,7 @@ protected:
     /** D3D11 Objects */
     Microsoft::WRL::ComPtr<ID3D11SamplerState> ClampSamplerState;
     Microsoft::WRL::ComPtr<ID3D11SamplerState> CubeSamplerState;
+    Microsoft::WRL::ComPtr<ID3D11SamplerState> PointSamplerState;
     Microsoft::WRL::ComPtr<ID3D11SamplerState> LinearSamplerState;
 
     /** Swapchain buffers */
@@ -544,6 +546,8 @@ public:
     /** Dynamic World/Geometry Cubemap (strictly for puddles/WetGround SSR during rain) */
     std::unique_ptr<RenderToTextureBuffer> DynamicWorldCubemap;
     std::unique_ptr<RenderToTextureBuffer> PendingWorldCubemap;
+    std::unique_ptr<RenderToTextureBuffer> DynamicWorldDistCubemap;
+    std::unique_ptr<RenderToTextureBuffer> PendingWorldDistCubemap;
     DirectX::XMFLOAT3 m_PendingWorldCubemapOrigin = { 0.0f, 0.0f, 0.0f };
     bool m_WorldCubemapCapturePending = false;
     unsigned int m_PendingWorldCubemapFaceCount = 0;

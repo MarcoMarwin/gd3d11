@@ -43,6 +43,7 @@ cbuffer WetGroundSSRConstantBuffer : register(b0)
 SamplerState SS_Linear : register(s0);
 SamplerComparisonState SS_Comp : register(s1);
 SamplerState SS_Cube : register(s2);
+SamplerState SS_CubePoint : register(s3);
 Texture2D TX_Scene : register(t0);
 Texture2D TX_Depth : register(t1);
 Texture2D TX_Normals : register(t2);
@@ -53,6 +54,7 @@ Texture2D TX_Material : register(t6);
 Texture2D TX_LowClouds : register(t7);
 TextureCube TX_ReflectionCube : register(t8);
 TextureCube TX_SkyCube : register(t9);
+TextureCube TX_WorldDistCube : register(t10);
 
 struct PS_INPUT
 {
@@ -654,12 +656,82 @@ float CalculateFootCavityOcclusion(float3 wsPosition, float3 geometricWSNormal)
 float3 SamplePuddleWorldCubemap(float3 rayDirection, float3 wsPosition)
 {
     float3 P_rel = wsPosition - WG_CubemapCaptureOrigin;
-    float proxyRadius = max(length(P_rel) + 2500.0f, max(WG_CubemapCaptureRadius, 8500.0f));
-    float b = dot(P_rel, rayDirection);
-    float c = dot(P_rel, P_rel) - proxyRadius * proxyRadius;
-    float d = max(b * b - c, 0.0f);
-    float tProxy = max(-b + sqrt(d), 0.0f);
-    float3 cubeRayDir = normalize(P_rel + rayDirection * tProxy);
+
+    // Distance-aware 3D parallax intersection against TX_WorldDistCube (radial distance from capture origin).
+    // Aligns cubemap geometry vertically and horizontally with true SSR hit positions for nearby roofs/walls
+    // as well as distant cliffs/towers (and remains safe when TX_WorldDistCube is unbound).
+    static const float distSteps[12] = {
+        60.0f, 110.0f, 190.0f, 330.0f, 570.0f, 980.0f,
+        1680.0f, 2880.0f, 4950.0f, 8500.0f, 14600.0f, 25000.0f
+    };
+
+    float tHit = 25000.0f;
+    float tPrev = 0.0f;
+    float rPrev = length(P_rel);
+    bool prevInFront = false;
+
+    [loop]
+    for (int stepIdx = 0; stepIdx < 12; ++stepIdx)
+    {
+        float tCurr = distSteps[stepIdx];
+        float3 Q = P_rel + rayDirection * tCurr;
+        float rCurr = length(Q);
+        float3 dirQ = Q / max(rCurr, 1e-4f);
+        float dCurr = TX_WorldDistCube.SampleLevel(SS_CubePoint, dirQ, 0.0f).r;
+
+        float stepGap = tCurr - tPrev;
+        float maxCrossingGap = (stepIdx == 0) ? 200.0f : max(400.0f, stepGap * 1.25f + 250.0f);
+        bool crossedSurface = (dCurr > 1.0f)
+            && (rCurr >= dCurr)
+            && (rPrev < dCurr || (stepIdx == 0 && (rCurr - dCurr) < 200.0f))
+            && ((rCurr - dCurr) < maxCrossingGap);
+        bool exitedToSky = prevInFront && (dCurr <= 1.0f);
+
+        if (crossedSurface || exitedToSky)
+        {
+            float tLo = tPrev;
+            float tHi = tCurr;
+            bool localHit = crossedSurface;
+            float bestHitT = tCurr;
+
+            [unroll]
+            for (int b = 0; b < 4; ++b)
+            {
+                float tMid = 0.5f * (tLo + tHi);
+                float3 qMid = P_rel + rayDirection * tMid;
+                float rMid = length(qMid);
+                float3 dirMid = qMid / max(rMid, 1e-4f);
+                float dMid = TX_WorldDistCube.SampleLevel(SS_CubePoint, dirMid, 0.0f).r;
+
+                if (dMid <= 1.0f)
+                {
+                    tHi = tMid;
+                }
+                else if (rMid >= dMid)
+                {
+                    localHit = true;
+                    bestHitT = tMid;
+                    tHi = tMid;
+                }
+                else
+                {
+                    tLo = tMid;
+                }
+            }
+
+            if (localHit)
+            {
+                tHit = bestHitT;
+                break;
+            }
+        }
+
+        prevInFront = (dCurr > 1.0f) && (rCurr < dCurr);
+        tPrev = tCurr;
+        rPrev = rCurr;
+    }
+
+    float3 cubeRayDir = normalize(P_rel + rayDirection * tHit);
 
     float rainWeight = saturate(WG_RainFXWeight);
 

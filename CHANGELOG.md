@@ -1,3 +1,9 @@
+## Build 310
+- **Distance-Aware Cubemap Parallax für Pfützen-Reflexionen (PS_Simple.hlsl, ShaderIDs.h, D3D11ShaderManager.cpp, D3D11GraphicsEngine.h/.cpp, D3D11PfxRenderer.cpp, PS_PFX_WetGroundSSR.hlsl):**
+  - Neuer MRT-Pixel-Shader `PS_Simple_WorldCube` (`WORLD_CUBEMAP_DIST=1`) schreibt beim Rendern der Welt-Cubemap-Faces zusätzlich zur Farbcubemap (`SV_TARGET0`) die reale radiale Entfernung in cm vom Capture-Ursprung (`length(Input.vViewPosition)`) in `SV_TARGET1` (`DynamicWorldDistCubemap`, `128×128` `R32_FLOAT`, ohne zusätzliche Geometrie-Draw-Calls).
+  - `D3D11GraphicsEngine` ergänzt `PointSamplerState` und `DynamicWorldDistCubemap` / `PendingWorldDistCubemap`; `D3D11PfxRenderer::RenderWetGroundSSR` bindet beide an `t10` / `s3`.
+  - `SamplePuddleWorldCubemap` ersetzt die starre `85 m`-Proxy-Kugel durch einen 12-stufigen Strahlmarch + 4-fach-Bisektion gegen `TX_WorldDistCube` (`SS_CubePoint`), sodass nahe Hausdächer und ferne Berge in der Cubemap auf der Höhenachse zum SSR passen.
+
 ## Build 309
 - **Pfützen-Cubemap-Reflexionen optimiert (PS_PFX_WetGroundSSR.hlsl, D3D11GraphicsEngine.cpp):**
   - `SamplePuddleWorldCubemap` nutzt wieder ein 5-Tap-Cone-Sampling auf Mip 0 (`128×128`) mit Unpremultiply (`geomPremulSum / geomAlphaSum`) und weichem Silhouetten-Blend (`smoothstep`) gegen die Live-`TX_SkyCube`, um dunkle Mip-/Randartefakte an Gebäude- und Baumkanten zu beseitigen; Trübung leicht auf `lerp(0.16f, 0.24f, rainWeight)` reduziert.

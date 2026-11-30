@@ -37,7 +37,17 @@ struct PS_INPUT
 //--------------------------------------------------------------------------------------
 // Pixel Shader
 //--------------------------------------------------------------------------------------
+#ifdef WORLD_CUBEMAP_DIST
+struct PS_WORLD_CUBE_OUTPUT
+{
+	float4 Color : SV_TARGET0;
+	float Distance : SV_TARGET1;
+};
+
+PS_WORLD_CUBE_OUTPUT PSMain( PS_INPUT Input )
+#else
 float4 PSMain( PS_INPUT Input ) : SV_TARGET
+#endif
 {
 	float4 color = TX_Texture0.Sample(SS_Linear, Input.vTexcoord);
 
@@ -91,7 +101,14 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 		}
 
 		color.rgb *= glassTint;
+#ifdef WORLD_CUBEMAP_DIST
+		PS_WORLD_CUBE_OUTPUT glassOut;
+		glassOut.Color = color;
+		glassOut.Distance = length(Input.vViewPosition);
+		return glassOut;
+#else
 		return color;
+#endif
 	}
 	else if (cbFFData.padding.x > 0.5f)
 	{
@@ -108,6 +125,13 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	if (cbFFData.padding.x > 0.5f)
 		color.a = 1.0f;
 #endif
+#ifdef WORLD_CUBEMAP_DIST
+	PS_WORLD_CUBE_OUTPUT worldOut;
+	worldOut.Color = color;
+	worldOut.Distance = length(Input.vViewPosition);
+	return worldOut;
+#else
 	return color;
+#endif
 }
 

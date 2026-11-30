@@ -1781,6 +1781,13 @@ XRESULT D3D11GraphicsEngine::Init() {
     GetDevice()->CreateSamplerState( &samplerDesc, CubeSamplerState.GetAddressOf() );
     SetDebugName( CubeSamplerState.Get(), "CubeSamplerState" );
 
+    samplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+    samplerDesc.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
+    samplerDesc.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
+    samplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    GetDevice()->CreateSamplerState( &samplerDesc, PointSamplerState.GetAddressOf() );
+    SetDebugName( PointSamplerState.Get(), "PointSamplerState" );
+
     SetActivePixelShader( PShaderID::PS_Simple );
     SetActiveVertexShader( VShaderID::VS_Ex );
 
@@ -11475,7 +11482,7 @@ void D3D11GraphicsEngine::RenderDynamicSkyCubemap() {
     }
 }
 
-static void ClearDynamicWorldCubemapBuffer( ID3D11DeviceContext* context, RenderToTextureBuffer* cube ) {
+static void ClearDynamicWorldCubemapBuffer( ID3D11DeviceContext* context, RenderToTextureBuffer* cube, bool generateMips = true ) {
     if ( !context || !cube )
         return;
 
@@ -11485,7 +11492,7 @@ static void ClearDynamicWorldCubemapBuffer( ID3D11DeviceContext* context, Render
             context->ClearRenderTargetView( cube->GetRTVCubemapFace( face ).Get(), clearColor );
         }
     }
-    if ( cube->GetShaderResView() ) {
+    if ( generateMips && cube->GetShaderResView() ) {
         context->GenerateMips( cube->GetShaderResView().Get() );
     }
 }
@@ -11530,6 +11537,38 @@ void D3D11GraphicsEngine::CreateDynamicWorldCubemapResources() {
     } else {
         SetDebugName( PendingWorldCubemap->GetTexture().Get(), "Pending World Cubemap" );
         ClearDynamicWorldCubemapBuffer( GetContext().Get(), PendingWorldCubemap.get() );
+    }
+
+    // Matching 128x128 radial-distance cubemaps (0.0f = sky void, >0 = distance in cm from capture origin)
+    // for distance-aware 3D parallax intersection in PS_PFX_WetGroundSSR.
+    HRESULT hrDist = S_OK;
+    DynamicWorldDistCubemap = std::make_unique<RenderToTextureBuffer>(
+        GetDevice().Get(), cubeResolution, cubeResolution,
+        DXGI_FORMAT_R32_FLOAT, &hrDist,
+        DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN, 1, 6,
+        D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE );
+    if ( FAILED( hrDist ) || !DynamicWorldDistCubemap
+        || !DynamicWorldDistCubemap->GetShaderResView() ) {
+        DynamicWorldDistCubemap.reset();
+        LogError() << "Failed to create Dynamic World Distance Cubemap.";
+    } else {
+        SetDebugName( DynamicWorldDistCubemap->GetTexture().Get(), "Dynamic World Distance Cubemap" );
+        ClearDynamicWorldCubemapBuffer( GetContext().Get(), DynamicWorldDistCubemap.get(), false );
+    }
+
+    HRESULT hrPendingDist = S_OK;
+    PendingWorldDistCubemap = std::make_unique<RenderToTextureBuffer>(
+        GetDevice().Get(), cubeResolution, cubeResolution,
+        DXGI_FORMAT_R32_FLOAT, &hrPendingDist,
+        DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN, 1, 6,
+        D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE );
+    if ( FAILED( hrPendingDist ) || !PendingWorldDistCubemap
+        || !PendingWorldDistCubemap->GetShaderResView() ) {
+        PendingWorldDistCubemap.reset();
+        LogError() << "Failed to create Pending World Distance Cubemap.";
+    } else {
+        SetDebugName( PendingWorldDistCubemap->GetTexture().Get(), "Pending World Distance Cubemap" );
+        ClearDynamicWorldCubemapBuffer( GetContext().Get(), PendingWorldDistCubemap.get(), false );
     }
     m_WorldCubemapCapturePending = false;
     m_PendingWorldCubemapFaceCount = 0;
@@ -11602,13 +11641,16 @@ bool D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
 
     RenderToTextureBuffer* captureTarget = m_WorldCubemapCapturePending
         ? PendingWorldCubemap.get() : DynamicWorldCubemap.get();
+    RenderToTextureBuffer* distTarget = m_WorldCubemapCapturePending
+        ? PendingWorldDistCubemap.get() : DynamicWorldDistCubemap.get();
     if ( !captureTarget || !captureTarget->GetRTVCubemapFace( face )
+        || !distTarget || !distTarget->GetRTVCubemapFace( face )
         || !DynamicWorldDepthBuffer || !DynamicWorldDepthBuffer->GetDepthStencilView() )
         return false;
 
-    auto psSimpleFF = GetShaderManager().GetPShader( PShaderID::PS_Simple_FF );
+    auto psWorldCube = GetShaderManager().GetPShader( PShaderID::PS_Simple_WorldCube );
     auto vsEx = GetShaderManager().GetVShader( VShaderID::VS_Ex );
-    if ( !psSimpleFF || !vsEx )
+    if ( !psWorldCube || !vsEx )
         return false;
 
     auto& rendererState = Engine::GAPI->GetRendererState();
@@ -11621,11 +11663,17 @@ bool D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
     Context->RSSetViewports( 1, &vp );
 
     // Clear color to (0,0,0,0): alpha = 0.0 marks sky void, composited live against TX_SkyCube in PS_PFX_WetGroundSSR.
+    // Clear distance to 0.0f: 0.0f marks sky void, >0.0f stores radial world distance in cm from capture origin.
     const float clearColor[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
     Context->ClearRenderTargetView( captureTarget->GetRTVCubemapFace( face ).Get(), clearColor );
+    Context->ClearRenderTargetView( distTarget->GetRTVCubemapFace( face ).Get(), clearColor );
     Context->ClearDepthStencilView( DynamicWorldDepthBuffer->GetDepthStencilView().Get(), D3D11_CLEAR_DEPTH, 1.0f, 0 );
 
-    Context->OMSetRenderTargets( 1, captureTarget->GetRTVCubemapFace( face ).GetAddressOf(),
+    ID3D11RenderTargetView* faceRTVs[2] = {
+        captureTarget->GetRTVCubemapFace( face ).Get(),
+        distTarget->GetRTVCubemapFace( face ).Get()
+    };
+    Context->OMSetRenderTargets( 2, faceRTVs,
         DynamicWorldDepthBuffer->GetDepthStencilView().Get() );
 
     // DirectX Cubemap face direction conventions:
@@ -11665,8 +11713,8 @@ bool D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
     cr.frustum.BuildPerspective( crView, crProj );
 
     if ( !cr.frustum.IsValid() ) {
-        ID3D11RenderTargetView* nullRTV = nullptr;
-        Context->OMSetRenderTargets( 1, &nullRTV, nullptr );
+        ID3D11RenderTargetView* nullRTVs[2] = {};
+        Context->OMSetRenderTargets( 2, nullRTVs, nullptr );
         return false;
     }
 
@@ -11696,7 +11744,7 @@ bool D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
 
     UpdateRenderStates();
 
-    SetActivePixelShader( PShaderID::PS_Simple_FF );
+    SetActivePixelShader( PShaderID::PS_Simple_WorldCube );
     SetActiveVertexShader( VShaderID::VS_Ex );
 
     SetupVS_ExMeshDrawCall();
@@ -11921,8 +11969,8 @@ bool D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
     ID3D11ShaderResourceView* nullSRV = nullptr;
     Context->PSSetShaderResources( 0, 1, &nullSRV );
 
-    ID3D11RenderTargetView* nullRTV = nullptr;
-    Context->OMSetRenderTargets( 1, &nullRTV, nullptr );
+    ID3D11RenderTargetView* nullRTVs[2] = {};
+    Context->OMSetRenderTargets( 2, nullRTVs, nullptr );
 
     Engine::GAPI->SetCameraReplacementPtr( prevCameraReplacement );
     Engine::GAPI->SetWorldViewTransform( prevTransformWorld, prevTransformView );
@@ -11955,6 +12003,7 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
             ID3D11ShaderResourceView* nullSRVs16[16] = {};
             Context->PSSetShaderResources( 0, 16, nullSRVs16 );
             ClearDynamicWorldCubemapBuffer( Context.Get(), DynamicWorldCubemap.get() );
+            ClearDynamicWorldCubemapBuffer( Context.Get(), DynamicWorldDistCubemap.get(), false );
         }
         m_WorldCubemapWasActive = false;
         m_WorldCubemapCapturePending = false;
@@ -12063,6 +12112,7 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
 
         if ( m_WorldCubemapCapturePending && m_PendingWorldCubemapFaceCount >= 5 ) {
             DynamicWorldCubemap.swap( PendingWorldCubemap );
+            DynamicWorldDistCubemap.swap( PendingWorldDistCubemap );
             if ( DynamicWorldCubemap && DynamicWorldCubemap->GetShaderResView() ) {
                 Context->GenerateMips( DynamicWorldCubemap->GetShaderResView().Get() );
             }
