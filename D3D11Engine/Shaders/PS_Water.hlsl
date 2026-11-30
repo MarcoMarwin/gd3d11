@@ -9,7 +9,7 @@ static const float DIST_SMALL_SCALE = 0.3f;
 static const float DIST_BIG_SCALE = 0.1f;
 static const float DIST_BIG_SPEED = -0.005f;
 
-#define CleanRefraction(uv, screen_uv, depthRef) (lerp(uv, screen_uv, saturate(Input.vTexcoord2.x - depthRef)))
+#define CleanRefraction(uv, screen_uv, depthRef) (lerp(uv, screen_uv, step(depthRef, Input.vTexcoord2.x - 0.05f)))
 
 cbuffer RefractionInfo : register(b2)
 {
@@ -57,6 +57,8 @@ float LinearizeWaterDepth(float d)
 }
 
 SamplerState SS_Linear : register(s0);
+SamplerState SS_Clamp : register(s1);
+SamplerState SS_Cube : register(s2);
 Texture2D TX_Diffuse : register(t0);
 Texture2D TX_Depth : register(t2);
 TextureCube TX_ReflectionCube : register(t3);
@@ -68,6 +70,13 @@ Texture2D TX_WaterCoverage : register(t8);
 
 static const float WATER_DEEP_WATER_DEPTH = 100.0f;
 static const float WATER_SHORE_RING_RADIUS = 75.0f;
+
+float LoadWaterSceneDepth(float2 uv)
+{
+    int2 maxPixel = max(int2(RI_ViewportSize) - int2(1, 1), int2(0, 0));
+    int2 pixel = clamp(int2(saturate(uv) * RI_ViewportSize), int2(0, 0), maxPixel);
+    return TX_Depth.Load(int3(pixel, 0)).r;
+}
 
 float SampleWaterObjectMask(float2 uv)
 {
@@ -113,7 +122,7 @@ float2 KeepWaterRefractionOffObjects(float2 candidateUV, float2 centerUV,
 
 float SampleWaterCoverage(float2 uv)
 {
-    return TX_WaterCoverage.SampleLevel(SS_Linear, saturate(uv), 0).r;
+    return TX_WaterCoverage.SampleLevel(SS_Clamp, saturate(uv), 0).r;
 }
 
 float3 ReconstructWaterSceneWorldPosition(
@@ -192,7 +201,7 @@ float EvaluateSmallWorldGeometryWaterException(
             probeSurfaceWorldPosition,
             probeValid);
         float probeWater = probeValid * step(0.5f, SampleWaterCoverage(probeUV));
-        float probeRawDepth = TX_Depth.SampleLevel(SS_Linear, probeUV, 0).r;
+        float probeRawDepth = LoadWaterSceneDepth(probeUV);
         float probeWorldWaterDepth = ComputeWorldWaterDepth(
             probeUV,
             probeRawDepth,
@@ -216,8 +225,8 @@ float EvaluateSmallWorldGeometryWaterException(
 void AccumulateSkyBackgroundSample(float2 uv, inout float3 sum, inout float w)
 {
     if (any(uv < 0) || any(uv > 1)) return;
-    if (TX_Depth.SampleLevel(SS_Linear, uv, 0).r > 0.000001f) return;
-    sum += TX_Scene.SampleLevel(SS_Linear, uv, 0).rgb;
+    if (LoadWaterSceneDepth(uv) > 0.000001f) return;
+    sum += TX_Scene.SampleLevel(SS_Clamp, uv, 0).rgb;
     w += 1;
 }
 
@@ -241,7 +250,7 @@ float3 ProjectCelestial(float3 direction)
 
 float3 SampleSkyWithoutCelestialBodies(float2 uv, float3 ray, float3 fallback)
 {
-    float3 cur = TX_Scene.SampleLevel(SS_Linear, uv, 0).rgb;
+    float3 cur = TX_Scene.SampleLevel(SS_Clamp, uv, 0).rgb;
     float3 r = normalize(ray);
     // Fade celestial discs with engine visibility to avoid sunrise/moonrise pops.
     float sunDiscVisibility = smoothstep(0.0f, 0.08f, saturate(AC_SunVisibility));
@@ -314,15 +323,15 @@ float EvaluateCelestialGeometryTransmission(float3 celestialProj, float discRadi
     // 9-tap smooth sample: center, inner ring (4 diagonal taps), outer ring (4 compass taps).
     // In Gothic's depth buffer, sky is <= 0.000001f (far plane / clear depth),
     // whereas solid scene geometry (terrain, buildings, trees) has depth > 0.000001f.
-    float sc = step(TX_Depth.SampleLevel(SS_Linear, uv, 0).r, 0.000001f);
-    float d0 = step(TX_Depth.SampleLevel(SS_Linear, uv + float2( r1.x,  r1.y), 0).r, 0.000001f);
-    float d1 = step(TX_Depth.SampleLevel(SS_Linear, uv + float2(-r1.x,  r1.y), 0).r, 0.000001f);
-    float d2 = step(TX_Depth.SampleLevel(SS_Linear, uv + float2( r1.x, -r1.y), 0).r, 0.000001f);
-    float d3 = step(TX_Depth.SampleLevel(SS_Linear, uv + float2(-r1.x, -r1.y), 0).r, 0.000001f);
-    float c0 = step(TX_Depth.SampleLevel(SS_Linear, uv + float2( r2.x, 0.0f), 0).r, 0.000001f);
-    float c1 = step(TX_Depth.SampleLevel(SS_Linear, uv + float2(-r2.x, 0.0f), 0).r, 0.000001f);
-    float c2 = step(TX_Depth.SampleLevel(SS_Linear, uv + float2(0.0f,  r2.y), 0).r, 0.000001f);
-    float c3 = step(TX_Depth.SampleLevel(SS_Linear, uv + float2(0.0f, -r2.y), 0).r, 0.000001f);
+    float sc = step(LoadWaterSceneDepth(uv), 0.000001f);
+    float d0 = step(LoadWaterSceneDepth(uv + float2( r1.x,  r1.y)), 0.000001f);
+    float d1 = step(LoadWaterSceneDepth(uv + float2(-r1.x,  r1.y)), 0.000001f);
+    float d2 = step(LoadWaterSceneDepth(uv + float2( r1.x, -r1.y)), 0.000001f);
+    float d3 = step(LoadWaterSceneDepth(uv + float2(-r1.x, -r1.y)), 0.000001f);
+    float c0 = step(LoadWaterSceneDepth(uv + float2( r2.x, 0.0f)), 0.000001f);
+    float c1 = step(LoadWaterSceneDepth(uv + float2(-r2.x, 0.0f)), 0.000001f);
+    float c2 = step(LoadWaterSceneDepth(uv + float2(0.0f,  r2.y)), 0.000001f);
+    float c3 = step(LoadWaterSceneDepth(uv + float2(0.0f, -r2.y)), 0.000001f);
 
     float skyCoverage = sc * 0.20f + (d0 + d1 + d2 + d3) * 0.10f + (c0 + c1 + c2 + c3) * 0.10f;
 
@@ -748,7 +757,7 @@ float4 WaterShoreField(float2 xz)
 {
     float2 uv = (xz - WM_ShoreFieldMapping.xy) * WM_ShoreFieldMapping.zw;
     if (any(uv < 0.0f) || any(uv > 1.0f)) return float4(30000.0f, 5000.0f, 0.0f, 0.0f);
-    float4 field = TX_ShoreField.SampleLevel(SS_Linear, uv, 0);
+    float4 field = TX_ShoreField.SampleLevel(SS_Clamp, uv, 0);
     // Smooth border falloff: prevents hard rectangular cutoff at the world shorefield bounding box
     float2 edgeDist = min(uv, 1.0f - uv);
     float edgeFactor = saturate(min(edgeDist.x, edgeDist.y) * 25.0f); // 4% smooth edge margin
@@ -930,7 +939,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     // Reuse the GBuffer object exclusion for both water paths.
     float centerObjectMask = SampleWaterObjectMask(screenUV);
     float surfaceViewZ = Input.vTexcoord2.x;
-    float rawCenterDepth = TX_Depth.Sample(SS_Linear, screenUV).r;
+    float rawCenterDepth = LoadWaterSceneDepth(screenUV);
     float centerWorldWaterDepth = ComputeWorldWaterDepth(
         screenUV,
         rawCenterDepth,
@@ -939,6 +948,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float viewRayScale = clamp(abs(Input.vTexcoord2.y) / max(abs(surfaceViewZ), 1), 1, 8);
     float waterThickness = clamp(max(sceneViewZ - surfaceViewZ, 0) * viewRayScale, 0, 6000);
     float shoreD = max(fwidth(waterThickness), 1);
+    float waterWorldFootprint = max(fwidth(Input.vWorldPosition.x), fwidth(Input.vWorldPosition.z));
     float shoreEnd = clamp(max(65.0f, shoreD * 1.25f), 65, 160);
     float shoreVisibility = SmootherStep01(saturate((waterThickness - 1) / max(shoreEnd - 1, 1)));
 
@@ -1038,19 +1048,19 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float refrFade = SmootherStep01(saturate((waterThickness - 12) / 98));
     float oceanRefractionEdgeFade = smoothstep(0.0f, 0.060f, 1.0f - screenUV.y);
     float refractionEdgeFade = lerp(1.0f, oceanRefractionEdgeFade, step(0.5f, WM_IsOceanWater) * waterTopSide);
-    float2 distUV = screenUV
+    float2 distUV = saturate(screenUV
         + (ds.xy * smallWaveScale + db.xy * bigWaveScale)
-        * DIST_SMALL_AMOUNT * shoreVisibility * refrFade * refractionEdgeFade;
+        * DIST_SMALL_AMOUNT * shoreVisibility * refrFade * refractionEdgeFade);
     float3 diffuse = TX_Diffuse.Sample(
         SS_Linear,
         Input.vTexcoord + ds.xy * DIST_SMALL_AMOUNT * 0.5f * smallWaveScale).rgb;
 
-    float rawDepth = TX_Depth.Sample(SS_Linear, distUV).r;
+    float rawDepth = LoadWaterSceneDepth(distUV);
     float depth = LinearizeWaterDepth(rawDepth);
     distUV = saturate(CleanRefraction(distUV, screenUV, depth));
     distUV = KeepWaterRefractionOffObjects(
         distUV, screenUV, centerObjectMask, sceneViewZ, surfaceViewZ);
-    rawDepth = TX_Depth.Sample(SS_Linear, distUV).r;
+    rawDepth = LoadWaterSceneDepth(distUV);
     depth = LinearizeWaterDepth(rawDepth);
 
     float refrValid = step(0.000001f, rawDepth);
@@ -1082,8 +1092,8 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         wf = normalize(wf / max(wf.y, 0.2f) + swell);
         ws = normalize(ws / max(ws.y, 0.2f) + swell);
     }
-    float3 sceneClean = TX_Scene.Sample(SS_Linear, screenUV).rgb;
-    float3 sceneRefr = TX_Scene.Sample(SS_Linear, distUV).rgb;
+    float3 sceneClean = TX_Scene.Sample(SS_Clamp, screenUV).rgb;
+    float3 sceneRefr = TX_Scene.Sample(SS_Clamp, distUV).rgb;
     float ndv = saturate(dot(-viewDirection, wf));
     float reflectFresnel = pow(1.0f - ndv, 3.0f);
     float3 reflRay = reflect(viewDirection, wf);
@@ -1099,7 +1109,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         * SmootherStep01(saturate((waterViewDistance - 3500.0f) / 24000.0f));
     normalSmooth = saturate(normalSmooth + oceanMask * oceanDistanceSmooth);
     float3 geoDir = reflect(viewDirection, normalize(lerp(wf, float3(0, 1, 0), normalSmooth)));
-    float3 rawCube = max(TX_ReflectionCube.Sample(SS_Linear, reflVec).rgb, 0);
+    float3 rawCube = max(TX_ReflectionCube.Sample(SS_Cube, reflVec).rgb, 0);
     float3 cube = PrepareWaterCubeColor(rawCube, nightAmount);
     // Use the prepared cubemap for unstable grazing rays.
     float lowLightReflectionAmount = saturate(max(
@@ -1167,7 +1177,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             break;
         }
 
-        float rawSceneDepth = TX_Depth.SampleLevel(SS_Linear, u, 0).r;
+        float rawSceneDepth = LoadWaterSceneDepth(u);
         if (rawSceneDepth <= 0.000001f)
         {
             // Reached real on-screen sky!
@@ -1203,7 +1213,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float4 clouds = (skyValid > 0.5f)
         ? ResolveLowCloudLayer(
             TX_LowClouds.SampleLevel(
-                SS_Linear,
+                SS_Clamp,
                 skyUV,
                 0),
             liveSky)
@@ -1240,7 +1250,6 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float3 geoColor = lerp(geometryMissFallback, skyReflection, isUpwardSkyRay * skyAllowed);
     float3 geoWorld = Input.vWorldPosition;
     float geoValid = 0.0f;
-    float geoSceneZ = 1000000.0f;
     float ssrConfidence = 0.0f;
     SSRTraceResult trace = SSRCore_MissResult();
 
@@ -1255,17 +1264,16 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         if (trace.hit > 0.5f && trace.confidence > 0.0f)
         {
             geoValid = 1.0f;
-            geoColor = TX_Scene.SampleLevel(SS_Linear, trace.hitUV, 0).rgb;
-            geoSceneZ = abs(LinearizeWaterDepth(TX_Depth.SampleLevel(SS_Linear, trace.hitUV, 0).r));
-            geoWorld = Input.vWorldPosition + geoDir * geoSceneZ;
+            geoColor = TX_Scene.SampleLevel(SS_Clamp, trace.hitUV, 0).rgb;
+            geoWorld = Input.vWorldPosition + geoDir * max(trace.rayDistance, 0.0f);
             ssrConfidence = saturate(trace.confidence);
         }
         else if (trace.edgeOcclusionWeight > 0.001f)
         {
             // Geometry miss where ray went behind foreground occluder (bridge, pier, dock, cliff)
             // Extrude the edge color of that occluding geometry instead of leaking bright sky cubemap.
-            float edgeDepth = TX_Depth.SampleLevel(SS_Linear, trace.edgeHitUV, 0).r;
-            float3 edgeColor = (edgeDepth > 0.000001f) ? TX_Scene.SampleLevel(SS_Linear, trace.edgeHitUV, 0).rgb : geometryMissFallback;
+            float edgeDepth = LoadWaterSceneDepth(trace.edgeHitUV);
+            float3 edgeColor = (edgeDepth > 0.000001f) ? TX_Scene.SampleLevel(SS_Clamp, trace.edgeHitUV, 0).rgb : geometryMissFallback;
             float edgeFade = saturate(trace.edgeOcclusionWeight * 1.5f);
             geoColor = lerp(geometryMissFallback, edgeColor, edgeFade);
         }
@@ -1358,8 +1366,8 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float glintBlock = saturate(geometryBlocked + edgeBlocked + skyPathBlocked + downwardRay);
     float3 sunProj = ProjectCelestial(AC_LightPos.xyz);
     float3 moonProj = ProjectCelestial(AC_MoonPos.xyz);
-    float sunCloudA = ResolveLowCloudLayer(TX_LowClouds.SampleLevel(SS_Linear, sunProj.xy, 0), TX_Scene.SampleLevel(SS_Linear, sunProj.xy, 0).rgb).a * sunProj.z;
-    float moonCloudA = ResolveLowCloudLayer(TX_LowClouds.SampleLevel(SS_Linear, moonProj.xy, 0), TX_Scene.SampleLevel(SS_Linear, moonProj.xy, 0).rgb).a * moonProj.z;
+    float sunCloudA = ResolveLowCloudLayer(TX_LowClouds.SampleLevel(SS_Clamp, sunProj.xy, 0), TX_Scene.SampleLevel(SS_Clamp, sunProj.xy, 0).rgb).a * sunProj.z;
+    float moonCloudA = ResolveLowCloudLayer(TX_LowClouds.SampleLevel(SS_Clamp, moonProj.xy, 0), TX_Scene.SampleLevel(SS_Clamp, moonProj.xy, 0).rgb).a * moonProj.z;
     float reflectedCloudTransmission = 1 - smoothstep(.08f, .88f, saturate(clouds.a));
     float sunCloudTransmission = min(
         1 - smoothstep(.08f, .88f, sunCloudA),
@@ -1451,7 +1459,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         // view, the complete rendered sky remains visible through the surface,
         // including clouds, sun and moon contained in TX_Scene/TX_LowClouds.
         float4 underClouds = ResolveLowCloudLayer(
-            TX_LowClouds.SampleLevel(SS_Linear, distUV, 0),
+            TX_LowClouds.SampleLevel(SS_Clamp, distUV, 0),
             sceneRefr);
         float3 underComposedSky =
             sceneRefr * (1 - underClouds.a) + underClouds.rgb;
@@ -1683,11 +1691,11 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     else
     {
         float legacyShallowDepth = saturate(max(sceneViewZ - surfaceViewZ, 0.0f) * 0.01f);
-        float2 legacyDistUV = screenUV + ds.xy * DIST_SMALL_AMOUNT + db.xy * DIST_SMALL_AMOUNT;
-        float legacyRawDepthRefracted = TX_Depth.Sample(SS_Linear, legacyDistUV).r;
+        float2 legacyDistUV = saturate(screenUV + ds.xy * DIST_SMALL_AMOUNT + db.xy * DIST_SMALL_AMOUNT);
+        float legacyRawDepthRefracted = LoadWaterSceneDepth(legacyDistUV);
         float legacyDepthRefracted = LinearizeWaterDepth(legacyRawDepthRefracted);
         legacyDistUV = saturate(CleanRefraction(legacyDistUV, screenUV, legacyDepthRefracted));
-        legacyRawDepthRefracted = TX_Depth.Sample(SS_Linear, legacyDistUV).r;
+        legacyRawDepthRefracted = LoadWaterSceneDepth(legacyDistUV);
         legacyDepthRefracted = LinearizeWaterDepth(legacyRawDepthRefracted);
 
         // Reject local depth collapses around partially submerged leaves.
@@ -1712,7 +1720,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         legacyDistUV = KeepWaterRefractionOffObjects(
             legacyStableDistUV, screenUV, centerObjectMask,
             sceneViewZ, surfaceViewZ);
-        legacyRawDepthRefracted = TX_Depth.Sample(SS_Linear, legacyDistUV).r;
+        legacyRawDepthRefracted = LoadWaterSceneDepth(legacyDistUV);
         legacyDepthRefracted = LinearizeWaterDepth(legacyRawDepthRefracted);
         // Continuous waterfall flow along mesh UVs:
         float2 wfFlowUV = Input.vTexcoord * float2(1.2f, 0.8f) + float2(0.0f, -RI_Time * 0.35f);
@@ -1731,7 +1739,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
                 ds.z * 10.0f,
                 ds.y + waterRainNormalDistortion.y));
         float legacyFresnel = min(0.5f, saturate(pow(1.0f - saturate(dot(-viewDirection, legacyWavesFres)), 10.0f)));
-        float3 legacyScene = TX_Scene.Sample(SS_Linear, legacyDistUV).rgb;
+        float3 legacyScene = TX_Scene.Sample(SS_Clamp, legacyDistUV).rgb;
         float legacyVolumeValid = step(0.000001f, legacyRawDepthRefracted);
         float legacyGeometricDepth = clamp(max(legacyDepthRefracted - surfaceViewZ, 0.0f) * viewRayScale, 0.0f, 6000.0f);
         float legacyVolumeInfluence = SmootherStep01(saturate((legacyGeometricDepth - 18.0f) / 180.0f)) * legacyVolumeValid;
@@ -1741,7 +1749,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         float3 legacyScatter = ApplyAtmosphericScatteringGround(Input.vWorldPosition, float3(0.050f, 0.080f, 0.060f));
         float3 legacyVolume = legacyScene * legacyTransmittance + legacyScatter * (1.0f - legacyTransmittance);
         legacyScene = lerp(legacyScene, legacyVolume, legacyVolumeInfluence);
-        float3 legacySceneClean = TX_Scene.Sample(SS_Linear, lerp(legacyDistUV, screenUV, pow(1.0f - legacyShallowDepth, 20.0f))).rgb;
+        float3 legacySceneClean = TX_Scene.Sample(SS_Clamp, lerp(legacyDistUV, screenUV, pow(1.0f - legacyShallowDepth, 20.0f))).rgb;
 
         // Harmonize waterfall diffuse color with surrounding legacy river water (subtle tint without heavy green cast):
         float3 riverWaterTone = lerp(float3(1.0f, 1.0f, 1.0f), normalize(float3(legacyScatter.r, legacyScatter.g * 0.82f, legacyScatter.b * 1.05f)) * 1.15f, 0.50f);
@@ -2007,7 +2015,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         float legacyUnderwaterSky = legacyCameraBelowSurface
             * (1.0f - legacyVolumeValid);
         float4 legacyUnderClouds = ResolveLowCloudLayer(
-            TX_LowClouds.SampleLevel(SS_Linear, legacyDistUV, 0),
+            TX_LowClouds.SampleLevel(SS_Clamp, legacyDistUV, 0),
             legacyScene);
         float3 legacyUnderComposedSky =
             legacyScene * (1.0f - legacyUnderClouds.a)
@@ -2039,7 +2047,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         bool nearShore = fieldOn ? (coast.distance < 3200.0f || coast.depth < 280.0f || localDepth < 240.0f) : (localDepth < 65.0f);
         [branch] if (foamFade > 0.001f && nearShore)
         {
-            float footprint = max(fwidth(Input.vWorldPosition.x), fwidth(Input.vWorldPosition.z));
+            float footprint = waterWorldFootprint;
             float2 foamXZ = Input.vWorldPosition.xz + ds.xy * 14.0f;
             float foamAmount = 0.0f;
             float aeration = 0.0f;

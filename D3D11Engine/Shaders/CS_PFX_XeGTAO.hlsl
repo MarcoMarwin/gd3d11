@@ -4,7 +4,8 @@
 #include "DS_Defines.h"
 
 #define VA_SATURATE( x ) saturate( x )
-#define XE_GTAO_USE_HALF_FLOAT_PRECISION 1
+#define XE_GTAO_USE_HALF_FLOAT_PRECISION 0
+#define XE_GTAO_FP32_DEPTHS
 #define XE_GTAO_HILBERT_LUT_AVAILABLE
 
 #include "XeGTAO/XeGTAO.h"

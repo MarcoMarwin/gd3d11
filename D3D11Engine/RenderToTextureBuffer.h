@@ -56,7 +56,7 @@ struct RenderToTextureBuffer {
             Desc.MiscFlags |= D3D11_RESOURCE_MISC_TEXTURECUBE;
 
         if ( MipLevels != 1 )
-            Desc.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+            Desc.MiscFlags |= D3D11_RESOURCE_MISC_GENERATE_MIPS;
 
         LE( device->CreateTexture2D( &Desc, nullptr, Texture.ReleaseAndGetAddressOf() ) );
 

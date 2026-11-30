@@ -42,36 +42,17 @@ struct VS_OUTPUT
 // Vertex Shader
 //--------------------------------------------------------------------------------------
 #if SHD_WATERANI
-struct Wave
-{
-    float3 offset;
-    float3 normal;
-    float3 binormal;
-    float3 tangent;
-};
-
-float gerWave(inout Wave w, float2 d, float amplitude, float2 pos, float speed, float frequency)
+float AccumulateWaterWaveOffset(inout float3 offset, float2 d, float amplitude, float2 pos, float speed, float frequency)
 {
     float x = dot(d, pos) * frequency + M_WaterWaveTime * 0.001f * speed;
-    float a = amplitude;
+    float s, c;
+    sincos(x, s, c);
 
-    w.binormal += float3(
-        -d.x * d.y * (a * sin(x)),
-               d.y * (a * cos(x)),
-        -d.y * d.y * (a * sin(x))
-        ) * frequency;
-    w.tangent += float3(
-        -d.x * d.x * (a * sin(x)),
-        +d.x * (a * cos(x)),
-        -d.x * d.y * (a * sin(x))
-        ) * frequency;
-    w.offset += float3(d.x * (a * cos(x)),
-                         (a * sin(x)),
-                   d.y * (a * cos(x)));
-    return a * cos(x);
+    offset += float3(d.x * amplitude * c, amplitude * s, d.y * amplitude * c);
+    return amplitude * c;
 }
 
-Wave wave(float3 pos, float minLength, const float waveSpeed, const float amplitude, float viewDistance)
+float3 CalculateWaterWaveOffset(float3 pos, float minLength, const float waveSpeed, const float amplitude, float viewDistance)
 {
     const float dragMult = 0.48f;
 
@@ -93,24 +74,21 @@ Wave wave(float3 pos, float minLength, const float waveSpeed, const float amplit
         wx *= 0.8f;
     }
 
-    Wave w;
-    w.offset = float3(0.0f, 0.0f, 0.0f);
-    w.normal = float3(0.0f, 1.0f, 0.0f);
-    w.tangent = float3(1.0f, 0.0f, 0.0f);
-    w.binormal = float3(0.0f, 0.0f, 1.0f);
-
+    float3 totalOffset = float3(0.0f, 0.0f, 0.0f);
     float freq = 0.6f * 0.005f;
     float speed = 2.0f;
     float iter = 0.0f;
     float weight = 1.0f;
+    const float invWsum = 1.0f / max(wsum, 0.0001f);
 
     [loop] for (int i = 0; i < iterations; i++)
     {
         if (freq * minLength > 2.0f)
             continue;
 
-        float2 dir = float2(cos(iter), sin(iter));
-        float res = gerWave(w, dir, weight * amplitude / max(wsum, 0.0001f), pos.xz, speed * waveSpeed, freq);
+        float2 dir;
+        sincos(iter, dir.y, dir.x);
+        float res = AccumulateWaterWaveOffset(totalOffset, dir, weight * amplitude * invWsum, pos.xz, speed * waveSpeed, freq);
 
         pos.xz += res * weight * dir * dragMult;
 
@@ -120,8 +98,7 @@ Wave wave(float3 pos, float minLength, const float waveSpeed, const float amplit
         speed *= 1.07f;
     }
 
-    w.normal = normalize(cross(w.binormal, w.tangent));
-    return w;
+    return totalOffset;
 }
 #endif
 VS_OUTPUT VSMain( VS_INPUT Input )
@@ -137,8 +114,7 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     if (waveMaxAmplitude > 0.0f && M_WaterWaveTime > 0.0f)
     {
         float viewDist = length(mul(float4(positionWorld, 1.0f), frame.M_View));
-        Wave w = wave(positionWorld, 0.0f, Input.vDiffuse.w * 25.5f, waveMaxAmplitude * 1275.0f, viewDist);
-        positionWorld += w.offset;
+        positionWorld += CalculateWaterWaveOffset(positionWorld, 0.0f, Input.vDiffuse.w * 25.5f, waveMaxAmplitude * 1275.0f, viewDist);
     }
 #endif
 	Output.vPosition = mul( float4(positionWorld,1), frame.M_ViewProj);

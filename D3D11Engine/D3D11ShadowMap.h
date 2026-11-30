@@ -208,10 +208,16 @@ private:
 
     int m_lastNumCascades = 0;
     std::array<CameraReplacement, MAX_CSM_CASCADES> m_CascadeCRs;
+    std::array<DirectX::XMFLOAT4X4, MAX_CSM_CASCADES> m_CascadeCullViewProjs = {};
+    std::array<DirectX::XMFLOAT3, MAX_CSM_CASCADES> m_CascadeSnapAnchors = {};
+    std::array<bool, MAX_CSM_CASCADES> m_CascadeSnapAnchorValid = {};
     std::array<float, MAX_CSM_CASCADES> m_CascadeTexelWorld = {};
     std::array<std::unique_ptr<D3D11RenderQueue>, MAX_CSM_CASCADES> m_RenderQueues;
     std::vector<float> m_CascadeSplits;
     std::array<bool, MAX_CSM_CASCADES> m_ShouldUpdateCascade;
+    DirectX::XMFLOAT3 m_CommittedLightDirection = {};
+    bool m_HasCommittedLightDirection = false;
+    uint32_t m_ShadowFrameIndex = 0;
     bool m_CsmSuppressedByHeavyRain = false;
     bool m_ForceCsmUpdateAfterHeavyRain = false;
     int m_LastGrassDetailsLevel = -1;

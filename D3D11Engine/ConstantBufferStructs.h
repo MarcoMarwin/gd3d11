@@ -469,9 +469,12 @@ struct WetGroundSSRConstantBuffer {
 
     DirectX::XMFLOAT3 WG_CubemapCaptureOrigin;
     float WG_CubemapCaptureRadius;
+
+    DirectX::XMFLOAT2 WG_JitterOffset;
+    DirectX::XMFLOAT2 WG_JitterPadding;
 };
 
-static_assert( sizeof(WetGroundSSRConstantBuffer) == 304, "WetGroundSSRConstantBuffer must be exactly 304 bytes" );
+static_assert( sizeof(WetGroundSSRConstantBuffer) == 320, "WetGroundSSRConstantBuffer must be exactly 320 bytes" );
 
 struct MotionBlurConstantBuffer {
     DirectX::XMFLOAT4X4 MB_InvViewProj;

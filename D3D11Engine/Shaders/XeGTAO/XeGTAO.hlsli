@@ -125,7 +125,7 @@ lpfloat4 XeGTAO_CalculateEdges( const lpfloat centerZ, const lpfloat leftZ, cons
     lpfloat slopeTB = (edgesLRTB.w - edgesLRTB.z) * 0.5;
     lpfloat4 edgesLRTBSlopeAdjusted = edgesLRTB + lpfloat4( slopeLR, -slopeLR, slopeTB, -slopeTB );
     edgesLRTB = min( abs( edgesLRTB ), abs( edgesLRTBSlopeAdjusted ) );
-    return lpfloat4(saturate( ( 1.25 - edgesLRTB / (centerZ * 0.011) ) ));
+    return lpfloat4(saturate( ( 1.25 - edgesLRTB / (max(centerZ, (lpfloat)1e-4) * 0.011) ) ));
 }
 
 // packing/unpacking for edges; 2 bits per edge mean 4 gradient values (0, 0.33, 0.66, 1) for smoother transitions!
@@ -177,10 +177,10 @@ lpfloat XeGTAO_FastACos( lpfloat inX )
 { 
     const lpfloat PI = 3.141593;
     const lpfloat HALF_PI = 1.570796;
-    lpfloat x = abs(inX); 
-    lpfloat res = -0.156583 * x + HALF_PI; 
-    res *= XeGTAO_FastSqrt(1.0 - x); 
-    return (inX >= 0) ? res : PI - res; 
+    lpfloat x = min(abs(inX), (lpfloat)1.0);
+    lpfloat res = -0.156583 * x + HALF_PI;
+    res *= XeGTAO_FastSqrt(saturate(1.0 - x));
+    return (inX >= 0) ? res : PI - res;
 }
 
 uint XeGTAO_EncodeVisibilityBentNormal( lpfloat visibility, lpfloat3 bentNormal )
@@ -371,7 +371,7 @@ void XeGTAO_MainPass( const uint2 pixCoord, lpfloat sliceCount, lpfloat stepsPer
 #endif
 
         // this is the min distance to start sampling from to avoid sampling from the center pixel (no useful data obtained from sampling center pixel)
-        const lpfloat minS = (lpfloat)pixelTooCloseThreshold / screenspaceRadius;
+        const lpfloat minS = (lpfloat)pixelTooCloseThreshold / max(screenspaceRadius, (lpfloat)1e-5);
 
         //[unroll]
         for( lpfloat slice = 0; slice < sliceCount; slice++ )
@@ -407,7 +407,7 @@ void XeGTAO_MainPass( const uint2 pixCoord, lpfloat sliceCount, lpfloat stepsPer
 
             // line 14 from the paper
             lpfloat projectedNormalVecLength = length(projectedNormalVec);
-            lpfloat cosNorm = (lpfloat)saturate(dot(projectedNormalVec, viewVec) / projectedNormalVecLength);
+            lpfloat cosNorm = (lpfloat)saturate(dot(projectedNormalVec, viewVec) / max(projectedNormalVecLength, (lpfloat)1e-5));
 
             // line 15 from the paper
             lpfloat n = signNorm * XeGTAO_FastACos(cosNorm);
@@ -431,7 +431,7 @@ void XeGTAO_MainPass( const uint2 pixCoord, lpfloat sliceCount, lpfloat stepsPer
                 lpfloat s = (step+stepNoise) / (stepsPerSlice); // + (lpfloat2)1e-6f);
 
                 // additional distribution modifier
-                s       = (lpfloat)pow( s, (lpfloat)sampleDistributionPower );
+                s       = (lpfloat)pow( max(s, (lpfloat)1e-5), (lpfloat)sampleDistributionPower );
 
                 // avoid sampling center pixel
                 s       += minS;
@@ -442,7 +442,7 @@ void XeGTAO_MainPass( const uint2 pixCoord, lpfloat sliceCount, lpfloat stepsPer
                 lpfloat sampleOffsetLength = length( sampleOffset );
 
                 // note: when sampling, using point_point_point or point_point_linear sampler works, but linear_linear_linear will cause unwanted interpolation between neighbouring depth values on the same MIP level!
-                const lpfloat mipLevel    = (lpfloat)clamp( log2( sampleOffsetLength ) - consts.DepthMIPSamplingOffset, 0, XE_GTAO_DEPTH_MIP_LEVELS );
+                const lpfloat mipLevel    = (lpfloat)clamp( log2( max(sampleOffsetLength, (lpfloat)1e-5) ) - consts.DepthMIPSamplingOffset, 0, XE_GTAO_DEPTH_MIP_LEVELS - 1 );
 
                 // Snap to pixel center (more correct direction math, avoids artifacts due to sampling pos not matching depth texel center - messes up slope - but adds other 
                 // artifacts due to them being pushed off the slice). Also use full precision for high res cases.
@@ -476,8 +476,8 @@ void XeGTAO_MainPass( const uint2 pixCoord, lpfloat sliceCount, lpfloat stepsPer
                 lpfloat sampleDist1     = (lpfloat)length( sampleDelta1 );
 
                 // approx lines 23, 24 from the paper, unrolled
-                lpfloat3 sampleHorizonVec0 = (lpfloat3)(sampleDelta0 / sampleDist0);
-                lpfloat3 sampleHorizonVec1 = (lpfloat3)(sampleDelta1 / sampleDist1);
+                lpfloat3 sampleHorizonVec0 = sampleDist0 > (lpfloat)1e-5 ? (lpfloat3)(sampleDelta0 / sampleDist0) : -viewVec;
+                lpfloat3 sampleHorizonVec1 = sampleDist1 > (lpfloat)1e-5 ? (lpfloat3)(sampleDelta1 / sampleDist1) : -viewVec;
 
                 // any sample out of radius should be discarded - also use fallof range for smooth transitions; this is a modified idea from "4.3 Implementation details, Bounding the sampling area"
 #if XE_GTAO_USE_DEFAULT_CONSTANTS != 0 && XE_GTAO_DEFAULT_THIN_OBJECT_HEURISTIC == 0
@@ -561,7 +561,7 @@ void XeGTAO_MainPass( const uint2 pixCoord, lpfloat sliceCount, lpfloat stepsPer
 #endif
         }
         visibility /= (lpfloat)sliceCount;
-        visibility = pow( visibility, (lpfloat)consts.FinalValuePower );
+        visibility = pow( max(visibility, (lpfloat)1e-5), (lpfloat)consts.FinalValuePower );
         visibility = max( (lpfloat)0.03, visibility ); // disallow total occlusion (which wouldn't make any sense anyhow since pixel is visible but also helps with packing bent normals)
 
 #ifdef XE_GTAO_COMPUTE_BENT_NORMALS
@@ -606,14 +606,14 @@ lpfloat XeGTAO_DepthMIPFilter( lpfloat depth0, lpfloat depth1, lpfloat depth2, l
     lpfloat weight3 = saturate( (maxDepth-depth3) * falloffMul + falloffAdd );
 
     lpfloat weightSum = weight0 + weight1 + weight2 + weight3;
-    return (weight0 * depth0 + weight1 * depth1 + weight2 * depth2 + weight3 * depth3) / weightSum;
+    return weightSum > (lpfloat)1e-6 ? (weight0 * depth0 + weight1 * depth1 + weight2 * depth2 + weight3 * depth3) / weightSum : maxDepth;
 }
 
 // This is also a good place to do non-linear depth conversion for cases where one wants the 'radius' (effectively the threshold between near-field and far-field GI), 
 // is required to be non-linear (i.e. very large outdoors environments).
 lpfloat XeGTAO_ClampDepth( float depth )
 {
-#ifdef XE_GTAO_USE_HALF_FLOAT_PRECISION
+#if XE_GTAO_USE_HALF_FLOAT_PRECISION != 0
     return (lpfloat)clamp( depth, 0.0, 65504.0 );
 #else
     return clamp( depth, 0.0, 3.402823466e+38 );

@@ -160,6 +160,9 @@ static bool ShadowDirectionMovedByOneTexel(
 /// </summary>
 static void CalculateCascadeMatrices(
     CameraReplacement& outCR,
+    XMFLOAT4X4& outCullViewProj,
+    XMFLOAT3& inOutSnapAnchor,
+    bool& inOutSnapAnchorValid,
     const Frustum& playerFrustum,
     const std::vector<float>& splits,
     size_t cascadeIdx,
@@ -223,28 +226,36 @@ static void CalculateCascadeMatrices(
 
     float cascadeSize = invariantRadius * 2.0f;
 
-    float texelSize = cascadeSize / static_cast<float>(shadowMapSize);
+    float texelSize = cascadeSize / static_cast<float>( std::max<UINT>( shadowMapSize, 1u ) );
     if ( outTexelWorld ) {
         *outTexelWorld = texelSize;
     }
 
-    // Establish a GLOBAL, unmoving light-space grid by using the World Origin (0,0,0)
-    // By anchoring to XMVectorZero(), the grid never shifts as the player moves.
-    XMMATRIX tempLightView = XMMatrixLookToLH( XMVectorZero(), lightDir, upDir );
+    const float safeTexelSize = std::max( texelSize, 1.0e-4f );
 
-    // Transform the moving frustum center into this global light-space grid
-    XMVECTOR centerLS = XMVector3TransformCoord( frustumCenter, tempLightView );
+    // Anchor the light-space texel grid to a world point near the cascade instead
+    // of the world origin so sun rotation does not sweep texels across distant terrain.
+    if ( !inOutSnapAnchorValid ) {
+        XMStoreFloat3( &inOutSnapAnchor, frustumCenter );
+        inOutSnapAnchorValid = true;
+    }
 
-    // Snap the X and Y coordinates to the exact size of a shadow texel.
-    float snappedX = std::round( XMVectorGetX( centerLS ) / texelSize ) * texelSize;
-    float snappedY = std::round( XMVectorGetY( centerLS ) / texelSize ) * texelSize;
+    XMMATRIX gridView = XMMatrixLookToLH( XMLoadFloat3( &inOutSnapAnchor ), lightDir, upDir );
+    XMVECTOR centerLS = XMVector3TransformCoord( frustumCenter, gridView );
+
+    float snappedX = std::round( XMVectorGetX( centerLS ) / safeTexelSize ) * safeTexelSize;
+    float snappedY = std::round( XMVectorGetY( centerLS ) / safeTexelSize ) * safeTexelSize;
     float centerZ = XMVectorGetZ( centerLS );
 
     XMVECTOR snappedCenterLS = XMVectorSet( snappedX, snappedY, centerZ, 1.0f );
 
-    // Transform the snapped center back into world-space
-    XMMATRIX tempLightViewInv = XMMatrixInverse( nullptr, tempLightView );
-    XMVECTOR snappedCenterWorld = XMVector3TransformCoord( snappedCenterLS, tempLightViewInv );
+    XMMATRIX gridViewInv = XMMatrixInverse( nullptr, gridView );
+    XMVECTOR snappedCenterWorld = XMVector3TransformCoord( snappedCenterLS, gridViewInv );
+
+    // Re-base onto a grid point once the slice drifts past 0.25 radii so local precision stays high.
+    if ( snappedX * snappedX + snappedY * snappedY > 0.0625f * radius * radius ) {
+        XMStoreFloat3( &inOutSnapAnchor, snappedCenterWorld );
+    }
 
     // -----------------------------------------------------------
 
@@ -283,39 +294,52 @@ static void CalculateCascadeMatrices(
 
     float orthoNear = std::max( 1.0f, minLightZ - dynamicPullback );
     float orthoFar = maxLightZ + 5000.0f;
+    float cullNear = orthoNear;
 
     // --- Scene Bounds Optimization ---
     if ( auto worldInfo = Engine::GAPI->GetLoadedWorldInfo() ) {
         if ( auto bspTree = worldInfo->BspTree ) {
-            zTBBox3D sceneBox = bspTree->GetRootNode()->BBox3D;
-            std::array<XMFLOAT3, 8> sceneCorners = {
-                XMFLOAT3( sceneBox.Min.x, sceneBox.Min.y, sceneBox.Min.z ), XMFLOAT3( sceneBox.Max.x, sceneBox.Min.y, sceneBox.Min.z ),
-                XMFLOAT3( sceneBox.Min.x, sceneBox.Max.y, sceneBox.Min.z ), XMFLOAT3( sceneBox.Max.x, sceneBox.Max.y, sceneBox.Min.z ),
-                XMFLOAT3( sceneBox.Min.x, sceneBox.Min.y, sceneBox.Max.z ), XMFLOAT3( sceneBox.Max.x, sceneBox.Min.y, sceneBox.Max.z ),
-                XMFLOAT3( sceneBox.Min.x, sceneBox.Max.y, sceneBox.Max.z ), XMFLOAT3( sceneBox.Max.x, sceneBox.Max.y, sceneBox.Max.z )
-            };
+            if ( auto rootNode = bspTree->GetRootNode() ) {
+                zTBBox3D sceneBox = rootNode->BBox3D;
+                std::array<XMFLOAT3, 8> sceneCorners = {
+                    XMFLOAT3( sceneBox.Min.x, sceneBox.Min.y, sceneBox.Min.z ), XMFLOAT3( sceneBox.Max.x, sceneBox.Min.y, sceneBox.Min.z ),
+                    XMFLOAT3( sceneBox.Min.x, sceneBox.Max.y, sceneBox.Min.z ), XMFLOAT3( sceneBox.Max.x, sceneBox.Max.y, sceneBox.Min.z ),
+                    XMFLOAT3( sceneBox.Min.x, sceneBox.Min.y, sceneBox.Max.z ), XMFLOAT3( sceneBox.Max.x, sceneBox.Min.y, sceneBox.Max.z ),
+                    XMFLOAT3( sceneBox.Min.x, sceneBox.Max.y, sceneBox.Max.z ), XMFLOAT3( sceneBox.Max.x, sceneBox.Max.y, sceneBox.Max.z )
+                };
 
-            float sceneMinZ = FLT_MAX;
-            float sceneMaxZ = -FLT_MAX;
-            for ( const auto& corner : sceneCorners ) {
-                XMVECTOR vLS = XMVector3TransformCoord( XMLoadFloat3( &corner ), lightView );
-                float z = XMVectorGetZ( vLS );
-                sceneMinZ = std::min( sceneMinZ, z );
-                sceneMaxZ = std::max( sceneMaxZ, z );
-            }
+                float sceneMinZ = FLT_MAX;
+                float sceneMaxZ = -FLT_MAX;
+                for ( const auto& corner : sceneCorners ) {
+                    XMVECTOR vLS = XMVector3TransformCoord( XMLoadFloat3( &corner ), lightView );
+                    float z = XMVectorGetZ( vLS );
+                    sceneMinZ = std::min( sceneMinZ, z );
+                    sceneMaxZ = std::max( sceneMaxZ, z );
+                }
 
-            // Pushes the near plane further back if the scene geometry requires it, but never behind the light (min 1.0f)
-            if ( sceneMinZ > 0.0f ) {
-                orthoNear = std::min( orthoNear, std::max( 1.0f, sceneMinZ - 100.0f ) );
-            }
-            orthoNear = std::max( 1.0f, orthoNear );
+                // Extend near plane toward upstream scene geometry before clamping to >= 1.0f.
+                orthoNear = std::min( orthoNear, sceneMinZ - 100.0f );
 
-            // Tighten Far Plane so we don't shoot miles past the level boundaries, but never clip receiver geometry
-            if ( sceneMaxZ > maxLightZ + 500.0f ) {
-                orthoFar = std::min( orthoFar, sceneMaxZ + 500.0f );
+                // Include upstream terrain/buildings up to sceneBox.Max.y so they render and pancake onto z = 0.
+                float sliceMinY = FLT_MAX;
+                for ( const auto& corner : corners ) {
+                    sliceMinY = std::min( sliceMinY, corner.y );
+                }
+                const float casterReach = std::max( 0.0f, sceneBox.Max.y - sliceMinY ) / lightDotUp;
+                cullNear = std::min( orthoNear, std::max( minLightZ - casterReach, sceneMinZ - 100.0f ) );
+
+                // Tighten Far Plane so we don't shoot miles past the level boundaries, but never clip receiver geometry
+                if ( sceneMaxZ > maxLightZ + 500.0f ) {
+                    orthoFar = std::min( orthoFar, sceneMaxZ + 500.0f );
+                }
+                orthoFar = std::max( orthoFar, maxLightZ + 1000.0f );
             }
-            orthoFar = std::max( orthoFar, maxLightZ + 1000.0f );
         }
+    }
+    orthoNear = std::max( 1.0f, orthoNear );
+    cullNear = std::min( cullNear, orthoNear );
+    if ( orthoFar <= orthoNear + 1.0f ) {
+        orthoFar = orthoNear + 1.0f;
     }
 
     const XMMATRIX crProjRepl = XMMatrixTranspose( XMMatrixOrthographicLH(
@@ -329,14 +353,24 @@ static void CalculateCascadeMatrices(
     XMStoreFloat3( &outCR.LookAtReplacement, lookAt );
 
     float cullingMargin = texelSize * 2.0f;
+    const auto& shadowCascadeExtents =
+        Engine::GAPI->GetRendererState().RendererSettings.DebugSettings.ShadowCascades;
     outCR.frustum.BuildOrthographic( lightView,
         cascadeSize + cullingMargin,
         cascadeSize + cullingMargin,
-        orthoNear,
+        cullNear,
         orthoFar,
-        Engine::GAPI->GetRendererState().RendererSettings.DebugSettings.ShadowCascades.ExtendBack,
-        Engine::GAPI->GetRendererState().RendererSettings.DebugSettings.ShadowCascades.ExtendFront,
-        Engine::GAPI->GetRendererState().RendererSettings.DebugSettings.ShadowCascades.ExtendSide );
+        shadowCascadeExtents.ExtendSide,
+        shadowCascadeExtents.ExtendFront,
+        shadowCascadeExtents.ExtendBack );
+
+    const float vobCullNear = std::min( orthoNear, std::max( cullNear, minLightZ - 40000.0f ) );
+    const XMMATRIX vobCullProj = XMMatrixOrthographicLH(
+        cascadeSize + cullingMargin,
+        cascadeSize + cullingMargin,
+        vobCullNear,
+        orthoFar );
+    XMStoreFloat4x4( &outCullViewProj, XMMatrixTranspose( XMMatrixMultiply( lightView, vobCullProj ) ) );
 }
 
 D3D11ShadowMap::D3D11ShadowMap() {
@@ -514,6 +548,8 @@ void D3D11ShadowMap::Resize( int size ) {
     }
 
     m_lastNumCascades = static_cast<int>( atlasNumCascades );
+    m_CascadeSnapAnchorValid.fill( false );
+    m_HasCommittedLightDirection = false;
     // A resized or newly selected backend has no valid contents. The next
     // PrepareRender must rebuild every active cascade, including lazy ones.
     m_ShouldUpdateCascade.fill( true );
@@ -626,6 +662,18 @@ XRESULT D3D11ShadowMap::PrepareRender()
     camera->Activate();
     const XMVECTOR cameraPositionXm = Engine::GAPI->GetCameraPositionXM();
 
+    // Refresh atmosphere/sun/moon vectors before shadow cascades read them; DrawSky() runs later in the RenderGraph.
+    if ( GSky* sky = Engine::GAPI->GetSky() ) {
+        sky->RenderSky();
+    }
+
+    {
+        const auto& proj = Engine::GAPI->GetProjectionMatrix();
+        if ( proj._13 != 0.0f || proj._23 != 0.0f ) {
+            ++m_ShadowFrameIndex;
+        }
+    }
+
     auto& settings = Engine::GAPI->GetRendererState().RendererSettings;
     const uint64_t grassDetailsGeneration = UpdateGrassDetailsShadowGeneration();
     const bool grassDetailsChanged = settings.EnableShadows
@@ -681,13 +729,9 @@ XRESULT D3D11ShadowMap::PrepareRender()
     XMVECTOR currentDir = StabilizeShadowDirectionAtZenith(
         XMLoadFloat3( &directionalLight.Direction ) );
 
-    // This is the complete 226 zenith path: smooth the direction, but commit
-    // it independently for each cascade after roughly one projected texel.
-    // The source direction remains the established sun/moon direction.
-    static struct alignas(16) {
+    // Track lazy cascade cadence independently while sharing a synchronized direction.
+    static struct {
         size_t frameCount;
-        std::array<XMVECTOR, MAX_CSM_CASCADES> committedLightDirs;
-        std::array<bool, MAX_CSM_CASCADES> lightDirInitialized;
     } perFrameCascadeData = {};
 
     static XMVECTOR s_previousLightDir = currentDir;
@@ -752,17 +796,19 @@ XRESULT D3D11ShadowMap::PrepareRender()
     const XMVECTOR shadowUp = BuildStableShadowUp( shadowViewDir, c_XM_Up );
 
     if ( !isOutdoor ) {
-        if ( settings.EnableShadows && lastBspMode == zBSP_MODE_OUTDOOR ) {
-            // Clear all cascade DSVs
+        m_CascadeSnapAnchorValid.fill( false );
+        m_HasCommittedLightDirection = false;
+        if ( lastBspMode == zBSP_MODE_OUTDOOR ) {
+            // Clear all cascade DSVs to 1.0 (unshadowed under D3D11_COMPARISON_LESS_EQUAL).
             if ( m_useAtlas && m_shadowAtlas ) {
                 // Atlas: single DSV, clear once
                 if ( auto dsv = m_shadowAtlas->GetDepthStencilView() ) {
-                    m_context->ClearDepthStencilView( dsv, D3D11_CLEAR_DEPTH, 0.0f, 0 );
+                    m_context->ClearDepthStencilView( dsv, D3D11_CLEAR_DEPTH, 1.0f, 0 );
                 }
             } else {
                 for ( int cascadeIdx = 0; cascadeIdx < numCascades; ++cascadeIdx ) {
                     if ( auto dsv = GetCascadeDSV( static_cast<UINT>( cascadeIdx ) ) ) {
-                        m_context->ClearDepthStencilView( dsv, D3D11_CLEAR_DEPTH, 0.0f, 0 );
+                        m_context->ClearDepthStencilView( dsv, D3D11_CLEAR_DEPTH, 1.0f, 0 );
                     }
                 }
             }
@@ -832,6 +878,9 @@ XRESULT D3D11ShadowMap::PrepareRender()
                 XMLoadFloat3( &currentShadowCameraForward ), XMLoadFloat3( &s_previousShadowCameraForward ) ) );
 
             forceCascadeUpdateForViewChange = cameraMoveDistance > 40.0f || cameraTurnDot < 0.9992f;
+            if ( cameraMoveDistance > 1000.0f ) {
+                m_CascadeSnapAnchorValid.fill( false );
+            }
         }
 
         s_previousShadowCameraPosition = currentShadowCameraPosition;
@@ -844,7 +893,22 @@ XRESULT D3D11ShadowMap::PrepareRender()
 
         if ( forceCsmUpdate ) {
             lazyCascadeUpdate = false;
+            m_CascadeSnapAnchorValid.fill( false );
         }
+
+        const UINT primaryCascadePixelSize = GetCascadePixelSize( 0 );
+        bool directionCommittedThisFrame = false;
+        if ( !m_HasCommittedLightDirection
+            || resetCascadeDirections
+            || forceCsmUpdate
+            || ShadowDirectionMovedByOneTexel(
+                XMLoadFloat3( &m_CommittedLightDirection ), dir, primaryCascadePixelSize ) ) {
+            XMStoreFloat3( &m_CommittedLightDirection, dir );
+            m_HasCommittedLightDirection = true;
+            directionCommittedThisFrame = true;
+        }
+        const XMVECTOR committedLightDir = XMLoadFloat3( &m_CommittedLightDirection );
+
         constexpr size_t cascade1Period = kRuntimeCsmCascade1UpdateFrames;
         constexpr size_t cascade2Period = kRuntimeCsmCascade2UpdateFrames;
         for ( int cascadeIdx = 0; cascadeIdx < numCascades; ++cascadeIdx ) {
@@ -858,10 +922,7 @@ XRESULT D3D11ShadowMap::PrepareRender()
                     shouldUpdateCascade = ( perFrameCascadeData.frameCount % cascade2Period ) == 0;
                 }
             }
-            if ( resetCascadeDirections ) {
-                shouldUpdateCascade = true;
-            }
-            if ( forceCsmUpdate ) {
+            if ( resetCascadeDirections || forceCsmUpdate || directionCommittedThisFrame ) {
                 shouldUpdateCascade = true;
             }
             if ( !m_CascadeCRs[cascadeIdx].frustum.IsValid() ) {
@@ -871,17 +932,8 @@ XRESULT D3D11ShadowMap::PrepareRender()
 
             if ( shouldUpdateCascade || !m_CascadeCRs[cascadeIdx].frustum.IsValid() ) {
                 const UINT cascadePixelSize = GetCascadePixelSize( cascadeIdx );
-                if ( !perFrameCascadeData.lightDirInitialized[cascadeIdx]
-                    || resetCascadeDirections
-                    || ShadowDirectionMovedByOneTexel(
-                        perFrameCascadeData.committedLightDirs[cascadeIdx], dir, cascadePixelSize ) ) {
-                    perFrameCascadeData.committedLightDirs[cascadeIdx] = dir;
-                    perFrameCascadeData.lightDirInitialized[cascadeIdx] = true;
-                }
-
-                const XMVECTOR cascadeDir = perFrameCascadeData.committedLightDirs[cascadeIdx];
                 const XMVECTOR cascadeP = XMVectorAdd(
-                    WorldShadowCP, XMVectorScale( cascadeDir, 10000.0f ) );
+                    WorldShadowCP, XMVectorScale( committedLightDir, 10000.0f ) );
                 const XMVECTOR cascadeLookAt = WorldShadowCP;
                 const XMVECTOR cascadeViewDir = XMVector3Normalize(
                     XMVectorSubtract( cascadeLookAt, cascadeP ) );
@@ -889,6 +941,9 @@ XRESULT D3D11ShadowMap::PrepareRender()
 
                 CalculateCascadeMatrices(
                     m_CascadeCRs[cascadeIdx],
+                    m_CascadeCullViewProjs[cascadeIdx],
+                    m_CascadeSnapAnchors[cascadeIdx],
+                    m_CascadeSnapAnchorValid[cascadeIdx],
                     playerFrustum,
                     splits,
                     cascadeIdx,
@@ -929,9 +984,8 @@ XRESULT D3D11ShadowMap::PrepareRender()
                 continue;
             }
 
-            const XMMATRIX view = XMMatrixTranspose( XMLoadFloat4x4( &m_CascadeCRs[cascadeIdx].ViewReplacement ) );
-            const XMMATRIX proj = XMMatrixTranspose( XMLoadFloat4x4( &m_CascadeCRs[cascadeIdx].ProjectionReplacement ) );
-            const XMMATRIX invViewProj = XMMatrixInverse( nullptr, XMMatrixMultiply( view, proj ) );
+            const XMMATRIX cullViewProj = XMMatrixTranspose( XMLoadFloat4x4( &m_CascadeCullViewProjs[cascadeIdx] ) );
+            const XMMATRIX invViewProj = XMMatrixInverse( nullptr, cullViewProj );
 
             for ( const XMFLOAT3& ndcCorner : ndcCorners ) {
                 XMVECTOR worldCorner = XMVector3TransformCoord( XMLoadFloat3( &ndcCorner ), invViewProj );
@@ -1691,9 +1745,8 @@ DS_ScreenQuadConstantBuffer D3D11ShadowMap::FillSunCSMConstantBuffer() const {
     XMStoreFloat4x4( &scb.SQ_InvView, XMMatrixInverse( nullptr, viewRaw ) );
     XMStoreFloat4x4( &scb.SQ_View, viewRaw );
 
-    static uint32_t frameCounter = 0;
     if ( proj._13 != 0 || proj._23 != 0 ) {
-        scb.SQ_FrameIndex = frameCounter++;
+        scb.SQ_FrameIndex = m_ShadowFrameIndex;
     }
 
     const DirectionalLightState directionalLight = GetDirectionalLightState();
@@ -1870,10 +1923,9 @@ XRESULT D3D11ShadowMap::DrawWorldLights()
     XMStoreFloat4x4( &scb.SQ_InvView, XMMatrixInverse( nullptr, viewRaw ) );
     XMStoreFloat4x4( &scb.SQ_View, viewRaw );
 
-    static uint32_t frameCounter = 0;
     if ( proj._13 != 0 || proj._23 != 0) {
         // only when we have jitter in the frame
-        scb.SQ_FrameIndex = frameCounter++;
+        scb.SQ_FrameIndex = m_ShadowFrameIndex;
     }
 
     const DirectionalLightState directionalLight = GetDirectionalLightState();

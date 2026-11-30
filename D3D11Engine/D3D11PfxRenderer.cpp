@@ -355,7 +355,7 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
     cb.WG_RainFogColor = rendererSettings.RainFogColor;
     cb.WG_RainFogDensity = rendererSettings.RainFogDensity;
     cb.WG_FogRange = rendererSettings.FogRange;
-    const bool rainPuddlesEnabled = rendererSettings.GetEffectiveRainPuddles();
+    const bool rainPuddlesEnabled = rendererSettings.GetEffectiveRain() && rendererSettings.GetEffectiveRainPuddles();
     cb.WG_WetMaterialReflectionsStrength = 1.0f;
     cb.WG_ProceduralPuddlesStrength = rainPuddlesEnabled ? 1.0f : 0.0f;
     cb.WG_PuddleReflectionsStrength = rainPuddlesEnabled ? 1.0f : 0.0f;
@@ -364,6 +364,8 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
     cb.WG_ReflectionsEnabled = 1.0f;
     cb.WG_CubemapCaptureOrigin = engine->GetDynamicWorldCubemapCaptureOrigin();
     cb.WG_CubemapCaptureRadius = 8500.0f;
+    cb.WG_JitterOffset = float2( projection._13 * 0.5f, -projection._23 * 0.5f );
+    cb.WG_JitterPadding = float2( 0.0f, 0.0f );
     ps->GetBuffer( "WetGroundSSRConstantBuffer" ).Update( &cb ).Bind();
 
     if ( GSky* sky = Engine::GAPI->GetSky() )
@@ -395,8 +397,10 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
         ? engine->DynamicWorldCubemap->GetShaderResView().Get()
         : nullptr;
     context->PSSetShaderResources( 8, 1, &reflectionCubeSRV );
-    ID3D11ShaderResourceView* nullSRV = nullptr;
-    context->PSSetShaderResources( 9, 1, &nullSRV );
+    ID3D11ShaderResourceView* skyCubeSRV = ( worldCubemapActive && engine->ReflectionCube )
+        ? engine->ReflectionCube.Get()
+        : nullptr;
+    context->PSSetShaderResources( 9, 1, &skyCubeSRV );
     ID3D11SamplerState* samplers[3] = { engine->GetClampSamplerState(), shadowMaps->GetShadowmapSampler(), engine->GetCubeSamplerState() };
     context->PSSetSamplers( 0, 3, samplers );
     engine->SetDefaultStates();

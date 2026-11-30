@@ -16,6 +16,9 @@
 
 namespace {
     constexpr UINT XeGTAODepthMipCount = XE_GTAO_DEPTH_MIP_LEVELS;
+    // Gothic uses infinite reversed-Z (_33 = 0), so cleared sky depth (0.0) would
+    // otherwise divide by zero and clamp to camera-plane depth 0.
+    constexpr float kSkyDepthEpsilon = 1e-9f;
 
     struct AOCompositeConstantBuffer {
         float Strength;
@@ -85,21 +88,21 @@ bool D3D11PFX_XeGTAO::EnsureResources( UINT width, UINT height ) {
     depthDesc.Height = height;
     depthDesc.MipLevels = XeGTAODepthMipCount;
     depthDesc.ArraySize = 1;
-    depthDesc.Format = DXGI_FORMAT_R16_FLOAT;
+    depthDesc.Format = DXGI_FORMAT_R32_FLOAT;
     depthDesc.SampleDesc.Count = 1;
     depthDesc.Usage = D3D11_USAGE_DEFAULT;
     depthDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
     if ( FAILED( device->CreateTexture2D( &depthDesc, nullptr, m_workingDepth.ReleaseAndGetAddressOf() ) ) ) return false;
 
     D3D11_SHADER_RESOURCE_VIEW_DESC depthSRVDesc = {};
-    depthSRVDesc.Format = DXGI_FORMAT_R16_FLOAT;
+    depthSRVDesc.Format = DXGI_FORMAT_R32_FLOAT;
     depthSRVDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
     depthSRVDesc.Texture2D.MipLevels = XeGTAODepthMipCount;
     if ( FAILED( device->CreateShaderResourceView( m_workingDepth.Get(), &depthSRVDesc, m_workingDepthSRV.ReleaseAndGetAddressOf() ) ) ) return false;
 
     for ( UINT mip = 0; mip < XeGTAODepthMipCount; ++mip ) {
         D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
-        uavDesc.Format = DXGI_FORMAT_R16_FLOAT;
+        uavDesc.Format = DXGI_FORMAT_R32_FLOAT;
         uavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
         uavDesc.Texture2D.MipSlice = mip;
         if ( FAILED( device->CreateUnorderedAccessView( m_workingDepth.Get(), &uavDesc, m_workingDepthUAVs[mip].ReleaseAndGetAddressOf() ) ) ) return false;
@@ -189,6 +192,8 @@ XRESULT D3D11PFX_XeGTAO::Render( ID3D11ShaderResourceView* depthSRV,
     XeGTAO::GTAOConstants constants = {};
     XeGTAO::GTAOUpdateConstants( constants, resolution.x, resolution.y, gtaoSettings,
         reinterpret_cast<const float*>(&projection), true, m_frameIndex );
+    constants.DepthUnpackConsts.y +=
+        (constants.DepthUnpackConsts.x <= 0.0f) ? -kSkyDepthEpsilon : kSkyDepthEpsilon;
     constants.NoiseIndex = rendererSettings.GetUsesTemporalReconstruction() ? static_cast<int>(m_frameIndex % 64) : 0;
     ++m_frameIndex;
 

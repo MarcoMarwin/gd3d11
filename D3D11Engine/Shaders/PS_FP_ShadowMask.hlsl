@@ -107,10 +107,14 @@ float PSMain( PS_INPUT Input ) : SV_TARGET
     float3 vsPosition = VSPositionFromDepth( depth, uv );
     float3 wsPosition = mul( float4( vsPosition, 1.0f ), SQ_InvView ).xyz;
 
+    float3 wsLightDirection = normalize( mul( float4( SQ_LightDirectionVS, 0.0f ), SQ_InvView ).xyz );
     float3 wsDx = ddx( wsPosition );
     float3 wsDy = ddy( wsPosition );
-    float3 wsNormal = normalize( cross( wsDx, wsDy ) );
-    float3 wsLightDirection = normalize( mul( float4( SQ_LightDirectionVS, 0.0f ), SQ_InvView ).xyz );
+    float3 wsCross = cross( wsDx, wsDy );
+    float wsCrossLenSq = dot( wsCross, wsCross );
+    float3 wsNormal = (wsCrossLenSq > 1e-12f && isfinite( wsCrossLenSq ))
+        ? (wsCross * rsqrt( wsCrossLenSq ))
+        : wsLightDirection;
 
     // ComputeCascadedShadowValueSoft is defined in ShadowSampling.h.
     // Pass 1.0 for vertLighting (the shadow mask carries only the cascade shadow;

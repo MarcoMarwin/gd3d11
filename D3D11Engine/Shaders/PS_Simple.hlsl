@@ -95,14 +95,18 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	}
 	else if (cbFFData.padding.x > 0.5f)
 	{
-		// Dynamic Cubemap geometry pass: clip transparent texels so leaves, fences & cutouts don't write solid borders
-		clip(color.a - 0.5f);
+		// Dynamic Cubemap geometry pass: alpha-test only when requested via padding.y
+		if (cbFFData.padding.y > 0.5f)
+			clip(color.a - 0.5f);
 	}
 #endif
 
 	color *= Input.vDiffuse;
 #ifdef USE_FFDATA
 	color *= cbFFData.textureFactor;
+	// Encode geometry occupancy (alpha = 1.0) vs cleared sky void (alpha = 0.0)
+	if (cbFFData.padding.x > 0.5f)
+		color.a = 1.0f;
 #endif
 	return color;
 }

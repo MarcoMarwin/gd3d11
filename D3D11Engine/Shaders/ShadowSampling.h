@@ -109,6 +109,8 @@ float SampleShadowMapCmp(float2 cascadeUV, int cascadeIndex, float depth)
 
 float SampleShadowMapLevel(float2 cascadeUV, int cascadeIndex)
 {
+    if (cascadeUV.x < 0.0f || cascadeUV.x > 1.0f || cascadeUV.y < 0.0f || cascadeUV.y > 1.0f)
+        return 1.0f;
     return TX_ShadowmapAtlas.SampleLevel(SS_Linear, CascadeToAtlasUV(cascadeUV, cascadeIndex), 0).r;
 }
 #else
@@ -119,7 +121,11 @@ float SampleShadowMapCmp(float2 cascadeUV, int cascadeIndex, float depth)
 
 float SampleShadowMapLevel(float2 cascadeUV, int cascadeIndex)
 {
-    return TX_ShadowmapArray.SampleLevel(SS_Linear, float3(cascadeUV, (float)cascadeIndex), 0).r;
+    if (cascadeUV.x < 0.0f || cascadeUV.x > 1.0f || cascadeUV.y < 0.0f || cascadeUV.y > 1.0f)
+        return 1.0f;
+    float2 halfTexel = 0.5f / GetCascadeShadowResolution(cascadeIndex);
+    float2 clampedUV = clamp(cascadeUV, halfTexel, 1.0f - halfTexel);
+    return TX_ShadowmapArray.SampleLevel(SS_Linear, float3(clampedUV, (float)cascadeIndex), 0).r;
 }
 #endif
 
@@ -286,7 +292,7 @@ void FindBlockers(out float avgBlockerDepth, out float numBlockers,
 
     // The center sample catches thin casters that do not cover a full tap.
     float centerDepth = SampleShadowMapLevel(uv, cascadeIndex);
-    if (centerDepth < zReceiver)
+    if (centerDepth + 1e-5f < zReceiver)
     {
         blockerSum += centerDepth;
         numBlockers += 1.0f;
@@ -299,7 +305,7 @@ void FindBlockers(out float avgBlockerDepth, out float numBlockers,
         float2 offset = mul(rotMat, g_PoissonDisk16[sampleIdx]) * searchRadius;
         float shadowMapDepth = SampleShadowMapLevel(uv + offset, cascadeIndex);
 
-        if (shadowMapDepth < zReceiver)
+        if (shadowMapDepth + 1e-5f < zReceiver)
         {
             blockerSum += shadowMapDepth;
             numBlockers += 1.0f;
@@ -373,8 +379,8 @@ void GetCascadeUVAndBounds(float3 wsPosition, int cascadeIndex,
                       vShadowSamplingPos.z >= 0.0f && vShadowSamplingPos.z <= 1.0f;
     inBounds = isInBounds ? 1.0f : 0.0f;
 
-    // Blend near the cascade edge.
-    const float blendZoneStart = 0.30f;
+    // Blend near the cascade edge without sacrificing most of the cascade interior.
+    const float blendZoneStart = 0.15f;
     float distToEdge = min(min(projectedTexCoords.x, 1.0f - projectedTexCoords.x),
                            min(projectedTexCoords.y, 1.0f - projectedTexCoords.y));
     blendFactor = 1.0f - smoothstep(margin, blendZoneStart, distToEdge);
@@ -384,13 +390,7 @@ float ComputeReceiverNormalBias(float3 wsNormal, float3 wsLightDirection, float 
 {
     float NoL = saturate(abs(dot(wsNormal, wsLightDirection)));
     float slopeScale = sqrt(saturate(1.0f - NoL * NoL));
-    float verticalReceiver = 1.0f - saturate(abs(wsNormal.y));
-    float vegetationBiasWeight = saturate(vegetationReceiverMask) *
-        smoothstep(0.65f, 0.95f, slopeScale) *
-        smoothstep(0.45f, 0.85f, verticalReceiver);
-    // Keep the receiver offset on the Kirides DX12 scale. The larger custom
-    // vegetation multiplier can push biased receivers outside the selected
-    // projection and makes otherwise valid CSM samples return fully lit.
+    // Keep the receiver offset on the Kirides DX12 scale.
     const float normalBiasMultiplier = 1.0f;
     return slopeScale * texelWorldSize * normalBiasMultiplier;
 }
@@ -478,9 +478,8 @@ float SampleCascadeShadowSoft(float4 vShadowSamplingPos, float2 projectedTexCoor
 
         float pcssRadius = EstimatePCSSFilterRadius(projectedTexCoords.xy, zReceiver,
             cascadeIndex, SQ_LightSize, rotMat, texelSize, screenPos);
-        pcssRadius *= SQ_ShadowSoftness;
 
-        if (pcssRadius < 0.0f)
+        if (pcssRadius < 0.0f || SQ_ShadowSoftness <= 0.001f)
         {
             // Fall back to a receiver comparison when no blocker was found.
             shadow = SampleShadowMapCmp(projectedTexCoords.xy, cascadeIndex, zReceiver);
@@ -491,7 +490,7 @@ float SampleCascadeShadowSoft(float4 vShadowSamplingPos, float2 projectedTexCoor
             float centerShadow = SampleShadowMapCmp(
                 projectedTexCoords.xy, cascadeIndex, zReceiver);
             float sum = centerShadow;
-            float finalRadius = pcssRadius * lerp(0.85f, 1.15f, noiseVal);
+            float finalRadius = pcssRadius * SQ_ShadowSoftness * lerp(0.85f, 1.15f, noiseVal);
             int startIdx = GetBlueNoiseStartIndex(screenPos, cascadeIndex, 32, 11);
             const int tapCount = GetRuntimePCSSNearTapCount();
             [unroll]
@@ -613,8 +612,14 @@ float ComputeCascadedShadowValueSoft(float3 wsPosition, float3 wsNormal,
         float distanceFactor = saturate(abs(viewSpaceZ) / 5000.0f);
         float softness = SQ_ShadowSoftness * (1.0f + distanceFactor * 0.5f);
 
+        float3 cascadeLightDir = SQ_CascadeLightDirectionWS[selectedCascade].xyz;
+        float cascadeLightDirLenSq = dot(cascadeLightDir, cascadeLightDir);
+        float3 activeLightDir = cascadeLightDirLenSq > 1e-6f
+            ? cascadeLightDir * rsqrt(cascadeLightDirLenSq)
+            : wsLightDirection;
+
         float3 biasedPos = ApplyReceiverNormalBias(
-            wsPosition, wsNormal, wsLightDirection,
+            wsPosition, wsNormal, activeLightDir,
             SQ_CascadeTexelSize[selectedCascade], vegetationReceiverMask);
 
         float4 cascadeShadowPos;
@@ -624,14 +629,32 @@ float ComputeCascadedShadowValueSoft(float3 wsPosition, float3 wsNormal,
         GetCascadeUVAndBounds(biasedPos, selectedCascade,
             cascadeShadowPos, cascadeProjCoords, cascadeInBounds, cascadeBlendFactor);
 
-        shadow = SampleCascadeShadowSoft(
-            cascadeShadowPos, cascadeProjCoords, selectedCascade, bias, screenPos, softness);
+        if (cascadeInBounds > 0.5f)
+        {
+            shadow = SampleCascadeShadowSoft(
+                cascadeShadowPos, cascadeProjCoords, selectedCascade, bias, screenPos, softness);
+        }
+        else if (selectedCascade < cascadeCount - 1)
+        {
+            // Post-bias projection stepped outside this cascade; fall through cleanly to nextCascade.
+            selectedBlendFactor = 1.0f;
+        }
+        else
+        {
+            shadow = vertLighting;
+        }
 
         if (selectedCascade < cascadeCount - 1 && selectedBlendFactor > 0.0f)
         {
             const int nextCascade = selectedCascade + 1;
+            float3 nextCascadeLightDir = SQ_CascadeLightDirectionWS[nextCascade].xyz;
+            float nextCascadeLightDirLenSq = dot(nextCascadeLightDir, nextCascadeLightDir);
+            float3 nextActiveLightDir = nextCascadeLightDirLenSq > 1e-6f
+                ? nextCascadeLightDir * rsqrt(nextCascadeLightDirLenSq)
+                : wsLightDirection;
+
             float3 nextBiasedPos = ApplyReceiverNormalBias(
-                wsPosition, wsNormal, wsLightDirection,
+                wsPosition, wsNormal, nextActiveLightDir,
                 SQ_CascadeTexelSize[nextCascade], vegetationReceiverMask);
 
             float4 nextShadowPos;
@@ -648,12 +671,15 @@ float ComputeCascadedShadowValueSoft(float3 wsPosition, float3 wsNormal,
                     nextShadowPos, nextProjCoords, nextCascade, bias, screenPos, softness);
                 shadow = lerp(shadow, shadowNext, selectedBlendFactor);
             }
+            else if (cascadeInBounds <= 0.5f)
+            {
+                shadow = vertLighting;
+            }
         }
         else if (selectedCascade == cascadeCount - 1 && selectedBlendFactor > 0.0f)
         {
-            // At the outer boundary of the outermost cascade, smoothly blend the shadow
-            // out into unshadowed sunlight (1.0). This eliminates the sharp cutoff line.
-            shadow = lerp(shadow, 1.0f, selectedBlendFactor);
+            // Fade smoothly into the outer fallback (vertLighting) to avoid bright pops before cutoff.
+            shadow = lerp(shadow, vertLighting, selectedBlendFactor);
         }
 
     }

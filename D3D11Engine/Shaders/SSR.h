@@ -7,6 +7,7 @@ struct SSRTraceResult {
     float confidence;
     float2 edgeHitUV;
     float edgeOcclusionWeight;
+    float rayDistance;
 };
 
 float SSRCore_CalculateEdgeFade(float2 uv, float edgeWidth) {
@@ -44,6 +45,7 @@ SSRTraceResult SSRCore_MissResult() {
     result.confidence = 0.0f;
     result.edgeHitUV = float2(0.0f, 0.0f);
     result.edgeOcclusionWeight = 0.0f;
+    result.rayDistance = 0.0f;
     return result;
 }
 
@@ -97,6 +99,7 @@ SSRTraceResult SSRCore_TraceWorldRay(
                 result.hit = 1.0f;
                 result.hitUV = previousUV;
                 result.confidence = 1.0f;
+                result.rayDistance = startOffset;
                 return result;
             }
         } else {
@@ -110,6 +113,7 @@ SSRTraceResult SSRCore_TraceWorldRay(
         float nextTravelled = quadraticSteps
             ? (startOffset + maxDistance * s * s)
             : (travelled + stepLength);
+        float prevTravelled = travelled;
         float currentStepSize = nextTravelled - travelled;
         float3 currentPosition = originWS + rayDirection * nextTravelled;
         travelled = nextTravelled;
@@ -142,44 +146,55 @@ SSRTraceResult SSRCore_TraceWorldRay(
         if (previousDelta < 0.0f && currentDelta >= 0.0f) {
             float3 refinementLow = previousPosition;
             float3 refinementHigh = currentPosition;
+            float lowT = prevTravelled;
+            float highT = nextTravelled;
             float2 refinedUV = currentUV;
             float refinedGap = currentDelta;
+            float refinedT = nextTravelled;
 
                 [unroll]
                 for (int refinementStep = 0; refinementStep < refineSteps; ++refinementStep) {
                     float3 refinementPosition = (refinementLow + refinementHigh) * 0.5f;
+                    float midT = (lowT + highT) * 0.5f;
                     float2 refinementUV;
                     float refinementClipW;
                     if (!SSRCore_ProjectWorldToUV(refinementPosition, viewProj, refinementUV, refinementClipW)) {
                         refinementHigh = refinementPosition;
+                        highT = midT;
                         continue;
                     }
                     if (any(refinementUV < 0.0f) || any(refinementUV > 1.0f)) {
                         refinementHigh = refinementPosition;
+                        highT = midT;
                         continue;
                     }
                     float refinementSceneZ = SSRCore_LoadSceneZ(depthTexture, refinementUV, viewportSize, projectionZ, projectionW);
                     if (refinementSceneZ <= 1e-7f) {
                         refinementLow = refinementPosition;
+                        lowT = midT;
                         continue;
                     }
                     float refinementGap = refinementClipW - refinementSceneZ;
                     if (refinementGap >= 0.0f) {
                         refinementHigh = refinementPosition;
+                        highT = midT;
                         refinedUV = refinementUV;
                         refinedGap = refinementGap;
+                        refinedT = midT;
                     } else {
                         refinementLow = refinementPosition;
+                        lowT = midT;
                     }
                 }
 
             float hitThreshold = max(thickness, currentStepSize * 0.35f);
             if (refinedGap < hitThreshold) {
                 float edgeFade = SSRCore_CalculateEdgeFade(refinedUV, edgeFadeWidth);
-                float distanceFade = saturate(1.0f - travelled / maxDistance);
+                float distanceFade = saturate(1.0f - refinedT / maxDistance);
                 result.hit = 1.0f;
                 result.hitUV = refinedUV;
                 result.confidence = saturate(edgeFade * distanceFade);
+                result.rayDistance = max(refinedT, 0.0f);
                 return result;
             }
             if (result.edgeOcclusionWeight <= 0.001f && previousSceneZ > 1e-7f) {
@@ -207,139 +222,10 @@ SSRTraceResult SSRCore_TraceWorldRayEx(
     float jitterStrength = 0.0f,
     bool quadraticSteps = false)
 {
-    SSRTraceResult result = SSRCore_MissResult();
-    float3 rayDirection = normalize(directionWS);
-    float stepLength = maxDistance / max((float)maxSteps, 1.0f);
-
-    float startOffset = startBias;
-    if (jitterStrength > 0.001f) {
-        float3 seedPosition = originWS + rayDirection * startBias;
-        float2 seedUV;
-        float seedClipW;
-        if (!SSRCore_ProjectWorldToUV(seedPosition, viewProj, seedUV, seedClipW)) return result;
-        if (any(seedUV < 0.0f) || any(seedUV > 1.0f)) return result;
-
-        float jitter = SSRCore_InterleavedGradientNoise(seedUV * viewportSize);
-        startOffset += jitter * (stepLength * 0.95f) * saturate(jitterStrength);
-    }
-
-    float3 previousPosition = originWS + rayDirection * startOffset;
-    float2 previousUV;
-    float previousClipW;
-    if (!SSRCore_ProjectWorldToUV(previousPosition, viewProj, previousUV, previousClipW)) return result;
-    if (any(previousUV < 0.0f) || any(previousUV > 1.0f)) return result;
-
-    float previousSceneZ = SSRCore_LoadSceneZ(depthTexture, previousUV, viewportSize, projectionZ, projectionW);
-    float previousDelta = previousSceneZ > 0.0f ? previousClipW - previousSceneZ : -1.0f;
-    float travelled = startOffset;
-    float stepThickness = max(thickness, stepLength * 0.85f);
-
-    int2 maxPixel = int2(viewportSize) - int2(1, 1);
-
-    if (previousSceneZ > 0.0f && previousDelta >= 0.0f) {
-        if (previousDelta < stepThickness) {
-            result.edgeHitUV = previousUV;
-            result.edgeOcclusionWeight = 1.0f;
-            if (previousDelta < thickness) {
-                result.hit = 1.0f;
-                result.hitUV = previousUV;
-                result.confidence = 1.0f;
-                return result;
-            }
-        } else {
-            previousDelta = -1.0f;
-        }
-    }
-
-    [loop]
-    for (int stepIndex = 0; stepIndex < maxSteps; ++stepIndex) {
-        float s = (float)(stepIndex + 1) / max((float)maxSteps, 1.0f);
-        float nextTravelled = quadraticSteps
-            ? (startOffset + maxDistance * s * s)
-            : (travelled + stepLength);
-        float currentStepSize = nextTravelled - travelled;
-        float3 currentPosition = originWS + rayDirection * nextTravelled;
-        travelled = nextTravelled;
-        stepThickness = max(thickness, currentStepSize * 0.85f);
-        float2 currentUV;
-        float currentClipW;
-        if (!SSRCore_ProjectWorldToUV(currentPosition, viewProj, currentUV, currentClipW)) return result;
-        if (any(currentUV < 0.0f) || any(currentUV > 1.0f)) return result;
-
-        float screenEdgeWeight = SSRCore_CalculateEdgeFade(currentUV, edgeFadeWidth);
-        float currentSceneZ = SSRCore_LoadSceneZ(depthTexture, currentUV, viewportSize, projectionZ, projectionW);
-        if (currentSceneZ <= 1e-7f) {
-            previousPosition = currentPosition;
-            previousDelta = -1.0f;
-            previousSceneZ = 0.0f;
-            previousClipW = currentClipW;
-            continue;
-        }
-
-        float minSegmentZ = min(previousClipW, currentClipW);
-        if (currentSceneZ < minSegmentZ - stepThickness) {
-            // Foreground silhouette (e.g. hero, NPC, hands, railing close to camera):
-            // Ray passes behind this object in 3D space, so do not let it block ray marching.
-            previousPosition = currentPosition;
-            previousClipW = currentClipW;
-            continue;
-        }
-
-        float currentDelta = currentClipW - currentSceneZ;
-        if (previousDelta < 0.0f && currentDelta >= 0.0f) {
-            float3 refinementLow = previousPosition;
-            float3 refinementHigh = currentPosition;
-            float2 refinedUV = currentUV;
-            float refinedGap = currentDelta;
-
-            [unroll]
-            for (int refinementStep = 0; refinementStep < refineSteps; ++refinementStep) {
-                float3 refinementPosition = (refinementLow + refinementHigh) * 0.5f;
-                float2 refinementUV;
-                float refinementClipW;
-                if (!SSRCore_ProjectWorldToUV(refinementPosition, viewProj, refinementUV, refinementClipW)) {
-                    refinementHigh = refinementPosition;
-                    continue;
-                }
-                if (any(refinementUV < 0.0f) || any(refinementUV > 1.0f)) {
-                    refinementHigh = refinementPosition;
-                    continue;
-                }
-                float refinementSceneZ = SSRCore_LoadSceneZ(depthTexture, refinementUV, viewportSize, projectionZ, projectionW);
-                if (refinementSceneZ <= 1e-7f) {
-                    refinementLow = refinementPosition;
-                    continue;
-                }
-                float refinementGap = refinementClipW - refinementSceneZ;
-                if (refinementGap >= 0.0f) {
-                    refinementHigh = refinementPosition;
-                    refinedUV = refinementUV;
-                    refinedGap = refinementGap;
-                } else {
-                    refinementLow = refinementPosition;
-                }
-            }
-
-            float hitThreshold = max(thickness, currentStepSize * 0.35f);
-            if (refinedGap < hitThreshold) {
-                float edgeFade = SSRCore_CalculateEdgeFade(refinedUV, edgeFadeWidth);
-                float distanceFade = saturate(1.0f - travelled / maxDistance);
-                result.hit = 1.0f;
-                result.hitUV = refinedUV;
-                result.confidence = saturate(edgeFade * distanceFade);
-                return result;
-            }
-            if (result.edgeOcclusionWeight <= 0.001f && previousSceneZ > 1e-7f) {
-                result.edgeHitUV = refinedUV;
-                result.edgeOcclusionWeight = screenEdgeWeight * saturate(1.0f - travelled / maxDistance);
-            }
-        }
-        previousPosition = currentPosition;
-        previousDelta = currentDelta;
-        previousSceneZ = currentSceneZ;
-        previousClipW = currentClipW;
-    }
-    return result;
+    return SSRCore_TraceWorldRay(
+        depthTexture, originWS, directionWS, viewProj, viewportSize,
+        projectionZ, projectionW, maxDistance, maxSteps, refineSteps,
+        startBias, thickness, edgeFadeWidth, jitterStrength, quadraticSteps);
 }
 
 #endif

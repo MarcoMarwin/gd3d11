@@ -555,6 +555,8 @@ public:
     DirectX::XMFLOAT3 m_WorldCubemapCaptureOrigin = { 0.0f, 0.0f, 0.0f };
     bool m_WorldCubemapOriginInitialized = false;
     int m_LastPrimaryHorizontalFace = 4;
+    float m_LastWorldCubemapSunY = -2.0f;
+    float m_LastWorldCubemapRain = -1.0f;
     DirectX::XMFLOAT3 GetDynamicWorldCubemapCaptureOrigin() const;
     void CreateDynamicWorldCubemapResources();
     void RenderDynamicWorldCubemap();
