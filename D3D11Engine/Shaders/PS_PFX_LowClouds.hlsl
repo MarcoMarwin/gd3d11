@@ -93,6 +93,31 @@ LowCloudDepthFootprint LoadLowCloudDepthFootprint2x2( float2 texcoord )
     return footprint;
 }
 
+void ApplyLowCloudSunBacklight(
+    inout float3 cloudRgb,
+    float cloudAlpha,
+    float sunAlignment,
+    float sunCore,
+    float sunHalo,
+    float sunWeight,
+    float3 transmittedSunColor )
+{
+    float sunTransmissionMask = saturate( sunCore * 0.42f + sunHalo * 0.18f );
+    float mediumDensityGlow = saturate( 1.0f - abs( cloudAlpha - 0.52f ) / 0.42f );
+    float denseCloudSuppression = lerp( 0.28f, 1.0f, 1.0f - smoothstep( 0.68f, 0.94f, cloudAlpha ) );
+    float backlightDensity = mediumDensityGlow * denseCloudSuppression;
+    float sunBacklightMask = sunTransmissionMask * saturate( sunWeight ) * max( 0.0f, AC_LowCloudSunLight );
+
+    float broadSunMask = smoothstep( 0.82f, 0.97f, sunAlignment ) * saturate( sunWeight ) * max( 0.0f, AC_LowCloudSunLight );
+    float broadBodyDensity = smoothstep( 0.14f, 0.46f, cloudAlpha )
+        * lerp( 0.22f, 1.0f, 1.0f - smoothstep( 0.72f, 0.95f, cloudAlpha ) );
+    float thinEdgeDensity = smoothstep( 0.05f, 0.22f, cloudAlpha )
+        * ( 1.0f - smoothstep( 0.30f, 0.50f, cloudAlpha ) );
+
+    cloudRgb += transmittedSunColor * sunBacklightMask * backlightDensity * 0.24f;
+    cloudRgb += transmittedSunColor * broadSunMask * ( broadBodyDensity * 0.11f + thinEdgeDensity * 0.07f );
+}
+
 PS_OUTPUT PSMain( PS_INPUT Input )
 {
     LowCloudDepthFootprint depthFootprint = LoadLowCloudDepthFootprint2x2( Input.vTexcoord );
@@ -121,7 +146,7 @@ PS_OUTPUT PSMain( PS_INPUT Input )
             HF_FogHeight,
             HF_FogColorMod,
             nightTimeBlend,
-            12 );
+            16 );
     }
     else
     {
@@ -156,7 +181,7 @@ PS_OUTPUT PSMain( PS_INPUT Input )
             HF_FogHeight,
             HF_FogColorMod,
             nightTimeBlend,
-            12 );
+            16 );
     }
 
     float3 viewDir = normalize( worldPosition - HF_CameraPosition );
@@ -180,72 +205,12 @@ PS_OUTPUT PSMain( PS_INPUT Input )
         saturate( moonDiskMask * moonCoverAtLight )
         * lerp( 0.78f, 0.995f, moonCore );
 
-    float originalCloudAlpha =
-        saturate( clouds.a );
-    float sunTransmissionMask =
-        saturate(
-            sunCore * 0.42f
-            + sunHalo * 0.18f );
-    float mediumDensityGlow =
-        saturate(
-            1.0f
-            - abs( originalCloudAlpha - 0.52f )
-                / 0.42f );
-    float denseCloudSuppression =
-        1.0f
-        - smoothstep(
-            0.68f,
-            0.94f,
-            originalCloudAlpha );
-    float backlightDensity =
-        mediumDensityGlow
-        * denseCloudSuppression;
-    float sunBacklightMask =
-        sunTransmissionMask
-        * saturate( sunWeight )
-        * max( 0.0f, AC_LowCloudSunLight );
-    float3 transmittedSunColor =
-        lerp(
-            float3( 1.00f, 0.72f, 0.42f ),
-            float3( 1.00f, 0.92f, 0.74f ),
-            saturate( AC_LightPos.y * 2.5f ) );
-    float broadSunMask =
-        smoothstep(
-            0.82f,
-            0.97f,
-            sunAlignment )
-        * saturate( sunWeight )
-        * max( 0.0f, AC_LowCloudSunLight );
-    float broadBodyDensity =
-        smoothstep(
-            0.14f,
-            0.46f,
-            originalCloudAlpha )
-        * ( 1.0f
-            - smoothstep(
-                0.72f,
-                0.95f,
-                originalCloudAlpha ) );
-    float thinEdgeDensity =
-        smoothstep(
-            0.05f,
-            0.22f,
-            originalCloudAlpha )
-        * ( 1.0f
-            - smoothstep(
-                0.30f,
-                0.50f,
-                originalCloudAlpha ) );
-    clouds.rgb +=
-        transmittedSunColor
-        * sunBacklightMask
-        * backlightDensity
-        * 0.24f;
-    clouds.rgb +=
-        transmittedSunColor
-        * broadSunMask
-        * ( broadBodyDensity * 0.10f
-            + thinEdgeDensity * 0.06f );
+    float originalCloudAlpha = saturate( clouds.a );
+    float3 transmittedSunColor = lerp(
+        float3( 1.00f, 0.72f, 0.42f ),
+        float3( 1.00f, 0.92f, 0.74f ),
+        saturate( AC_LightPos.y * 2.5f ) );
+    ApplyLowCloudSunBacklight( clouds.rgb, originalCloudAlpha, sunAlignment, sunCore, sunHalo, sunWeight, transmittedSunColor );
 
     float transmittedCloudAlpha = originalCloudAlpha;
     float layerAlpha = saturate( originalCloudAlpha + moonDiskOcclusion * ( 1.0f - originalCloudAlpha ) );
@@ -259,63 +224,7 @@ PS_OUTPUT PSMain( PS_INPUT Input )
     float skyMoonDiskOcclusion =
         saturate( skyMoonDiskMask * skyMoonCoverAtLight )
         * lerp( 0.78f, 0.995f, skyMoonCore );
-    float skySunTransmissionMask =
-        saturate(
-            skySunCore * 0.42f
-            + skySunHalo * 0.18f );
-    float skyMediumDensityGlow =
-        saturate(
-            1.0f
-            - abs( skyTransmittedCloudAlpha - 0.52f )
-                / 0.42f );
-    float skyDenseCloudSuppression =
-        1.0f
-        - smoothstep(
-            0.68f,
-            0.94f,
-            skyTransmittedCloudAlpha );
-    float skyBacklightDensity = skyMediumDensityGlow * skyDenseCloudSuppression;
-    float skySunBacklightMask =
-        skySunTransmissionMask
-        * saturate( sunWeight )
-        * max( 0.0f, AC_LowCloudSunLight );
-    float skyBroadSunMask =
-        smoothstep(
-            0.82f,
-            0.97f,
-            skySunAlignment )
-        * saturate( sunWeight )
-        * max( 0.0f, AC_LowCloudSunLight );
-    float skyBroadBodyDensity =
-        smoothstep(
-            0.14f,
-            0.46f,
-            skyTransmittedCloudAlpha )
-        * ( 1.0f
-            - smoothstep(
-                0.72f,
-                0.95f,
-                skyTransmittedCloudAlpha ) );
-    float skyThinEdgeDensity =
-        smoothstep(
-            0.05f,
-            0.22f,
-            skyTransmittedCloudAlpha )
-        * ( 1.0f
-            - smoothstep(
-                0.30f,
-                0.50f,
-                skyTransmittedCloudAlpha ) );
-    skyClouds.rgb +=
-        transmittedSunColor
-        * skySunBacklightMask
-        * skyBacklightDensity
-        * 0.24f;
-    skyClouds.rgb +=
-        transmittedSunColor
-        * skyBroadSunMask
-        * ( skyBroadBodyDensity * 0.10f
-            + skyThinEdgeDensity * 0.06f );
+    ApplyLowCloudSunBacklight( skyClouds.rgb, skyTransmittedCloudAlpha, skySunAlignment, skySunCore, skySunHalo, sunWeight, transmittedSunColor );
     float skyLayerAlpha = saturate(
         skyTransmittedCloudAlpha
         + skyMoonDiskOcclusion * ( 1.0f - skyTransmittedCloudAlpha ) );

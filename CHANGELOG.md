@@ -1,3 +1,20 @@
+## Build 311
+- **Regen/Schnee-Trennung & Outdoor-/EffectiveRain-Gating (`GothicAPI.h/.cpp`, `GSky.cpp`, `D3D11PfxRenderer.cpp`, `D3D11ShadowMap.cpp`, `D3D11Effect.cpp`, `D3D11GraphicsEngine.cpp`):**
+  - `GothicAPI::IsSnowWeather()` und `GothicAPI::GetLiquidRainFXWeight()` trennen Schnee (`zTWEATHER_SNOW`) konsequent von flüssigen Regeneffekten (`OnWorldLoaded`, `GetSceneWetness`, `GSky`, `WG_RainFXWeight`, `ShouldRenderCSMShadows`).
+  - Niederschlags-Partikel (`DrawRain`, `DrawRain_CS`, `renderRainAfterUpscaling`) und `DrawRainShadowmap` werden sauber auf `GetEffectiveRain()`, eine geladene Outdoor-Welt (`IsLoadedWorldOutdoor`) und aktiven `GetRainFXWeight()` gegated; Schnee nutzt weiterhin die Regen-Partikel/Shadowmap ohne Nässe- oder Wolkenbrüche.
+- **Sonnen-Durchgang bei Regenbeginn, LowClouds-Feinschliff & NightFog-Abgleich (`AtmosphericScattering.h`, `PS_Atmosphere.hlsl`, `PS_SkyCubemap.hlsl`, `PS_PFX_LowClouds.hlsl`, `PS_PFX_LowCloudComposite.hlsl`, `D3D11GraphicsEngine.cpp`, `D3D11PfxRenderer.cpp`):**
+  - `ComputeStructuredRainCloudWeight()`, `ComputeRainCloudSunScattering()` und die weiche HDR-Mie-Kompression in `ApplyAtmosphericScatteringSkyInternal()` sorgen für einen dunstig-weichen Übergang der Sonne durch aufziehende Regenwolken.
+  - `PS_PFX_LowClouds.hlsl` erhöht `CLOUD_FIELD_STEPS` auf 16, ergänzt weiche Wolkenrand-Erosion und konsolidiert `ApplyLowCloudSunBacklight()`; `PS_PFX_LowCloudComposite.hlsl` nutzt `ResolveLowCloudLayer()` und blendet `sunPreservationMask` frühzeitig bei Regenbeginn aus.
+  - `ResolveLowCloudLayer()`, `NightFogRainFade` und `dynamicCloudRainWeight` (`< 0.60f`) wurden synchronisiert, sodass LowClouds und Nachtnebel gemeinsam mit der schließenden Regendecke ausblenden.
+- **Organisches Pfützen-Wachstum bei WetGround-SSR (`PS_PFX_WetGroundSSR.hlsl`):**
+  - World-Space Domain Warping (`puddleWarp`), Mikro-Uferlinie (`shorelineMicro`) und angepasste Füll-Schwellwerte lassen Pfützen organisch von kleinen Senken nach außen wachsen.
+- **SSS-Anpassung für warme/trockene Vegetation & Backlit-Materialien (`Include/PointLightShadows.h`, `Include/ForwardPlusLighting.hlsl`, `PS_DS_AtmosphericScattering.hlsl`):**
+  - `PLS_ComputeBacklitVegetationMask()` erfasst nun auch goldene/warme trockene Vegetation (z. B. Getreide) unter Ausschluss von Stein, Rinde und roten Flächen; Backlit-Kurve und Shadow-/Vertex-Gates wurden feiner abgestimmt.
+- **SMAA-, FSR 3- & HDR-Stabilitätskorrekturen (`SMAA/D3D11SMAA.h/.cpp`, `D3D11PFX_SMAA.h/.cpp`, `D3D11PfxRenderer.h/.cpp`, `D3D11TemporalState.h/.cpp`, `D3D11Upscaling.cpp`, `D3D11PFX_HDR.cpp`, `D3D11GraphicsEngine.cpp`):**
+  - `D3D11SMAA` behebt den Pass-2-SRV-Unbind (`0..4`), trennt Initialisierung von `m_metricsDirty` für saubere `OnResize()`-Updates ohne Shader-/DDS-Neuladen und rendert direkt in den übergebenen `targetRTV`.
+  - `D3D11TemporalState` / `D3D11Upscaling` ergänzt gezielte `ResetHistory`-Trigger (`m_ResetPending`, Kamerasprünge `> 15 m` / Blickrichtungsumkehr, Weltladen, Init/Deaktivierung) und zieht den FL10-Fallback vor `UpdateUpscaling()`.
+  - `D3D11PFX_HDR` gibt in `Render()` und `CalcLuminance()` alle 3 PS-SRV-Slots (`0..2`) sauber frei und klemmt `LC_DeltaTime` auf `[0.0f, 0.1f]`.
+
 ## Build 310
 - **Distance-Aware Cubemap Parallax für Pfützen-Reflexionen (PS_Simple.hlsl, ShaderIDs.h, D3D11ShaderManager.cpp, D3D11GraphicsEngine.h/.cpp, D3D11PfxRenderer.cpp, PS_PFX_WetGroundSSR.hlsl):**
   - Neuer MRT-Pixel-Shader `PS_Simple_WorldCube` (`WORLD_CUBEMAP_DIST=1`) schreibt beim Rendern der Welt-Cubemap-Faces zusätzlich zur Farbcubemap (`SV_TARGET0`) die reale radiale Entfernung in cm vom Capture-Ursprung (`length(Input.vViewPosition)`) in `SV_TARGET1` (`DynamicWorldDistCubemap`, `128×128` `R32_FLOAT`, ohne zusätzliche Geometrie-Draw-Calls).

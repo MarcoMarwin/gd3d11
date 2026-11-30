@@ -278,8 +278,8 @@ float3 FP_ComputeSunLighting(
     float sssLightWeight = max( sssSunWeight, sssMoonWeight );
     float materialBacklitMask = max( vegetationBacklitMask, twoSidedBacklitMaterial );
     if ( AC_EnableSSS > 0.5f && sssLightWeight > 0.001f && materialBacklitMask > 0.001f ) {
-        float sssShadow = lerp( 0.55f, 1.0f, saturate( shadow ) );
-        float sssVertexGate = lerp( 0.35f, 1.0f, saturate( vertLighting * 1.5f ) );
+        float sssShadow = lerp( 0.28f, 1.0f, saturate( shadow ) );
+        float sssVertexGate = lerp( 0.25f, 1.0f, saturate( vertLighting * 1.5f ) );
         float sss = PLS_ComputeBacklitTransmissionWeight(
             mainLightDir, normal, V, sssShadow * sssVertexGate,
             vegetationBacklitMask, twoSidedBacklitMaterial,
@@ -287,7 +287,7 @@ float3 FP_ComputeSunLighting(
         float3 sssLightColor = moonLightActive ? float3( 0.42f, 0.56f, 1.0f ) : lightColor.rgb;
         float3 transmissionLighting = diffuseColor * sssLightColor * sss;
         float3 additiveLighting = litPixel + transmissionLighting;
-        float3 boundedExceptionLighting = max(litPixel, transmissionLighting);
+        float3 boundedExceptionLighting = max(litPixel + transmissionLighting * 0.35f, transmissionLighting);
         litPixel = lerp(additiveLighting, boundedExceptionLighting, saturate(twoSidedBacklitMaterial));
     }
 

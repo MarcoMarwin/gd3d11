@@ -9,6 +9,8 @@ using namespace Microsoft::WRL;
 
 bool D3D11SMAA::Init()
 {
+    if (m_initialized) return true;
+
     HRESULT hr;
     ComPtr<ID3DBlob> blob;
 
@@ -86,36 +88,40 @@ bool D3D11SMAA::Init()
     blendDesc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
     m_device->CreateBlendState(&blendDesc, m_blendState.GetAddressOf());
 
+    m_initialized = true;
+    m_metricsDirty = true;
     return true;
 }
 
 void D3D11SMAA::OnResize(int width, int height)
 {
     if (m_width == width && m_height == height) return;
-    m_recreate = true;
 
     m_width = width;
     m_height = height;
+    m_metricsDirty = true;
 }
 
 void D3D11SMAA::Render(ID3D11ShaderResourceView* inputSRV,
     ID3D11RenderTargetView* outputRTV,
     TexturePool* pool )
 {
-    if (!m_width || !m_height) return;
+    if (!m_width || !m_height || !inputSRV || !outputRTV || !pool) return;
 
-    if (m_recreate)
+    if (!m_initialized && !Init()) {
+        return;
+    }
+
+    if (m_metricsDirty)
     {
-        if (!Init()) {
-            return;
-        }
-
-        // Update Constant Buffer
         SMAAConstants constants;
-        constants.RT_Metrics = XMFLOAT4(1.0f / static_cast<float>(m_width), 1.0f / static_cast<float>(m_height), static_cast<float>(m_width), static_cast<float>(m_height));
+        constants.RT_Metrics = XMFLOAT4(
+            1.0f / static_cast<float>(m_width),
+            1.0f / static_cast<float>(m_height),
+            static_cast<float>(m_width),
+            static_cast<float>(m_height));
         m_context->UpdateSubresource(m_constantBuffer.Get(), 0, nullptr, &constants, 0, 0);
-
-        m_recreate = false;
+        m_metricsDirty = false;
     }
 
     // Save old state (Optional, but good practice in a library)
@@ -126,7 +132,7 @@ void D3D11SMAA::Render(ID3D11ShaderResourceView* inputSRV,
     auto blendTex = pool->Acquire({m_width, m_height, DXGI_FORMAT_R8G8B8A8_UNORM});
 
     float clearColor[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-    ID3D11ShaderResourceView* nullSRVs[3] = { nullptr, nullptr, nullptr };
+    ID3D11ShaderResourceView* nullSRVs[5] = {};
 
     // Common State Setup
     m_context->IASetInputLayout(nullptr); // Using VertexID generation
@@ -181,7 +187,7 @@ void D3D11SMAA::Render(ID3D11ShaderResourceView* inputSRV,
 
     m_context->Draw(3, 0);
 
-    m_context->PSSetShaderResources(0, 5, pass2SRVs ); // Unbind
+    m_context->PSSetShaderResources(0, 5, nullSRVs); // Unbind all Pass 2 SRVs (including AreaTex/SearchTex)
 
     // -----------------------------------------------------------
     // Pass 3: Neighborhood Blending
@@ -203,10 +209,12 @@ void D3D11SMAA::Render(ID3D11ShaderResourceView* inputSRV,
 }
 
 void D3D11SMAA::ReleaseResources() {
-    if ( m_recreate ) {
+    if ( !m_initialized ) {
+        m_metricsDirty = true;
         return;
     }
-    m_recreate = true;
+    m_initialized = false;
+    m_metricsDirty = true;
 
     // clear any resource used by this
     m_vsEdge.Reset();

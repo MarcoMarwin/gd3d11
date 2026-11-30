@@ -38,6 +38,7 @@
 #include "BaseLineRenderer.h"
 #include "D3D11PShader.h"
 #include "D3D11VShader.h"
+#include "D3D11TemporalState.h"
 #include "D3D7\MyDirect3DDevice7.h"
 #include "oCNPC.h"
 #include "oCVisFX.h"
@@ -1886,6 +1887,9 @@ void GothicAPI::OnWorldLoaded() {
     if ( graphicsEngine && graphicsEngine->GetPfxRenderer() ) {
         graphicsEngine->GetPfxRenderer()->ResetHDRAdaptation();
     }
+    if ( graphicsEngine && graphicsEngine->GetTemporalState() ) {
+        graphicsEngine->GetTemporalState()->RequestHistoryReset();
+    }
 
     _canRain = false;
 
@@ -1948,7 +1952,7 @@ void GothicAPI::OnWorldLoaded() {
     RendererState.RendererSettings.ApplySkyColorValues( GetSky()->GetDaySkyTexture() == ESkyTexture::ST_OldWorld );
     RendererState.RendererSettings.ApplyWorldNightFogBrightness( LoadedWorldInfo->WorldName == "OLDWORLD" || LoadedWorldInfo->WorldName == "WORLD" );
 
-SceneWetness = GetRainFXWeight();
+SceneWetness = GetLiquidRainFXWeight();
 PuddleAccumulation = 0.0f;
 s_puddleClockInitialized = false;
 s_puddleWetnessReleasing = false;
@@ -8990,34 +8994,55 @@ void GothicAPI::PrintModInfo() {
         : "Press F11 for graphics settings", 8000.0f );
 }
 
-/** Returns the current weight of the rain-fx. The bigger value of ours and gothics is returned. */
-float GothicAPI::GetRainFXWeight() {
+namespace {
+zCSkyController_Outdoor* GetActiveOutdoorSkyController() {
+    if ( oCGame* game = oCGame::GetGame() ) {
+        if ( zCWorld* world = game->_zCSession_world ) {
+            return world->GetSkyControllerOutdoor();
+        }
+    }
+    return nullptr;
+}
+
+float ComputeRainFXWeight( float rendererRainSceneWetness, bool includeSnow ) {
     auto sanitizeWeight = []( float value ) {
         return std::isfinite( value ) ? std::clamp( value, 0.0f, 1.0f ) : 0.0f;
     };
 
-    const float rendererRainWeight =
-        sanitizeWeight( RendererState.RendererSettings.RainSceneWettness );
+    const float rendererRainWeight = sanitizeWeight( rendererRainSceneWetness );
     float gothicRainWeight = 0.0f;
 
-    if ( oCGame* game = oCGame::GetGame() ) {
-        if ( zCWorld* world = game->_zCSession_world ) {
-            if ( zCSkyController_Outdoor* skyController = world->GetSkyControllerOutdoor() ) {
-                const zTWeather weather = skyController->GetWeatherType();
-                if ( weather == zTWeather::zTWEATHER_RAIN
-                    || weather == zTWeather::zTWEATHER_SNOW ) {
-                    gothicRainWeight = sanitizeWeight( skyController->GetRainFXWeight() / 0.85f );
-                }
-            }
+    if ( zCSkyController_Outdoor* skyController = GetActiveOutdoorSkyController() ) {
+        const zTWeather weather = skyController->GetWeatherType();
+        if ( weather == zTWeather::zTWEATHER_RAIN
+            || (includeSnow && weather == zTWeather::zTWEATHER_SNOW) ) {
+            gothicRainWeight = sanitizeWeight( skyController->GetRainFXWeight() / 0.85f );
         }
     }
 
     return (std::max)(rendererRainWeight, gothicRainWeight);
 }
+}
+
+/** Returns whether Gothic's outdoor sky controller is currently set to snow weather. */
+bool GothicAPI::IsSnowWeather() const {
+    zCSkyController_Outdoor* skyController = GetActiveOutdoorSkyController();
+    return skyController && skyController->GetWeatherType() == zTWeather::zTWEATHER_SNOW;
+}
+
+/** Returns the current precipitation weight of the rain-fx (including snow). The bigger value of ours and gothics is returned. */
+float GothicAPI::GetRainFXWeight() {
+    return ComputeRainFXWeight( RendererState.RendererSettings.RainSceneWettness, true );
+}
+
+/** Returns only liquid rain intensity, ignoring Gothic's snow weather channel. */
+float GothicAPI::GetLiquidRainFXWeight() {
+    return ComputeRainFXWeight( RendererState.RendererSettings.RainSceneWettness, false );
+}
 
 /** Returns the wetness used only by persistent wet-ground and puddle rendering. */
 float GothicAPI::GetSceneWetness() {
-    const float rain = std::clamp( GetRainFXWeight(), 0.0f, 1.0f );
+    const float rain = std::clamp( GetLiquidRainFXWeight(), 0.0f, 1.0f );
     const float deltaDays = GetPuddleIngameDeltaDays();
 
     if ( rain > PUDDLE_ACTIVE_RAIN_THRESHOLD ) {

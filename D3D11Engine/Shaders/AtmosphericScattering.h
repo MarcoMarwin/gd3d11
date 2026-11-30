@@ -178,11 +178,33 @@ float GetRainCloudTransitionWeight()
 	return smoothstep(0.02f, 0.55f, saturate(AC_RainFXWeight));
 }
 
+float ComputeStructuredRainCloudWeight(float rainCloudWeight, float cloudStructure)
+{
+	// Let thicker cloud banks fill in first during rain onset while converging cleanly to full overcast coverage.
+	float weightedProgress = saturate((rainCloudWeight - (1.0f - cloudStructure) * 0.30f) / 0.70f);
+	float uniformTail = smoothstep(0.75f, 1.0f, rainCloudWeight);
+	return max(weightedProgress, uniformTail);
+}
+
+float3 ComputeRainCloudSunScattering(float3 skyDirection, float cloudStructure, float dayWeight)
+{
+	float sunElev = saturate(AC_LightPos.y * 4.0f);
+	float rainFade = saturate(AC_RainFXWeight);
+	float onsetWindow = smoothstep(0.01f, 0.14f, rainFade) * (1.0f - smoothstep(0.14f, 0.60f, rainFade));
+	float3 sunDir = normalize(AC_LightPos);
+	float sunAlign = max(0.0f, dot(skyDirection, sunDir));
+	float broadGlow = pow(sunAlign, 6.0f) * 0.16f + pow(sunAlign, 22.0f) * 0.22f;
+	float thinCloudTransmission = lerp(1.15f, 0.45f, cloudStructure);
+	float3 glowColor = lerp(float3(1.00f, 0.74f, 0.48f), float3(0.95f, 0.96f, 0.98f), saturate(AC_LightPos.y * 2.5f));
+	return glowColor * (broadGlow * thinCloudTransmission * sunElev * dayWeight * onsetWindow);
+}
+
 float4 ResolveLowCloudLayer(float4 rawClouds, float3 sceneColor)
 {
 	float rainWeight = saturate(AC_RainFXWeight);
 	float nightTimeBlend = smoothstep(0.0f, 1.0f, saturate(-AC_LightPos.y * 4.0f)) * saturate(AC_EnableNightAtmosphere);
-	float rainCloudVisibility = 1.0f - smoothstep(0.18f, 0.88f, rainWeight);
+	// Fade out low clouds in lockstep with the rain cloud deck (which reaches full cover by 0.55).
+	float rainCloudVisibility = 1.0f - smoothstep(0.15f, 0.58f, rainWeight);
 	float rainVeil = rainWeight * lerp(0.050f, 0.22f, nightTimeBlend);
 	float dryNightVeil = (1.0f - rainWeight) * nightTimeBlend * 0.12f;
 	float totalVeil = saturate(rainVeil + dryNightVeil);
@@ -313,6 +335,9 @@ float ComputeWorldLowCloudDensity(float3 worldPosition, float baseFogHeight, flo
 	float bodyCore = smoothstep(0.38f, 0.75f, body * 0.78f + macro * 0.36f - torn * 0.12f);
 	float brokenBody = islands * lerp(bodyCore, bodyCore * 0.30f, broadGaps * 0.68f);
 	float cloudBody = SmootherStep01(brokenBody);
+	// Soft wispy edge erosion along cloud fringes using existing torn FBM (safe for half-res, preserves airy density)
+	float edgeErosion = smoothstep(0.28f, 0.82f, torn * 0.72f + (1.0f - body) * 0.28f);
+	cloudBody = saturate((cloudBody - edgeErosion * 0.32f * (1.0f - cloudBody * 0.65f)) * 1.08f);
 
 	float localBase = cloudBase + (lerp(500.0f, 2300.0f, baseNoise) - broadGaps * 900.0f) * cloudHeightScale;
 	float localTop = cloudBase + (lerp(8200.0f, 15800.0f, topNoise) + islands * 2100.0f + cloudBody * 1700.0f - broadGaps * 1900.0f) * cloudHeightScale;
@@ -395,7 +420,7 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
     float transmittance = 1.0f;
     float3 scattering = 0.0f;
     float accumulatedAlpha = 0.0f;
-    const int CLOUD_FIELD_STEPS = 12;
+    const int CLOUD_FIELD_STEPS = 16;
     int activeCloudSteps = clamp(requestedCloudSteps, 1, CLOUD_FIELD_STEPS);
     float stepLength = usableDistance / max((float)activeCloudSteps, 1.0f);
 
@@ -432,7 +457,7 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
             cloudSampleWorld.y);
 
         float selfShadow =
-            lerp(0.46f, 0.94f, upperSelfLight)
+            lerp(0.36f, 0.96f, upperSelfLight)
             * lerp(1.0f, 0.72f, saturate(density * 1.20f));
 
         float3 cloudColor = lerp(shadowColor, litColor, selfShadow);
@@ -659,8 +684,12 @@ float3 ApplyAtmosphericScatteringSkyInternal(float3 worldPosition, float include
 
 	float3 rayleighColor = AC_getRayleighPhase(fCos2) * c0;
 	float3 fixedSunProfile = AC_getMiePhase(fCos, fCos2, AC_g, AC_g * AC_g) * c1 * 2.0f;
-	float rainSunOpacity = 1.0f - smoothstep(0.02f, 0.50f, saturate(AC_RainFXWeight));
-	float3 color = rayleighColor + fixedSunProfile * rainSunOpacity * saturate(effectiveSunProfile);	    
+	float rainFade = saturate(AC_RainFXWeight);
+	float sunSoften = smoothstep(0.01f, 0.28f, rainFade);
+	float rainSunOpacity = 1.0f - smoothstep(0.02f, 0.44f, rainFade);
+	// Softly compress the HDR Mie peak during rain onset so saturate() fades the solar disc as haze instead of a shrinking hole.
+	float3 softenedSunProfile = fixedSunProfile / (1.0f + fixedSunProfile * (sunSoften * 0.95f));
+	float3 color = rayleighColor + softenedSunProfile * rainSunOpacity * saturate(effectiveSunProfile);
 	return color;
 }
 

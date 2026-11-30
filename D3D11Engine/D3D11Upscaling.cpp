@@ -75,6 +75,8 @@ namespace {
                 ID3D11RenderTargetView* nullRTVs[8]{};
                 engine.GetContext()->OMSetRenderTargets( 8, nullRTVs, nullptr );
 
+                const bool resetAccumulation = temporalState->ConsumeResetAccumulation();
+
                 fsr3->Apply(
                     backbufferTex->GetShaderResView().Get(),
                     depth,
@@ -87,7 +89,7 @@ namespace {
                     Engine::GAPI->GetDeltaTime() * 1000.f,
                     jitter,
                     float2( static_cast<float>(inputSize.x), static_cast<float>(inputSize.y) ),
-                    false,
+                    resetAccumulation,
                     fovVertical,
                     nearZ,
                     farZ,

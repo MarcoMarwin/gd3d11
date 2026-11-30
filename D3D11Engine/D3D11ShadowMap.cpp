@@ -570,6 +570,14 @@ void D3D11ShadowMap::BindSamplerToCS( ID3D11DeviceContext1* context, UINT slot )
     if ( m_shadowmapSampler ) context->CSSetSamplers( slot, 1, m_shadowmapSampler.GetAddressOf() );
 }
 
+namespace {
+bool IsLoadedWorldOutdoor() {
+    WorldInfo* worldInfo = Engine::GAPI ? Engine::GAPI->GetLoadedWorldInfo() : nullptr;
+    return worldInfo && worldInfo->BspTree
+        && worldInfo->BspTree->GetBspTreeMode() == zBSP_MODE_OUTDOOR;
+}
+}
+
 bool D3D11ShadowMap::ShouldRenderCSMShadows() {
     constexpr float fullRainDisableThreshold = 0.95f;
     constexpr float rainClearingReenableThreshold = 0.80f;
@@ -580,33 +588,23 @@ bool D3D11ShadowMap::ShouldRenderCSMShadows() {
         return true;
     }
 
-    WorldInfo* worldInfo = Engine::GAPI->GetLoadedWorldInfo();
-    const bool isOutdoor = worldInfo && worldInfo->BspTree
-        && worldInfo->BspTree->GetBspTreeMode() == zBSP_MODE_OUTDOOR;
-    if ( !isOutdoor ) {
+    if ( !IsLoadedWorldOutdoor() ) {
         m_CsmSuppressedByHeavyRain = false;
         m_ForceCsmUpdateAfterHeavyRain = false;
         return true;
     }
 
-    // Snow uses the same normalized rain-effect channel in the renderer, but
-    // it must not implicitly disable the sun's CSM shadows.
-    bool rainWeather = false;
-    if ( oCGame* game = oCGame::GetGame() ) {
-        if ( zCWorld* world = game->_zCSession_world ) {
-            if ( zCSkyController_Outdoor* sky = world->GetSkyControllerOutdoor() ) {
-                rainWeather = sky->GetWeatherType() == zTWEATHER_RAIN;
-            }
-        }
-    }
-
-    const float rainWeight = Engine::GAPI->GetRainFXWeight();
+    // Snow uses the same normalized precipitation channel in the renderer,
+    // and disabled rain effects must never suppress the sun's CSM shadows.
+    const float rainWeight = Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveRain()
+        ? Engine::GAPI->GetLiquidRainFXWeight()
+        : 0.0f;
     const bool wasSuppressed = m_CsmSuppressedByHeavyRain;
     if ( m_CsmSuppressedByHeavyRain ) {
         if ( rainWeight <= rainClearingReenableThreshold ) {
             m_CsmSuppressedByHeavyRain = false;
         }
-    } else if ( rainWeather && rainWeight >= fullRainDisableThreshold ) {
+    } else if ( rainWeight >= fullRainDisableThreshold ) {
         m_CsmSuppressedByHeavyRain = true;
     }
 
@@ -1514,13 +1512,15 @@ XRESULT D3D11ShadowMap::DrawRainShadowmap() {
     static bool hasLastUpdatePosition = false;
     static XMFLOAT3 lastUpdatePosition = {};
     static zCWorld* lastWorld = nullptr;
+    const bool rainEnabled = Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveRain();
     const float rainWeight = Engine::GAPI->GetRainFXWeight();
     const float puddleAccumulation = Engine::GAPI->GetPuddleAccumulation();
     zCWorld* currentWorld = nullptr;
     if ( oCGame* game = oCGame::GetGame() ) {
         currentWorld = game->_zCSession_world;
     }
-    if ( rainWeight <= activeThreshold && puddleAccumulation <= activeThreshold ) {
+    if ( !rainEnabled || !IsLoadedWorldOutdoor()
+        || (rainWeight <= activeThreshold && puddleAccumulation <= activeThreshold) ) {
         hasLastUpdatePosition = false;
         lastWorld = currentWorld;
         return XR_SUCCESS;
@@ -1890,10 +1890,7 @@ XRESULT D3D11ShadowMap::DrawWorldLights()
     XMMATRIX viewRaw = Engine::GAPI->GetViewMatrixXM();
     XMMATRIX view = XMMatrixTranspose( viewRaw );
 
-    bool isSnow = oCGame::GetGame()
-        && oCGame::GetGame()->_zCSession_world
-        && oCGame::GetGame()->_zCSession_world->GetSkyControllerOutdoor()
-        && oCGame::GetGame()->_zCSession_world->GetSkyControllerOutdoor()->GetWeatherType() == zTWEATHER_SNOW;
+    const bool isSnow = Engine::GAPI->IsSnowWeather();
 
     // Switch global light shader when raining
     if ( wetness > 0.0f && !isSnow ) {

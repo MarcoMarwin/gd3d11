@@ -247,15 +247,15 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
 	float3 sssLightColor = moonLightActive ? float3(0.42f, 0.56f, 1.0f) : lightColor.rgb;
 	float materialBacklitMask = max(vegetationMask, twoSidedBacklitMaterial);
 	if (AC_EnableSSS > 0.5f && sssLightWeight > 0.001f && materialBacklitMask > 0.001f) {
-		float sssShadow = lerp(0.55f, 1.0f, saturate(shadow));
-		float sssVertexGate = lerp(0.35f, 1.0f, saturate(vertLighting * 1.5f));
+		float sssShadow = lerp(0.28f, 1.0f, saturate(shadow));
+		float sssVertexGate = lerp(0.25f, 1.0f, saturate(vertLighting * 1.5f));
 		float sss = PLS_ComputeBacklitTransmissionWeight(
 			mainLightDir, normal, V, sssShadow * sssVertexGate,
 			vegetationMask, twoSidedBacklitMaterial,
 			AC_EnableSSS, AC_SSSIntensity, 2.4f * sssLightWeight);
         float3 transmissionLighting = diffuse.rgb * sssLightColor * sss;
 		float3 additiveLighting = litPixel + transmissionLighting;
-		float3 boundedExceptionLighting = max(litPixel, transmissionLighting);
+		float3 boundedExceptionLighting = max(litPixel + transmissionLighting * 0.35f, transmissionLighting);
 		litPixel = lerp(additiveLighting, boundedExceptionLighting, saturate(twoSidedBacklitMaterial));
 	}
 

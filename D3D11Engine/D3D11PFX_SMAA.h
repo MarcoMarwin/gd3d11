@@ -21,7 +21,8 @@ public:
     void OnResize( const INT2& size );
 
     /** Renders the PostFX */
-    void RenderPostFX( const Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& renderTargetSRV );
+    void RenderPostFX( const Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& renderTargetSRV,
+                       const Microsoft::WRL::ComPtr<ID3D11RenderTargetView>& targetRTV = nullptr );
 
     /** Draws this effect to the given buffer */
     XRESULT Render( RenderToTextureBuffer* fxbuffer ) override { return XR_SUCCESS; };

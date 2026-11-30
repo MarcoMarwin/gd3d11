@@ -26,7 +26,8 @@ bool D3D11PFX_SMAA::Init() {
 }
 
 /** Renders the PostFX */
-void D3D11PFX_SMAA::RenderPostFX( const Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& renderTargetSRV ) {
+void D3D11PFX_SMAA::RenderPostFX( const Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& renderTargetSRV,
+                                  const Microsoft::WRL::ComPtr<ID3D11RenderTargetView>& targetRTV ) {
     D3D11GraphicsEngine* engine = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
     ID3D11DeviceContext* pContext = engine->GetContext().Get();
 
@@ -38,17 +39,22 @@ void D3D11PFX_SMAA::RenderPostFX( const Microsoft::WRL::ComPtr<ID3D11ShaderResou
 
     pContext->OMGetRenderTargets( 1, OldRTV.GetAddressOf(), OldDSV.GetAddressOf() );
 
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> resolvedTargetRTV = targetRTV ? targetRTV : OldRTV;
     auto TempRTV = FxRenderer->GetTempBuffer();
+    if ( !renderTargetSRV || !resolvedTargetRTV || !TempRTV || !TempRTV->GetRenderTargetView() || !TempRTV->GetShaderResView() ) {
+        pContext->OMSetRenderTargets( 1, OldRTV.GetAddressOf(), OldDSV.Get() );
+        engine->SetDefaultStates( true );
+        return;
+    }
 
-    // update the temp buffer with the latest backbuffer data
-    FxRenderer->CopyTextureToRTV( renderTargetSRV, TempRTV->GetRenderTargetView(), engine->GetResolution() );
-
+    // Neighborhood blending writes every pixel of TempRTV with blending disabled, so no pre-copy is needed.
     m_Native->Render( renderTargetSRV.Get(), TempRTV->GetRenderTargetView().Get(), FxRenderer->GetTexturePool() );
 
-    // Copy result back to acutal RTV
-    FxRenderer->CopyTextureToRTV( TempRTV->GetShaderResView(), OldRTV );
+    // Copy result back into target RTV
+    const INT2 renderResolution = engine->GetResolution();
+    FxRenderer->CopyTextureToRTV( TempRTV->GetShaderResView(), resolvedTargetRTV, renderResolution );
 
-    pContext->OMSetRenderTargets( 1, OldRTV.GetAddressOf(), OldDSV.Get() );
+    pContext->OMSetRenderTargets( 1, resolvedTargetRTV.GetAddressOf(), OldDSV.Get() );
 
     ID3D11ShaderResourceView* const NoSRV[1] = { nullptr };
     pContext->PSSetShaderResources( 0, 1, NoSRV );

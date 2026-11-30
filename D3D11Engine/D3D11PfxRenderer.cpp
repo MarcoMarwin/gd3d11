@@ -351,7 +351,7 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
     // puddles together; rain impacts remain available independently.
     cb.WG_Strength = WET_GROUND_SSR_DEFAULT_STRENGTH;
     cb.WG_Time = Engine::GAPI->GetTimeSeconds();
-    cb.WG_RainFXWeight = Engine::GAPI->GetRainFXWeight();
+    cb.WG_RainFXWeight = Engine::GAPI->GetLiquidRainFXWeight();
     cb.WG_RainFogColor = rendererSettings.RainFogColor;
     cb.WG_RainFogDensity = rendererSettings.RainFogDensity;
     cb.WG_FogRange = rendererSettings.FogRange;
@@ -477,8 +477,8 @@ void D3D11PfxRenderer::ResetHDRAdaptation() {
 }
 
 /** Renders the SMAA-Effect */
-XRESULT D3D11PfxRenderer::RenderSMAA(ID3D11ShaderResourceView* backbuffer) {
-    FX_SMAA->RenderPostFX( backbuffer );
+XRESULT D3D11PfxRenderer::RenderSMAA(ID3D11ShaderResourceView* backbuffer, ID3D11RenderTargetView* targetRTV) {
+    FX_SMAA->RenderPostFX( backbuffer, targetRTV );
     return XR_SUCCESS;
 }
 
@@ -722,7 +722,8 @@ cb.HF_FogHeight = height;
 cb.HF_ProjAB = float2( Engine::GAPI->GetProjectionMatrix()._33, Engine::GAPI->GetProjectionMatrix()._34 );
 float rain = sky ? std::clamp( sky->GetAtmosphereCB().AC_RainFXWeight, 0.0f, 1.0f ) : 0.0f;
 float nightWeight = sky ? std::clamp( -sky->GetAtmosphereCB().AC_LightPos.y * 4.0f, 0.0f, 1.0f ) : 0.0f;
-float rainNightFogFade = std::clamp( (rain - 0.18f) / (0.88f - 0.18f), 0.0f, 1.0f );
+// Match ResolveLowCloudLayer() rain fade range (0.15..0.58) so night fog, low clouds, and rain deck transition in lockstep.
+float rainNightFogFade = std::clamp( (rain - 0.15f) / (0.58f - 0.15f), 0.0f, 1.0f );
 rainNightFogFade = rainNightFogFade * rainNightFogFade * (3.0f - 2.0f * rainNightFogFade);
 float targetNightFogRainFade = nightWeight * rainNightFogFade;
 float currentTime = Engine::GAPI->GetTimeSeconds();

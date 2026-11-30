@@ -5904,6 +5904,13 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
 
     GetContext()->OMSetRenderTargets( 1, HDRBackBuffer->GetRenderTargetView().GetAddressOf(), nullptr );
 
+    if ( FeatureLevel10Compatibility ) {
+        // Disable here what we can't draw in feature level 10 compatibility
+        rendererState.RendererSettings.AoMode = AOMode::AO_NONE;
+        rendererState.RendererSettings.AntiAliasingMode = GothicRendererSettings::E_AntiAliasingMode::AA_NONE;
+        rendererState.RendererSettings.Upscaler = GothicRendererSettings::UPSCALER_DEFAULT;
+    }
+
     D3D11Upscaling u;
     u.UpdateUpscaling( *this );
 
@@ -5919,12 +5926,6 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
 
     if ( !Engine::GAPI->IsGamePaused() ) {
         ApplyWindProps( g_windBuffer );
-    }
-
-    if ( FeatureLevel10Compatibility ) {
-        // Disable here what we can't draw in feature level 10 compatibility
-        rendererState.RendererSettings.AoMode = AOMode::AO_NONE;
-        rendererState.RendererSettings.AntiAliasingMode = GothicRendererSettings::E_AntiAliasingMode::AA_NONE;
     }
 
 #if BUILD_SPACER_NET
@@ -6090,13 +6091,15 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
     bool compositionGodRays = (rendererState.RendererSettings.AreGodRaysEnabled()
         && isOutdoor && godRayAtmosphereVisible);
     bool compositionHeightFog = (rendererState.RendererSettings.DrawFog && isOutdoor);
-    const float dynamicCloudRainWeight = Engine::GAPI->GetRainFXWeight();
+    const float dynamicCloudRainWeight = rendererState.RendererSettings.GetEffectiveRain()
+        ? Engine::GAPI->GetLiquidRainFXWeight()
+        : 0.0f;
     const float dynamicCloudWorldFog = std::clamp( Engine::GAPI->GetFogOverride(), 0.0f, 1.0f );
-    // The shader fades clouds continuously from fog override 0.08 to 0.55.
+    // The shader fades clouds continuously from fog override 0.08 to 0.55 and liquid rain 0.15 to 0.58.
     // Once fully hidden, omit the raymarch and every dependent cloud pass.
     const bool dynamicCloudsVisibleThroughWorldFog = dynamicCloudWorldFog < 0.55f;
     bool compositionLowClouds = (!isDragonIsland && rendererState.RendererSettings.EnableDynamicClouds
-        && rendererState.RendererSettings.DrawFog && isOutdoor && dynamicCloudRainWeight < 0.90f
+        && rendererState.RendererSettings.DrawFog && isOutdoor && dynamicCloudRainWeight < 0.60f
         && dynamicCloudsVisibleThroughWorldFog);
     const bool fsr3UpscalingActive = GetDevice()->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_0
         && rendererState.RendererSettings.Upscaler == GothicRendererSettings::UPSCALER_FSR_3
@@ -6470,9 +6473,12 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
         });
     }
 
-    const bool renderRainAfterUpscaling = fsr3ActiveForReactiveMask
+    const bool renderPrecipitationParticles = rendererState.RendererSettings.GetEffectiveRain()
+        && isOutdoor
         && Engine::GAPI->GetRainFXWeight() > 0.0f;
-    if (Engine::GAPI->GetRainFXWeight() > 0.0f && !renderRainAfterUpscaling) {
+    const bool renderRainAfterUpscaling = fsr3ActiveForReactiveMask
+        && renderPrecipitationParticles;
+    if ( renderPrecipitationParticles && !renderRainAfterUpscaling ) {
         if ( FeatureLevel10Compatibility || Engine::GAPI->GetRendererState().RendererSettings.DrawRainThroughTransformFeedback ) {
             graph.AddPass( RG_PASS_NAME("Draw Rain"), [&]( RGBuilder& builder, RenderPass& pass ) {
                 builder.Read( backBufferHandle );
@@ -6981,7 +6987,9 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
             pass.m_executeCallback = [this, backBufferHandle](const RenderGraph& graph) {
                 TracyD3D11ZoneCGX( "D3D11GraphicsEngine::Render SMAA" );
                 auto backbufferTex = graph.GetPhysicalTexture( backBufferHandle );
-                PfxRenderer->RenderSMAA(backbufferTex->GetShaderResView().Get());
+                PfxRenderer->RenderSMAA(
+                    backbufferTex->GetShaderResView().Get(),
+                    backbufferTex->GetRenderTargetView().Get() );
                 GetContext()->PSSetSamplers( 0, 1, DefaultSamplerState.GetAddressOf() );
             };
         } );

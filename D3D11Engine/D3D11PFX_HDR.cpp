@@ -11,6 +11,7 @@
 #include "ConstantBufferStructs.h"
 #include "GothicAPI.h"
 
+#include <algorithm>
 #include <cmath>
 
 #define FFX_CPU
@@ -159,9 +160,9 @@ XRESULT D3D11PFX_HDR::Render( ID3D11RenderTargetView* output, ID3D11ShaderResour
 
     FxRenderer->CopyTextureToRTV( tempBuffer->GetShaderResView(), output, engine->GetResolution(), true );
 
-	// Restore rendertargets
-	Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> srv;
-	engine->GetContext()->PSSetShaderResources( 1, 1, srv.GetAddressOf() );
+	// Restore rendertargets and unbind all HDR SRV slots (scene, luminance, bloom).
+	ID3D11ShaderResourceView* nullSrvs[3] = {};
+	engine->GetContext()->PSSetShaderResources( 0, 3, nullSrvs );
 	engine->GetContext()->OMSetRenderTargets( 1, oldRTV.GetAddressOf(), oldDSV.Get() );
 
 	return XR_SUCCESS;
@@ -315,7 +316,7 @@ RenderToTextureBuffer* D3D11PFX_HDR::CalcLuminance( ID3D11ShaderResourceView* ba
 	aps->Apply();
 
 	LumAdaptConstantBuffer lcb;
-	lcb.LC_DeltaTime = Engine::GAPI->GetDeltaTime();
+	lcb.LC_DeltaTime = std::clamp( Engine::GAPI->GetDeltaTime(), 0.0f, 0.1f );
 	aps->GetBuffer( "LumConvertCB" ).Update( &lcb ).Bind();
 
 	// Bind luminances
@@ -327,6 +328,9 @@ RenderToTextureBuffer* D3D11PFX_HDR::CalcLuminance( ID3D11ShaderResourceView* ba
 
 	// Create the average luminance
 	engine->GetContext()->GenerateMips( lumRTV->GetShaderResView().Get() );
+
+	ID3D11ShaderResourceView* nullSrvs[3] = {};
+	engine->GetContext()->PSSetShaderResources( 0, 3, nullSrvs );
 
 	// Increment
 	ActiveLumBuffer++;

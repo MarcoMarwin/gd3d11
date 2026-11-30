@@ -286,7 +286,7 @@ XRESULT GSky::RenderSky() {
     XMFLOAT3 camPos = Engine::GAPI->GetCameraPosition();
 
     const bool rainEnabled = Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveRain();
-    float atmosphericRainWeight = rainEnabled ? Engine::GAPI->GetRainFXWeight() : 0.0f;
+    float atmosphericRainWeight = rainEnabled ? Engine::GAPI->GetLiquidRainFXWeight() : 0.0f;
     if ( !std::isfinite( atmosphericRainWeight ) ) {
         atmosphericRainWeight = 0.0f;
     }

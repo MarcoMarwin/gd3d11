@@ -100,7 +100,7 @@ float3 ApplyMoonTexture(float3 worldPosition)
     return moonTexture.rgb * boundsMask * GetRainSkyVisibility();
 }
 
-float4 RenderRainCloudDeck(float3 worldPosition)
+float4 RenderRainCloudDeck(float3 worldPosition, float rainCloudWeight)
 {
     // Build 306 exact upper-hemisphere rain cloud projection:
     float3 skyDirection = normalize(worldPosition - AC_SpherePosition);
@@ -119,6 +119,7 @@ float4 RenderRainCloudDeck(float3 worldPosition)
 
     float dayWeight = saturate(AC_LightPos.y * 4.0f + 0.10f);
     float3 dayCloud = lerp(float3(0.24f, 0.25f, 0.25f), float3(0.46f, 0.47f, 0.47f), structure) * lerp(0.88f, 1.06f, relief);
+    dayCloud += ComputeRainCloudSunScattering(skyDirection, structure, dayWeight);
     // Naechtliche Wolkendecke: Aufgehellt fuer natuerliche naechtliche Himmelsleuchtkraft (Mond-/Nachtatmosphaere),
     // damit in Pfuetzen-Reflexionen ein klarer Kontrast zwischen hellem Nachthimmel und dunkler Geometrie entsteht:
     float3 nightCloud = lerp(float3(0.048f, 0.068f, 0.105f), float3(0.145f, 0.180f, 0.255f), structure);
@@ -135,7 +136,8 @@ float4 RenderRainCloudDeck(float3 worldPosition)
     float horizonHazeBlend = 1.0f - smoothstep(0.00f, 0.08f, cameraViewDir.y);
     cloudColor = lerp(cloudColor, rainHaze, horizonHazeBlend);
 
-    float opacity = saturate(0.98f + structure * 0.02f);
+    float structuredWeight = ComputeStructuredRainCloudWeight(rainCloudWeight, structure);
+    float opacity = saturate(0.98f + structure * 0.02f) * structuredWeight;
     return float4(cloudColor, opacity);
 }
 
@@ -203,8 +205,8 @@ float4 PSMain(VS_OUTPUT input) : SV_TARGET
     [branch]
     if (rainCloudWeight > 0.001f)
     {
-        float4 rainClouds = RenderRainCloudDeck(worldPos);
-        atmoColor = lerp(atmoColor, rainClouds.rgb, rainClouds.a * rainCloudWeight);
+        float4 rainClouds = RenderRainCloudDeck(worldPos, rainCloudWeight);
+        atmoColor = lerp(atmoColor, rainClouds.rgb, rainClouds.a);
     }
 
     // Natural atmospheric horizon transition for Stage 1 sky dome

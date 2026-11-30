@@ -397,12 +397,21 @@ float PuddleValueNoise(float2 p)
 
 float CalculateRawPuddleShape(float2 worldXZ, float wetness, bool highDetail = true)
 {
-    float broadNoise = PuddleValueNoise(worldXZ * 0.00120f);
-    float mediumNoise = PuddleValueNoise(worldXZ * 0.00315f + float2(17.31f, 43.77f));
-    float smallNoise = PuddleValueNoise(worldXZ * 0.00485f + float2(61.19f, 8.53f));
-    float puddleField = broadNoise * 0.14f + mediumNoise * 0.50f + smallNoise * 0.36f;
-    float threshold = 0.640f - saturate(wetness) * 0.035f;
-    float shapeFeather = 0.070f;
+    // Subtle world-space domain warp breaks up uniform noise blobs into organic contours.
+    float2 puddleWarp = float2(
+        PuddleValueNoise(worldXZ * 0.0041f + float2(11.7f, 29.3f)),
+        PuddleValueNoise(worldXZ * 0.0041f + float2(53.1f, 71.9f))) * 2.0f - 1.0f;
+    float2 warpedXZ = worldXZ + puddleWarp * 105.0f;
+
+    float broadNoise = PuddleValueNoise(warpedXZ * 0.00120f);
+    float mediumNoise = PuddleValueNoise(warpedXZ * 0.00315f + float2(17.31f, 43.77f));
+    float smallNoise = PuddleValueNoise(warpedXZ * 0.00560f + float2(61.19f, 8.53f));
+    float shorelineMicro = PuddleValueNoise(warpedXZ * 0.01750f + float2(23.71f, 91.13f));
+    float puddleField = broadNoise * 0.14f + mediumNoise * 0.46f + smallNoise * 0.30f + shorelineMicro * 0.10f;
+    // Expand puddle footprints outward from high-peak basins rather than fading full-size patches linearly.
+    float fillProgress = saturate(wetness);
+    float threshold = 0.678f - fillProgress * 0.102f;
+    float shapeFeather = lerp(0.048f, 0.068f, fillProgress);
     float puddleShape = smoothstep(
         threshold - shapeFeather,
         threshold + shapeFeather,
@@ -411,32 +420,32 @@ float CalculateRawPuddleShape(float2 worldXZ, float wetness, bool highDetail = t
     [branch]
     if (!highDetail)
     {
-        float rareLargePuddle = smoothstep(0.82f, 0.985f, broadNoise) * 0.20f;
+        float rareLargePuddle = smoothstep(0.83f - fillProgress * 0.04f, 0.985f, broadNoise) * 0.20f;
         return saturate(puddleShape * 0.76f + rareLargePuddle * (1.0f - puddleShape * 0.76f));
     }
 
-    float breakupNoise = PuddleValueNoise(worldXZ * 0.01350f + float2(93.41f, 27.19f));
-    float puddleBreakup = smoothstep(0.16f, 0.80f, breakupNoise);
+    float breakupNoise = PuddleValueNoise(warpedXZ * 0.01450f + float2(93.41f, 27.19f));
+    float puddleBreakup = smoothstep(0.18f, 0.80f, breakupNoise);
     float separatedPuddles = puddleShape * lerp(0.24f, 1.0f, puddleBreakup);
 
     float fillMediumNoise = PuddleValueNoise(
-        worldXZ * 0.00375f + float2(137.53f, 211.17f));
+        warpedXZ * 0.00375f + float2(137.53f, 211.17f));
     float fillShapeNoise = PuddleValueNoise(
-        worldXZ * 0.00610f + float2(271.91f, 89.47f));
+        warpedXZ * 0.00640f + float2(271.91f, 89.47f));
     float fillBreakupNoise = PuddleValueNoise(
-        worldXZ * 0.01180f + float2(43.13f, 317.29f));
-    float fillField = fillMediumNoise * 0.62f + fillShapeNoise * 0.38f;
-    float fillThreshold = 0.655f - saturate(wetness) * 0.025f;
+        warpedXZ * 0.01260f + float2(43.13f, 317.29f));
+    float fillField = fillMediumNoise * 0.56f + fillShapeNoise * 0.34f + shorelineMicro * 0.10f;
+    float fillThreshold = 0.690f - fillProgress * 0.095f;
     float fillPuddle = smoothstep(
-        fillThreshold - 0.060f,
-        fillThreshold + 0.075f,
+        fillThreshold - 0.050f,
+        fillThreshold + 0.070f,
         fillField);
     float fillBreakup = smoothstep(0.22f, 0.78f, fillBreakupNoise);
     fillPuddle *= lerp(0.28f, 0.82f, fillBreakup);
     float emptyAreaWeight = 1.0f - smoothstep(0.16f, 0.52f, separatedPuddles);
     float distributedFill = fillPuddle * emptyAreaWeight * 0.72f;
 
-    float rareLargePuddle = smoothstep(0.82f, 0.985f, broadNoise) * 0.20f;
+    float rareLargePuddle = smoothstep(0.83f - fillProgress * 0.04f, 0.985f, broadNoise) * 0.20f;
     float combinedPuddles = separatedPuddles + distributedFill * (1.0f - separatedPuddles);
     return saturate(combinedPuddles + rareLargePuddle * (1.0f - combinedPuddles));
 }
@@ -1085,8 +1094,9 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     }
 
     float puddleRainExposure = smoothstep(0.10f, 0.72f, rainExposure);
+    float puddleCoreOpacity = smoothstep(0.01f, 0.42f, puddleAccumulation);
     float puddleWetMask = saturate(
-        puddleAccumulation * wetSSRVisibility * puddleMask * puddleRainExposure * 1.12f);
+        puddleCoreOpacity * wetSSRVisibility * puddleMask * puddleRainExposure * 1.12f);
     float wetMask = saturate(materialWetMask + puddleWetMask * (1.0f - materialWetMask));
     float rainAmount = saturate(WG_RainFXWeight);
     float rainImpactDistFade = 1.0f - smoothstep(1500.0f, 3000.0f, pixelCameraDist);

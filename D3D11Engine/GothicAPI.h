@@ -732,8 +732,14 @@ public:
     /** Returns the current cursor position, in pixels */
     POINT GetCursorPosition();
 
-    /** Returns the current weight of the rain-fx. The bigger value of ours and gothics is returned. */
+    /** Returns whether Gothic's outdoor sky controller is currently set to snow weather. */
+    bool IsSnowWeather() const;
+
+    /** Returns the current precipitation weight of the rain-fx (including snow). The bigger value of ours and gothics is returned. */
     float GetRainFXWeight();
+
+    /** Returns only liquid rain intensity, ignoring Gothic's snow weather channel. */
+    float GetLiquidRainFXWeight();
 
 /** Returns the wetness of the scene. Lasts longer than RainFXWeight */
 float GetSceneWetness();

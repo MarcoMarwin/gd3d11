@@ -52,7 +52,14 @@ float PLS_ComputeBacklitVegetationMask(
 {
     float greenLeafMask = saturate( diffuseColor.g * 1.25f - diffuseColor.r * 0.45f - diffuseColor.b * 0.25f );
     float greenDominanceMask = saturate( (diffuseColor.g - max(diffuseColor.r, diffuseColor.b)) * 1.8f + 0.10f );
-    return alphaTestedMaterial * (1.0f - saturate(twoSidedBacklitMaterial)) * max(greenLeafMask, greenDominanceMask);
+    // Include golden/straw wheat and warm dry foliage (high R & G, low B) while excluding stone, bark, and red surfaces.
+    float warmYellowFloor = min( diffuseColor.r, diffuseColor.g );
+    float blueSuppression = saturate( (warmYellowFloor - diffuseColor.b * 1.15f) * 2.2f );
+    float greenToRedRatio = smoothstep( 0.55f, 0.80f, diffuseColor.g / max( diffuseColor.r, 0.05f ) );
+    float strawBrightness = smoothstep( 0.16f, 0.42f, warmYellowFloor );
+    float warmFoliageMask = blueSuppression * greenToRedRatio * strawBrightness * 0.82f;
+    return alphaTestedMaterial * (1.0f - saturate(twoSidedBacklitMaterial))
+        * max( max(greenLeafMask, greenDominanceMask), warmFoliageMask );
 }
 
 float PLS_ComputeThinBacklitNdl(
@@ -62,8 +69,8 @@ float PLS_ComputeThinBacklitNdl(
 {
     float front = saturate( dot( lightDirVS, normalVS ) );
     float back = saturate( dot( lightDirVS, -normalVS ) );
-    float backBase = back * 0.55f;
-    float backTransmission = back * back * 0.25f;
+    float backBase = back * 0.34f;
+    float backTransmission = back * back * 0.20f;
     float twoSided = saturate( max( front, backBase ) + backTransmission );
     return lerp( front, twoSided, saturate(twoSidedBacklitMaterial) );
 }
@@ -83,8 +90,9 @@ float PLS_ComputeBacklitTransmissionWeight(
     float back = saturate( dot( lightDirVS, -normalVS ) );
     float rim = pow( 1.0f - saturate( abs( dot( normalVS, viewDirVS ) ) ), 2.0f );
     float viewBacklight = saturate( dot( lightDirVS, -viewDirVS ) );
-    float vegetationCore = viewBacklight * viewBacklight;
-    float exceptionCore = back * lerp( 0.25f, 0.75f, rim );
+    float vegetationCore = pow( viewBacklight, 2.25f ) * lerp( 0.55f, 1.0f, max( back, rim * 0.75f ) );
+    float exceptionCore = back * lerp( 0.22f, 0.72f, rim )
+        + pow( viewBacklight, 2.5f ) * lerp( 0.25f, 0.80f, rim ) * 0.42f;
     float materialCore = vegetationCore * saturate(vegetationBacklitMask)
         + exceptionCore * saturate(twoSidedBacklitMaterial);
     return saturate(materialCore * saturate(shadowGate) * saturate(sssEnabled) * saturate(sssIntensity) * lightScale);

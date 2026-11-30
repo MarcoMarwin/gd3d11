@@ -74,7 +74,8 @@ private:
 
     int m_width;
     int m_height;
-    bool m_recreate = true;
+    bool m_initialized = false;
+    bool m_metricsDirty = true;
     std::wstring m_shaderPath;
     std::wstring m_areaTexPath;
     std::wstring m_searchTexPath;

@@ -93,7 +93,7 @@ float3 ApplyMoonTexture(float3 worldPosition)
     return moonTexture.rgb * moonMask;
 }
 
-float4 RenderRainCloudDeck(float3 worldPosition)
+float4 RenderRainCloudDeck(float3 worldPosition, float rainCloudWeight)
 {
 	// Build 306 exact upper-hemisphere rain cloud projection:
 	float3 skyDirection = normalize(worldPosition - AC_SpherePosition);
@@ -112,6 +112,7 @@ float4 RenderRainCloudDeck(float3 worldPosition)
 
 	float dayWeight = saturate(AC_LightPos.y * 4.0f + 0.10f);
 	float3 dayCloud = lerp(float3(0.24f, 0.25f, 0.25f), float3(0.46f, 0.47f, 0.47f), structure) * lerp(0.88f, 1.06f, relief);
+	dayCloud += ComputeRainCloudSunScattering(skyDirection, structure, dayWeight);
 	float3 nightCloud = lerp(float3(0.012f, 0.017f, 0.027f), float3(0.070f, 0.088f, 0.120f), structure);
 	float3 cloudColor = lerp(nightCloud, dayCloud, dayWeight);
 	cloudColor += float3(0.10f, 0.13f, 0.19f) * AC_MoonVisibility * structure * 0.035f;
@@ -128,7 +129,8 @@ float4 RenderRainCloudDeck(float3 worldPosition)
 	float horizonHazeBlend = 1.0f - smoothstep(0.00f, 0.08f, cameraViewDir.y);
 	cloudColor = lerp(cloudColor, rainHaze, horizonHazeBlend);
 
-	float opacity = saturate(0.98f + structure * 0.02f);
+	float structuredWeight = ComputeStructuredRainCloudWeight(rainCloudWeight, structure);
+	float opacity = saturate(0.98f + structure * 0.02f) * structuredWeight;
 	return float4(cloudColor, opacity);
 }
 
@@ -177,8 +179,8 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	[branch]
 	if (rainCloudWeight > 0.001f)
 	{
-		float4 rainClouds = RenderRainCloudDeck(Input.vWorldPosition);
-		atmoColor = lerp(atmoColor, rainClouds.rgb, rainClouds.a * rainCloudWeight);
+		float4 rainClouds = RenderRainCloudDeck(Input.vWorldPosition, rainCloudWeight);
+		atmoColor = lerp(atmoColor, rainClouds.rgb, rainClouds.a);
 	}
 	
 	// Keep the atmosphere input range compatible with the pre-HDR sky path.
