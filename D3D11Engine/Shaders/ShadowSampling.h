@@ -92,6 +92,16 @@ int GetRuntimePCSSNearTapCount()
     return min(PCSS_FILTER_TAPS_NEAR, requestedTaps);
 }
 
+// Forward-safe helper before SHADOW_ATLAS/array samplers reference GetCascadeShadowResolution.
+float GetCascadeShadowResolution(int cascadeIndex)
+{
+#if SHADOW_ATLAS
+    return max(SQ_CascadeShadowResolution[cascadeIndex], 1.0f);
+#else
+    return max(SQ_ShadowmapSize, 1.0f);
+#endif
+}
+
 // Shadow-map sampling for the atlas and array backends.
 #if SHADOW_ATLAS
 float2 CascadeToAtlasUV(float2 cascadeUV, int cascadeIndex)
@@ -128,15 +138,6 @@ float SampleShadowMapLevel(float2 cascadeUV, int cascadeIndex)
     return TX_ShadowmapArray.SampleLevel(SS_Linear, float3(clampedUV, (float)cascadeIndex), 0).r;
 }
 #endif
-
-float GetCascadeShadowResolution(int cascadeIndex)
-{
-#if SHADOW_ATLAS
-    return max(SQ_CascadeShadowResolution[cascadeIndex], 1.0f);
-#else
-    return max(SQ_ShadowmapSize, 1.0f);
-#endif
-}
 // Poisson patterns used by the shadow filters.
 static const float2 g_PoissonDisk16[16] = {
     float2(-0.94201624f, -0.39906216f),

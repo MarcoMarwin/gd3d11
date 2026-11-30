@@ -316,7 +316,8 @@ XRESULT D3D11ShaderManager::Init() {
         // Compile both kernels once; quality is selected at runtime.
         list.push_back( {"SHD_FILTER_16TAP_PCF", "1"} );
         list.push_back( {"SHD_FILTER_PCSS",      useSimpleShadowFallback ? "0" : "1"} );
-        list.push_back( {"MAX_CSM_CASCADES",     TO_LITERAL(MAX_CSM_CASCADES)} );
+        static_assert( MAX_CSM_CASCADES == 4, "Update MAX_CSM_CASCADES shader macro literal" );
+        list.push_back( {"MAX_CSM_CASCADES",     "4"} );
         list.push_back( {"SHADOW_ATLAS",         (FeatureLevel10Compatibility || s.DebugSettings.FeatureSet.UseShadowAtlas) ? "1" : "0"} );
         list.push_back( {"FP_USE_SHADOW_MASK",   s.DebugSettings.FeatureSet.UseScreenSpaceShadowMask ? "1" : "0"} );
         // Tap counts and sample rotation are selected at runtime.
