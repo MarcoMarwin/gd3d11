@@ -1,3 +1,9 @@
+## Build 309 (Korrekturpush)
+- **Pointlight-Vergleichssampler (s2) & Wasser-Sampler-Wiederherstellung (D3D11LegacyDeferredShading.cpp, D3D11GraphicsEngine.cpp):**
+  - D3D11LegacyDeferredShading::DrawPointlightLights bindet nun explizit DefaultSamplerState (s0) und m_shadowmapSampler (s2, ComparisonFunc = LESS_EQUAL), da DrawWaterSurfaces zuvor s2 mit DefaultSamplerState (COMPARISON_NEVER) überschrieben hatte und dadurch schattierte Pointlights ab ~16–20 m auslöschte.
+  - D3D11GraphicsEngine::DrawWaterSurfaces sichert s1/s2 vor den Wasser-Samplern und stellt sie danach exakt wieder her.
+- **Wasser-Shader-Korrektur (VS_ExWater.hlsl, PS_Water.hlsl, SSR.h):**
+  - Aufgerissene Kanten bei Wasserwellen behoben und saubere Wasser-Reflexion/Refraction wiederhergestellt.
 ## Build 294
 - **Vollstaendige Beseitigung der weissen Quad-Blobs bei Feuerpartikeln durch Rueckkehr zu Gothics nativen PFX-Flammentexturen und additiver Farbueberlagerung (PS_ParticleDistortion.hlsl, GothicAPI.cpp):**
   - *Hintergrund:*

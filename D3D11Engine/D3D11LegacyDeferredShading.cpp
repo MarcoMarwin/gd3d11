@@ -80,6 +80,13 @@ XRESULT D3D11LegacyDeferredShading::DrawPointlightLights(
     normals.BindToPixelShader( context.Get(), 1 );
     specular.BindToPixelShader( context.Get(), 7 );
     depthCopy.BindToPixelShader( context.Get(), 2 );
+
+    ID3D11SamplerState* linearSampler = graphicsEngine->GetDefaultSamplerState();
+    context->PSSetSamplers( 0, 1, &linearSampler );
+    if ( D3D11ShadowMap* shadowMaps = graphicsEngine->GetShadowMaps() ) {
+        shadowMaps->BindSampler( context.Get(), 2 );
+    }
+
     for ( auto const& light : lights ) {
         zCVobLight* vob = light->Vob;
 

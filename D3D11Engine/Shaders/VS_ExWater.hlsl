@@ -42,58 +42,58 @@ struct VS_OUTPUT
 // Vertex Shader
 //--------------------------------------------------------------------------------------
 #if SHD_WATERANI
-float AccumulateWaterWaveOffset(inout float3 offset, float2 d, float amplitude, float2 pos, float speed, float frequency)
+float AccumulateWaterWaveOffset(inout float3 offset, float2 d, float amplitude, float2 pos, float speed, float frequency, float fade)
 {
     float x = dot(d, pos) * frequency + M_WaterWaveTime * 0.001f * speed;
     float s, c;
     sincos(x, s, c);
 
-    offset += float3(d.x * amplitude * c, amplitude * s, d.y * amplitude * c);
-    return amplitude * c;
+    // Pure vertical displacement avoids pulling coarse Gothic water triangles & T-junctions apart horizontally.
+    offset.y += amplitude * s * fade;
+    return amplitude * c * fade;
 }
 
 float3 CalculateWaterWaveOffset(float3 pos, float minLength, const float waveSpeed, const float amplitude, float viewDistance)
 {
     const float dragMult = 0.48f;
 
-    // Distanz-LOD für maximale Performance-Schonung:
-    // Nahbereich (< 25m): 10 Iterationen für maximale Detailtiefe.
-    // Mittelbereich (25m - 60m): 5 Iterationen.
-    // Fernbereich (> 60m): 2 Iterationen für langwellige Dünung.
-    int iterations = 10;
-    if (viewDistance > 6000.0f)
-        iterations = 2;
-    else if (viewDistance > 2500.0f)
-        iterations = 5;
+    // Continuous smooth distance fadeout of higher-frequency octaves (eliminates hard 25m/60m LOD seams on large triangles).
+    const float highDetailFade = 1.0f - smoothstep(1000.0f, 2500.0f, viewDistance);
+    const float midDetailFade  = 1.0f - smoothstep(2500.0f, 5500.0f, viewDistance);
 
-    float wx = 1.0f;
-    float wsum = 0.0f;
-    [loop] for (int j = 0; j < iterations; j++)
-    {
-        wsum += wx;
-        wx *= 0.8f;
-    }
+    // Fixed geometric normalization across all 10 octaves (sum_{k=0..9} 0.74^k = 3.65677) so fading octaves never rescales base swells.
+    const float invWsum = 1.0f / 3.65677f;
 
     float3 totalOffset = float3(0.0f, 0.0f, 0.0f);
     float freq = 0.6f * 0.005f;
     float speed = 2.0f;
     float iter = 0.0f;
     float weight = 1.0f;
-    const float invWsum = 1.0f / max(wsum, 0.0001f);
 
-    [loop] for (int i = 0; i < iterations; i++)
+    [loop] for (int i = 0; i < 10; i++)
     {
-        if (freq * minLength > 2.0f)
-            continue;
+        float octaveFade = (i >= 5) ? highDetailFade : ((i >= 2) ? midDetailFade : 1.0f);
+        if (octaveFade <= 0.0001f)
+            break;
 
-        float2 dir;
-        sincos(iter, dir.y, dir.x);
-        float res = AccumulateWaterWaveOffset(totalOffset, dir, weight * amplitude * invWsum, pos.xz, speed * waveSpeed, freq);
+        if (freq * minLength <= 2.0f)
+        {
+            float2 dir;
+            sincos(iter, dir.y, dir.x);
+            float res = AccumulateWaterWaveOffset(
+                totalOffset,
+                dir,
+                weight * amplitude * invWsum,
+                pos.xz,
+                speed * waveSpeed,
+                freq,
+                octaveFade);
 
-        pos.xz += res * weight * dir * dragMult;
+            pos.xz += res * weight * dir * dragMult;
+        }
 
         iter += 12.0f;
-        weight *= 0.8f;
+        weight *= 0.74f;
         freq *= 1.18f;
         speed *= 1.07f;
     }
@@ -113,7 +113,7 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     const float waveMaxAmplitude = Input.vDiffuse.z;
     if (waveMaxAmplitude > 0.0f && M_WaterWaveTime > 0.0f)
     {
-        float viewDist = length(mul(float4(positionWorld, 1.0f), frame.M_View));
+        float viewDist = length(mul(float4(positionWorld, 1.0f), frame.M_View).xyz);
         positionWorld += CalculateWaterWaveOffset(positionWorld, 0.0f, Input.vDiffuse.w * 25.5f, waveMaxAmplitude * 1275.0f, viewDist);
     }
 #endif
@@ -122,8 +122,9 @@ VS_OUTPUT VSMain( VS_INPUT Input )
 	Output.vDiffuse  = Input.vDiffuse;
 	Output.vNormalWS = Input.vNormal;
 	Output.vWorldPosition = positionWorld;
-	Output.vTexcoord2.x = mul(float4(positionWorld,1), frame.M_View).z;
-	Output.vTexcoord2.y = length(mul(float4(positionWorld,1), frame.M_View));
+	const float3 positionView = mul(float4(positionWorld, 1.0f), frame.M_View).xyz;
+	Output.vTexcoord2.x = positionView.z;
+	Output.vTexcoord2.y = length(positionView);
 	
 	return Output;
 }

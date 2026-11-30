@@ -62,7 +62,8 @@ SSRTraceResult SSRCore_TraceWorldRay(
     float maxDistance, int maxSteps, int refineSteps,
     float startBias, float thickness, float edgeFadeWidth,
     float jitterStrength = 0.0f,
-    bool quadraticSteps = false)
+    bool quadraticSteps = false,
+    bool stopOnEdgeOcclusion = true)
 {
     SSRTraceResult result = SSRCore_MissResult();
     float3 rayDirection = normalize(directionWS);
@@ -200,7 +201,8 @@ SSRTraceResult SSRCore_TraceWorldRay(
             if (result.edgeOcclusionWeight <= 0.001f && previousSceneZ > 1e-7f) {
                 result.edgeHitUV = refinedUV;
                 result.edgeOcclusionWeight = screenEdgeWeight * saturate(1.0f - travelled / maxDistance);
-                break;
+                if (stopOnEdgeOcclusion)
+                    break;
             }
         }
         previousPosition = currentPosition;
@@ -225,7 +227,7 @@ SSRTraceResult SSRCore_TraceWorldRayEx(
     return SSRCore_TraceWorldRay(
         depthTexture, originWS, directionWS, viewProj, viewportSize,
         projectionZ, projectionW, maxDistance, maxSteps, refineSteps,
-        startBias, thickness, edgeFadeWidth, jitterStrength, quadraticSteps);
+        startBias, thickness, edgeFadeWidth, jitterStrength, quadraticSteps, false);
 }
 
 #endif

@@ -8069,6 +8069,10 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
         ID3D11ShaderResourceView* reflectionCubeSrv = ReflectionCube.Get();
         GetContext()->PSSetShaderResources( 3, 1, &reflectionCubeSrv );
         GetContext()->PSSetShaderResources( 6, 1, &lowCloudLayerSRV );
+        Microsoft::WRL::ComPtr<ID3D11SamplerState> previousSampler1;
+        Microsoft::WRL::ComPtr<ID3D11SamplerState> previousSampler2;
+        GetContext()->PSGetSamplers( 1, 1, previousSampler1.GetAddressOf() );
+        GetContext()->PSGetSamplers( 2, 1, previousSampler2.GetAddressOf() );
         ID3D11SamplerState* waterExtraSamplers[2] = {
             ClampSamplerState.Get(),
             CubeSamplerState.Get()
@@ -8117,14 +8121,15 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
                 }
             }
         }
+
+        ID3D11SamplerState* restoredSamplers[2] = {
+            previousSampler1.Get(),
+            previousSampler2.Get()
+        };
+        GetContext()->PSSetSamplers( 1, 2, restoredSamplers );
     }
 
     GetContext()->PSSetShaderResources( 0, 11, s_nullSRVs );
-    ID3D11SamplerState* defaultExtraSamplers[2] = {
-        DefaultSamplerState.Get(),
-        DefaultSamplerState.Get()
-    };
-    GetContext()->PSSetSamplers( 1, 2, defaultExtraSamplers );
 
     GetContext()->OMSetRenderTargets( 1, HDRBackBuffer->GetRenderTargetView().GetAddressOf(),
         DepthStencilBuffer->GetDepthStencilView().Get() );

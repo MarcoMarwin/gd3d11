@@ -9,7 +9,7 @@ static const float DIST_SMALL_SCALE = 0.3f;
 static const float DIST_BIG_SCALE = 0.1f;
 static const float DIST_BIG_SPEED = -0.005f;
 
-#define CleanRefraction(uv, screen_uv, depthRef) (lerp(uv, screen_uv, step(depthRef, Input.vTexcoord2.x - 0.05f)))
+#define CleanRefraction(uv, screen_uv, depthRef) (lerp(uv, screen_uv, saturate(Input.vTexcoord2.x - depthRef)))
 
 cbuffer RefractionInfo : register(b2)
 {
@@ -73,8 +73,10 @@ static const float WATER_SHORE_RING_RADIUS = 75.0f;
 
 float LoadWaterSceneDepth(float2 uv)
 {
-    int2 maxPixel = max(int2(RI_ViewportSize) - int2(1, 1), int2(0, 0));
-    int2 pixel = clamp(int2(saturate(uv) * RI_ViewportSize), int2(0, 0), maxPixel);
+    uint depthW = 1, depthH = 1;
+    TX_Depth.GetDimensions(depthW, depthH);
+    int2 texSize = max(int2((int)depthW, (int)depthH), int2(1, 1));
+    int2 pixel = clamp(int2(saturate(uv) * float2(texSize)), int2(0, 0), texSize - int2(1, 1));
     return TX_Depth.Load(int3(pixel, 0)).r;
 }
 
@@ -82,8 +84,10 @@ float SampleWaterObjectMask(float2 uv)
 {
     // Material classes are discrete: filtering their signed marker creates
     // artificial object outlines at the water/actor boundary.
-    int2 pixel = clamp(int2(saturate(uv) * RI_ViewportSize),
-        int2(0, 0), int2(RI_ViewportSize) - 1);
+    uint matW = 1, matH = 1;
+    TX_MaterialClass.GetDimensions(matW, matH);
+    int2 texSize = max(int2((int)matW, (int)matH), int2(1, 1));
+    int2 pixel = clamp(int2(saturate(uv) * float2(texSize)), int2(0, 0), texSize - int2(1, 1));
     return TX_MaterialClass.Load(int3(pixel, 0)).w < 0.0f ? 1.0f : 0.0f;
 }
 
@@ -98,9 +102,16 @@ float2 KeepWaterRefractionOffObjects(float2 candidateUV, float2 centerUV,
 
     // Test the bilinear color footprint so no foreground object color is
     // pulled across its silhouette into an adjacent water pixel.
-    float2 texel = saturate(candidateUV) * RI_ViewportSize - 0.5f;
+    uint matW = 1, matH = 1;
+    TX_MaterialClass.GetDimensions(matW, matH);
+    uint depthW = 1, depthH = 1;
+    TX_Depth.GetDimensions(depthW, depthH);
+    int2 matSize = max(int2((int)matW, (int)matH), int2(1, 1));
+    int2 depthSize = max(int2((int)depthW, (int)depthH), int2(1, 1));
+    float2 texel = saturate(candidateUV) * float2(matSize) - 0.5f;
     int2 basePixel = int2(floor(texel));
-    int2 maxPixel = int2(RI_ViewportSize) - 1;
+    int2 maxMatPixel = matSize - int2(1, 1);
+    int2 maxDepthPixel = depthSize - int2(1, 1);
     float foregroundInFootprint = 0.0f;
     [unroll]
     for (int y = 0; y < 2; ++y)
@@ -108,11 +119,14 @@ float2 KeepWaterRefractionOffObjects(float2 candidateUV, float2 centerUV,
         [unroll]
         for (int x = 0; x < 2; ++x)
         {
-            int2 pixel = clamp(basePixel + int2(x, y), int2(0, 0), maxPixel);
-            float objectPixel = TX_MaterialClass.Load(int3(pixel, 0)).w < 0.0f
+            int2 matPixel = clamp(basePixel + int2(x, y), int2(0, 0), maxMatPixel);
+            int2 depthPixel = (matSize.x == depthSize.x && matSize.y == depthSize.y)
+                ? matPixel
+                : clamp(int2((float2(matPixel) + 0.5f) * (float2(depthSize) / float2(matSize))), int2(0, 0), maxDepthPixel);
+            float objectPixel = TX_MaterialClass.Load(int3(matPixel, 0)).w < 0.0f
                 ? 1.0f : 0.0f;
             float pixelDepth = LinearizeWaterDepth(
-                TX_Depth.Load(int3(pixel, 0)).r);
+                TX_Depth.Load(int3(depthPixel, 0)).r);
             foregroundInFootprint = max(foregroundInFootprint,
                 objectPixel * step(pixelDepth, surfaceViewZ - 1.0f));
         }
