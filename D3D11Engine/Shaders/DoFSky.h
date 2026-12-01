@@ -51,8 +51,8 @@ float ComputeDoFBokehWeightBoost( float3 color, bool isSkySample )
     float lum = dot( max( color, 0.0f ), float3( 0.2126f, 0.7152f, 0.0722f ) );
     if ( isSkySample )
     {
-        // Keep bright sun/sky bleed restrained along dark mountain edges to prevent pale inner halos.
-        return 1.0f / ( 1.0f + max( lum - 0.35f, 0.0f ) * 0.45f );
+        // Gently tame extreme sun glare while allowing distant blurred mountain edges to feather into sky.
+        return 1.0f / ( 1.0f + max( lum - 0.55f, 0.0f ) * 0.25f );
     }
     // Karis inverse-luminance damping prevents 1-2 px distant waterfall highlights from overpowering dark foliage.
     return 1.0f / ( 1.0f + max( lum - 0.22f, 0.0f ) * 1.35f );
@@ -94,6 +94,7 @@ float4 DoFSkySpill( Texture2D sceneTex, Texture2D depthTex, SamplerState ss, flo
 
     float3 colorAccum = 0.0f;
     float weightAccum = 0.0f;
+    float coverageAccum = 0.0f;
 
     [loop]
     for ( int i = 0; i < DOF_SKY_SPILL_SAMPLES; i++ )
@@ -106,15 +107,15 @@ float4 DoFSkySpill( Texture2D sceneTex, Texture2D depthTex, SamplerState ss, flo
 
         float sampleLinear = CameraDistanceFromDepth( sampleDepth, sampleUV );
         float sampleCoC = ComputeCoC( sampleLinear, focusDepth, sampleUV );
-        if ( sampleCoC <= 0.02f )
+        if ( sampleCoC <= 0.05f )
             continue;
 
         float reachPx = max( min( sampleCoC * DoF_BokehRadius, DoF_MaxBlur ), 1.0f );
         float dist = length( offsetPx );
         // Smooth wide falloff prevents 2x2 stair-stepped borders along mountain and tree silhouettes.
-        float edgeWidth = max( reachPx * 0.70f, 2.2f );
+        float edgeWidth = max( reachPx * 0.85f, 2.5f );
         float reach = smoothstep( reachPx + 0.5f, max( reachPx - edgeWidth, 0.0f ), dist );
-        float edgeWeight = smoothstep( 0.02f, 0.30f, sampleCoC );
+        float edgeWeight = smoothstep( 0.08f, 0.35f, sampleCoC );
         float reachAreaScale = min( ( searchPx * searchPx ) / max( reachPx * reachPx, 4.0f ), 5.5f );
         float weight = reach * sampleCoC * edgeWeight * reachAreaScale;
         if ( weight <= 1e-4f )
@@ -124,10 +125,12 @@ float4 DoFSkySpill( Texture2D sceneTex, Texture2D depthTex, SamplerState ss, flo
         float lumWeight = ComputeDoFBokehWeightBoost( sampleColor, false );
         colorAccum += sampleColor * ( weight * lumWeight );
         weightAccum += weight * lumWeight;
+        coverageAccum += weight;
     }
 
-    float rawCoverage = saturate( weightAccum / ( float(DOF_SKY_SPILL_SAMPLES) * 1.15f ) );
-    float coverage = rawCoverage * rawCoverage * ( 3.0f - 2.0f * rawCoverage );
+    // Decouple spill opacity from Karis luminance damping so blurred distant ridges melt naturally into the sky.
+    float rawCoverage = saturate( ( coverageAccum / float(DOF_SKY_SPILL_SAMPLES) ) * 1.60f );
+    float coverage = rawCoverage * rawCoverage * ( 3.0f - 2.0f * rawCoverage ) * 0.58f;
     float3 color = weightAccum > 1e-4f ? ( colorAccum / weightAccum ) : skyColor;
     return float4( color, DOF_SKY_ALPHA_BASE + coverage );
 }

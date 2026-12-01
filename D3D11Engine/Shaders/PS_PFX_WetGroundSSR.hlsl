@@ -550,14 +550,20 @@ bool SamplePuddleRingContinuity(
     if (!TryLoadGroundSamplePosition(sampleUV, wsPosition, outSamplePos))
         return false;
 
+    float2 viewportSize = 1.0f / max(WG_InvResolution, float2(1e-6f, 1e-6f));
+    int2 samplePixel = clamp(int2(sampleUV * viewportSize), int2(0, 0), max(int2(viewportSize) - 1, int2(0, 0)));
+    float3 sampleNormal = DecodeWorldNormalPixel(samplePixel);
+
     float3 delta = outSamplePos - wsPosition;
     float tangentDistance = length(delta - geometricNormal * dot(delta, geometricNormal));
     float planeDeviation = abs(dot(delta, geometricNormal));
     float heightSlope = abs(delta.y) / max(length(delta.xz), 4.0f);
-    float failStart = max(minDevTolerance, tangentDistance * 0.10f) + cameraDistance * distToleranceScale;
-    float failEnd = max(failStart * 2.0f, tangentDistance * 0.22f + minEndOffset);
+    float failStart = max(minDevTolerance, tangentDistance * 0.06f) + cameraDistance * distToleranceScale;
+    float failEnd = max(failStart * 1.95f, tangentDistance * 0.14f + minEndOffset);
+    float normalSlopeCont = smoothstep(0.78f, 0.90f, sampleNormal.y);
     continuity = (1.0f - smoothstep(failStart, failEnd, planeDeviation))
-        * (1.0f - smoothstep(0.22f, 0.34f, heightSlope));
+        * (1.0f - smoothstep(0.13f, 0.24f, heightSlope))
+        * normalSlopeCont;
     return true;
 }
 
@@ -569,10 +575,10 @@ void CalculatePuddleSurfaceContinuity(
     out float surfaceSupport,
     out float boundaryMask)
 {
-    // Project a world-scaled search buffer (~25-70 cm) into screen UVs so abrupt Gothic 2
-    // polygon creases (e.g. 0 -> 20 deg) fade out organically before the visible seam.
-    float outerPixels = clamp(15000.0f / max(cameraDistance, 120.0f), 16.0f, 124.0f);
-    float innerPixels = clamp(outerPixels * 0.44f, 7.0f, 54.0f);
+    // Project a generous world-scaled search buffer (~40-105 cm) into screen UVs so Gothic 2
+    // polygon creases fade puddles out well before the visible terrain fold.
+    float outerPixels = clamp(24000.0f / max(cameraDistance, 120.0f), 22.0f, 168.0f);
+    float innerPixels = clamp(outerPixels * 0.48f, 10.0f, 76.0f);
     float2 outerOffset = WG_InvResolution * outerPixels;
     float2 innerOffset = WG_InvResolution * innerPixels;
 
@@ -588,7 +594,7 @@ void CalculatePuddleSurfaceContinuity(
         float2(-0.70710678f, -0.70710678f)
     };
 
-    float slopeEligibility = smoothstep(0.952f, 0.992f, geometricNormal.y);
+    float slopeEligibility = smoothstep(0.955f, 0.994f, geometricNormal.y);
     float innerMin1 = 1.0f;
     float innerMin2 = 1.0f;
     float outerMin1 = 1.0f;
@@ -603,7 +609,7 @@ void CalculatePuddleSurfaceContinuity(
         float innerCont = 1.0f;
         bool hasInner = SamplePuddleRingContinuity(
             uv + directions[sampleIndex] * innerOffset,
-            wsPosition, geometricNormal, cameraDistance, 1.8f, 0.0005f, 2.0f, innerPos, innerCont);
+            wsPosition, geometricNormal, cameraDistance, 1.5f, 0.00045f, 1.8f, innerPos, innerCont);
         if (hasInner)
         {
             innerSum += innerCont;
@@ -615,16 +621,16 @@ void CalculatePuddleSurfaceContinuity(
         float outerCont = 1.0f;
         bool hasOuter = SamplePuddleRingContinuity(
             uv + directions[sampleIndex] * outerOffset,
-            wsPosition, geometricNormal, cameraDistance, 2.2f, 0.0006f, 2.4f, outerPos, outerCont);
+            wsPosition, geometricNormal, cameraDistance, 1.8f, 0.00055f, 2.2f, outerPos, outerCont);
         if (hasOuter)
         {
             if (hasInner)
             {
-                // Measure pure segment slope between inner and outer samples so abrupt ~18-22 deg
-                // embankments fade cleanly across the outer buffer before reaching the seam.
+                // Measure pure segment slope between inner and outer samples so abrupt embankment
+                // creases fade cleanly across the outer buffer before reaching the seam.
                 float3 segmentDelta = outerPos - innerPos;
                 float segmentSlope = abs(segmentDelta.y) / max(length(segmentDelta.xz), 3.0f);
-                outerCont *= 1.0f - smoothstep(0.22f, 0.34f, segmentSlope);
+                outerCont *= 1.0f - smoothstep(0.13f, 0.23f, segmentSlope);
             }
             UpdateLowestTwo(outerCont, outerMin1, outerMin2);
         }
@@ -636,8 +642,9 @@ void CalculatePuddleSurfaceContinuity(
     float outerEdge = outerMin1 * 0.45f + outerMin2 * 0.55f;
 
     surfaceSupport = (innerCount > 0.5f) ? saturate(innerSum / innerCount) : 1.0f;
-    float outerFade = smoothstep(0.04f, 0.94f, outerEdge);
-    float innerFade = smoothstep(0.08f, 0.90f, innerEdge);
+    float outerFade = smoothstep(0.10f, 0.96f, outerEdge);
+    outerFade *= lerp(0.55f, 1.0f, outerFade);
+    float innerFade = smoothstep(0.12f, 0.94f, innerEdge);
     boundaryMask = saturate(slopeEligibility * outerFade * innerFade);
 }
 
@@ -1194,8 +1201,8 @@ PS_OUTPUT PSMain(PS_INPUT input)
                 puddleBoundaryMask);
             puddleEdgeNoise = PuddleValueNoise(wsPosition.xz * 0.0185f + float2(19.3f, 67.1f)) - 0.5f;
             float organicBoundary = ApplyOrganicTransitionEdge(
-                puddleBoundaryMask, puddleEdgeNoise, 0.36f, 0.18f, 0.90f);
-            float puddleSupportFade = lerp(0.18f, 1.0f, smoothstep(0.08f, 0.92f, puddleSurfaceSupport));
+                puddleBoundaryMask, puddleEdgeNoise, 0.42f, 0.14f, 0.86f);
+            float puddleSupportFade = smoothstep(0.04f, 0.92f, puddleSurfaceSupport);
             puddleMask = saturate(rawPuddleMask
                 * puddleSupportFade
                 * organicBoundary
@@ -1248,11 +1255,11 @@ PS_OUTPUT PSMain(PS_INPUT input)
     float ringVisibility = saturate(impactRing) * rainImpactVisibility * rainSurfaceResponse * wetGroundRainImpactsStrength;
     float centralImpactVisibility = saturate(impactPulse) * rainImpactVisibility * rainSurfaceResponse * wetGroundRainImpactsStrength;
     float3 viewRay = normalize(wsPosition - WG_CameraPosition);
-    float puddleTransitionMask = smoothstep(0.002f, 0.42f, puddleWetMask);
-    float puddleInteriorMask = smoothstep(0.12f, 0.88f, puddleWetMask);
-    float slopeWaterFeather = lerp(0.012f, 0.022f, saturate(pixelCameraDist / 3500.0f));
+    float puddleTransitionMask = smoothstep(0.015f, 0.52f, puddleWetMask);
+    float puddleInteriorMask = smoothstep(0.14f, 0.90f, puddleWetMask);
+    float slopeWaterFeather = lerp(0.014f, 0.024f, saturate(pixelCameraDist / 3500.0f));
     float slopeWaterFade = smoothstep(
-        0.950f - slopeWaterFeather, 0.992f, puddleGeometricWSNormal.y)
+        0.955f - slopeWaterFeather, 0.994f, puddleGeometricWSNormal.y)
         * puddleGeometryValidity;
     slopeWaterFade = slopeWaterFade * slopeWaterFade * (3.0f - 2.0f * slopeWaterFade);
     float puddleWaterMask = puddleTransitionMask * slopeWaterFade;

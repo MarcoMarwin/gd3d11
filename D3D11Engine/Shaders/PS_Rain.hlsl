@@ -280,14 +280,23 @@ PS_OUTPUT PSMain( PS_INPUT Input )
 	
 	float4 directionalLight;
 	float3 lightPos = normalize(float3(0.333f,0.433f,0.333f)) * 10000.0f;
-    rainResponse(Input, lightPos, globalLighting * Input.vDiffuse.a, float3(1.0,1.0,1.0), AR_CameraPosition - Input.vWorldPosition, false, directionalLight);
+#ifdef SNOW_FEATURE
+	float3 dropLightColor = float3(1.0, 1.0, 1.0);
+#else
+	// Overcast ambient tint keeps raindrops naturally diffused instead of stark white streaks.
+	float3 dropLightColor = float3(0.72f, 0.76f, 0.82f);
+#endif
+    rainResponse(Input, lightPos, globalLighting * Input.vDiffuse.a, dropLightColor, AR_CameraPosition - Input.vWorldPosition, false, directionalLight);
 
 #ifndef SNOW_FEATURE
 	float sunHeight = normalize(AR_LightPosition - AR_CameraPosition).y;
 	float nightRainBlend = smoothstep(0.0f, 1.0f, saturate(-sunHeight * 4.0f));
-	float verticalFade = smoothstep(0.0f, 0.18f, Input.vTexcoord.y)
-		* (1.0f - smoothstep(0.82f, 1.0f, Input.vTexcoord.y));
-	directionalLight.w *= lerp(1.0f, 0.62f, nightRainBlend) * verticalFade;
+	float horizontalFade = smoothstep(0.0f, 0.30f, Input.vTexcoord.x)
+		* (1.0f - smoothstep(0.70f, 1.0f, Input.vTexcoord.x));
+	float verticalFade = smoothstep(0.0f, 0.28f, Input.vTexcoord.y)
+		* (1.0f - smoothstep(0.72f, 1.0f, Input.vTexcoord.y));
+	directionalLight.rgb *= lerp(1.0f, 0.80f, nightRainBlend);
+	directionalLight.w *= 0.72f * lerp(1.0f, 0.56f, nightRainBlend) * horizontalFade * verticalFade;
 #endif
 	
 	//float tx = TX_RainTextureArray.Sample(SS_Anisotropic, float3(Input.vTexcoord, 0)).r;
@@ -304,10 +313,9 @@ PS_OUTPUT PSMain( PS_INPUT Input )
     const float fsr3Rain = saturate(AR_Pad1.y);
     const float postUpscaleRain = AR_Pad1.z > 0.0f ? 1.0f : 0.0f;
 #ifndef SNOW_FEATURE
-    directionalLight.rgb = pow(saturate(directionalLight.rgb), lerp(1.0f, 0.72f, postUpscaleRain));
-    directionalLight.w *= lerp(1.0f, 1.28f, postUpscaleRain);
+    directionalLight.w *= lerp(1.0f, 1.10f, postUpscaleRain);
 #endif
-    directionalLight.w = saturate(directionalLight.w * lerp(1.0f, 1.45f, fsr3Rain));
+    directionalLight.w = saturate(directionalLight.w * lerp(1.0f, 1.18f, fsr3Rain));
     output.color = directionalLight;
     float rainReactive = min(saturate(directionalLight.w * lerp(1.0f, 6.0f, fsr3Rain)), 0.95f);
     output.reactiveMask = float4(rainReactive, rainReactive, rainReactive, rainReactive);

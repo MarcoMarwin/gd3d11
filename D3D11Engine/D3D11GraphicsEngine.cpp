@@ -1684,7 +1684,7 @@ XRESULT D3D11GraphicsEngine::Init() {
         };
 
         m_SupportsR16F_UAV = checkUavSupport( DXGI_FORMAT_R16G16B16A16_FLOAT, false );
-        m_SupportsTypedUAVLoadR16F = checkUavSupport( DXGI_FORMAT_R16G16B16A16_FLOAT, true );
+        const bool supportsTypedUAVLoadR16F = checkUavSupport( DXGI_FORMAT_R16G16B16A16_FLOAT, true );
 
         UINT r11FormatSupport = 0;
         const HRESULT supportResult = Device->CheckFormatSupport(
@@ -1696,7 +1696,7 @@ XRESULT D3D11GraphicsEngine::Init() {
                 : 0 );
         m_CompressedBackBufferSupported = SUCCEEDED( supportResult )
             && (r11FormatSupport & requiredSupport) == requiredSupport;
-        m_SupportsTypedUAVLoadR11G11B10F = checkUavSupport( DXGI_FORMAT_R11G11B10_FLOAT, true );
+        const bool supportsTypedUAVLoadR11G11B10F = checkUavSupport( DXGI_FORMAT_R11G11B10_FLOAT, true );
 
         auto& settings = Engine::GAPI->GetRendererState().RendererSettings;
         if ( settings.CompressBackBuffer && !m_CompressedBackBufferSupported ) {
@@ -1709,8 +1709,8 @@ XRESULT D3D11GraphicsEngine::Init() {
 
         const DXGI_FORMAT activeBackBufferFmt = GetBackBufferFormat();
         m_SupportsTiledDeferredUAVLoad = ( activeBackBufferFmt == DXGI_FORMAT_R11G11B10_FLOAT )
-            ? m_SupportsTypedUAVLoadR11G11B10F
-            : m_SupportsTypedUAVLoadR16F;
+            ? supportsTypedUAVLoadR11G11B10F
+            : supportsTypedUAVLoadR16F;
     }
     FetchDisplayModeList();
 
@@ -4250,7 +4250,7 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
     if ( !FeatureLevel10Compatibility && !useStructuredBones ) {
         VS_ExConstantBuffer_SkeletalBoneRange range = {};
         boneRangeCb.Update( &range ).Bind();
-        return XR_FAILED;
+        return;
     }
 
     if ( useStructuredBones ) {
@@ -4264,7 +4264,7 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
             || ( !useLayeredShadowPath && ( !prevBuffer || !prevBuffer->GetShaderResourceView().Get() ) ) ) {
             VS_ExConstantBuffer_SkeletalBoneRange range = {};
             boneRangeCb.Update( &range ).Bind();
-            return XR_FAILED;
+            return;
         } else {
             ActiveVS->BindResource( "BoneTransforms", currentBuffer->GetShaderResourceView().Get() );
             if ( !useLayeredShadowPath ) {

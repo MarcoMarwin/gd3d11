@@ -1,3 +1,12 @@
+## Build 314 (Korrekturpush)
+- **Korrekturpush nach fehlgeschlagenem GitHub-Build (`Release_G1_AVX2` aus Build 313) (`D3D11Effect.cpp`, `D3D11GraphicsEngine.cpp`):**
+  - `D3D11Effect::DrawRain_CS`: fehlerhafte Prüfungen auf `streamOutGS` und `particleAdvanceVS` durch `advanceRainCS` ersetzt.
+  - `D3D11GraphicsEngine::Init`: fehlende lokale `const bool`-Deklarationen `supportsTypedUAVLoadR16F` und `supportsTypedUAVLoadR11G11B10F` für `m_SupportsTiledDeferredUAVLoad` korrigiert.
+  - `D3D11GraphicsEngine::DrawSkeletalMeshVobs`: fehlerhafte `return XR_FAILED;` in der `void`-Funktion auf `return;` geändert.
+- **Im Arbeitsbuild 314 enthaltene Feinanpassungen (`PS_PFX_WetGroundSSR.hlsl`, `PS_Rain.hlsl`, `DoFSky.h`, `blobs/Textures/Materials.json`):**
+  - Pfützen-Übergänge vor schrägem Gelände durch größeren Suchpuffer, frühere Steigungsschwellen und Nachbar-Normalenprüfung geglättet; Regentropfen diffuser und bewölkungsgerechter abgestimmt; `DoFSkySpill` für weichere Sky-Übergänge an unscharfen fernen Bergen entkoppelt.
+  - `Materials.json`: 37 Unstimmigkeiten korrigiert (u. a. `OCODPAXGRAS`-Metallfehler, `wetGroundSSRStrength = 0.0` auf Eis-/Schnee-/Sandflächen, `0.4` auf Dunkelwaldwegen, matterer Specular auf Seilen, Felsen, Betten und Dächern).
+
 ## Build 313
 - **Light Shafts, LowClouds-Interaktion & Dämmerungs-Himmel (`AtmosphericScattering.h`, `DepthReconstruction.h`, `CS_PFX_GodRayZoom.hlsl`, `CS_PFX_GodRayMask.hlsl`, `PS_PFX_GodRayMask.hlsl`, `PS_PFX_LowCloudComposite.hlsl`, `PS_PFX_LowClouds.hlsl`, `PS_PFX_Composition.hlsl`, `D3D11PFX_GodRays.cpp`):**
   - LowClouds dämpfen direktes Sonnenlicht und die Sonnen-Corona kontrolliert über gedeckelte `effectiveCloudAlpha`-Werte und `GR_ComputeCloudTransmission` (Boden `0.66f`), statt die Sonne komplett zu verdecken oder Light Shafts auszulöschen.

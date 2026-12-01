@@ -1079,7 +1079,7 @@
             "specularPower": 15,
             "normalmapStrength": 1.0,
             "displacementFactor": 0.0,
-            "wetGroundSSRStrength": 0.1
+            "wetGroundSSRStrength": 0.0
         },
         "EMBERSPITE30033": {
             "specularIntensity": 0.05,
@@ -1772,7 +1772,7 @@
             "specularPower": 10,
             "normalmapStrength": 1.0,
             "displacementFactor": 0.0,
-            "wetGroundSSRStrength": 0.1
+            "wetGroundSSRStrength": 0.0
         },
         "GOLD": {
             "specularIntensity": 0.05,
@@ -1919,7 +1919,7 @@
             "specularPower": 15,
             "normalmapStrength": 1.0,
             "displacementFactor": 0.0,
-            "wetGroundSSRStrength": 0.1
+            "wetGroundSSRStrength": 0.0
         },
         "GR_NATURE_SMALL_STREAM_01": {
             "specularIntensity": 0.05,
@@ -6332,8 +6332,8 @@
             "wetGroundSSRStrength": 0.1
         },
         "nw_city_hafen_giebel_01": {
-            "specularIntensity": 0.25,
-            "specularPower": 60,
+            "specularIntensity": 0.06,
+            "specularPower": 18,
             "normalmapStrength": 1,
             "displacementFactor": 0,
             "wetGroundSSRStrength": 0.1
@@ -6486,57 +6486,57 @@
             "wetGroundSSRStrength": 0.1
         },
         "nw_city_roof_01": {
-            "specularIntensity": 0.25,
-            "specularPower": 60,
+            "specularIntensity": 0.06,
+            "specularPower": 18,
             "normalmapStrength": 2.0,
             "displacementFactor": 0,
             "wetGroundSSRStrength": 0.1
         },
         "NW_CITY_ROOF_02": {
-            "specularIntensity": 0.25,
-            "specularPower": 60,
+            "specularIntensity": 0.06,
+            "specularPower": 18,
             "normalmapStrength": 1.0,
             "displacementFactor": 0.0,
             "wetGroundSSRStrength": 0.1
         },
         "NW_CITY_ROOF_03": {
-            "specularIntensity": 0.25,
-            "specularPower": 60,
+            "specularIntensity": 0.06,
+            "specularPower": 18,
             "normalmapStrength": 1.0,
             "displacementFactor": 0.0,
             "wetGroundSSRStrength": 0.1
         },
         "nw_city_roof_04": {
-            "specularIntensity": 0.25,
-            "specularPower": 60,
+            "specularIntensity": 0.06,
+            "specularPower": 18,
             "normalmapStrength": 2.0,
             "displacementFactor": 0,
             "wetGroundSSRStrength": 0.1
         },
         "nw_city_roof_05": {
-            "specularIntensity": 0.25,
-            "specularPower": 60,
+            "specularIntensity": 0.06,
+            "specularPower": 18,
             "normalmapStrength": 1,
             "displacementFactor": 0,
             "wetGroundSSRStrength": 0.1
         },
         "nw_city_roof_inside_01": {
-            "specularIntensity": 0.25,
-            "specularPower": 60,
+            "specularIntensity": 0.06,
+            "specularPower": 18,
             "normalmapStrength": 1,
             "displacementFactor": 0,
             "wetGroundSSRStrength": 0.1
         },
         "nw_city_rope_01": {
-            "specularIntensity": 0.25,
-            "specularPower": 60,
+            "specularIntensity": 0.05,
+            "specularPower": 15,
             "normalmapStrength": 1,
             "displacementFactor": 0,
             "wetGroundSSRStrength": 0.1
         },
         "NW_CITY_ROPE_02": {
-            "specularIntensity": 0.25,
-            "specularPower": 60,
+            "specularIntensity": 0.05,
+            "specularPower": 15,
             "normalmapStrength": 1.0,
             "displacementFactor": 0.0,
             "wetGroundSSRStrength": 0.1
@@ -6661,8 +6661,8 @@
             "wetGroundSSRStrength": 0.1
         },
         "nw_city_templestarroof_01": {
-            "specularIntensity": 0.25,
-            "specularPower": 60,
+            "specularIntensity": 0.06,
+            "specularPower": 18,
             "normalmapStrength": 1,
             "displacementFactor": 0,
             "wetGroundSSRStrength": 0.1
@@ -7970,8 +7970,8 @@
             "wetGroundSSRStrength": 0.4
         },
         "nw_monastery_roof_04": {
-            "specularIntensity": 0.25,
-            "specularPower": 60,
+            "specularIntensity": 0.06,
+            "specularPower": 18,
             "normalmapStrength": 2,
             "displacementFactor": 0,
             "wetGroundSSRStrength": 0.1
@@ -8681,42 +8681,42 @@
             "specularPower": 15,
             "normalmapStrength": 1,
             "displacementFactor": 0,
-            "wetGroundSSRStrength": 0.1
+            "wetGroundSSRStrength": 0.4
         },
         "nw_nature_darkwood_path_06_end": {
             "specularIntensity": 0.05,
             "specularPower": 15,
             "normalmapStrength": 1,
             "displacementFactor": 0.0,
-            "wetGroundSSRStrength": 0.1
+            "wetGroundSSRStrength": 0.4
         },
         "nw_nature_darkwood_path_07": {
             "specularIntensity": 0.05,
             "specularPower": 15,
             "normalmapStrength": 0.95,
             "displacementFactor": 0,
-            "wetGroundSSRStrength": 0.1
+            "wetGroundSSRStrength": 0.4
         },
         "nw_nature_darkwood_path_6_7_trans": {
             "specularIntensity": 0.05,
             "specularPower": 15,
             "normalmapStrength": 1,
             "displacementFactor": 0,
-            "wetGroundSSRStrength": 0.1
+            "wetGroundSSRStrength": 0.4
         },
         "nw_nature_darkwood_path_cross_01": {
             "specularIntensity": 0.05,
             "specularPower": 15,
             "normalmapStrength": 1,
             "displacementFactor": 0,
-            "wetGroundSSRStrength": 0.1
+            "wetGroundSSRStrength": 0.4
         },
         "nw_nature_darkwood_path_end_01": {
             "specularIntensity": 0.05,
             "specularPower": 15,
             "normalmapStrength": 1,
             "displacementFactor": 0.0,
-            "wetGroundSSRStrength": 0.1
+            "wetGroundSSRStrength": 0.4
         },
         "NW_NATURE_DARKWOOD_SMALL_STREAM_01": {
             "specularIntensity": 0.05,
@@ -9087,7 +9087,7 @@
             "specularPower": 15,
             "normalmapStrength": 1.4,
             "displacementFactor": 0,
-            "wetGroundSSRStrength": 0.1
+            "wetGroundSSRStrength": 0.0
         },
         "nw_nature_seestrand_trans_boden_01": {
             "specularIntensity": 0.05,
@@ -11827,57 +11827,57 @@
             "wetGroundSSRStrength": 0.1
         },
         "obj_city_bednormal_01": {
-            "specularIntensity": 0.25,
-            "specularPower": 60,
+            "specularIntensity": 0.04,
+            "specularPower": 15,
             "normalmapStrength": 1,
             "displacementFactor": 0.0,
             "wetGroundSSRStrength": 0.1
         },
         "OBJ_CITY_BEDOUTDOOR_01": {
-            "specularIntensity": 0.25,
-            "specularPower": 60,
+            "specularIntensity": 0.04,
+            "specularPower": 15,
             "normalmapStrength": 1.0,
             "displacementFactor": 0.0,
             "wetGroundSSRStrength": 0.1
         },
         "obj_city_boulderbig_01": {
-            "specularIntensity": 0.25,
-            "specularPower": 60,
+            "specularIntensity": 0.05,
+            "specularPower": 15,
             "normalmapStrength": 1,
             "displacementFactor": 0.0,
             "wetGroundSSRStrength": 0.1
         },
         "obj_city_boulderbig_02": {
-            "specularIntensity": 0.25,
-            "specularPower": 60,
+            "specularIntensity": 0.05,
+            "specularPower": 15,
             "normalmapStrength": 1,
             "displacementFactor": 0.0,
             "wetGroundSSRStrength": 0.1
         },
         "obj_city_boulderbig_03": {
-            "specularIntensity": 0.25,
-            "specularPower": 60,
+            "specularIntensity": 0.05,
+            "specularPower": 15,
             "normalmapStrength": 1,
             "displacementFactor": 0.0,
             "wetGroundSSRStrength": 0.1
         },
         "OBJ_CITY_BOULDERBIG_04": {
-            "specularIntensity": 0.25,
-            "specularPower": 60,
+            "specularIntensity": 0.05,
+            "specularPower": 15,
             "normalmapStrength": 1.0,
             "displacementFactor": 0.0,
             "wetGroundSSRStrength": 0.1
         },
         "OBJ_CITY_BOULDERBIG_05": {
-            "specularIntensity": 0.25,
-            "specularPower": 60,
+            "specularIntensity": 0.05,
+            "specularPower": 15,
             "normalmapStrength": 1.0,
             "displacementFactor": 0.0,
             "wetGroundSSRStrength": 0.1
         },
         "obj_city_boulderpoor_01": {
-            "specularIntensity": 0.25,
-            "specularPower": 60,
+            "specularIntensity": 0.05,
+            "specularPower": 15,
             "normalmapStrength": 1,
             "displacementFactor": 0.0,
             "wetGroundSSRStrength": 0.1
@@ -11939,15 +11939,15 @@
             "wetGroundSSRStrength": 0.1
         },
         "OBJ_CITY_FLOWERPOT_01": {
-            "specularIntensity": 0.25,
-            "specularPower": 60,
+            "specularIntensity": 0.05,
+            "specularPower": 15,
             "normalmapStrength": 1.0,
             "displacementFactor": 0.0,
             "wetGroundSSRStrength": 0.1
         },
         "obj_city_gallow_01": {
-            "specularIntensity": 0.25,
-            "specularPower": 60,
+            "specularIntensity": 0.05,
+            "specularPower": 15,
             "normalmapStrength": 1,
             "displacementFactor": 0.0,
             "wetGroundSSRStrength": 0.1
@@ -12401,8 +12401,8 @@
             "wetGroundSSRStrength": 0.1
         },
         "OCODPAXGRAS": {
-            "specularIntensity": 0.45,
-            "specularPower": 120,
+            "specularIntensity": 0.05,
+            "specularPower": 15,
             "normalmapStrength": 1.0,
             "displacementFactor": 0.0,
             "wetGroundSSRStrength": 0.1
@@ -14918,7 +14918,7 @@
             "specularPower": 15,
             "normalmapStrength": 1.1,
             "displacementFactor": 0.0,
-            "wetGroundSSRStrength": 0.1
+            "wetGroundSSRStrength": 0.0
         },
         "ow_icedragon_housewall_01": {
             "specularIntensity": 0.05,
@@ -15205,21 +15205,21 @@
             "specularPower": 15,
             "normalmapStrength": 1.0,
             "displacementFactor": 0.0,
-            "wetGroundSSRStrength": 0.1
+            "wetGroundSSRStrength": 0.0
         },
         "OW_NEW_DRAGON_ICE_ROCK02": {
             "specularIntensity": 0.05,
             "specularPower": 15,
             "normalmapStrength": 1.0,
             "displacementFactor": 0.0,
-            "wetGroundSSRStrength": 0.1
+            "wetGroundSSRStrength": 0.0
         },
         "OW_NEW_DRAGON_ICE_WALL01": {
             "specularIntensity": 0.05,
             "specularPower": 15,
             "normalmapStrength": 1.0,
             "displacementFactor": 0.0,
-            "wetGroundSSRStrength": 0.1
+            "wetGroundSSRStrength": 0.0
         },
         "OW_OLD_GRASS": {
             "specularIntensity": 0.04,
@@ -16185,7 +16185,7 @@
             "specularPower": 15,
             "normalmapStrength": 1.0,
             "displacementFactor": 0.0,
-            "wetGroundSSRStrength": 0.1
+            "wetGroundSSRStrength": 0.0
         },
         "OWODFLTRGRASSDAUNDERWATER01": {
             "specularIntensity": 0.02,

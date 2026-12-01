@@ -365,8 +365,7 @@ XRESULT D3D11Effect::DrawRain_CS( bool outputResolution, bool useRainExclusionMa
     const bool isSnow = Engine::GAPI->IsSnowWeather();
 
     auto rainPS = e->GetShaderManager().GetPShader( isSnow ? PShaderID::PS_Rain_Snow : PShaderID::PS_Rain );
-    if ( !streamOutGS || !streamOutGS->GetShader().Get()
-        || !particleAdvanceVS || !particleAdvanceVS->GetShader().Get()
+    if ( !advanceRainCS || !advanceRainCS->GetShader().Get()
         || !particleVS || !particleVS->GetShader().Get()
         || !rainPS || !rainPS->GetShader().Get() ) {
         return XR_FAILED;
