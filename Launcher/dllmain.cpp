@@ -218,10 +218,12 @@ bool CheckFileExists( const char* fileName ) {
     return true;
 }
 
-void CheckLibraryExists( const char* filePath, const char* fileName ) {
-    if ( !CheckFileExists( (std::string( filePath ) + "\\" + fileName).c_str() ) ) {
-        MessageBoxA( nullptr, (std::string( "GD3D11 Renderer couldn't be loaded.\nUnable to load DLL '" ) + fileName + "'. The specified module could not be found.").c_str(), "Gothic GD3D11", MB_ICONERROR);
+HMODULE LoadBinLibrary( const std::string& dllPath ) {
+    HMODULE mod = LoadLibraryExA( dllPath.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH );
+    if ( !mod ) {
+        mod = LoadLibraryA( dllPath.c_str() );
     }
+    return mod;
 }
 
 BOOL APIENTRY DllMain( HINSTANCE hInst, DWORD reason, LPVOID ) {
@@ -319,7 +321,6 @@ BOOL APIENTRY DllMain( HINSTANCE hInst, DWORD reason, LPVOID ) {
         GetModuleFileNameA( GetModuleHandleA( nullptr ), executablePath, sizeof( executablePath ) );
         PathRemoveFileSpecA( executablePath );
 
-        CheckLibraryExists( executablePath, "assimp-vc143-mt.dll" );
         ddraw.dll = nullptr;
 
         std::string dllPath;
@@ -328,15 +329,15 @@ BOOL APIENTRY DllMain( HINSTANCE hInst, DWORD reason, LPVOID ) {
         if ( it != dllBinFiles.end() ) {
             if ( haveAVX2 && !ddraw.dll ) {
                 dllPath = std::string( executablePath ) + it->second + "_avx2.dll";
-                ddraw.dll = LoadLibraryA( dllPath.c_str() );
+                ddraw.dll = LoadBinLibrary( dllPath );
             }
             if ( haveAVX && !ddraw.dll ) {
                 dllPath = std::string( executablePath ) + it->second + "_avx.dll";
-                ddraw.dll = LoadLibraryA( dllPath.c_str() );
+                ddraw.dll = LoadBinLibrary( dllPath );
             }
             if ( !ddraw.dll ) {
                 dllPath = std::string( executablePath ) + it->second + ".dll";
-                ddraw.dll = LoadLibraryA( dllPath.c_str() );
+                ddraw.dll = LoadBinLibrary( dllPath );
             }
         } else {
             if ( baseAddr != 0x400000 ) {

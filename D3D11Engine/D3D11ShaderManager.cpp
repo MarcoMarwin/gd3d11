@@ -12,6 +12,7 @@
 #include "ThreadPool.h"
 
 #include "D3D11GraphicsEngineBase.h"
+#include "RuntimeDllLoader.h"
 #include <d3dcompiler.h>
 #include "D3D11FileRelativeInclude.h"
 
@@ -63,6 +64,7 @@ HRESULT D3D11ShaderManager::CompileShaderFromFile( const CHAR* szFileName, LPCST
 }
 
 HRESULT D3D11ShaderManager::CompileShaderFromFile( const WCHAR* szFileName, LPCSTR szEntryPoint, LPCSTR szShaderModel, ID3DBlob** ppBlobOut, const std::vector<D3D_SHADER_MACRO>& makros ) {
+    EnsureD3DCompilerLoaded();
     HRESULT hr = S_OK;
 
     DWORD dwShaderFlags = D3DCOMPILE_ENABLE_STRICTNESS;
@@ -207,7 +209,7 @@ XRESULT D3D11ShaderManager::Init() {
     Shaders.push_back( ShaderInfo::make<PShaderID::PS_Simple_FF>( "PS_Simple.hlsl" )
         .with_macros( { { "USE_FFDATA", "1" } } ) );
     Shaders.push_back( ShaderInfo::make<PShaderID::PS_Simple_WorldCube>( "PS_Simple.hlsl" )
-        .with_macros( { { "USE_FFDATA", "1" }, { "WORLD_CUBEMAP_DIST", "1" } } ) );
+        .with_macros( { { "USE_FFDATA", "1" } } ) );
 
     Shaders.push_back( ShaderInfo::make<PShaderID::PS_Rain>( "PS_Rain.hlsl" ) );
 

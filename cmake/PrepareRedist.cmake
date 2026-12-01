@@ -210,11 +210,14 @@ file(COPY "${GD3D11_SOURCE_DIR}/D3D11Engine/Shaders/" DESTINATION "${_release_di
 file(COPY "${GD3D11_SOURCE_DIR}/blobs/Fonts/" DESTINATION "${_release_dir}/GD3D11/Fonts")
 file(COPY "${GD3D11_SOURCE_DIR}/blobs/Meshes/" DESTINATION "${_release_dir}/GD3D11/Meshes")
 file(COPY "${GD3D11_SOURCE_DIR}/blobs/Textures/" DESTINATION "${_release_dir}/GD3D11/Textures")
-file(COPY "${GD3D11_SOURCE_DIR}/blobs/libs/" DESTINATION "${_release_dir}")
+file(COPY "${GD3D11_SOURCE_DIR}/blobs/libs/" DESTINATION "${_bin_dir}")
 file(COPY_FILE "${GD3D11_SOURCE_DIR}/blobs/bin/wine-d2d1.dll" "${_bin_dir}/d2d1.dll" ONLY_IF_DIFFERENT)
 
 set(_expected_paths
   "${_bin_dir}/d2d1.dll"
+  "${_bin_dir}/d3dcompiler_47.dll"
+  "${_bin_dir}/ffx_backend_dx11_x86.dll"
+  "${_bin_dir}/ffx_fsr3upscaler_x86.dll"
 )
 
 foreach(_entry IN LISTS _matrix_entries)

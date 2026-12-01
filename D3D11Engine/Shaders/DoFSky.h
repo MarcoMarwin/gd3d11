@@ -6,7 +6,7 @@
 // Sky texels store alpha = DOF_SKY_ALPHA_BASE + spill coverage; geometry texels store their CoC (<= 1.0).
 static const float DOF_SKY_ALPHA_BASE = 2.0f;
 static const float DOF_SKY_ALPHA_MIN = 1.5f;
-static const int DOF_SKY_SPILL_SAMPLES = 20;
+static const int DOF_SKY_SPILL_SAMPLES = 32;
 
 float2 GetSpiralSample( int index, int count )
 {
@@ -74,6 +74,7 @@ float4 DoFSkySpill( Texture2D sceneTex, Texture2D depthTex, SamplerState ss, flo
     float3 skyColor, float focusDepth )
 {
     float searchPx = max( min( DoF_BokehRadius, DoF_MaxBlur ), 1.0f );
+    float phaseOffset = GetBokehPhaseOffset( ( uv / max( texelSize, 1e-6f ) ) * 0.5f );
 
     // Fast open-sky early-out: 8 cheap depth probes skip the full spiral on open sky texels far from geometry.
     static const float2 coarseDirs[8] = {
@@ -86,7 +87,7 @@ float4 DoFSkySpill( Texture2D sceneTex, Texture2D depthTex, SamplerState ss, flo
     [unroll]
     for ( int c = 0; c < 8; ++c )
     {
-        float d = depthTex.SampleLevel( ss, uv + coarseDirs[c] * (searchPx * 1.15f) * texelSize, 0 ).r;
+        float d = depthTex.SampleLevel( ss, uv + coarseDirs[c] * ( searchPx * 1.25f + 1.0f ) * texelSize, 0 ).r;
         maxCoarseDepth = max( maxCoarseDepth, d );
     }
     if ( maxCoarseDepth <= 1e-7f )
@@ -99,7 +100,7 @@ float4 DoFSkySpill( Texture2D sceneTex, Texture2D depthTex, SamplerState ss, flo
     [loop]
     for ( int i = 0; i < DOF_SKY_SPILL_SAMPLES; i++ )
     {
-        float2 offsetPx = GetSpiralSample( i, DOF_SKY_SPILL_SAMPLES ) * searchPx;
+        float2 offsetPx = GetRotatedSpiralSample( i, DOF_SKY_SPILL_SAMPLES, phaseOffset ) * searchPx;
         float2 sampleUV = uv + offsetPx * texelSize;
         float sampleDepth = depthTex.SampleLevel( ss, sampleUV, 0 ).r;
         if ( sampleDepth <= 1e-7f )
@@ -107,17 +108,15 @@ float4 DoFSkySpill( Texture2D sceneTex, Texture2D depthTex, SamplerState ss, flo
 
         float sampleLinear = CameraDistanceFromDepth( sampleDepth, sampleUV );
         float sampleCoC = ComputeCoC( sampleLinear, focusDepth, sampleUV );
-        if ( sampleCoC <= 0.05f )
+        if ( sampleCoC <= 0.01f )
             continue;
 
         float reachPx = max( min( sampleCoC * DoF_BokehRadius, DoF_MaxBlur ), 1.0f );
         float dist = length( offsetPx );
-        // Smooth wide falloff prevents 2x2 stair-stepped borders along mountain and tree silhouettes.
-        float edgeWidth = max( reachPx * 0.85f, 2.5f );
-        float reach = smoothstep( reachPx + 0.5f, max( reachPx - edgeWidth, 0.0f ), dist );
-        float edgeWeight = smoothstep( 0.08f, 0.35f, sampleCoC );
-        float reachAreaScale = min( ( searchPx * searchPx ) / max( reachPx * reachPx, 4.0f ), 5.5f );
-        float weight = reach * sampleCoC * edgeWeight * reachAreaScale;
+        // Match Kirides Monte-Carlo disk integration across reachPx while keeping a 1.5px soft rim.
+        float reach = smoothstep( reachPx + 0.5f, max( reachPx - 1.5f, 0.0f ), dist );
+        float reachAreaScale = min( ( searchPx * searchPx ) / max( reachPx * reachPx, 1.0f ), 16.0f );
+        float weight = reach * smoothstep( 0.0f, 1.0f, sampleCoC ) * reachAreaScale;
         if ( weight <= 1e-4f )
             continue;
 
@@ -128,9 +127,9 @@ float4 DoFSkySpill( Texture2D sceneTex, Texture2D depthTex, SamplerState ss, flo
         coverageAccum += weight;
     }
 
-    // Decouple spill opacity from Karis luminance damping so blurred distant ridges melt naturally into the sky.
-    float rawCoverage = saturate( ( coverageAccum / float(DOF_SKY_SPILL_SAMPLES) ) * 1.60f );
-    float coverage = rawCoverage * rawCoverage * ( 3.0f - 2.0f * rawCoverage ) * 0.58f;
+    // Preserve full physical silhouette spill (50% on a straight edge, tapering across blur radius)
+    // so distant mountain ridges and tree tops melt smoothly into the sharp sky.
+    float coverage = saturate( coverageAccum / float(DOF_SKY_SPILL_SAMPLES) );
     float3 color = weightAccum > 1e-4f ? ( colorAccum / weightAccum ) : skyColor;
     return float4( color, DOF_SKY_ALPHA_BASE + coverage );
 }
@@ -166,7 +165,7 @@ float4 DoFUpsampleBlur( Texture2D blurTex, SamplerState ss, float2 uv, bool skyP
 
     if ( skyPixel )
     {
-        float4 w = bilinear * lerp( smoothstep( 0.0f, 1.0f, saturate( a ) ) * 0.45f, a - DOF_SKY_ALPHA_BASE, isSky );
+        float4 w = bilinear * lerp( smoothstep( 0.0f, 1.0f, saturate( a ) ), a - DOF_SKY_ALPHA_BASE, isSky );
         float wSum = dot( w, 1.0f );
         if ( wSum <= 1e-4f )
             return float4( 0.0f, 0.0f, 0.0f, 0.0f );

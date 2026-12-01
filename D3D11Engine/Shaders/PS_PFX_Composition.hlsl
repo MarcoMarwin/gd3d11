@@ -282,6 +282,20 @@ float rainVeil = max(rainFogOpacity, effectiveRainVeilBase) * activeWeatherFog;
         float horizonFade = saturate( AC_LightPos.y / 0.08f );
         horizonFade = horizonFade * horizonFade * (3.0f - 2.0f * horizonFade);
         godrays *= horizonFade;
+
+        // When pre-composing TX_Scene for water reflections/refractions (CC_Pad.x > 0.5),
+        // exclude underwater/terrain pixels (avoiding phantom shafts refracted under water or on cliffs),
+        // keep sky shafts restrained, and softly damp wide off-axis sideways streaks.
+        if ( CC_Pad.x > 0.5f )
+        {
+            float prepassDepth = TX_Depth.Sample( SS_Linear, Input.vTexcoord ).r;
+            float prepassSkyMask = 1.0f - step( 0.00001f, prepassDepth );
+            float3 rayVS = VSPositionFromDepth( 0.0f, Input.vTexcoord );
+            float3 rayWS = normalize( mul( float4( rayVS, 1.0f ), HF_InvView ).xyz - HF_CameraPosition );
+            float3 sunDir = normalize( lerp( float3( -0.25f, 0.72f, 0.18f ), AC_LightPos, saturate( abs( AC_LightPos.y ) + 0.12f ) ) );
+            float sunCone = smoothstep( 0.15f, 0.85f, dot( rayWS, sunDir ) );
+            godrays *= prepassSkyMask * lerp( 0.16f, 0.36f, sunCone );
+        }
 #endif
         color.rgb += godrays;
         float godrayLuma = dot(max(godrays, 0.0f), float3(0.2126f, 0.7152f, 0.0722f));

@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" ToolsVersion="16.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="G2_Debug|Win32">
@@ -331,8 +331,7 @@
       <OptimizeReferences>true</OptimizeReferences>
       <ModuleDefinitionFile>ddraw.def</ModuleDefinitionFile>
       <ImageHasSafeExceptionHandlers>false</ImageHasSafeExceptionHandlers>
-      <DelayLoadDLLs>
-      </DelayLoadDLLs>
+      <DelayLoadDLLs>d3dcompiler_47.dll;ffx_backend_dx11_x86.dll;ffx_fsr3upscaler_x86.dll</DelayLoadDLLs>
       <AdditionalLibraryDirectories>
       </AdditionalLibraryDirectories>
       <LinkTimeCodeGeneration>UseLinkTimeCodeGeneration</LinkTimeCodeGeneration>
@@ -383,8 +382,7 @@ copy "$(OutDir)$(TargetName).pdb" "$(G2_SYSTEM_PATH)\ddraw.pdb"</Command>
       <OptimizeReferences>true</OptimizeReferences>
       <ModuleDefinitionFile>ddraw.def</ModuleDefinitionFile>
       <ImageHasSafeExceptionHandlers>false</ImageHasSafeExceptionHandlers>
-      <DelayLoadDLLs>
-      </DelayLoadDLLs>
+      <DelayLoadDLLs>d3dcompiler_47.dll;ffx_backend_dx11_x86.dll;ffx_fsr3upscaler_x86.dll</DelayLoadDLLs>
       <AdditionalLibraryDirectories>
       </AdditionalLibraryDirectories>
       <LinkTimeCodeGeneration>UseLinkTimeCodeGeneration</LinkTimeCodeGeneration>
@@ -430,8 +428,7 @@ copy "$(OutDir)$(TargetName).pdb" "$(G2_SYSTEM_PATH)\ddraw.pdb"</Command>
       <OptimizeReferences>true</OptimizeReferences>
       <ModuleDefinitionFile>ddraw.def</ModuleDefinitionFile>
       <ImageHasSafeExceptionHandlers>false</ImageHasSafeExceptionHandlers>
-      <DelayLoadDLLs>
-      </DelayLoadDLLs>
+      <DelayLoadDLLs>d3dcompiler_47.dll;ffx_backend_dx11_x86.dll;ffx_fsr3upscaler_x86.dll</DelayLoadDLLs>
       <AdditionalLibraryDirectories>
       </AdditionalLibraryDirectories>
       <LinkTimeCodeGeneration>UseLinkTimeCodeGeneration</LinkTimeCodeGeneration>
@@ -479,8 +476,7 @@ copy "$(OutDir)$(TargetName).pdb" "$(G2_SYSTEM_PATH)\ddraw.pdb"</Command>
       <OptimizeReferences>true</OptimizeReferences>
       <ModuleDefinitionFile>ddraw.def</ModuleDefinitionFile>
       <ImageHasSafeExceptionHandlers>false</ImageHasSafeExceptionHandlers>
-      <DelayLoadDLLs>
-      </DelayLoadDLLs>
+      <DelayLoadDLLs>d3dcompiler_47.dll;ffx_backend_dx11_x86.dll;ffx_fsr3upscaler_x86.dll</DelayLoadDLLs>
       <AdditionalLibraryDirectories>
       </AdditionalLibraryDirectories>
       <LinkTimeCodeGeneration>UseLinkTimeCodeGeneration</LinkTimeCodeGeneration>
@@ -530,8 +526,7 @@ copy "$(OutDir)$(TargetName).pdb" "$(G2_SYSTEM_PATH)\ddraw.pdb"</Command>
       <OptimizeReferences>true</OptimizeReferences>
       <ModuleDefinitionFile>ddraw.def</ModuleDefinitionFile>
       <ImageHasSafeExceptionHandlers>true</ImageHasSafeExceptionHandlers>
-      <DelayLoadDLLs>
-      </DelayLoadDLLs>
+      <DelayLoadDLLs>d3dcompiler_47.dll;ffx_backend_dx11_x86.dll;ffx_fsr3upscaler_x86.dll</DelayLoadDLLs>
       <AdditionalLibraryDirectories>
       </AdditionalLibraryDirectories>
       <LinkTimeCodeGeneration>UseLinkTimeCodeGeneration</LinkTimeCodeGeneration>
@@ -574,8 +569,7 @@ copy "$(OutDir)$(TargetName).pdb" "$(G2_SYSTEM_PATH)\ddraw.pdb"</Command>
       <OptimizeReferences>true</OptimizeReferences>
       <ModuleDefinitionFile>ddraw.def</ModuleDefinitionFile>
       <ImageHasSafeExceptionHandlers>false</ImageHasSafeExceptionHandlers>
-      <DelayLoadDLLs>
-      </DelayLoadDLLs>
+      <DelayLoadDLLs>d3dcompiler_47.dll;ffx_backend_dx11_x86.dll;ffx_fsr3upscaler_x86.dll</DelayLoadDLLs>
       <AdditionalLibraryDirectories>
       </AdditionalLibraryDirectories>
     </Link>
@@ -615,8 +609,7 @@ copy "$(OutDir)$(TargetName).pdb" "$(G1_SYSTEM_PATH)\ddraw.pdb"</Command>
       <OptimizeReferences>true</OptimizeReferences>
       <ModuleDefinitionFile>ddraw.def</ModuleDefinitionFile>
       <ImageHasSafeExceptionHandlers>false</ImageHasSafeExceptionHandlers>
-      <DelayLoadDLLs>
-      </DelayLoadDLLs>
+      <DelayLoadDLLs>d3dcompiler_47.dll;ffx_backend_dx11_x86.dll;ffx_fsr3upscaler_x86.dll</DelayLoadDLLs>
       <AdditionalLibraryDirectories>
       </AdditionalLibraryDirectories>
     </Link>
@@ -656,8 +649,7 @@ copy "$(OutDir)$(TargetName).pdb" "$(G1_SYSTEM_PATH)\ddraw.pdb"</Command>
       <OptimizeReferences>true</OptimizeReferences>
       <ModuleDefinitionFile>ddraw.def</ModuleDefinitionFile>
       <ImageHasSafeExceptionHandlers>false</ImageHasSafeExceptionHandlers>
-      <DelayLoadDLLs>
-      </DelayLoadDLLs>
+      <DelayLoadDLLs>d3dcompiler_47.dll;ffx_backend_dx11_x86.dll;ffx_fsr3upscaler_x86.dll</DelayLoadDLLs>
       <AdditionalLibraryDirectories>
       </AdditionalLibraryDirectories>
       <StripPrivateSymbols>$(OutDir)$(TargetName)-stripped.pdb</StripPrivateSymbols>
@@ -698,8 +690,7 @@ copy "$(OutDir)$(TargetName).pdb" "$(G1_SYSTEM_PATH)\ddraw.pdb"</Command>
       <OptimizeReferences>true</OptimizeReferences>
       <ModuleDefinitionFile>ddraw.def</ModuleDefinitionFile>
       <ImageHasSafeExceptionHandlers>false</ImageHasSafeExceptionHandlers>
-      <DelayLoadDLLs>
-      </DelayLoadDLLs>
+      <DelayLoadDLLs>d3dcompiler_47.dll;ffx_backend_dx11_x86.dll;ffx_fsr3upscaler_x86.dll</DelayLoadDLLs>
       <AdditionalLibraryDirectories>
       </AdditionalLibraryDirectories>
       <StripPrivateSymbols>$(OutDir)$(TargetName)-stripped.pdb</StripPrivateSymbols>
@@ -735,8 +726,7 @@ copy "$(OutDir)$(TargetName).pdb" "$(G1_SYSTEM_PATH)\ddraw.pdb"</Command>
       <OptimizeReferences>false</OptimizeReferences>
       <ModuleDefinitionFile>ddraw.def</ModuleDefinitionFile>
       <ImageHasSafeExceptionHandlers>false</ImageHasSafeExceptionHandlers>
-      <DelayLoadDLLs>
-      </DelayLoadDLLs>
+      <DelayLoadDLLs>d3dcompiler_47.dll;ffx_backend_dx11_x86.dll;ffx_fsr3upscaler_x86.dll</DelayLoadDLLs>
       <AdditionalLibraryDirectories>
       </AdditionalLibraryDirectories>
       <LinkTimeCodeGeneration>Default</LinkTimeCodeGeneration>
@@ -773,8 +763,7 @@ copy "$(OutDir)$(TargetName).pdb" "$(G2_SYSTEM_PATH)\ddraw.pdb"</Command>
       <OptimizeReferences>false</OptimizeReferences>
       <ModuleDefinitionFile>ddraw.def</ModuleDefinitionFile>
       <ImageHasSafeExceptionHandlers>false</ImageHasSafeExceptionHandlers>
-      <DelayLoadDLLs>
-      </DelayLoadDLLs>
+      <DelayLoadDLLs>d3dcompiler_47.dll;ffx_backend_dx11_x86.dll;ffx_fsr3upscaler_x86.dll</DelayLoadDLLs>
       <AdditionalLibraryDirectories>
       </AdditionalLibraryDirectories>
       <LinkTimeCodeGeneration>Default</LinkTimeCodeGeneration>
@@ -812,8 +801,7 @@ copy "$(OutDir)$(TargetName).pdb" "$(G2_SYSTEM_PATH)\ddraw.pdb"</Command>
       <OptimizeReferences>true</OptimizeReferences>
       <ModuleDefinitionFile>ddraw.def</ModuleDefinitionFile>
       <ImageHasSafeExceptionHandlers>false</ImageHasSafeExceptionHandlers>
-      <DelayLoadDLLs>
-      </DelayLoadDLLs>
+      <DelayLoadDLLs>d3dcompiler_47.dll;ffx_backend_dx11_x86.dll;ffx_fsr3upscaler_x86.dll</DelayLoadDLLs>
     </Link>
     <CustomBuildStep>
       <Command>copy "Shaders\*" "$(G2_SYSTEM_PATH)\GD3D11\Shaders\"
@@ -845,8 +833,7 @@ copy "$(OutDir)$(TargetName).pdb" "$(G2_SYSTEM_PATH)\ddraw.pdb"</Command>
       <OptimizeReferences>false</OptimizeReferences>
       <ModuleDefinitionFile>ddraw.def</ModuleDefinitionFile>
       <ImageHasSafeExceptionHandlers>false</ImageHasSafeExceptionHandlers>
-      <DelayLoadDLLs>
-      </DelayLoadDLLs>
+      <DelayLoadDLLs>d3dcompiler_47.dll;ffx_backend_dx11_x86.dll;ffx_fsr3upscaler_x86.dll</DelayLoadDLLs>
       <AdditionalLibraryDirectories>
       </AdditionalLibraryDirectories>
       <LinkTimeCodeGeneration>Default</LinkTimeCodeGeneration>
@@ -962,79 +949,6 @@ copy "$(OutDir)$(TargetName).pdb" "$(G1_SYSTEM_PATH)\ddraw.pdb"</Command>
     <ClInclude Include="HookedFunctions.h" />
     <ClInclude Include="IkarusBindings.h" />
     <ClInclude Include="ImGuiShim.h" />
-    <ClInclude Include="include\assimp\aabb.h" />
-    <ClInclude Include="include\assimp\ai_assert.h" />
-    <ClInclude Include="include\assimp\anim.h" />
-    <ClInclude Include="include\assimp\BaseImporter.h" />
-    <ClInclude Include="include\assimp\Bitmap.h" />
-    <ClInclude Include="include\assimp\BlobIOSystem.h" />
-    <ClInclude Include="include\assimp\ByteSwapper.h" />
-    <ClInclude Include="include\assimp\camera.h" />
-    <ClInclude Include="include\assimp\cexport.h" />
-    <ClInclude Include="include\assimp\cfileio.h" />
-    <ClInclude Include="include\assimp\cimport.h" />
-    <ClInclude Include="include\assimp\color4.h" />
-    <ClInclude Include="include\assimp\config.h" />
-    <ClInclude Include="include\assimp\CreateAnimMesh.h" />
-    <ClInclude Include="include\assimp\DefaultIOStream.h" />
-    <ClInclude Include="include\assimp\DefaultIOSystem.h" />
-    <ClInclude Include="include\assimp\DefaultLogger.hpp" />
-    <ClInclude Include="include\assimp\Defines.h" />
-    <ClInclude Include="include\assimp\defs.h" />
-    <ClInclude Include="include\assimp\Exceptional.h" />
-    <ClInclude Include="include\assimp\Exporter.hpp" />
-    <ClInclude Include="include\assimp\fast_atof.h" />
-    <ClInclude Include="include\assimp\GenericProperty.h" />
-    <ClInclude Include="include\assimp\Hash.h" />
-    <ClInclude Include="include\assimp\Importer.hpp" />
-    <ClInclude Include="include\assimp\importerdesc.h" />
-    <ClInclude Include="include\assimp\IOStream.hpp" />
-    <ClInclude Include="include\assimp\IOStreamBuffer.h" />
-    <ClInclude Include="include\assimp\IOSystem.hpp" />
-    <ClInclude Include="include\assimp\irrXMLWrapper.h" />
-    <ClInclude Include="include\assimp\light.h" />
-    <ClInclude Include="include\assimp\LineSplitter.h" />
-    <ClInclude Include="include\assimp\LogAux.h" />
-    <ClInclude Include="include\assimp\Logger.hpp" />
-    <ClInclude Include="include\assimp\LogStream.hpp" />
-    <ClInclude Include="include\assimp\Macros.h" />
-    <ClInclude Include="include\assimp\material.h" />
-    <ClInclude Include="include\assimp\MathFunctions.h" />
-    <ClInclude Include="include\assimp\matrix3x3.h" />
-    <ClInclude Include="include\assimp\matrix4x4.h" />
-    <ClInclude Include="include\assimp\MemoryIOWrapper.h" />
-    <ClInclude Include="include\assimp\mesh.h" />
-    <ClInclude Include="include\assimp\metadata.h" />
-    <ClInclude Include="include\assimp\NullLogger.hpp" />
-    <ClInclude Include="include\assimp\ParsingUtils.h" />
-    <ClInclude Include="include\assimp\pbrmaterial.h" />
-    <ClInclude Include="include\assimp\postprocess.h" />
-    <ClInclude Include="include\assimp\Profiler.h" />
-    <ClInclude Include="include\assimp\ProgressHandler.hpp" />
-    <ClInclude Include="include\assimp\qnan.h" />
-    <ClInclude Include="include\assimp\quaternion.h" />
-    <ClInclude Include="include\assimp\RemoveComments.h" />
-    <ClInclude Include="include\assimp\scene.h" />
-    <ClInclude Include="include\assimp\SceneCombiner.h" />
-    <ClInclude Include="include\assimp\SGSpatialSort.h" />
-    <ClInclude Include="include\assimp\SkeletonMeshBuilder.h" />
-    <ClInclude Include="include\assimp\SmoothingGroups.h" />
-    <ClInclude Include="include\assimp\SpatialSort.h" />
-    <ClInclude Include="include\assimp\StandardShapes.h" />
-    <ClInclude Include="include\assimp\StreamReader.h" />
-    <ClInclude Include="include\assimp\StreamWriter.h" />
-    <ClInclude Include="include\assimp\StringComparison.h" />
-    <ClInclude Include="include\assimp\StringUtils.h" />
-    <ClInclude Include="include\assimp\Subdivision.h" />
-    <ClInclude Include="include\assimp\texture.h" />
-    <ClInclude Include="include\assimp\TinyFormatter.h" />
-    <ClInclude Include="include\assimp\types.h" />
-    <ClInclude Include="include\assimp\vector2.h" />
-    <ClInclude Include="include\assimp\vector3.h" />
-    <ClInclude Include="include\assimp\version.h" />
-    <ClInclude Include="include\assimp\Vertex.h" />
-    <ClInclude Include="include\assimp\XMLTools.h" />
-    <ClInclude Include="include\assimp\ZipArchiveIOSystem.h" />
     <ClInclude Include="include\imgui\backends\imgui_impl_dx11.h" />
     <ClInclude Include="include\imgui\backends\imgui_impl_win32.h" />
     <ClInclude Include="include\imgui\imconfig.h" />
@@ -1053,6 +967,7 @@ copy "$(OutDir)$(TargetName).pdb" "$(G1_SYSTEM_PATH)\ddraw.pdb"</Command>
     <ClInclude Include="oCNPC.h" />
     <ClInclude Include="oCSpawnManager.h" />
     <ClInclude Include="oCVisFX.h" />
+    <ClInclude Include="RuntimeDllLoader.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="BaseShadowedPointLight.h" />
     <ClInclude Include="RenderGraph.h" />
@@ -1280,6 +1195,7 @@ copy "$(OutDir)$(TargetName).pdb" "$(G1_SYSTEM_PATH)\ddraw.pdb"</Command>
     <None Include="Shaders\PS_PFX_VelocityDebug.hlsl" />
     <ClCompile Include="RenderGraph.cpp" />
     <ClCompile Include="RenderPass.cpp" />
+    <ClCompile Include="RuntimeDllLoader.cpp" />
     <ClCompile Include="SMAA\D3D11SMAA.cpp" />
     <ClCompile Include="SteamOverlay.cpp" />
     <ClCompile Include="StackWalker.cpp" />
@@ -1306,15 +1222,6 @@ copy "$(OutDir)$(TargetName).pdb" "$(G1_SYSTEM_PATH)\ddraw.pdb"</Command>
   </ItemGroup>
   <ItemGroup>
     <None Include="ddraw.def" />
-    <None Include="include\assimp\.editorconfig" />
-    <None Include="include\assimp\color4.inl" />
-    <None Include="include\assimp\material.inl" />
-    <None Include="include\assimp\matrix3x3.inl" />
-    <None Include="include\assimp\matrix4x4.inl" />
-    <None Include="include\assimp\quaternion.inl" />
-    <None Include="include\assimp\SmoothingGroups.inl" />
-    <None Include="include\assimp\vector2.inl" />
-    <None Include="include\assimp\vector3.inl" />
     <None Include="packages.config" />
   </ItemGroup>
   <ItemGroup>

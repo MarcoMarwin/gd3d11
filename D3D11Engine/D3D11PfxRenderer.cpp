@@ -379,16 +379,12 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
     Microsoft::WRL::ComPtr<ID3D11SamplerState> previousSampler0;
     Microsoft::WRL::ComPtr<ID3D11SamplerState> previousSampler1;
     Microsoft::WRL::ComPtr<ID3D11SamplerState> previousSampler2;
-    Microsoft::WRL::ComPtr<ID3D11SamplerState> previousSampler3;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> previousHierarchyResource;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> previousWorldDistResource;
     context->PSGetShaderResources(9, 1, previousHierarchyResource.GetAddressOf());
-    context->PSGetShaderResources(10, 1, previousWorldDistResource.GetAddressOf());
     context->OMGetRenderTargets( 1, previousRTV.GetAddressOf(), previousDSV.GetAddressOf() );
     context->PSGetSamplers( 0, 1, previousSampler0.GetAddressOf() );
     context->PSGetSamplers( 1, 1, previousSampler1.GetAddressOf() );
     context->PSGetSamplers( 2, 1, previousSampler2.GetAddressOf() );
-    context->PSGetSamplers( 3, 1, previousSampler3.GetAddressOf() );
     ID3D11BlendState* reactiveBlendState = reactiveMaskRTV ? GetFogCompositionBlendState() : nullptr;
     const bool writeReactiveMask = reactiveMaskRTV && reactiveBlendState;
     ID3D11RenderTargetView* renderTargets[2] = { outputRTV, reactiveMaskRTV };
@@ -410,12 +406,8 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
         ? engine->ReflectionCube.Get()
         : nullptr;
     context->PSSetShaderResources( 9, 1, &skyCubeSRV );
-    ID3D11ShaderResourceView* worldDistCubeSRV = ( worldCubemapActive && engine->DynamicWorldDistCubemap && engine->DynamicWorldDistCubemap->GetShaderResView() )
-        ? engine->DynamicWorldDistCubemap->GetShaderResView().Get()
-        : nullptr;
-    context->PSSetShaderResources( 10, 1, &worldDistCubeSRV );
-    ID3D11SamplerState* samplers[4] = { engine->GetClampSamplerState(), shadowMaps->GetShadowmapSampler(), engine->GetCubeSamplerState(), engine->GetPointSamplerState() };
-    context->PSSetSamplers( 0, 4, samplers );
+    ID3D11SamplerState* samplers[3] = { engine->GetClampSamplerState(), shadowMaps->GetShadowmapSampler(), engine->GetCubeSamplerState() };
+    context->PSSetSamplers( 0, 3, samplers );
     engine->SetDefaultStates();
     Engine::GAPI->GetRendererState().BlendState.SetDefault();
     Engine::GAPI->GetRendererState().BlendState.SetDirty();
@@ -440,14 +432,12 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
         context->OMSetBlendState( previousBlendState.Get(), previousBlendFactor, previousSampleMask );
     }
 
-    ID3D11ShaderResourceView* nullResources[11] = {};
-    context->PSSetShaderResources( 0, 11, nullResources );
+    ID3D11ShaderResourceView* nullResources[10] = {};
+    context->PSSetShaderResources( 0, 10, nullResources );
     ID3D11ShaderResourceView* restoredHierarchyResource = previousHierarchyResource.Get();
     context->PSSetShaderResources(9, 1, &restoredHierarchyResource);
-    ID3D11ShaderResourceView* restoredWorldDistResource = previousWorldDistResource.Get();
-    context->PSSetShaderResources(10, 1, &restoredWorldDistResource);
-    ID3D11SamplerState* restoredSamplers[4] = { previousSampler0.Get(), previousSampler1.Get(), previousSampler2.Get(), previousSampler3.Get() };
-    context->PSSetSamplers( 0, 4, restoredSamplers );
+    ID3D11SamplerState* restoredSamplers[3] = { previousSampler0.Get(), previousSampler1.Get(), previousSampler2.Get() };
+    context->PSSetSamplers( 0, 3, restoredSamplers );
     context->OMSetRenderTargets( 1, previousRTV.GetAddressOf(), previousDSV.Get() );
     return XR_SUCCESS;
 }
@@ -668,7 +658,8 @@ XRESULT D3D11PfxRenderer::RenderPostFXComposition(
     ID3D11ShaderResourceView* depthSRV,
     bool compositionHeightFog,
     ID3D11RenderTargetView* transparencyAndCompositionMaskRTV,
-    ID3D11RenderTargetView* reactiveMaskRTV ) {
+    ID3D11RenderTargetView* reactiveMaskRTV,
+    bool waterScenePrepass ) {
 
     D3D11GraphicsEngine* engine = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
     auto& context = engine->GetContext();
@@ -685,6 +676,7 @@ XRESULT D3D11PfxRenderer::RenderPostFXComposition(
     CompositionControlConstantBuffer control = {};
     control.CC_HeightFogEnabled = compositionHeightFog ? 1.0f : 0.0f;
     control.CC_GodRaysEnabled = godraysSRV ? 1.0f : 0.0f;
+    control.CC_Pad.x = waterScenePrepass ? 1.0f : 0.0f;
     compositionPS->GetBuffer( "CompositionControl" ).Update( &control ).Bind();
     if ( compositionHeightFog ) {
         HeightfogConstantBuffer cb = {};

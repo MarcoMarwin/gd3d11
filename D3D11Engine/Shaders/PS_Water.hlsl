@@ -306,7 +306,7 @@ float3 SampleSkyWithoutCelestialBodies(float2 uv, float3 ray, float3 fallback)
 // nahtlos in die Himmels- und Umgebungsreflexionen einfliessen.
 float3 ApplyHorizonAtmosphereVeil(float3 skyColor, float3 rayDir, float nightBlend, float rainBlend)
 {
-    float horizonUpward = step(0.0f, rayDir.y);
+    float horizonUpward = smoothstep(-0.04f, 0.04f, rayDir.y);
     float horizonAngle = saturate(rayDir.y);
     float horizonBand = (1.0f - smoothstep(0.002f, 0.22f, horizonAngle)) * horizonUpward;
     horizonBand = horizonBand * horizonBand;
@@ -1114,7 +1114,11 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float reflectFresnel = pow(1.0f - ndv, 3.0f);
     float3 reflRay = reflect(viewDirection, wf);
     float3 reflVec = normalize(float3(reflRay.x, max(reflRay.y, 0.002f), reflRay.z));
-    float hemi = smoothstep(-0.01f, 0.02f, reflRay.y) * waterTopSide;
+    float3 skyNormal = normalize(lerp(wf, float3(0, 1, 0), .46f));
+    float3 skyDir = reflect(viewDirection, skyNormal);
+    float hemi = max(
+        smoothstep(-0.06f, 0.14f, reflRay.y),
+        smoothstep(-0.02f, 0.12f, skyDir.y)) * waterTopSide;
 
     // Blend wave normals into the reflection ray without extra samples.
     float normalSmooth = 0.34f + 0.18f * SmootherStep01(saturate((waterViewDistance - 1500.0f) / 12000.0f));
@@ -1150,19 +1154,15 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float3 nightFogTone = float3(0.048f, 0.072f, 0.108f) * nightFogBrightness;
     float3 oceanNightRainFallback = cube * lerp(1.0f, 0.92f, rainAmount);
 
-    float3 skyNormal = normalize(lerp(wf, float3(0, 1, 0), .46f));
-    float3 skyDir = reflect(viewDirection, skyNormal);
-
     float3 rainNight =
     WM_IsOceanWater > 0.5f
         ? oceanNightRainFallback
         : float3(0.014f, 0.020f, 0.032f);
     float3 fallback = lerp(lerp(cube, dayRain, rainAmount), lerp(clearNight, rainNight, rainAmount), nightAmount);
     fallback = ApplyHorizonAtmosphereVeil(fallback, skyDir, nightAmount, rainAmount);
-    float2 skyUV = screenUV;
-    float skyValid = 0.0f;
+
+    // Check foreground/midground terrain occlusion along the reflected sky ray.
     float skyOccluded = 0.0f;
-    float skyOffscreenValid = 0.0f;
     float3 skyPos = Input.vWorldPosition;
     float skyStepSize = 180.0f;
 
@@ -1173,80 +1173,122 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         skyStepSize *= 1.42f;
         float4 q = mul(float4(skyPos, 1.0f), RI_ViewProj);
         if (q.w <= 0.001f)
-        {
-            // Ray went behind camera plane towards sky without foreground occlusion
-            if (skyOccluded < 0.5f && skyDir.y > 0.001f)
-            {
-                skyOffscreenValid = 1.0f;
-            }
             break;
-        }
         q.xyz /= q.w;
         float2 u = q.xy * float2(0.5f, -0.5f) + 0.5f;
         if (any(u < 0.0f) || any(u > 1.0f) || q.z < 0.0f || q.z > 1.0f)
-        {
-            // Ray stepped outside the screen towards open sky without foreground occlusion
-            if (skyOccluded < 0.5f && skyDir.y > 0.001f)
-            {
-                skyOffscreenValid = 1.0f;
-            }
             break;
-        }
 
         float rawSceneDepth = LoadWaterSceneDepth(u);
         if (rawSceneDepth <= 0.000001f)
-        {
-            // Reached real on-screen sky!
-            skyUV = u;
-            skyValid = 1.0f;
             break;
-        }
 
-        // Check if ray encountered geometry near the ray and water surface (boat hull, quay wall, dock, cliff)
         float sceneDepth = abs(LinearizeWaterDepth(rawSceneDepth));
         float depthDiff = q.w - sceneDepth;
         if (sceneDepth >= surfaceViewZ - 350.0f && depthDiff > 40.0f)
         {
-            // Ray is occluded by geometry in direct contact with the reflection path!
             skyOccluded = 1.0f;
             break;
         }
     }
 
-    float skyHorizonFade = smoothstep(0.0f, 0.045f, skyDir.y) * waterTopSide * ssrEnabled;
-    float hasSkySample = step(0.5f, skyValid) * step(0.0001f, skyDir.y) * waterTopSide * ssrEnabled;
-    skyValid *= skyHorizonFade;
-    skyOffscreenValid *= skyHorizonFade;
-    float3 liveSky = (hasSkySample > 0.5f)
-        ? ApplyHorizonAtmosphereVeil(
+    // Project the sky ray smoothly at far sky distance so shallow ocean wave slopes
+    // never snap on discrete raymarch step boundaries or finite-range cutoffs.
+    float3 farSkyPos = RI_CameraPosition + skyDir * 100000.0f;
+    float4 qFar = mul(float4(farSkyPos, 1.0f), RI_ViewProj);
+    float2 skyUV = screenUV;
+    float skyOnScreenWeight = 0.0f;
+    float farSkyUnoccluded = 1.0f;
+    if (qFar.w > 0.001f)
+    {
+        float2 farNdc = qFar.xy / qFar.w;
+        float farZ = qFar.z / qFar.w;
+        float2 farUV = farNdc * float2(0.5f, -0.5f) + 0.5f;
+        if (farZ >= 0.0f && farZ <= 1.0f && all(farUV >= 0.0f) && all(farUV <= 1.0f))
+        {
+            skyUV = farUV;
+            float2 edgeDist = min(farUV, 1.0f - farUV);
+            skyOnScreenWeight = smoothstep(0.0f, 0.14f, min(edgeDist.x, edgeDist.y));
+            float2 farProbeOffset = 2.5f / max(RI_ViewportSize, float2(1.0f, 1.0f));
+            float farSkySum =
+                (1.0f - step(0.000001f, LoadWaterSceneDepth(farUV))) * 0.40f
+                + (1.0f - step(0.000001f, LoadWaterSceneDepth(saturate(farUV + float2( farProbeOffset.x,  farProbeOffset.y))))) * 0.15f
+                + (1.0f - step(0.000001f, LoadWaterSceneDepth(saturate(farUV + float2(-farProbeOffset.x,  farProbeOffset.y))))) * 0.15f
+                + (1.0f - step(0.000001f, LoadWaterSceneDepth(saturate(farUV + float2( farProbeOffset.x, -farProbeOffset.y))))) * 0.15f
+                + (1.0f - step(0.000001f, LoadWaterSceneDepth(saturate(farUV + float2(-farProbeOffset.x, -farProbeOffset.y))))) * 0.15f;
+            farSkyUnoccluded = farSkySum;
+            skyOccluded = max(skyOccluded, (1.0f - farSkySum) * smoothstep(0.04f, 0.18f, skyDir.y));
+        }
+    }
+
+    float skyHorizonFade = smoothstep(-0.01f, 0.09f, skyDir.y) * waterTopSide * ssrEnabled;
+    float skyClearPath = (1.0f - skyOccluded) * skyHorizonFade;
+    float skyValid = skyClearPath * skyOnScreenWeight * farSkyUnoccluded;
+    float skyOffscreenValid = skyClearPath * (1.0f - skyOnScreenWeight * farSkyUnoccluded);
+
+    static const float2 cloudOffsets[9] = {
+        float2( 0.0f,  0.0f),
+        float2( 1.0f,  0.0f),
+        float2(-1.0f,  0.0f),
+        float2( 0.0f,  1.0f),
+        float2( 0.0f, -1.0f),
+        float2( 1.0f,  1.0f),
+        float2(-1.0f,  1.0f),
+        float2( 1.0f, -1.0f),
+        float2(-1.0f, -1.0f)
+    };
+    static const float cloudWeights[9] = {
+        0.28f,
+        0.12f, 0.12f, 0.12f, 0.12f,
+        0.06f, 0.06f, 0.06f, 0.06f
+    };
+
+    float3 liveSky = fallback;
+    float4 rawClouds = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    [branch]
+    if (skyValid > 0.001f)
+    {
+        liveSky = ApplyHorizonAtmosphereVeil(
             SampleSkyWithoutCelestialBodies(
                 skyUV,
                 skyDir,
                 fallback),
             skyDir,
             nightAmount,
-            rainAmount)
-        : fallback;
+            rainAmount);
+        // Softly compress bright HDR sky/light-shaft spikes in water reflections.
+        float liveSkyLuma = dot(max(liveSky, 0.0f), WATER_LUMA_WEIGHTS);
+        if (liveSkyLuma > 1.10f)
+        {
+            float compressedLuma = 1.10f + (liveSkyLuma - 1.10f) / (1.0f + (liveSkyLuma - 1.10f) * 1.40f);
+            liveSky *= compressedLuma / liveSkyLuma;
+        }
 
-    float4 rawClouds = float4(0.0f, 0.0f, 0.0f, 0.0f);
-    if (hasSkySample > 0.5f)
-    {
-        // Light 5-tap cross filter suppresses half-res cloud contours on gentle wave normals.
-        float2 cloudOffset = 2.8f / max(RI_ViewportSize, float2(1.0f, 1.0f));
-        rawClouds = TX_LowClouds.SampleLevel(SS_Clamp, skyUV, 0) * 0.40f
-            + TX_LowClouds.SampleLevel(SS_Clamp, skyUV + float2( cloudOffset.x, 0.0f), 0) * 0.15f
-            + TX_LowClouds.SampleLevel(SS_Clamp, skyUV + float2(-cloudOffset.x, 0.0f), 0) * 0.15f
-            + TX_LowClouds.SampleLevel(SS_Clamp, skyUV + float2(0.0f,  cloudOffset.y), 0) * 0.15f
-            + TX_LowClouds.SampleLevel(SS_Clamp, skyUV + float2(0.0f, -cloudOffset.y), 0) * 0.15f;
+        // Sky-depth-weighted 9-tap filter suppresses half-res cloud contours on wave slopes
+        // without bleeding below-horizon geometry cloud texels into sky reflections.
+        float2 cloudOffset = 3.5f / max(RI_ViewportSize, float2(1.0f, 1.0f));
+        float4 cloudAccum = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        float cloudWeightSum = 0.0f;
+        [unroll]
+        for (int c = 0; c < 9; ++c)
+        {
+            float2 tapUV = saturate(skyUV + cloudOffsets[c] * cloudOffset);
+            float tapSky = 1.0f - step(0.000001f, LoadWaterSceneDepth(tapUV));
+            float w = cloudWeights[c] * tapSky;
+            cloudAccum += TX_LowClouds.SampleLevel(SS_Clamp, tapUV, 0) * w;
+            cloudWeightSum += w;
+        }
+        rawClouds = (cloudWeightSum > 0.001f)
+            ? (cloudAccum / cloudWeightSum)
+            : TX_LowClouds.SampleLevel(SS_Clamp, skyUV, 0);
     }
-    float4 clouds = (hasSkySample > 0.5f)
+    float4 clouds = (skyValid > 0.001f)
         ? ResolveLowCloudLayer(rawClouds, liveSky)
         : float4(0.0f, 0.0f, 0.0f, 0.0f);
 
     float3 liveSkyReflection = max(liveSky * (1.0f - clouds.a) + clouds.rgb, 0.0f);
 
-    float2 skyEdge = saturate(abs(skyUV - 0.5f) * 2.0f);
-    float skyMarchWeight = skyValid * (1.0f - smoothstep(0.76f, 1.0f, max(skyEdge.x, skyEdge.y)));
+    float skyMarchWeight = skyValid;
     float3 skyReflection = lerp(fallback, liveSkyReflection, skyMarchWeight);
 
     float isUpwardSkyRay = smoothstep(-0.04f, 0.24f, geoDir.y);

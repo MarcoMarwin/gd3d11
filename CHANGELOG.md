@@ -1,3 +1,18 @@
+## Build 314
+- **Sauberer `system/`-Ordner (nur `ddraw.dll`) (`GMesh.cpp`, `RuntimeDllLoader.h/.cpp`, `Launcher/dllmain.cpp`, `DLLMain.cpp`, `D3D11GraphicsEngine.cpp`, `D3D11GraphicsShader.cpp`, `D3D11PFX_FSR3.cpp`, `D3D11TemporalState.cpp`, `D3D11Engine.vcxproj/.filters`, `D3D11Engine/CMakeLists.txt`, `cmake/PrepareRedist.cmake`, `.github/actions/package-artifacts/action.yml`):**
+  - `assimp-vc143-mt.dll` / `.lib` und Assimp-Header entfernt; `.obj`/`.mtl`-Meshes in `GMesh::LoadMesh()` über eigenen internen OBJ/MTL-Loader ersetzt.
+  - Laufzeit-DLLs (`d3dcompiler_47.dll`, `ffx_backend_dx11_x86.dll`, `ffx_fsr3upscaler_x86.dll`) werden via `/DELAYLOAD` und `RuntimeDllLoader` direkt aus `GD3D11/Bin/` statt aus dem Gothic-`system/`-Verzeichnis geladen; `Launcher/dllmain.cpp` prüft `assimp-vc143-mt.dll` nicht mehr und lädt die Renderer-DLL per `LoadBinLibrary` (`LOAD_WITH_ALTERED_SEARCH_PATH`).
+- **LowClouds Sky- & Wasserübergänge (`GSky.cpp`, `PS_PFX_LowCloudComposite.hlsl`, `PS_SkyCubemap.hlsl`, `PS_Water.hlsl`):**
+  - Matrix-Transposition für `AC_LightScreenPos`/`AC_MoonScreenPos` in `GSky.cpp` behoben und die UV-basierte `cloudAlphaCeiling`-Aussparung in `PS_PFX_LowCloudComposite.hlsl` durch weltwinkelbasiertes Sonnen-Corona-Backlight ersetzt (behebt das kreisförmige Loch am Himmel).
+  - `PS_Water.hlsl` glättet LowClouds-Reflexionen mit 5-Tap-Horizontprobe, 9-Tap-Depth-Filter auf `TX_LowClouds`, glattem Horizont-Fade und `liveSky`-HDR-Kompression ohne Isolinien; `PS_SkyCubemap.hlsl` rendert ergänzend 6-Step-LowClouds über `AC_Pad12`/`AC_Pad13`/`AC_LowCloudPad0` direkt in `TX_SkyCube`.
+- **Light Shafts in Wasserreflexionen (`D3D11GraphicsEngine.cpp`, `D3D11PfxRenderer.h/.cpp`, `PS_PFX_Composition.hlsl`):**
+  - Neuer `waterScenePrepass`-Pfad (`CC_Pad.x`) für die `TX_Scene`-Vorkomposition vor `DrawWaterSurfaces`: Godrays werden in `TX_Scene` auf Himmelspixel (`prepassSkyMask`) und frontfokussierte Kegelrichtung (`lerp(0.16f, 0.36f, sunCone)`) begrenzt, um seitliche Geisterstrahlen und Unterwasser-Refraktionsartefakte auf Wasserflächen zu vermeiden.
+- **Depth of Field Himmelssilhouetten (`DoFSky.h`):**
+  - `DOF_SKY_SPILL_SAMPLES` auf `32` (`GetRotatedSpiralSample` + Bayer-Phase) erhöht und Kirides-inspirierte volle Disk-Coverage (`saturate(coverageAccum / 32.0f)`) ohne künstliche `0.58f`-Deckelung für weiche DoF-Übergänge zum Himmel übernommen.
+- **Pfützen-Hybrid aus Build 308 Cubemap-Optik & Build 314 Scheduler + kamerastabilem Fade (`PS_PFX_WetGroundSSR.hlsl`, `D3D11GraphicsEngine.h/.cpp`, `D3D11PfxRenderer.cpp`, `D3D11ShaderManager.cpp`):**
+  - `DynamicWorldDistCubemap`/`PendingWorldDistCubemap` (`TX_WorldDistCube`, `SS_CubePoint`) entfernt; Offscreen-Pfützenreflexionen nutzen wieder die kontinuierliche Sphären-Proxy-Parallaxe + 5-Tap-Cone-Blur + Trübung (`0.24..0.32`) im Stil von Build 308 bei `PUDDLE_SSR_TRACE_STEPS = 16` (`1200 cm` Near-Field-SSR).
+  - `CalculatePuddleSurfaceContinuity` auf 4 feste Welt-XZ-Proben (`22 cm` / `52 cm`) umgestellt, blickwinkelabhängige Pixel-/Normalmap-Early-Outs entfernt und stattdessen weiche Distanzblenden (`puddleDistFade` `2600..3500`, `footCavityDistFade` `1800..2500`) eingeführt.
+
 ## Build 314 (Korrekturpush)
 - **Korrekturpush nach fehlgeschlagenem GitHub-Build (`Release_G1_AVX2` aus Build 313) (`D3D11Effect.cpp`, `D3D11GraphicsEngine.cpp`):**
   - `D3D11Effect::DrawRain_CS`: fehlerhafte Prüfungen auf `streamOutGS` und `particleAdvanceVS` durch `advanceRainCS` ersetzt.

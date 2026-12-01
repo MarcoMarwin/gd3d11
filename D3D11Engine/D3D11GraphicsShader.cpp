@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "D3D11GraphicsShader.h"
+#include "RuntimeDllLoader.h"
 #include <d3dcompiler.h>
 
 #include "D3D11ConstantBuffer.h"
@@ -45,6 +46,7 @@ GraphicsShaderConstantBuffer D3D11GraphicsShader::GetBuffer(UINT slot) {
 }
 
 HRESULT D3D11GraphicsShader::ReflectShaderResources( ID3DBlob* shaderBlob ) {
+    EnsureD3DCompilerLoaded();
     Microsoft::WRL::ComPtr<ID3D11ShaderReflection> pReflection;
     HRESULT hr = D3DReflect(
         shaderBlob->GetBufferPointer(),

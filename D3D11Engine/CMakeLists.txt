@@ -134,9 +134,14 @@ if(WIN32)
     xaudio2_9redist.lib
     xapobaseredist.lib
     amd_ags_x86_2022_MD.lib
-    assimp-vc143-mt.lib
+    delayimp.lib
     ffx_backend_dx11_x86.lib
     ffx_fsr3upscaler_x86.lib
+  )
+  target_link_options(D3D11Engine PRIVATE
+    /DELAYLOAD:d3dcompiler_47.dll
+    /DELAYLOAD:ffx_backend_dx11_x86.dll
+    /DELAYLOAD:ffx_fsr3upscaler_x86.dll
   )
 endif()
 

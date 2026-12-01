@@ -6,6 +6,7 @@
 #include "D3D11GraphicsEngine.h"
 #include "Engine.h"
 #include "RenderToTextureBuffer.h"
+#include "RuntimeDllLoader.h"
 #include <FidelityFX/host/backends/dx11/ffx_dx11.h>
 #include <algorithm>
 #include <cstdlib>
@@ -126,6 +127,10 @@ bool D3D11PFX_FSR3::Init( const INT2& maxInputSize, const INT2& maxOutputSize ) 
     auto* engine = static_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
     ID3D11Device* device = engine->GetDevice().Get();
     if ( !device || device->GetFeatureLevel() < D3D_FEATURE_LEVEL_11_0 ) {
+        return false;
+    }
+    if ( !EnsureFidelityFXLoaded() ) {
+        LogError() << "FSR3: Failed to load FidelityFX DLLs from GD3D11\\Bin.";
         return false;
     }
 

@@ -550,8 +550,6 @@ public:
     /** Dynamic World/Geometry Cubemap (strictly for puddles/WetGround SSR during rain) */
     std::unique_ptr<RenderToTextureBuffer> DynamicWorldCubemap;
     std::unique_ptr<RenderToTextureBuffer> PendingWorldCubemap;
-    std::unique_ptr<RenderToTextureBuffer> DynamicWorldDistCubemap;
-    std::unique_ptr<RenderToTextureBuffer> PendingWorldDistCubemap;
     DirectX::XMFLOAT3 m_PendingWorldCubemapOrigin = { 0.0f, 0.0f, 0.0f };
     bool m_WorldCubemapCapturePending = false;
     unsigned int m_PendingWorldCubemapFaceCount = 0;

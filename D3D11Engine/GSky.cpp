@@ -382,8 +382,9 @@ XRESULT GSky::RenderSky() {
     // Screen-space atmosphere effects must not follow the temporal sub-pixel jitter.
     celestialProjection._13 = 0.0f;
     celestialProjection._23 = 0.0f;
-    const XMMATRIX celestialView = Engine::GAPI->GetViewMatrixXM();
-    const XMMATRIX celestialProjectionMatrix = XMLoadFloat4x4( &celestialProjection );
+    // Engine view & projection matrices are stored column-major; transpose for DirectXMath row-vector transforms.
+    const XMMATRIX celestialView = XMMatrixTranspose( Engine::GAPI->GetViewMatrixXM() );
+    const XMMATRIX celestialProjectionMatrix = XMMatrixTranspose( XMLoadFloat4x4( &celestialProjection ) );
     auto projectCelestialDirection = [&]( const XMFLOAT3& direction ) {
         XMVECTOR directionVector = XMVector3Normalize( XMLoadFloat3( &direction ) );
         XMVECTOR viewDirection = XMVector3Normalize(
@@ -486,8 +487,8 @@ XRESULT GSky::RenderSky() {
     // format-aware dither only when that target is the compressed R11 path;
     // full-precision rendering stays bit-identical to the non-compressed path.
     AtmosphereCB.AC_AtmosphereDitherEnabled = rendererSettings.CompressBackBuffer ? 1.0f : 0.0f;
-    AtmosphereCB.AC_Pad12 = 0.0f;
-    AtmosphereCB.AC_Pad13 = 0.0f;
+    AtmosphereCB.AC_Pad12 = (rendererSettings.EnableDynamicClouds && rendererSettings.DrawFog) ? 1.0f : 0.0f;
+    AtmosphereCB.AC_Pad13 = std::clamp( Engine::GAPI->GetFogOverride(), 0.0f, 1.0f );
     AtmosphereCB.AC_DayRainAtmosphereStrength = rendererSettings.DayRainAtmosphereStrength;
     AtmosphereCB.AC_LowCloudDayColor = rendererSettings.DynamicCloudDayColor;
     AtmosphereCB.AC_LowCloudDensity = rendererSettings.DynamicCloudDensity;
@@ -498,7 +499,7 @@ XRESULT GSky::RenderSky() {
     AtmosphereCB.AC_LowCloudHeightScale = rendererSettings.DynamicCloudHeight;
     AtmosphereCB.AC_LowCloudDistanceScale = rendererSettings.DynamicCloudDistance;
     AtmosphereCB.AC_LowCloudSunLight = rendererSettings.DynamicCloudSunLight;
-    AtmosphereCB.AC_LowCloudPad0 = 0.0f;
+    AtmosphereCB.AC_LowCloudPad0 = rendererSettings.FogHeight;
 
     //Engine::GraphicsEngine->DrawSky();
 

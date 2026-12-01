@@ -121,7 +121,8 @@ public:
                                      ID3D11ShaderResourceView* depthSRV,
                                      bool compositionHeightFog,
                                      ID3D11RenderTargetView* transparencyAndCompositionMaskRTV = nullptr,
-                                     ID3D11RenderTargetView* reactiveMaskRTV = nullptr );
+                                     ID3D11RenderTargetView* reactiveMaskRTV = nullptr,
+                                     bool waterScenePrepass = false );
 
     XRESULT RenderXeGTAO( ID3D11ShaderResourceView* depthSRV,
                             ID3D11ShaderResourceView* normalsSRV,

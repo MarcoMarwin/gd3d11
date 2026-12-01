@@ -1,14 +1,121 @@
+#include "pch.h"
 #include "GMesh.h"
 
-#include "assimp\Importer.hpp"
-#include "assimp\postprocess.h"
-#include "assimp\scene.h"
 #include "Engine.h"
 #include "GothicAPI.h"
 
-#pragma comment(lib, "assimp-vc143-mt.lib")
+#include <cctype>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
-using namespace Assimp;
+namespace {
+    struct ObjFaceVertex {
+        int posIdx;
+        int texIdx;
+        int normIdx;
+
+        bool operator==( const ObjFaceVertex& other ) const noexcept {
+            return posIdx == other.posIdx && texIdx == other.texIdx && normIdx == other.normIdx;
+        }
+    };
+
+    struct ObjFaceVertexHash {
+        size_t operator()( const ObjFaceVertex& v ) const noexcept {
+            size_t h = static_cast<size_t>(v.posIdx) * 73856093u;
+            h ^= static_cast<size_t>(v.texIdx) * 19349663u;
+            h ^= static_cast<size_t>(v.normIdx) * 83492791u;
+            return h;
+        }
+    };
+
+    int ResolveObjIndex( int rawIndex, size_t elementCount ) {
+        if ( rawIndex > 0 ) {
+            const size_t idx = static_cast<size_t>(rawIndex - 1);
+            return idx < elementCount ? static_cast<int>(idx) : -1;
+        }
+        if ( rawIndex < 0 ) {
+            const long long idx = static_cast<long long>(elementCount) + rawIndex;
+            return (idx >= 0 && static_cast<size_t>(idx) < elementCount) ? static_cast<int>(idx) : -1;
+        }
+        return -1;
+    }
+
+    ObjFaceVertex ParseFaceToken( const std::string& token, size_t posCount, size_t texCount, size_t normCount ) {
+        int rawV = 0;
+        int rawVt = 0;
+        int rawVn = 0;
+
+        const size_t firstSlash = token.find( '/' );
+        if ( firstSlash == std::string::npos ) {
+            rawV = std::atoi( token.c_str() );
+        } else {
+            rawV = std::atoi( token.substr( 0, firstSlash ).c_str() );
+            const size_t secondSlash = token.find( '/', firstSlash + 1 );
+            if ( secondSlash == std::string::npos ) {
+                rawVt = std::atoi( token.substr( firstSlash + 1 ).c_str() );
+            } else {
+                if ( secondSlash > firstSlash + 1 ) {
+                    rawVt = std::atoi( token.substr( firstSlash + 1, secondSlash - firstSlash - 1 ).c_str() );
+                }
+                if ( secondSlash + 1 < token.size() ) {
+                    rawVn = std::atoi( token.substr( secondSlash + 1 ).c_str() );
+                }
+            }
+        }
+
+        return {
+            ResolveObjIndex( rawV, posCount ),
+            ResolveObjIndex( rawVt, texCount ),
+            ResolveObjIndex( rawVn, normCount )
+        };
+    }
+
+    std::string ExtractTextureStem( std::string texture ) {
+        const size_t lastSlashIdx = texture.find_last_of( "\\/" );
+        if ( lastSlashIdx != std::string::npos ) {
+            texture.erase( 0, lastSlashIdx + 1 );
+        }
+        const size_t periodIdx = texture.rfind( '.' );
+        if ( periodIdx != std::string::npos ) {
+            texture.erase( periodIdx );
+        }
+        return texture;
+    }
+
+    std::unordered_map<std::string, std::string> LoadMtlDiffuseMap( const std::filesystem::path& objPath, const std::string& mtlFile ) {
+        std::unordered_map<std::string, std::string> materials;
+        std::filesystem::path mtlPath = objPath.parent_path() / mtlFile;
+        std::ifstream mtlStream( mtlPath );
+        if ( !mtlStream.is_open() ) {
+            return materials;
+        }
+
+        std::string currentMtl;
+        std::string line;
+        while ( std::getline( mtlStream, line ) ) {
+            std::istringstream iss( line );
+            std::string cmd;
+            if ( !(iss >> cmd) || cmd[0] == '#' ) {
+                continue;
+            }
+            if ( cmd == "newmtl" ) {
+                iss >> std::ws;
+                std::getline( iss, currentMtl );
+            } else if ( cmd == "map_Kd" && !currentMtl.empty() ) {
+                iss >> std::ws;
+                std::string mapPath;
+                std::getline( iss, mapPath );
+                materials[currentMtl] = ExtractTextureStem( mapPath );
+            }
+        }
+        return materials;
+    }
+}
 
 GMesh::GMesh() {}
 
@@ -26,109 +133,139 @@ XRESULT GMesh::LoadMesh( const std::string& file, float scale ) {
     LogInfo() << "Loading custom mesh " << dir << "\\" << file;
 
     // Check file format
-    if ( file.substr( file.find_last_of( "." ) + 1 ) == "mcache" ) {
-        // Load cached format
+    const size_t dotPos = file.find_last_of( '.' );
+    if ( dotPos != std::string::npos && file.substr( dotPos + 1 ) == "mcache" ) {
         return LoadCached( file );
     }
 
-    Importer imp;
-    imp.SetPropertyInteger( AI_CONFIG_PP_SLM_VERTEX_LIMIT, 0xFFFF - 1 );
-    const aiScene* s = imp.ReadFile( file, aiProcessPreset_TargetRealtime_Fast | aiProcess_SplitLargeMeshes );
-    if ( !s ) {
+    std::ifstream objStream( file );
+    if ( !objStream.is_open() ) {
         LogError() << "Failed to open custom Mesh: " << file;
-        LogError() << " - " << imp.GetErrorString();
         return XR_FAILED;
     }
 
-    LogInfo() << "Loading " << std::to_string( s->mNumMeshes ) << " submeshes";
+    std::vector<float3> positions;
+    std::vector<float2> texcoords;
+    std::vector<float3> normals;
+    std::unordered_map<std::string, std::string> mtlTextures;
+    std::string activeTexture;
 
-    // Little helper for the case that the .mtl went wrong
-    if ( s->mNumMaterials <= 3 ) {
-        LogWarn() << "Mesh contains only " << s->mNumMaterials << " materials! This may not be what the creator wanted, please check your"
-            ".mtl-File and the mtllib-reference in the .obj-File. Remember to delete the cache-file after a change!";
-    }
+    struct MeshBatch {
+        std::string textureName;
+        std::vector<ExVertexStruct> vertices;
+        std::vector<VERTEX_INDEX> indices;
+        std::unordered_map<ObjFaceVertex, VERTEX_INDEX, ObjFaceVertexHash> vertexMap;
+    };
 
-    int startIndex = 0;
-    for ( unsigned int i = 0; i < s->mNumMeshes; i++ ) {
-        aiString t;
-        s->mMaterials[s->mMeshes[i]->mMaterialIndex]->GetTexture( aiTextureType::aiTextureType_DIFFUSE, 0, &t );
+    std::vector<MeshBatch> batches;
+    auto startNewBatch = [&]( const std::string& textureName ) -> MeshBatch& {
+        batches.emplace_back();
+        batches.back().textureName = textureName;
+        return batches.back();
+    };
 
-        std::string texture = t.C_Str();
-        const size_t last_slash_idx = texture.find_last_of( "\\/" );
-        if ( std::string::npos != last_slash_idx ) {
-            texture.erase( 0, last_slash_idx + 1 );
-        }
-
-        // Remove extension if present.
-        const size_t period_idx = texture.rfind( '.' );
-        if ( std::string::npos != period_idx ) {
-            texture.erase( period_idx );
-        }
-
-        if ( s->mMeshes[i]->mNumFaces * 3 >= 0xFFFF ) {
-            LogWarn() << "Mesh with Texture '" << texture << "' has more than 0xFFFF vertices!";
+    const std::filesystem::path objPath( file );
+    std::string line;
+    while ( std::getline( objStream, line ) ) {
+        std::istringstream iss( line );
+        std::string cmd;
+        if ( !(iss >> cmd) || cmd[0] == '#' ) {
             continue;
         }
 
-        MeshInfo* mi = new MeshInfo;
-
-        ExVertexStruct* vertices = new ExVertexStruct[s->mMeshes[i]->mNumVertices];
-        VERTEX_INDEX* indices = new VERTEX_INDEX[s->mMeshes[i]->mNumFaces * 3];
-
-        for ( unsigned int n = 0; n < s->mMeshes[i]->mNumVertices; n++ ) {
-            if ( s->mMeshes[i]->HasNormals() ) {
-                vertices[n].Normal = float3( s->mMeshes[i]->mNormals[n].x, s->mMeshes[i]->mNormals[n].y, s->mMeshes[i]->mNormals[n].z );
+        if ( cmd == "v" ) {
+            float x = 0.0f, y = 0.0f, z = 0.0f;
+            if ( iss >> x >> y >> z ) {
+                positions.push_back( float3( x, y, z ) );
+            }
+        } else if ( cmd == "vt" ) {
+            float u = 0.0f, v = 0.0f;
+            if ( iss >> u >> v ) {
+                texcoords.push_back( float2( u, v ) );
+            }
+        } else if ( cmd == "vn" ) {
+            float nx = 0.0f, ny = 0.0f, nz = 0.0f;
+            if ( iss >> nx >> ny >> nz ) {
+                normals.push_back( float3( nx, ny, nz ) );
+            }
+        } else if ( cmd == "mtllib" ) {
+            iss >> std::ws;
+            std::string mtlFile;
+            std::getline( iss, mtlFile );
+            auto loadedMtls = LoadMtlDiffuseMap( objPath, mtlFile );
+            mtlTextures.insert( loadedMtls.begin(), loadedMtls.end() );
+        } else if ( cmd == "usemtl" ) {
+            iss >> std::ws;
+            std::string mtlName;
+            std::getline( iss, mtlName );
+            auto it = mtlTextures.find( mtlName );
+            activeTexture = (it != mtlTextures.end()) ? it->second : std::string();
+            startNewBatch( activeTexture );
+        } else if ( cmd == "f" ) {
+            std::vector<ObjFaceVertex> faceVerts;
+            std::string token;
+            while ( iss >> token ) {
+                ObjFaceVertex fv = ParseFaceToken( token, positions.size(), texcoords.size(), normals.size() );
+                if ( fv.posIdx >= 0 ) {
+                    faceVerts.push_back( fv );
+                }
             }
 
-            if ( s->mMeshes[i]->HasTextureCoords( 0 ) ) {
-                vertices[n].TexCoord = float2( s->mMeshes[i]->mTextureCoords[0][n].x, s->mMeshes[i]->mTextureCoords[0][n].y );
-            }
-
-            if ( s->mMeshes[i]->HasTextureCoords( 1 ) ) {
-                vertices[n].TexCoord2 = float2( s->mMeshes[i]->mTextureCoords[1][n].x, s->mMeshes[i]->mTextureCoords[1][n].y );
-            }
-
-            vertices[n].Color = 0xFFFFFFFF;
-            vertices[n].Position = float3( s->mMeshes[i]->mVertices[n].x * scale, s->mMeshes[i]->mVertices[n].y * scale, s->mMeshes[i]->mVertices[n].z * scale );
-        }
-
-        for ( unsigned int n = 0; n < s->mMeshes[i]->mNumFaces; n++ ) {
-            if ( s->mMeshes[i]->mFaces[n].mNumIndices != 3 ) {
-                LogError() << "Mesh not triangulated!";
+            if ( faceVerts.size() < 3 ) {
                 continue;
             }
 
-            indices[3 * n] = s->mMeshes[i]->mFaces[n].mIndices[0] - startIndex;
-            indices[3 * n + 1] = s->mMeshes[i]->mFaces[n].mIndices[1] - startIndex;
-            indices[3 * n + 2] = s->mMeshes[i]->mFaces[n].mIndices[2] - startIndex;
+            if ( batches.empty() ) {
+                startNewBatch( activeTexture );
+            }
+
+            const size_t triCount = faceVerts.size() - 2;
+            for ( size_t t = 0; t < triCount; ++t ) {
+                if ( batches.back().vertices.size() + 3 >= 0xFFFF || batches.back().indices.size() + 3 >= 0xFFFF ) {
+                    startNewBatch( activeTexture );
+                }
+
+                MeshBatch& batch = batches.back();
+                const ObjFaceVertex tri[3] = { faceVerts[0], faceVerts[t + 1], faceVerts[t + 2] };
+                for ( int k = 0; k < 3; ++k ) {
+                    auto existing = batch.vertexMap.find( tri[k] );
+                    if ( existing != batch.vertexMap.end() ) {
+                        batch.indices.push_back( existing->second );
+                        continue;
+                    }
+
+                    ExVertexStruct vert = {};
+                    const float3& p = positions[tri[k].posIdx];
+                    vert.Position = float3( p.x * scale, p.y * scale, p.z * scale );
+                    if ( tri[k].normIdx >= 0 ) {
+                        vert.Normal = normals[tri[k].normIdx];
+                    }
+                    if ( tri[k].texIdx >= 0 ) {
+                        vert.TexCoord = texcoords[tri[k].texIdx];
+                    }
+                    vert.Color = 0xFFFFFFFF;
+
+                    const VERTEX_INDEX idx = static_cast<VERTEX_INDEX>(batch.vertices.size());
+                    batch.vertices.push_back( vert );
+                    batch.vertexMap.emplace( tri[k], idx );
+                    batch.indices.push_back( idx );
+                }
+            }
         }
-
-        std::string stex = texture;
-        std::string ext;
-        std::string name = stex;
-
-        // Extract the file extension and its name
-        int extpos = stex.find_last_of( "." );
-        if ( extpos >= 0 ) {
-            ext = &stex[extpos + 1];
-            //LogInfo() << "Got file ext: " << ext;
-
-            name.resize( name.size() - (ext.size() + 1) ); // Strip file extension
-            //LogInfo() << "Got file name: " << name;
-        }
-
-        mi->Create( vertices, s->mMeshes[i]->mNumVertices, indices, s->mMeshes[i]->mNumFaces * 3 );
-        Meshes.push_back( mi );
-
-        Textures.push_back( name );
-
-        delete[] vertices;
-        delete[] indices;
-
-        //startIndex += s->mMeshes[i]->mNumFaces * 3;
     }
 
-    return XR_SUCCESS;
+    for ( auto& batch : batches ) {
+        if ( batch.vertices.empty() || batch.indices.empty() ) {
+            continue;
+        }
+        MeshInfo* mi = new MeshInfo;
+        mi->Create( batch.vertices.data(), static_cast<unsigned int>(batch.vertices.size()), batch.indices.data(), static_cast<unsigned int>(batch.indices.size()) );
+        Meshes.push_back( mi );
+        Textures.push_back( batch.textureName );
+    }
+
+    LogInfo() << "Loaded " << std::to_string( Meshes.size() ) << " submeshes from custom OBJ";
+    return Meshes.empty() ? XR_FAILED : XR_SUCCESS;
 }
 
 /** Draws all buffers this holds */
@@ -145,7 +282,7 @@ XRESULT GMesh::LoadCached( const std::string& file ) {
     LogInfo() << "Loading cached mesh: " << file;
 
     if ( !f ) {
-        LogWarn() << "Failed to find cache file: " << file;
+        LogWarn() << "Failed to find cached mesh: " << file;
         return XR_FAILED;
     }
 
@@ -153,46 +290,41 @@ XRESULT GMesh::LoadCached( const std::string& file ) {
     int Version;
     fread( &Version, sizeof( Version ), 1, f );
 
-    // Read num textures
-    int numTextures;
-    fread( &numTextures, sizeof( numTextures ), 1, f );
+    // Read num submeshes
+    int NumSubmeshes;
+    fread( &NumSubmeshes, sizeof( NumSubmeshes ), 1, f );
 
-    for ( int t = 0; t < numTextures; t++ ) {
-        // Read texture name
-        unsigned char numTxNameChars;
-        fread( &numTxNameChars, sizeof( numTxNameChars ), 1, f );
+    for ( int i = 0; i < NumSubmeshes; i++ ) {
+        MeshInfo* mi = new MeshInfo;
 
-        char tx[256] = {};
-        if ( numTxNameChars > 255 ) {
-            fread( tx, 255, 1, f );
-            fseek( f, static_cast<long>(numTxNameChars - 255), SEEK_CUR );
-        } else {
-            fread( tx, numTxNameChars, 1, f );
+        int fnSize;
+        fread( &fnSize, sizeof( fnSize ), 1, f );
+
+        std::string texName;
+        texName.resize( fnSize );
+        if ( fnSize > 0 ) {
+            fread( &texName[0], fnSize, 1, f );
         }
 
-        // Read num submeshes
-        unsigned char numSubmeshes;
-        fread( &numSubmeshes, sizeof( numSubmeshes ), 1, f );
+        int numVertices;
+        fread( &numVertices, sizeof( numVertices ), 1, f );
 
-        for ( int i = 0; i < numSubmeshes; i++ ) {
-            MeshInfo* mi = new MeshInfo;
+        ExVertexStruct* vertices = new ExVertexStruct[numVertices];
+        fread( vertices, sizeof( ExVertexStruct ) * numVertices, 1, f );
 
-            // Read vertices
-            int numVertices;
-            fread( &numVertices, sizeof( numVertices ), 1, f );
-            mi->Vertices.resize( numVertices );
-            fread( &mi->Vertices[0], sizeof( ExVertexStruct ) * numVertices, 1, f );
+        int numIndices;
+        fread( &numIndices, sizeof( numIndices ), 1, f );
 
-            // Read indices
-            int numIndices;
-            fread( &numIndices, sizeof( numIndices ), 1, f );
-            mi->Indices.resize( numIndices );
-            fread( &mi->Indices[0], sizeof( VERTEX_INDEX ) * mi->Indices.size(), 1, f );
+        VERTEX_INDEX* indices = new VERTEX_INDEX[numIndices];
+        fread( indices, sizeof( VERTEX_INDEX ) * numIndices, 1, f );
 
-            // Add to GMesh
-            Meshes.push_back( mi );
-            Textures.push_back( std::string( tx ) );
-        }
+        mi->Create( vertices, numVertices, indices, numIndices );
+
+        delete[] vertices;
+        delete[] indices;
+
+        Meshes.push_back( mi );
+        Textures.push_back( texName );
     }
 
     fclose( f );

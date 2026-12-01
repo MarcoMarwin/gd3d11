@@ -7,6 +7,7 @@
 #include "Engine.h"
 #include "D3D11GraphicsEngine.h"
 #include "GothicAPI.h"
+#include "RuntimeDllLoader.h"
 
 D3D11TemporalState::D3D11TemporalState()
     : m_JitterIndex( 0 )
@@ -22,7 +23,8 @@ D3D11TemporalState::D3D11TemporalState()
 void D3D11TemporalState::AdvanceJitter() {
     const INT2 renderSize = Engine::GraphicsEngine->GetResolution();
     const INT2 displaySize = Engine::GraphicsEngine->GetBackbufferResolution();
-    const int32_t phaseCount = ffxFsr3UpscalerGetJitterPhaseCount( renderSize.x, displaySize.x );
+    const bool hasFfx = EnsureFidelityFXLoaded();
+    const int32_t phaseCount = hasFfx ? ffxFsr3UpscalerGetJitterPhaseCount( renderSize.x, displaySize.x ) : 0;
 
     if ( phaseCount > 0 ) {
         m_JitterIndex = (m_JitterIndex + 1) % phaseCount;
@@ -32,7 +34,7 @@ void D3D11TemporalState::AdvanceJitter() {
 
     float jitterX = 0.0f;
     float jitterY = 0.0f;
-    if ( phaseCount > 0 ) {
+    if ( hasFfx && phaseCount > 0 ) {
         ffxFsr3UpscalerGetJitterOffset( &jitterX, &jitterY, m_JitterIndex, phaseCount );
     }
 

@@ -259,43 +259,31 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
         Input.vTexcoord, Input.vPosition );
 
     clouds = ResolveLowCloudLayer( clouds, scene.rgb );
-    float cloudAlpha = clouds.a;
+    float effectiveCloudAlpha = saturate( clouds.a );
 
-    float sunDistance =
-        length( Input.vTexcoord - AC_LightScreenPos.xy );
-    float moonDistance =
-        length( Input.vTexcoord - AC_MoonScreenPos.xy );
+    // Add subtle warm forward-scattering glow through clouds around the sun using world-space ray alignment
+    // (isotropic regardless of aspect ratio/FOV and immune to screen-space projection mismatches), without
+    // punching an artificial opacity hole into the cloud deck.
+    float3 viewRay = ReconstructVSPositionFromDepthReverseZInfinite(
+        0.0f, Input.vTexcoord, HF_ProjParams.xy );
+    float3 worldRay = mul( float4( viewRay, 1.0f ), HF_InvView ).xyz - HF_CameraPosition;
+    float3 rayDir = normalize( worldRay );
+    float3 sunDir = normalize( lerp(
+        float3( -0.25f, 0.72f, 0.18f ),
+        AC_LightPos,
+        saturate( abs( AC_LightPos.y ) + 0.12f ) ) );
     float sunVisibility =
-        saturate( AC_LightScreenPos.z )
-        * saturate( AC_SunVisibility );
-    float moonVisibility =
-        saturate( AC_MoonScreenPos.z )
-        * saturate( AC_MoonVisibility );
+        saturate( AC_SunVisibility )
+        * smoothstep( 0.02f, 0.35f, AC_LightPos.y );
     float drySunPreservationFade = 1.0f - smoothstep( 0.01f, 0.32f, saturate( AC_RainFXWeight ) );
-    float sunCoreMask =
-        ( 1.0f - smoothstep( 0.025f, 0.085f, sunDistance ) )
-        * sunVisibility
-        * drySunPreservationFade;
     float sunCoronaMask =
-        ( 1.0f - smoothstep( 0.055f, 0.195f, sunDistance ) )
+        smoothstep( 0.94f, 0.996f, dot( rayDir, sunDir ) )
         * sunVisibility
         * drySunPreservationFade;
-    float moonPreservationMask =
-        ( 1.0f - smoothstep( 0.018f, 0.060f, moonDistance ) )
-        * moonVisibility;
-    // Keep clouds translucent across the sun disc & corona so sunlight and shafts break through instead of turning grey.
-    float cloudAlphaCeiling = min(
-        lerp( 1.0f, 0.72f, moonPreservationMask ),
-        min( lerp( 1.0f, 0.56f, sunCoronaMask ), lerp( 1.0f, 0.24f, sunCoreMask ) ) );
-    float effectiveCloudAlpha = min( cloudAlpha, cloudAlphaCeiling );
-    float cloudPremultipliedScale =
-        cloudAlpha > 0.00001f
-            ? effectiveCloudAlpha / cloudAlpha
-            : 0.0f;
-    // Slightly boost backlit cloud scattering around the sun so thinner wispy edges glow instead of darkening shafts.
+    float backlitEdgeWeight = effectiveCloudAlpha * ( 1.0f - smoothstep( 0.70f, 0.96f, effectiveCloudAlpha ) * 0.65f );
     float3 warmCloudGlow = lerp( float3( 1.00f, 0.78f, 0.48f ), float3( 1.00f, 0.94f, 0.80f ), saturate( AC_LightPos.y * 2.5f ) );
-    float3 finalCloudRgb = clouds.rgb * cloudPremultipliedScale;
-    finalCloudRgb += warmCloudGlow * ( effectiveCloudAlpha * sunCoronaMask * 0.22f * max( 0.0f, AC_LowCloudSunLight ) );
+    float3 finalCloudRgb = clouds.rgb;
+    finalCloudRgb += warmCloudGlow * ( backlitEdgeWeight * sunCoronaMask * 0.18f * max( 0.0f, AC_LowCloudSunLight ) );
     scene.rgb =
         scene.rgb * ( 1.0f - effectiveCloudAlpha )
         + finalCloudRgb;

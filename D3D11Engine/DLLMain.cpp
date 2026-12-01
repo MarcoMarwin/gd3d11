@@ -12,6 +12,7 @@
 #include "VersionCheck.h"
 #include "InstructionSet.h"
 #include "D3D11GraphicsEngine.h"
+#include "RuntimeDllLoader.h"
 
 #include <shlwapi.h>
 #include "GSky.h"
@@ -488,6 +489,7 @@ BOOL WINAPI DllMain( HINSTANCE hInst, DWORD reason, LPVOID lpvReserved ) {
 
         //DebugWrite_i("DDRAW Proxy DLL starting.\n", 0);
         hLThis = hInst;
+        SetRendererModuleHandle( hInst );
 
         Engine::PassThrough = false;
 
