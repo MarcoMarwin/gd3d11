@@ -24,14 +24,9 @@ cbuffer AdvanceRainConstantBuffer : register( b1 )
 	float3 AR_Pad1;
 };
 
-struct RainParticleStatic
-{
-	float3 seed;
-	float randomBrightness;
-	int drawMode;
-};
-
+#if !FEATURE_LEVEL_10
 StructuredBuffer<RainParticleStatic> StaticData : register( t1 );
+#endif
 
 //--------------------------------------------------------------------------------------
 // Input / Output structures
@@ -64,7 +59,11 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     //if the particle is outside the bounds, move it to random position near the eye         
     if(Input.vPosition.y <= AR_CameraPosition.y - AR_Height )
     {
+#if FEATURE_LEVEL_10
+		float3 seed = RainSynthesizeStaticData(Input.instanceID, AR_Radius, AR_Height).seed;
+#else
 		float3 seed = StaticData[Input.instanceID].seed;
+#endif
 					
 		float x = seed.x + AR_CameraPosition.x;
 		float z = seed.z + AR_CameraPosition.z;

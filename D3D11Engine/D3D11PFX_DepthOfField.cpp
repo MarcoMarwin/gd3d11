@@ -259,22 +259,28 @@ XRESULT D3D11PFX_DepthOfField::Render( ID3D11ShaderResourceView* backbuffer, ID3
     }
     UpdateAdaptiveFocus( rendererSettings.DoFNearBlurDistance );
 
-    if ( m_FocusSRV[0].Get() == nullptr || m_FocusSRV[1].Get() == nullptr || m_FocusRTV[0].Get() == nullptr || m_FocusRTV[1].Get() == nullptr
-        || ( !FeatureLevel10Compatibility && ( m_FocusUAV[0].Get() == nullptr || m_FocusUAV[1].Get() == nullptr ) ) ) {
+    if ( m_FocusSRV[0].Get() == nullptr || m_FocusSRV[1].Get() == nullptr || m_FocusRTV[0].Get() == nullptr || m_FocusRTV[1].Get() == nullptr ) {
+        engine->GetContext()->OMSetRenderTargets( 1, oldRTV.GetAddressOf(), oldDSV.Get() );
         return XR_FAILED;
     }
 
-    if ( !FeatureLevel10Compatibility ) {
+    if ( !FeatureLevel10Compatibility && m_FocusUAV[0].Get() != nullptr && m_FocusUAV[1].Get() != nullptr ) {
         auto res = RenderCS( backbuffer, waterMaskSRV, specularSRV );
-        engine->GetContext()->OMSetRenderTargets( 1, oldRTV.GetAddressOf(), oldDSV.Get() );
-        return res;
+        if ( res == XR_SUCCESS ) {
+            engine->GetContext()->OMSetRenderTargets( 1, oldRTV.GetAddressOf(), oldDSV.Get() );
+            return XR_SUCCESS;
+        }
+        // Fall through cleanly to the pixel-shader path when FL11 compute UAV creation fails.
     }
 
     auto vs = engine->GetShaderManager().GetVShader( VShaderID::VS_PFX );
     auto focusPS = engine->GetShaderManager().GetPShader( PShaderID::PS_PFX_DoF_FocusResolve );
     auto blurPS = engine->GetShaderManager().GetPShader( rendererSettings.DoFGaussBlur ? PShaderID::PS_PFX_DoF_Gauss : PShaderID::PS_PFX_DoF );
     auto compositePS = engine->GetShaderManager().GetPShader( PShaderID::PS_PFX_DoF_Composite );
-    if ( !vs || !focusPS || !blurPS || !compositePS ) {
+    if ( !vs || !vs->GetShader().Get()
+        || !focusPS || !focusPS->GetShader().Get()
+        || !blurPS || !blurPS->GetShader().Get()
+        || !compositePS || !compositePS->GetShader().Get() ) {
         engine->GetContext()->OMSetRenderTargets( 1, oldRTV.GetAddressOf(), oldDSV.Get() );
         return XR_FAILED;
     }

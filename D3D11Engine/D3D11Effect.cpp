@@ -46,7 +46,7 @@ ID3D11BlendState* D3D11Effect::GetRainReactiveBlendState() {
     }
 
     auto* engine = reinterpret_cast<D3D11GraphicsEngineBase*>(Engine::GraphicsEngine);
-    if ( !engine || !engine->GetDevice().Get() ) {
+    if ( !engine || !engine->GetDevice().Get() || engine->GetDevice()->GetFeatureLevel() < D3D_FEATURE_LEVEL_10_1 ) {
         return nullptr;
     }
 
@@ -136,6 +136,12 @@ XRESULT D3D11Effect::DrawRain( bool outputResolution, bool useRainExclusionMask 
     const bool isSnow = Engine::GAPI->IsSnowWeather();
 
     auto rainPS = e->GetShaderManager().GetPShader( isSnow ? PShaderID::PS_Rain_Snow : PShaderID::PS_Rain );
+    if ( !streamOutGS || !streamOutGS->GetShader().Get()
+        || !particleAdvanceVS || !particleAdvanceVS->GetShader().Get()
+        || !particleVS || !particleVS->GetShader().Get()
+        || !rainPS || !rainPS->GetShader().Get() ) {
+        return XR_FAILED;
+    }
 
     // Particle count setup
     UINT numParticles = state.RendererSettings.RainNumParticles;
@@ -164,8 +170,10 @@ XRESULT D3D11Effect::DrawRain( bool outputResolution, bool useRainExclusionMask 
         std::vector<RainParticleStatic> staticParticles( numParticles );
         FillRandomRaindropData( dynamicParticles, staticParticles );
 
-        // Create immutable structured buffer (SRV only, for StructuredBuffer<> access in shaders)
-        RainBufferStatic->Init( &staticParticles[0], staticParticles.size() * sizeof( RainParticleStatic ), D3D11VertexBuffer::B_SHADER_RESOURCE, D3D11VertexBuffer::U_IMMUTABLE, D3D11VertexBuffer::CA_NONE, "D3D11Effect::DrawRain::RainBufferStatic", sizeof( RainParticleStatic ) );
+        // FL10 vertex shaders synthesize static rain attributes per instanceID to avoid StructuredBuffer on vs_4_0.
+        if ( !FeatureLevel10Compatibility ) {
+            RainBufferStatic->Init( &staticParticles[0], staticParticles.size() * sizeof( RainParticleStatic ), D3D11VertexBuffer::B_SHADER_RESOURCE, D3D11VertexBuffer::U_IMMUTABLE, D3D11VertexBuffer::CA_NONE, "D3D11Effect::DrawRain::RainBufferStatic", sizeof( RainParticleStatic ) );
+        }
 
         // Create mutable vertexbuffers (position + velocity only)
         RainBufferInitial->Init( &dynamicParticles[0], dynamicParticles.size() * sizeof( RainParticleDynamic ), (D3D11VertexBuffer::EBindFlags)(D3D11VertexBuffer::B_VERTEXBUFFER), D3D11VertexBuffer::U_DEFAULT, D3D11VertexBuffer::CA_NONE, "D3D11Effect::DrawRain::RainBufferInitial" );
@@ -206,6 +214,9 @@ XRESULT D3D11Effect::DrawRain( bool outputResolution, bool useRainExclusionMask 
         ? static_cast<float>(e->GetResolution().x) / static_cast<float>(e->GetBackbufferResolution().x)
         : 0.0f;
     auto advRainBuf = particleAdvanceVS->GetBuffer( "AdvanceRainConstantBuffer" );
+    if ( !advRainBuf.GetRawBuffer() ) {
+        return XR_FAILED;
+    }
     advRainBuf.Update( &acb ).Bind();
     advRainBuf.GetRawBuffer()->BindToPixelShader( 1 );
 
@@ -226,8 +237,10 @@ XRESULT D3D11Effect::DrawRain( bool outputResolution, bool useRainExclusionMask 
         // Bind buffer to draw from last frame
         e->GetContext()->IASetVertexBuffers( 0, 1, b->GetVertexBuffer().GetAddressOf(), &stride, &offset );
 
-        // Bind immutable particle data as StructuredBuffer SRV for the advance VS
-        e->GetContext()->VSSetShaderResources( 1, 1, RainBufferStatic->GetShaderResourceView().GetAddressOf() );
+        // Bind immutable particle data as StructuredBuffer SRV for the advance VS on FL11+
+        if ( !FeatureLevel10Compatibility && RainBufferStatic && RainBufferStatic->GetShaderResourceView() ) {
+            e->GetContext()->VSSetShaderResources( 1, 1, RainBufferStatic->GetShaderResourceView().GetAddressOf() );
+        }
 
         // Set stream target
         e->GetContext()->SOSetTargets( 1, RainBufferStreamTo->GetVertexBuffer().GetAddressOf(), &offset );
@@ -291,9 +304,14 @@ XRESULT D3D11Effect::DrawRain( bool outputResolution, bool useRainExclusionMask 
     gcb.PGS_RainFxWeight = Engine::GAPI->GetRainFXWeight();
     gcb.PGS_RainHeight = state.RendererSettings.RainHeightRange;
     gcb.PGS_RainScale = isSnow ? snowScale : rainScale;
-    if ( !isSnow && acb.AR_Pad1.y > 0.5f ) {
-        gcb.PGS_RainScale.x *= 1.6f;
-        gcb.PGS_RainScale.y *= 1.1f;
+    if ( !isSnow && state.RendererSettings.AntiAliasingMode == GothicRendererSettings::AA_FSR3
+        && state.RendererSettings.Upscaler == GothicRendererSettings::UPSCALER_FSR_3 ) {
+        if ( acb.AR_Pad1.y > 0.5f ) {
+            gcb.PGS_RainScale.x *= 1.6f;
+            gcb.PGS_RainScale.y *= 1.1f;
+        } else if ( acb.AR_Pad1.z > 0.0f ) {
+            gcb.PGS_RainScale.x *= 1.25f;
+        }
     }
 
     particleVS->GetBuffer( "ParticleGSInfo" ).Update( &gcb ).Bind();
@@ -305,8 +323,10 @@ XRESULT D3D11Effect::DrawRain( bool outputResolution, bool useRainExclusionMask 
 
     RainShadowmap->BindToVertexShader( e->GetContext().Get(), 0 );
 
-    // Bind immutable particle data as StructuredBuffer SRV
-    e->GetContext()->VSSetShaderResources( 1, 1, RainBufferStatic->GetShaderResourceView().GetAddressOf() );
+    // Bind immutable particle data as StructuredBuffer SRV on FL11+
+    if ( !FeatureLevel10Compatibility && RainBufferStatic && RainBufferStatic->GetShaderResourceView() ) {
+        e->GetContext()->VSSetShaderResources( 1, 1, RainBufferStatic->GetShaderResourceView().GetAddressOf() );
+    }
 
     // Bind the shadow comparison sampler to the vertex shader at slot 2 (SS_Comp in shader)
     e->GetContext()->VSSetSamplers( 2, 1, m_RainDropShadowSamplerState.GetAddressOf() );
@@ -345,6 +365,12 @@ XRESULT D3D11Effect::DrawRain_CS( bool outputResolution, bool useRainExclusionMa
     const bool isSnow = Engine::GAPI->IsSnowWeather();
 
     auto rainPS = e->GetShaderManager().GetPShader( isSnow ? PShaderID::PS_Rain_Snow : PShaderID::PS_Rain );
+    if ( !streamOutGS || !streamOutGS->GetShader().Get()
+        || !particleAdvanceVS || !particleAdvanceVS->GetShader().Get()
+        || !particleVS || !particleVS->GetShader().Get()
+        || !rainPS || !rainPS->GetShader().Get() ) {
+        return XR_FAILED;
+    }
 
     // artificially increase the number of particles for snow, to make it look better.
     // Snowflakes are bigger and slower than raindrops, so we can get away with less particles for rain, but for snow we need more to make it look good.
@@ -465,9 +491,14 @@ XRESULT D3D11Effect::DrawRain_CS( bool outputResolution, bool useRainExclusionMa
     gcb.PGS_RainFxWeight = Engine::GAPI->GetRainFXWeight();
     gcb.PGS_RainHeight = state.RendererSettings.RainHeightRange;
     gcb.PGS_RainScale = isSnow ? snowScale : rainScale;
-    if ( !isSnow && acb.AR_Pad1.y > 0.5f ) {
-        gcb.PGS_RainScale.x *= 1.6f;
-        gcb.PGS_RainScale.y *= 1.1f;
+    if ( !isSnow && state.RendererSettings.AntiAliasingMode == GothicRendererSettings::AA_FSR3
+        && state.RendererSettings.Upscaler == GothicRendererSettings::UPSCALER_FSR_3 ) {
+        if ( acb.AR_Pad1.y > 0.5f ) {
+            gcb.PGS_RainScale.x *= 1.6f;
+            gcb.PGS_RainScale.y *= 1.1f;
+        } else if ( acb.AR_Pad1.z > 0.0f ) {
+            gcb.PGS_RainScale.x *= 1.25f;
+        }
     }
 
     particleVS->GetBuffer( "ParticleGSInfo" ).Update( &gcb ).Bind();
@@ -479,8 +510,10 @@ XRESULT D3D11Effect::DrawRain_CS( bool outputResolution, bool useRainExclusionMa
 
     RainShadowmap->BindToVertexShader( e->GetContext().Get(), 0 );
 
-    // Bind immutable particle data as StructuredBuffer SRV
-    e->GetContext()->VSSetShaderResources( 1, 1, RainBufferStatic->GetShaderResourceView().GetAddressOf() );
+    // Bind immutable particle data as StructuredBuffer SRV on FL11+
+    if ( !FeatureLevel10Compatibility && RainBufferStatic && RainBufferStatic->GetShaderResourceView() ) {
+        e->GetContext()->VSSetShaderResources( 1, 1, RainBufferStatic->GetShaderResourceView().GetAddressOf() );
+    }
 
     // Bind the shadow comparison sampler to the vertex shader at slot 2 (SS_Comp in shader)
     e->GetContext()->VSSetSamplers( 2, 1, m_RainDropShadowSamplerState.GetAddressOf() );

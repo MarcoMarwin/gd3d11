@@ -2,6 +2,7 @@
 // Compute Shader - God Ray Mask Pass
 // Reads backbuffer + depth, outputs mask to UAV
 //--------------------------------------------------------------------------------------
+#include "DepthReconstruction.h"
 
 SamplerState SS_Linear : register( s0 );
 Texture2D TX_Texture0 : register( t0 ); // Backbuffer
@@ -20,18 +21,7 @@ void CSMain( uint3 DTid : SV_DispatchThreadID )
         return;
 
     float2 uv = ( float2( DTid.xy ) + 0.5 ) / float2( outSize );
-
-    float4 color = TX_Texture0.SampleLevel( SS_Linear, uv, 0 );
-    float4 depth = TX_Depth.SampleLevel( SS_Linear, uv, 0 );
-
-    if ( !(depth.r > 0.0000001f) ) // sky pixel (reversed-Z: sky has depth == 0.0)
-    {
-        float cloudAlpha = saturate(TX_LowClouds.SampleLevel(SS_Linear, uv, 0).a);
-        float cloudTransmission = 1.0f - smoothstep(0.03f, 0.62f, cloudAlpha);
-        OutputTexture[DTid.xy] = float4(color.rgb * cloudTransmission, 1.0f);
-    }
-    else
-    {
-        OutputTexture[DTid.xy] = float4( 0, 0, 0, 0 );
-    }
+    float2 subTexelStep = 0.34f / max( float2( outSize ), 1.0f );
+    float3 skyMask = GR_EvaluateSoftSkyMask( TX_Texture0, TX_Depth, TX_LowClouds, SS_Linear, uv, subTexelStep );
+    OutputTexture[DTid.xy] = float4( skyMask, skyMask.r + skyMask.g + skyMask.b > 0.0001f ? 1.0f : 0.0f );
 }

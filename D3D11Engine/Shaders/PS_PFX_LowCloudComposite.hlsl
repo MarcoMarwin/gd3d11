@@ -271,29 +271,33 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
     float moonVisibility =
         saturate( AC_MoonScreenPos.z )
         * saturate( AC_MoonVisibility );
-    float drySunPreservationFade = 1.0f - smoothstep( 0.01f, 0.26f, saturate( AC_RainFXWeight ) );
-    float sunPreservationMask =
-        ( 1.0f - smoothstep( 0.018f, 0.060f, sunDistance ) )
+    float drySunPreservationFade = 1.0f - smoothstep( 0.01f, 0.32f, saturate( AC_RainFXWeight ) );
+    float sunCoreMask =
+        ( 1.0f - smoothstep( 0.025f, 0.085f, sunDistance ) )
+        * sunVisibility
+        * drySunPreservationFade;
+    float sunCoronaMask =
+        ( 1.0f - smoothstep( 0.055f, 0.195f, sunDistance ) )
         * sunVisibility
         * drySunPreservationFade;
     float moonPreservationMask =
         ( 1.0f - smoothstep( 0.018f, 0.060f, moonDistance ) )
         * moonVisibility;
-    float celestialPreservationMask =
-        max( sunPreservationMask, moonPreservationMask );
-    float effectiveCloudAlpha =
-        min(
-            cloudAlpha,
-            lerp(
-                1.0f,
-                0.88f,
-                celestialPreservationMask ) );
+    // Keep clouds translucent across the sun disc & corona so sunlight and shafts break through instead of turning grey.
+    float cloudAlphaCeiling = min(
+        lerp( 1.0f, 0.72f, moonPreservationMask ),
+        min( lerp( 1.0f, 0.56f, sunCoronaMask ), lerp( 1.0f, 0.24f, sunCoreMask ) ) );
+    float effectiveCloudAlpha = min( cloudAlpha, cloudAlphaCeiling );
     float cloudPremultipliedScale =
         cloudAlpha > 0.00001f
             ? effectiveCloudAlpha / cloudAlpha
             : 0.0f;
+    // Slightly boost backlit cloud scattering around the sun so thinner wispy edges glow instead of darkening shafts.
+    float3 warmCloudGlow = lerp( float3( 1.00f, 0.78f, 0.48f ), float3( 1.00f, 0.94f, 0.80f ), saturate( AC_LightPos.y * 2.5f ) );
+    float3 finalCloudRgb = clouds.rgb * cloudPremultipliedScale;
+    finalCloudRgb += warmCloudGlow * ( effectiveCloudAlpha * sunCoronaMask * 0.22f * max( 0.0f, AC_LowCloudSunLight ) );
     scene.rgb =
         scene.rgb * ( 1.0f - effectiveCloudAlpha )
-        + clouds.rgb * cloudPremultipliedScale;
+        + finalCloudRgb;
     return scene;
 }

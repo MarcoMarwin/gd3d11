@@ -62,8 +62,9 @@ void CSTemporal( uint3 DTid : SV_DispatchThreadID )
     uint currentDepthWidth;
     uint currentDepthHeight;
     TX_CurrentDepth.GetDimensions( currentDepthWidth, currentDepthHeight );
-    int2 currentDepthPixel = clamp( int2( uv * float2( currentDepthWidth, currentDepthHeight ) ), int2( 0, 0 ), int2( currentDepthWidth, currentDepthHeight ) - 1 );
-    float depth = TX_CurrentDepth.Load( int3( currentDepthPixel, 0 ) ).r;
+    float depth = GR_LoadSkyPreservingDepth( TX_CurrentDepth, uv, uint2( currentDepthWidth, currentDepthHeight ) );
+    float currentIsSky = depth <= 0.0000001f ? 1.0f : 0.0f;
+    float currentViewZ = currentIsSky < 0.5f ? GRV_TemporalViewZ( depth ) : 0.0f;
     float3 current = max( TX_CurrentVolumetric.Load( int3( DTid.xy, 0 ) ).rgb, 0.0f );
     float3 minCurrent = current;
     float3 maxCurrent = current;
@@ -76,15 +77,31 @@ void CSTemporal( uint3 DTid : SV_DispatchThreadID )
         for ( int x = -1; x <= 1; ++x )
         {
             int2 samplePixel = clamp( int2( DTid.xy ) + int2( x, y ), int2( 0, 0 ), int2( outputSize ) - 1 );
+            float2 sampleUV = (float2( samplePixel ) + 0.5f) / float2( outputSize );
+            float sampleDepth = GR_LoadSkyPreservingDepth( TX_CurrentDepth, sampleUV, uint2( currentDepthWidth, currentDepthHeight ) );
+            float sampleIsSky = sampleDepth <= 0.0000001f ? 1.0f : 0.0f;
+            float classMatch = 1.0f - abs( currentIsSky - sampleIsSky );
+            if ( classMatch < 0.5f )
+                continue;
+
+            float depthSimilarity = 1.0f;
+            if ( currentIsSky < 0.5f )
+            {
+                float sampleViewZ = GRV_TemporalViewZ( sampleDepth );
+                float maxZDiff = max( 35.0f, currentViewZ * 0.08f );
+                depthSimilarity = 1.0f - smoothstep( maxZDiff * 0.5f, maxZDiff * 1.8f, abs( currentViewZ - sampleViewZ ) );
+            }
+
             float3 sampleValue = max( TX_CurrentVolumetric.Load( int3( samplePixel, 0 ) ).rgb, 0.0f );
             minCurrent = min( minCurrent, sampleValue );
             maxCurrent = max( maxCurrent, sampleValue );
-            float sampleWeight = x == 0 && y == 0 ? 2.0f : 1.0f;
+            float spatialWeight = (x == 0 && y == 0) ? 2.2f : ((x == 0 || y == 0) ? 1.15f : 0.75f);
+            float sampleWeight = spatialWeight * depthSimilarity;
             meanCurrent += sampleValue * sampleWeight;
             meanWeight += sampleWeight;
         }
     }
-    meanCurrent /= max( meanWeight, 0.0001f );
+    meanCurrent = meanWeight > 0.0001f ? (meanCurrent / meanWeight) : current;
     float valid = saturate( GRV_HistoryValid );
     float2 previousUV = uv;
     if ( depth > 0.0000001f )
@@ -105,7 +122,7 @@ void CSTemporal( uint3 DTid : SV_DispatchThreadID )
         valid *= step( 0.000001f, previousClip.w );
         float2 previousNdc = previousClip.xy / max( previousClip.w, 0.000001f );
         previousUV = previousNdc * float2( 0.5f, -0.5f ) + 0.5f;
-        valid *= 0.55f;
+        valid *= 0.85f;
     }
     valid *= step( 0.0f, previousUV.x ) * step( previousUV.x, 1.0f );
     valid *= step( 0.0f, previousUV.y ) * step( previousUV.y, 1.0f );
@@ -114,25 +131,24 @@ void CSTemporal( uint3 DTid : SV_DispatchThreadID )
     TX_PreviousDepth.GetDimensions( previousDepthWidth, previousDepthHeight );
     int2 previousDepthPixel = clamp( int2( saturate( previousUV ) * float2( previousDepthWidth, previousDepthHeight ) ), int2( 0, 0 ), int2( previousDepthWidth, previousDepthHeight ) - 1 );
     float previousDepth = TX_PreviousDepth.Load( int3( previousDepthPixel, 0 ) ).r;
-    float currentIsSky = depth <= 0.0000001f ? 1.0f : 0.0f;
     float previousIsSky = previousDepth <= 0.0000001f ? 1.0f : 0.0f;
     valid *= 1.0f - abs( currentIsSky - previousIsSky );
     if ( currentIsSky < 0.5f )
     {
-        float currentViewZ = GRV_TemporalViewZ( depth );
         float previousViewZ = GRV_TemporalViewZ( previousDepth );
         float depthDifference = abs( currentViewZ - previousViewZ );
         float depthThreshold = max( 18.0f, currentViewZ * 0.025f );
         valid *= 1.0f - smoothstep( depthThreshold, depthThreshold * 3.0f, depthDifference );
     }
     float3 history = max( TX_PreviousVolumetric.SampleLevel( SS_TemporalClamp, saturate( previousUV ), 0 ).rgb, 0.0f );
-    float3 clampMargin = max( (maxCurrent - minCurrent) * 0.12f, 0.0015f );
+    float3 clampMargin = max( (maxCurrent - minCurrent) * 0.22f, 0.0035f );
     history = clamp( history, minCurrent - clampMargin, maxCurrent + clampMargin );
     float currentDelta = length( current - meanCurrent );
     float localRange = length( maxCurrent - minCurrent );
-    float localStability = 1.0f - smoothstep( 0.008f, max( localRange, 0.035f ), currentDelta );
-    float historyWeight = saturate( GRV_HistoryWeight ) * valid * lerp( 0.30f, 1.0f, localStability );
-    float3 resolved = lerp( current, history, historyWeight );
+    float localStability = 1.0f - smoothstep( 0.012f, max( localRange * 1.25f, 0.055f ), currentDelta );
+    float historyWeight = saturate( GRV_HistoryWeight ) * valid * lerp( 0.55f, 1.0f, localStability );
+    float3 filteredCurrent = lerp( current, meanCurrent, 0.65f );
+    float3 resolved = lerp( filteredCurrent, history, historyWeight );
     OutputTexture[DTid.xy] = float4( max( resolved, 0.0f ), 1.0f );
     OutputDepth[DTid.xy] = depth;
 }
@@ -213,15 +229,41 @@ void CSCombine( uint3 DTid : SV_DispatchThreadID )
                 }
             }
         }
-        volumetric = foundCompatible > 0.5f ? bestVolumetric : 0.0f;
+        if ( foundCompatible > 0.5f )
+        {
+            volumetric = bestVolumetric;
+        }
+        else if ( fullSky < 0.5f )
+        {
+            // Thin distant alpha-tested pine needles/twigs can fall inside sky-classified ds4 cells.
+            // Smoothly bridge far foliage (~15-90m+) into the surrounding volumetric mist instead of dropping to 0.
+            float farFoliageBlend = 1.0f - smoothstep( 0.0005f, 0.0035f, fullDepth );
+            volumetric = max( TX_VolumetricGodRays.SampleLevel( SS_CombineClamp, fullUV, 0 ).rgb, 0.0f ) * farFoliageBlend;
+        }
+        else
+        {
+            volumetric = 0.0f;
+        }
     }
     float3 radialContribution = max( TX_RadialGodRays.SampleLevel( SS_CombineClamp, fullUV, 0 ).rgb, 0.0f );
-    const float volumetricContributionStrength = 0.62f;
-    // 2D radial zoom blur is a screen-space sky effect with no 3D shadow occlusion.
-    // It must strictly apply ONLY to the sky (fullSky > 0.5f).
-    // Solid geometry receives exclusively 3D shadow-mapped volumetric scattering.
+    const float volumetricContributionStrength = 0.76f;
+    // Soften the 1-bit alpha-cutout transition along branch/leaf silhouettes against bright sky rays
+    // so foreground alpha edges do not strobe between 0.0 and full radial glare, while solid interiors stay 0.0.
+    int2 maxFullPixel = max( int2( outputSize ) - 1, int2( 0, 0 ) );
+    float dL = TX_FullDepth.Load( int3( clamp( int2( DTid.xy ) + int2( -1,  0 ), int2( 0, 0 ), maxFullPixel ), 0 ) ).r;
+    float dR = TX_FullDepth.Load( int3( clamp( int2( DTid.xy ) + int2(  1,  0 ), int2( 0, 0 ), maxFullPixel ), 0 ) ).r;
+    float dU = TX_FullDepth.Load( int3( clamp( int2( DTid.xy ) + int2(  0, -1 ), int2( 0, 0 ), maxFullPixel ), 0 ) ).r;
+    float dD = TX_FullDepth.Load( int3( clamp( int2( DTid.xy ) + int2(  0,  1 ), int2( 0, 0 ), maxFullPixel ), 0 ) ).r;
+    float crossSkyAvg = 0.25f * (
+        (dL <= 0.0000001f ? 1.0f : 0.0f) +
+        (dR <= 0.0000001f ? 1.0f : 0.0f) +
+        (dU <= 0.0000001f ? 1.0f : 0.0f) +
+        (dD <= 0.0000001f ? 1.0f : 0.0f) );
+    float skyEdgeSoftMask = (fullSky > 0.5f)
+        ? lerp( 0.62f, 1.0f, crossSkyAvg )
+        : (crossSkyAvg * 0.42f);
     OutputTexture[DTid.xy] = float4(
-        volumetric * volumetricContributionStrength + radialContribution * fullSky * 0.72f,
+        volumetric * volumetricContributionStrength + radialContribution * skyEdgeSoftMask * 0.54f,
         1.0f );
 }
 #elif VOLUMETRIC_GODRAYS
@@ -285,7 +327,7 @@ float GRV_Density( float3 worldPos, float distanceToCamera, float fogHeight, flo
     return max( density, 0.0f ) * heightDensity * distanceWeight;
 }
 
-float GRV_ShadowVisibility( float3 worldPos )
+float GRV_ShadowVisibility( float3 worldPos, float shadowBias )
 {
     [unroll]
     for ( uint cascade = 0; cascade < MAX_CSM_CASCADES; ++cascade )
@@ -298,7 +340,7 @@ float GRV_ShadowVisibility( float3 worldPos )
         shadowPosition.xyz /= shadowPosition.w;
         float2 uv = shadowPosition.xy * float2( 0.5f, -0.5f ) + 0.5f;
         if ( all( uv >= 0.0f ) && all( uv <= 1.0f ) && shadowPosition.z >= 0.0f && shadowPosition.z <= 1.0f )
-            return TX_ShadowmapArray.SampleCmpLevelZero( SS_Shadow, float3( uv, cascade ), shadowPosition.z - 0.0005f );
+            return TX_ShadowmapArray.SampleCmpLevelZero( SS_Shadow, float3( uv, cascade ), shadowPosition.z - shadowBias );
     }
     return 1.0f;
 }
@@ -311,64 +353,92 @@ void CSVolumetric( uint3 DTid : SV_DispatchThreadID )
     if ( DTid.x >= outputSize.x || DTid.y >= outputSize.y )
         return;
     float2 uv = (float2( DTid.xy ) + 0.5f) / float2( outputSize );
-    float depth = TX_Depth.SampleLevel( SS_Clamp, uv, 0 ).r;
-    float3 viewPosition = depth > 0.0000001f
+    uint depthWidth;
+    uint depthHeight;
+    TX_Depth.GetDimensions( depthWidth, depthHeight );
+    float depth = GR_LoadSkyPreservingDepth( TX_Depth, uv, uint2( depthWidth, depthHeight ) );
+    bool isSkyPixel = depth <= 0.0000001f;
+    float3 viewPosition = !isSkyPixel
         ? ReconstructVSPositionFromDepthReverseZInfinite( depth, uv, GRV_ProjParams.xy )
         : normalize( ReconstructVSPositionFromDepthReverseZInfinite( 1.0f, uv, GRV_ProjParams.xy ) ) * GRV_MaxDistance;
     float viewDistance = min( length( viewPosition ), GRV_MaxDistance );
     float3 viewDirectionWS = normalize( mul( float4( normalize( viewPosition ), 0.0f ), GRV_InvView ).xyz );
-    // Adaptive sample budget: scale steps smoothly with view distance.
-    // Close geometry (interiors, close walls, caves <= 8m) uses 16 steps,
-    // scaling up to the full 64 steps for open landscapes (>= 60m) and sky.
+    // Keep at least 36 steps even on medium foreground scenes so narrow tree/roof shadows do not flicker.
     float distanceFactor = saturate( (viewDistance - 800.0f) / 5200.0f );
-    uint sampleCount = (uint)clamp( round( lerp( 16.0f, 64.0f, distanceFactor ) ), 16.0f, 64.0f );
+    uint sampleCount = (uint)clamp( round( lerp( 36.0f, 64.0f, distanceFactor ) ), 36.0f, 64.0f );
     float jitter = GRV_Noise( DTid.xy );
     float transmittance = 1.0f;
     float scattering = 0.0f;
+    float totalExtinction = 0.0f;
+    float litExtinction = 0.0f;
     float cosTheta = dot( viewDirectionWS, normalize( GRV_LightDirectionWS ) );
-    // Dual-lobe Mie scattering: broad warm valley air veil off-axis + crisp directional sun shafts through foliage.
-    float broadPhase = GRV_HenyeyGreenstein( cosTheta, 0.52f ) * 2.15f;
-    float shaftPhase = GRV_HenyeyGreenstein( cosTheta, 0.84f ) * 0.20f;
-    float phase = broadPhase * 0.38f + shaftPhase * 0.62f;
+    // Three-lobe Mie scattering: crisp forward sunbeams along shadow edges without washing out off-axis courtyard air.
+    float skyDiscFactor = lerp( 0.55f, 1.0f, smoothstep( 0.84f, 0.98f, cosTheta ) );
+    float broadPhase = GRV_HenyeyGreenstein( cosTheta, 0.46f ) * (isSkyPixel ? 0.26f : 0.30f);
+    float midShaftPhase = GRV_HenyeyGreenstein( cosTheta, 0.74f ) * 1.40f * (isSkyPixel ? 0.62f * skyDiscFactor : 1.0f);
+    float coreShaftPhase = GRV_HenyeyGreenstein( cosTheta, 0.87f ) * 0.52f * (isSkyPixel ? skyDiscFactor : 1.0f);
+    float forwardPhase = broadPhase * 0.06f + midShaftPhase * 0.46f + coreShaftPhase * 0.48f;
     float cloudTransmission = 1.0f;
     uint cloudWidth;
     uint cloudHeight;
     TX_LowClouds.GetDimensions( cloudWidth, cloudHeight );
-    if ( cloudWidth > 0 && cloudHeight > 0 )
+    if ( isSkyPixel && cloudWidth > 0 && cloudHeight > 0 )
     {
         float cloudAlpha = saturate( TX_LowClouds.SampleLevel( SS_Clamp, uv, 0 ).a );
-        cloudTransmission = 1.0f - smoothstep( 0.03f, 0.62f, cloudAlpha );
+        cloudTransmission = GR_ComputeCloudTransmission( cloudAlpha );
     }
+    float fogOverride = saturate( GRV_FogOverride );
+    float effectiveNear = lerp( min( GRV_WeightZNear, 220.0f ), GRV_WeightZNear, fogOverride );
+    float effectiveFar = lerp( min( GRV_WeightZFar, 3000.0f ), GRV_WeightZFar, fogOverride );
+    float effectiveDensity = lerp( max( GRV_GlobalDensity, 0.000095f ), GRV_GlobalDensity, fogOverride );
+    float flatSunBias = lerp( 0.0013f, 0.0005f, saturate( GRV_LightDirectionWS.y / 0.20f ) );
     float invSampleCount = rcp( max( float( sampleCount ), 1.0f ) );
     float tPrev = 0.0f;
+    float boundaryScattering = 0.0f;
+    float boundaryTransmittance = 1.0f;
     [loop]
     for ( uint sampleIndex = 0; sampleIndex < sampleCount; ++sampleIndex )
     {
         float s1 = float( sampleIndex + 1 ) * invSampleCount;
-        float tCurr = (s1 * sqrt( s1 )) * viewDistance;
+        float tCurr = (s1 * lerp( 1.0f, sqrt( s1 ), 0.65f )) * viewDistance;
         float localStepLength = max( tCurr - tPrev, 1.0f );
         float distanceToCamera = lerp( tPrev, tCurr, 0.20f + jitter * 0.65f );
         tPrev = tCurr;
         float3 worldPosition = GRV_CameraPosition + viewDirectionWS * distanceToCamera;
-        float worldDensity = GRV_Density( worldPosition, distanceToCamera, GRV_FogHeight, GRV_HeightFalloff, GRV_GlobalDensity, GRV_WeightZNear, GRV_WeightZFar );
+        float worldDensity = GRV_Density( worldPosition, distanceToCamera, GRV_FogHeight, GRV_HeightFalloff, effectiveDensity, effectiveNear, effectiveFar );
         float rainDensity = GRV_Density( worldPosition, distanceToCamera, GRV_RainFogHeight, GRV_RainHeightFalloff, GRV_RainGlobalDensity, GRV_RainWeightZNear, GRV_RainWeightZFar );
         float mediumDensity = lerp( worldDensity, rainDensity, saturate( GRV_RainWeight ) );
         float extinction = mediumDensity * localStepLength;
         float sampleTransmittance = exp( -extinction );
-        float visibility = GRV_ShadowVisibility( worldPosition );
-        scattering += transmittance * (1.0f - sampleTransmittance) * visibility;
+        float visibility = GRV_ShadowVisibility( worldPosition, flatSunBias );
+        float sampleScattering = transmittance * (1.0f - sampleTransmittance);
+        scattering += sampleScattering * visibility;
+        totalExtinction += sampleScattering;
+        litExtinction += sampleScattering * saturate( visibility );
         transmittance *= sampleTransmittance;
+
+        // Track focused crepuscular density across shadow-sunlight breaks (2-24 m)
+        // so wall/archway sunbeams look crisp without turning sunlit courtyards hazy.
+        float boundaryStepWeight = saturate( (distanceToCamera - 180.0f) / 550.0f ) * (1.0f - smoothstep( 1300.0f, 2600.0f, distanceToCamera ));
+        float boundarySampleT = exp( -0.00034f * boundaryStepWeight * localStepLength );
+        boundaryScattering += boundaryTransmittance * (1.0f - boundarySampleT) * visibility;
+        boundaryTransmittance *= boundarySampleT;
         if ( transmittance < 0.01f )
             break;
     }
     float3 lightColor = max( GRV_LightColor.rgb, 0.0f );
-    float daylightElev = saturate( (GRV_LightDirectionWS.y - 0.05f) / 0.35f );
-    float3 goldenWarmTint = lerp( float3( 1.06f, 0.90f, 0.70f ), float3( 1.00f, 0.96f, 0.90f ), daylightElev );
-    // Smoothly fade volumetric godrays to 0 before the engine's hard cutoff at sunset (19:00) and sunrise (06:00)
-    float horizonFade = saturate( GRV_LightDirectionWS.y / 0.08f );
-    horizonFade = horizonFade * horizonFade * (3.0f - 2.0f * horizonFade);
-    float3 result = scattering * lightColor * goldenWarmTint * phase * GRV_SunVisibility * cloudTransmission * GRV_Strength * horizonFade;
-    result *= rcp( 1.0f + result * 0.40f );
+    float daylightElev = saturate( (GRV_LightDirectionWS.y - 0.06f) / 0.45f );
+    float litFraction = litExtinction / max( totalExtinction, 0.00001f );
+    // Keep Tyndall shafts focused along sharp shadow-to-sun borders without fogging open sunlit areas.
+    float shaftContrastMask = smoothstep( 0.08f, 0.28f, litFraction ) * (1.0f - smoothstep( 0.56f, 0.82f, litFraction ));
+    float obliqueAngleMask = (1.0f - smoothstep( 0.45f, 0.85f, cosTheta )) * smoothstep( -0.10f, 0.35f, cosTheta );
+    float obliqueShaftContribution = (!isSkyPixel ? 1.0f : 0.0f) * obliqueAngleMask * shaftContrastMask * boundaryScattering * lerp( 0.36f, 0.18f, daylightElev );
+    float3 goldenWarmTint = lerp( float3( 1.14f, 0.86f, 0.54f ), float3( 1.04f, 0.96f, 0.82f ), daylightElev );
+    // GRV_SunVisibility (C++) and PS_PFX_Composition already apply the smooth sunrise/sunset horizon fade.
+    float horizonGate = step( 0.0001f, GRV_LightDirectionWS.y );
+    float combinedShaftLight = scattering * forwardPhase + obliqueShaftContribution;
+    float3 result = combinedShaftLight * lightColor * goldenWarmTint * GRV_SunVisibility * cloudTransmission * GRV_Strength * horizonGate;
+    result *= rcp( 1.0f + result * 0.55f );
     OutputTexture[DTid.xy] = float4( result, 1.0f );
 }
 #else

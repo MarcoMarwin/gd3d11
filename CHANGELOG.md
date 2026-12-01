@@ -1,3 +1,21 @@
+## Build 313
+- **Light Shafts, LowClouds-Interaktion & Dämmerungs-Himmel (`AtmosphericScattering.h`, `DepthReconstruction.h`, `CS_PFX_GodRayZoom.hlsl`, `CS_PFX_GodRayMask.hlsl`, `PS_PFX_GodRayMask.hlsl`, `PS_PFX_LowCloudComposite.hlsl`, `PS_PFX_LowClouds.hlsl`, `PS_PFX_Composition.hlsl`, `D3D11PFX_GodRays.cpp`):**
+  - LowClouds dämpfen direktes Sonnenlicht und die Sonnen-Corona kontrolliert über gedeckelte `effectiveCloudAlpha`-Werte und `GR_ComputeCloudTransmission` (Boden `0.66f`), statt die Sonne komplett zu verdecken oder Light Shafts auszulöschen.
+  - `3×3`-weiche Himmelserkennung (`GR_EvaluateSoftSkyMask`) und `farFoliageBlend` beseitigen Kantenflimmern an Ästen, Laub und feinen Nadeln vor Light Shafts.
+  - Realistische Morgen-/Abendröte in `AtmosphericScattering.h`: Warmes Dämmerungsrot konzentriert sich auf die Sonnenseite (`sunSide`), während die Gegenrichtung (`antiSun`) kühl-blau bleibt; sanfterer Übergang bei Abenddämmerung.
+- **Depth of Field (DoF) ohne Wasserfall-Glitzerflimmern & Baum-/Horizont-Halos (`DoFSky.h`, `PS_PFX_DoF.hlsl`, `CS_PFX_DoF.hlsl`, `PS_PFX_DoF_Composite.hlsl`, `CS_PFX_DoF_Composite.hlsl`, `D3D11PFX_DepthOfField.cpp`):**
+  - 32-Tap-Bayer-Bokeh mit Karis-Luma-Dämpfung unterdrückt flimmernde helle Wasserfall- und Glanzpünktchen sauber; entspanntes `foregroundInFocus` und `geomTrust`-Alpha verhindern schwarze Baum-/Nadel-Halos vor dem Himmel.
+  - Sauberer Pixel-Shader-Fallback, falls FL11-Compute-UAVs bei der DoF-Erstellung fehlen.
+- **Pfützen an Steigungen & ruhige Cubemap-Spiegelungen (`PS_PFX_WetGroundSSR.hlsl`, `D3D11PfxRenderer.h/.cpp`):**
+  - Anpassung der Steigungs- und Segment-Kantenabgrenzung (`0.22f .. 0.34f`) sowie weicher Außenblende (`smoothstep(0.04f, 0.94f, outerEdge)`) für Gothic-2-typische harte `0° -> 20°`-Geländeübergänge.
+  - Off-Axis `9-Tap`-Cubemap-Weichzeichnung auf `geomMipLevel` (`1.65f .. 2.05f`) inkl. `-Y`/Face-3-Schutz beseitigt blockige Pixelmuster in den Pfützenreflexionen.
+- **Wasserreflexionen, geglättete LowCloud-Spiegelung & Light Shafts in `TX_Scene` (`D3D11GraphicsEngine.h/.cpp`, `Shaders/PS_Water.hlsl`):**
+  - `GodRays Compute` läuft vor `DrawWaterSurfaces` und übergibt `compositionGodRaysSRV` in die `TX_Scene`-Vorkomposition (`tempBuffer`), sodass Wasserreflexionen und -refraktionen echte Light Shafts ohne Doppelung auf dem Haupt-Backbuffer enthalten.
+  - `PS_Water.hlsl` glättet `TX_LowClouds` per 5-Tap-Cross-Filter, entfernt harte Wellen-/Horizont- und `oceanSkySelected`-Stufen sowie Kontrastüberschüsse (keine Isolinien mehr) und verengt die Sonnen-/Mond-Aussparung eng auf den Scheibenkern.
+- **D3D10 / Feature-Level-10-Kompatibilität, Stability-Fixes & F11-UI (`D3D11ShaderManager.cpp`, `D3D11ShadowMap.cpp`, `D3D11Upscaling.cpp`, `D3D11Effect.cpp`, `ImGuiShim.h/.cpp`, `HDR.h`, `PS_Diffuse.hlsl`, `Toolbox.h`, `VS_AdvanceRain.hlsl`, `VS_ParticlePointShaded.hlsl`):**
+  - Einheitliches `FEATURE_LEVEL_10`-Shader-Makro, PS-4.0-sichere `rcp()`-/Bit-Fallback-Pfade, FL10-Rain-Attributsynthese ohne `StructuredBuffer` im Vertex-Shader, gekapselte `BindPerObjectMaterialCB`- und FL10-Downgrade-Guards (`ApplyFeatureLevel10Downgrades`, `OMGetRenderTargets`-Korrektur in `RenderWetGroundSSR`).
+  - Umgebrochene F11-Tooltips (`SetWrappedItemTooltip`) und klare wirkungsbezogene Beschreibungstexte.
+
 ## Build 312
 - **KCD2-inspirierte Light Shafts & atmosphärische Volumetrie (`D3D11PFX_GodRays.cpp`, `Shaders/CS_PFX_GodRayZoom.hlsl`):**
   - Volumetrisches Raymarching sauber auf aktive CSM-Schatten gegated (`csmShadowsActive`), breiteren Sonnenhöhen-Fade (`0.58f .. 0.90f`) ergänzt und Nebelparameter kameranah verankert (`GRV_FogHeight`, `GRV_HeightFalloff`, `GRV_GlobalDensity`, `GRV_WeightZNear = 250.0f`, `GRV_WeightZFar` im Bereich `2400.0f .. 4500.0f`).

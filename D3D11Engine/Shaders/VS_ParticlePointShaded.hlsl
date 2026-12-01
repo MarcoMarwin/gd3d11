@@ -24,14 +24,9 @@ cbuffer ParticleGSInfo : register( b2 )
     float2 PGS_RainScale;
 };
 
-struct RainParticleStatic
-{
-	float3 seed;
-	float randomBrightness;
-	int drawMode;
-};
-
+#if !FEATURE_LEVEL_10
 StructuredBuffer<RainParticleStatic> StaticData : register( t1 );
+#endif
 
 //--------------------------------------------------------------------------------------
 // Input / Output structures
@@ -82,7 +77,11 @@ static const float vu[4] = { -1.0, -1.0,  1.0, 1.0 };
 
 VS_OUTPUT VSMain( VS_INPUT Input )
 {
+#if FEATURE_LEVEL_10
+	RainParticleStatic staticInfo = RainSynthesizeStaticData(Input.instanceID, 1.0f, PGS_RainHeight);
+#else
 	RainParticleStatic staticInfo = StaticData[Input.instanceID];
+#endif
 
 	// Check if we even have to render this raindrop
     float wet = IsWet(Input.vPosition.xyz, TX_RainShadowmap, SS_Comp, mul(AR_RainView, AR_RainProj));

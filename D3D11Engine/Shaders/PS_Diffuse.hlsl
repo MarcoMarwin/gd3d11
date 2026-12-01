@@ -91,11 +91,19 @@ void ClipWindowCutouts(float3 worldPosition, float2 pixelPosition)
     if (tileMask == 0u)
         return;
 
+#if FEATURE_LEVEL_10
+    [loop]
+    for (uint i = 0u; tileMask != 0u && i < 32u; ++i, tileMask >>= 1u)
+    {
+        if ((tileMask & 1u) == 0u)
+            continue;
+#else
     [loop]
     while (tileMask != 0u)
     {
         uint i = (uint)firstbitlow(tileMask);
         tileMask &= tileMask - 1u;
+#endif
         WindowCutoutVolume cutout = WindowCutouts[i];
         float3 relativePosition = worldPosition - cutout.CenterExtentX.xyz;
         float distanceX = abs(dot(relativePosition, cutout.AxisXExtentY.xyz));

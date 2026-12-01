@@ -78,7 +78,7 @@ public:
     }
 
     void BeginFrame();
-    ConstantBufferAllocation Allocate( ID3D11DeviceContext* context, const void* pData, uint32_t sizeInBytes );
+    ConstantBufferAllocation Allocate( ID3D11DeviceContext* context, const void* pData, uint32_t sizeInBytes, bool allowNoOverwrite = true );
     void EndFrame();
 
     ID3D11Buffer* GetBuffer() const { return m_poolBuffer.Get(); }
@@ -367,7 +367,8 @@ public:
                             ID3D11RenderTargetView* fsr3ReactiveMaskRTV = nullptr,
                             ID3D11ShaderResourceView* lowCloudLayerSRV = nullptr,
                             ID3D11RenderTargetView* waterCoverageRTV = nullptr,
-                            ID3D11ShaderResourceView* materialClassSRV = nullptr );
+                            ID3D11ShaderResourceView* materialClassSRV = nullptr,
+                            ID3D11ShaderResourceView* godRaysSRV = nullptr );
 
     /** Handles an UI-Event */
     void OnUIEvent( EUIEvent uiEvent ) override;
@@ -535,6 +536,9 @@ protected:
     INT2 m_scaledResolution;
     INT2 m_swapchainResolution;
 public:
+    bool SupportsTiledDeferredUAVLoad() const { return !FeatureLevel10Compatibility && m_SupportsTiledDeferredUAVLoad; }
+    bool CanUsePooledMaterialCB() const { return PerObjectMaterialInfoPooledBuffer && m_SupportsConstantBufferNoOverwrite && m_SupportsConstantBufferOffsetting; }
+
     /** Lighting */
     GMesh* InverseUnitSphereMesh;
     /** Sky Reflection (Water & Sky, 100% Build 236 pure dynamic sky cubemap) */
@@ -754,6 +758,8 @@ private:
     std::unique_ptr<D3D11ConstantBuffer> OutdoorSmallVobsConstantBuffer;
     std::unique_ptr<D3D11ConstantBuffer> OutdoorVobsConstantBuffer;
     std::unique_ptr<ConstantBufferPool> PerObjectMaterialInfoPooledBuffer;
+    std::unique_ptr<D3D11ConstantBuffer> m_FallbackMaterialCB;
+    void BindPerObjectMaterialCB( UINT slot, const void* data, UINT sizeInBytes );
 
     /** Quads for decals/particles */
     D3D11VertexBuffer* QuadVertexBuffer;
@@ -785,6 +791,10 @@ private:
     bool m_lowlatency;
     bool m_HDR;
     bool m_CompressedBackBufferSupported = false;
+    bool m_SupportsR16F_UAV = false;
+    bool m_SupportsTiledDeferredUAVLoad = false;
+    bool m_SupportsConstantBufferNoOverwrite = true;
+    bool m_SupportsConstantBufferOffsetting = true;
     int m_previousFpsLimit;
     bool m_isWindowActive;
     bool m_FrameNeedsJitter;

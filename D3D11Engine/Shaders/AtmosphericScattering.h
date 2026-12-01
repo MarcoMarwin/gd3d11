@@ -136,7 +136,7 @@ float SmootherStep01(float x)
 // their respective passes.
 float GetWorldNightTransitionWeight()
 {
-	return saturate((-AC_LightPos.y) * 10.0f)
+	return SmootherStep01((-AC_LightPos.y) * 5.8f)
 		* saturate(AC_EnableNightAtmosphere);
 }
 
@@ -368,7 +368,7 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
     float layerMin = cloudBase - 3200.0f * cloudHeightScale;
     float layerMax = cloudBase + 18200.0f * cloudHeightScale;
     float marchDistance = lerp(min(cameraDistance, 105000.0f), 78000.0f, skyPixel) * cloudDistanceScale;
-    float startDistance = lerp(7000.0f, 14500.0f, skyPixel) * cloudDistanceScale;
+    float startDistance = lerp(16500.0f, 14500.0f, skyPixel) * cloudDistanceScale;
     float skyHorizonWeight = lerp(1.0f, lerp(0.12f, 1.0f, 1.0f - SmootherStep01(saturate((rayDir.y - 0.20f) / 0.52f))), skyPixel);
     float skyHorizonFill = skyPixel * (1.0f - SmootherStep01(
         saturate((abs(rayDir.y) - 0.008f) / 0.115f)));
@@ -408,8 +408,8 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
 
     float3 lightDir = normalize(lerp(float3(-0.25f, 0.72f, 0.18f), AC_LightPos, saturate(abs(AC_LightPos.y) + 0.12f)));
 
-    float nearCloudFadeStart = lerp(7800.0f, 18000.0f, skyPixel) * cloudDistanceScale;
-    float nearCloudFadeEnd = lerp(18000.0f, 32000.0f, skyPixel) * cloudDistanceScale;
+    float nearCloudFadeStart = lerp(19500.0f, 18000.0f, skyPixel) * cloudDistanceScale;
+    float nearCloudFadeEnd = lerp(36000.0f, 32000.0f, skyPixel) * cloudDistanceScale;
     float farCloudFadeStart = lerp(105000.0f, 72000.0f, skyPixel) * cloudDistanceScale;
     float farCloudFadeEnd = lerp(140000.0f, 98000.0f, skyPixel) * cloudDistanceScale;
 
@@ -517,8 +517,13 @@ float GetRainSkyVisibility()
 float GetNightDistanceFade(float3 worldPosition)
 {
 	float cameraDistance = length(worldPosition - AC_WorldCameraPos);
-	float nightFadeStart = max(0.0f, AC_NightDarkeningStart);
-	float nightFadeEnd = nightFadeStart + max(1000.0f, AC_NightDarkeningRange);
+	float deepNightProgress = SmootherStep01((-AC_LightPos.y - 0.04f) * 8.0f);
+	float baseStart = max(0.0f, AC_NightDarkeningStart);
+	float baseRange = max(1000.0f, AC_NightDarkeningRange);
+	// Ease start/range gently during dusk so the midground does not snap black abruptly,
+	// while converging back to exact Build 313 night values once full night sets in.
+	float nightFadeStart = lerp(max(baseStart, 2600.0f), baseStart, deepNightProgress);
+	float nightFadeEnd = nightFadeStart + lerp(max(baseRange, 18000.0f), baseRange, deepNightProgress);
 	float nightDistanceBlend = SmootherStep01((cameraDistance - nightFadeStart) / max(1.0f, nightFadeEnd - nightFadeStart));
 	return nightDistanceBlend * GetNightWeight();
 }
@@ -690,6 +695,32 @@ float3 ApplyAtmosphericScatteringSkyInternal(float3 worldPosition, float include
 	// Softly compress the HDR Mie peak during rain onset so saturate() fades the solar disc as haze instead of a shrinking hole.
 	float3 softenedSunProfile = fixedSunProfile / (1.0f + fixedSunProfile * (sunSoften * 0.95f));
 	float3 color = rayleighColor + softenedSunProfile * rainSunOpacity * saturate(effectiveSunProfile);
+
+	// Realistic directional sunrise/sunset sky coloration:
+	// Warm amber-red scatter concentrates toward the rising/setting sun horizon, while the opposite sky
+	// remains cool twilight blue instead of showing a symmetric false red glow behind the camera.
+	float3 sunDirNorm = normalize(AC_LightPos);
+	float twilightWindow = smoothstep(-0.14f, 0.02f, sunDirNorm.y) * (1.0f - smoothstep(0.08f, 0.34f, sunDirNorm.y));
+	if (twilightWindow > 0.001f)
+	{
+		float3 skyDir = -vDirection;
+		float sunForward = dot(skyDir, sunDirNorm);
+		float skyHorizMask = 1.0f - smoothstep(-0.02f, 0.46f, max(skyDir.y, 0.0f));
+		float sunSide = smoothstep(-0.15f, 0.72f, sunForward);
+		float antiSun = smoothstep(0.10f, -0.78f, sunForward);
+		float clearSky = GetRainSkyVisibility();
+
+		// Cool down symmetric red backscatter on the anti-solar side into slate-blue twilight.
+		float skyLuma = dot(color, float3(0.2126f, 0.7152f, 0.0722f));
+		float3 antiSolarCoolTone = float3(skyLuma * 0.56f, skyLuma * 0.78f, max(color.b * 1.15f, skyLuma * 1.28f));
+		color = lerp(color, antiSolarCoolTone, antiSun * twilightWindow * (0.55f + 0.30f * skyHorizMask));
+
+		// Enrich warm golden-red glow specifically along the sun-facing horizon band.
+		float sunsetWarmCore = smoothstep(0.20f, 0.96f, sunForward);
+		float3 warmHorizonGlow = lerp(float3(0.95f, 0.34f, 0.12f), float3(1.05f, 0.52f, 0.18f), sunsetWarmCore);
+		color += warmHorizonGlow * (sunSide * skyHorizMask * twilightWindow * clearSky * 0.17f);
+	}
+
 	return color;
 }
 

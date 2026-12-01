@@ -516,7 +516,8 @@ void D3D11ShadowMap::Init( Microsoft::WRL::ComPtr<ID3D11Device1>& device, Micros
 
     Resize( s );
 
-    if ( !FeatureLevel10Compatibility ) {
+    auto* gfxEngine = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
+    if ( !FeatureLevel10Compatibility && gfxEngine && gfxEngine->SupportsTiledDeferredUAVLoad() ) {
         m_TiledDeferred = std::make_unique<D3D11TiledDeferredShading>();
         m_TiledDeferred->Init( device, context );
     }

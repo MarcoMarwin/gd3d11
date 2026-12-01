@@ -232,12 +232,20 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
     }
     else
     {
-        float3 specBare = spec * lightColor.rgb * sun;
+        // High-noon solar brilliance boost: steep overhead sun reduces grazing N.L on cliffs/crops while
+        // bright horizontal surfaces push auto-exposure down. Boost direct sunlight cleanly above y > 0.55
+        // without altering morning/evening lighting, overcast rain, or the shadowed ambient base.
+        float noonClear = (1.0f - saturate(AC_RainFXWeight * 1.5f)) * saturate(AC_SunVisibility);
+        float noonElev = smoothstep(0.55f, 0.92f, AC_LightPos.y) * noonClear;
+        float noonDirectGain = 1.0f + noonElev * 0.16f;
+        float noonSpecGain = 1.0f + noonElev * 0.12f;
+
+        float3 specBare = spec * lightColor.rgb * sun * noonSpecGain;
         float3 specColored = saturate(
             lerp(specBare, specBare * diffuse.rgb, specMod));
         litPixel = lerp(
             diffuse.rgb * SQ_ShadowStrength * sunStrength * shadowAO,
-            diffuse.rgb * lightColor.rgb * lightColor.a * worldAO,
+            diffuse.rgb * lightColor.rgb * lightColor.a * noonDirectGain * worldAO,
             sun) + specColored;
     }
 

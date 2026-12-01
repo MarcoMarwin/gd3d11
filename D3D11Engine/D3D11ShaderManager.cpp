@@ -471,8 +471,9 @@ XRESULT D3D11ShaderManager::Init() {
     Shaders.push_back( ShaderInfo::make<PShaderID::PS_PFX_Velocity>( "PS_PFX_Velocity.hlsl" ) );
     Shaders.push_back( ShaderInfo::make<PShaderID::PS_PFX_SkyVelocity>( "PS_PFX_SkyVelocity.hlsl" ) );
 
-    Shaders.push_back( ShaderInfo::make<PShaderID::PS_PFX_CAS>( "PS_PFX_CAS.hlsl" ));
-
+    if ( !FeatureLevel10Compatibility ) {
+        Shaders.push_back( ShaderInfo::make<PShaderID::PS_PFX_CAS>( "PS_PFX_CAS.hlsl" ));
+    }
 
     if ( !FeatureLevel10Compatibility ) {
 
@@ -605,6 +606,8 @@ static size_t ComputeShaderHash( const ShaderInfo& si ) {
         }
     }
 
+    h = HashCombine( h, FeatureLevel10Compatibility ? 1u : 0u );
+
     return h;
 }
 
@@ -632,6 +635,7 @@ XRESULT D3D11ShaderManager::CompileShader( ShaderInfo& si ) {
     if ( si.macroBuilder ) {
         si.macroBuilder( compileMakros );
     }
+    compileMakros.push_back( { "FEATURE_LEVEL_10", FeatureLevel10Compatibility ? "1" : "0" } );
 
     //Check if shader src-file exists
     std::string fileName = Engine::GAPI->GetStartDirectory() + "\\system\\GD3D11\\Shaders\\" + si.fileName;

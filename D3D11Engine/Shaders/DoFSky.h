@@ -6,7 +6,7 @@
 // Sky texels store alpha = DOF_SKY_ALPHA_BASE + spill coverage; geometry texels store their CoC (<= 1.0).
 static const float DOF_SKY_ALPHA_BASE = 2.0f;
 static const float DOF_SKY_ALPHA_MIN = 1.5f;
-static const int DOF_SKY_SPILL_SAMPLES = 32;
+static const int DOF_SKY_SPILL_SAMPLES = 20;
 
 float2 GetSpiralSample( int index, int count )
 {
@@ -15,6 +15,47 @@ float2 GetSpiralSample( int index, int count )
     float sinT, cosT;
     sincos( theta, sinT, cosT );
     return float2( r * cosT, r * sinT );
+}
+
+// Static 2x2 Bayer angular phase (in turns of inter-tap spacing) breaks up spiral rings
+// without introducing temporal noise when resolved by the upsample tent filter.
+float GetBokehPhaseOffset( float2 pixelPos )
+{
+    float2 cell = floor( fmod( max( pixelPos, 0.0f ), 2.0f ) );
+    float checker = fmod( cell.x + cell.y, 2.0f );
+    return cell.x * 0.5f + checker * 0.25f;
+}
+
+float2 GetRotatedSpiralSample( int index, int count, float phaseOffset )
+{
+    float r = sqrt( ( float(index) + 0.5f ) / float(count) );
+    float theta = ( float(index) + phaseOffset ) * 2.39996323f;
+    float sinT, cosT;
+    sincos( theta, sinT, cosT );
+    return float2( r * cosT, r * sinT );
+}
+
+// Suppresses isolated subpixel fireflies (e.g. distant waterfall foam specks) against dark surroundings
+// using luminance soft-compression plus inverse-luminance Karis weighting on out-of-focus background taps.
+float3 StabilizeDoFSampleColor( float3 color )
+{
+    float lum = dot( max( color, 0.0f ), float3( 0.2126f, 0.7152f, 0.0722f ) );
+    if ( lum <= 0.65f )
+        return color;
+    float targetLum = 0.65f + ( lum - 0.65f ) / ( 1.0f + ( lum - 0.65f ) * 1.10f );
+    return color * ( targetLum / max( lum, 1e-4f ) );
+}
+
+float ComputeDoFBokehWeightBoost( float3 color, bool isSkySample )
+{
+    float lum = dot( max( color, 0.0f ), float3( 0.2126f, 0.7152f, 0.0722f ) );
+    if ( isSkySample )
+    {
+        // Keep bright sun/sky bleed restrained along dark mountain edges to prevent pale inner halos.
+        return 1.0f / ( 1.0f + max( lum - 0.35f, 0.0f ) * 0.45f );
+    }
+    // Karis inverse-luminance damping prevents 1-2 px distant waterfall highlights from overpowering dark foliage.
+    return 1.0f / ( 1.0f + max( lum - 0.22f, 0.0f ) * 1.35f );
 }
 
 // Point-sample center depth to prevent bilinear filtering between foreground
@@ -33,9 +74,26 @@ float4 DoFSkySpill( Texture2D sceneTex, Texture2D depthTex, SamplerState ss, flo
     float3 skyColor, float focusDepth )
 {
     float searchPx = max( min( DoF_BokehRadius, DoF_MaxBlur ), 1.0f );
+
+    // Fast open-sky early-out: 8 cheap depth probes skip the full spiral on open sky texels far from geometry.
+    static const float2 coarseDirs[8] = {
+        float2(  1.0f,  0.0f ), float2( -1.0f,  0.0f ),
+        float2(  0.0f,  1.0f ), float2(  0.0f, -1.0f ),
+        float2(  0.55f,  0.55f ), float2( -0.55f,  0.55f ),
+        float2(  0.55f, -0.55f ), float2( -0.55f, -0.55f )
+    };
+    float maxCoarseDepth = 0.0f;
+    [unroll]
+    for ( int c = 0; c < 8; ++c )
+    {
+        float d = depthTex.SampleLevel( ss, uv + coarseDirs[c] * (searchPx * 1.15f) * texelSize, 0 ).r;
+        maxCoarseDepth = max( maxCoarseDepth, d );
+    }
+    if ( maxCoarseDepth <= 1e-7f )
+        return float4( skyColor, DOF_SKY_ALPHA_BASE );
+
     float3 colorAccum = 0.0f;
     float weightAccum = 0.0f;
-    float boostAccum = 0.0f;
 
     [loop]
     for ( int i = 0; i < DOF_SKY_SPILL_SAMPLES; i++ )
@@ -48,39 +106,35 @@ float4 DoFSkySpill( Texture2D sceneTex, Texture2D depthTex, SamplerState ss, flo
 
         float sampleLinear = CameraDistanceFromDepth( sampleDepth, sampleUV );
         float sampleCoC = ComputeCoC( sampleLinear, focusDepth, sampleUV );
-        float reachPx = max( min( sampleCoC * DoF_BokehRadius, DoF_MaxBlur ), 1.0f );
-        float dist = length( offsetPx );
-        // Smooth optical bokeh falloff at disc boundary instead of a 1-pixel step
-        float edgeWidth = max( reachPx * 0.35f, 1.5f );
-        float reach = smoothstep( reachPx, reachPx - edgeWidth, dist );
-        float weight = reach * smoothstep( 0.0f, 1.0f, sampleCoC ) * ( searchPx * searchPx ) / ( reachPx * reachPx );
-        if ( weight <= 0.0f )
+        if ( sampleCoC <= 0.02f )
             continue;
 
-        float3 sampleColor = sceneTex.SampleLevel( ss, sampleUV, 0 ).rgb;
-        float boost = 1.0f + dot( sampleColor, float3( 0.2126f, 0.7152f, 0.0722f ) ) * 2.0f;
-        colorAccum += sampleColor * weight * boost;
-        boostAccum += weight * boost;
-        weightAccum += weight;
+        float reachPx = max( min( sampleCoC * DoF_BokehRadius, DoF_MaxBlur ), 1.0f );
+        float dist = length( offsetPx );
+        // Smooth wide falloff prevents 2x2 stair-stepped borders along mountain and tree silhouettes.
+        float edgeWidth = max( reachPx * 0.70f, 2.2f );
+        float reach = smoothstep( reachPx + 0.5f, max( reachPx - edgeWidth, 0.0f ), dist );
+        float edgeWeight = smoothstep( 0.02f, 0.30f, sampleCoC );
+        float reachAreaScale = min( ( searchPx * searchPx ) / max( reachPx * reachPx, 4.0f ), 5.5f );
+        float weight = reach * sampleCoC * edgeWeight * reachAreaScale;
+        if ( weight <= 1e-4f )
+            continue;
+
+        float3 sampleColor = StabilizeDoFSampleColor( sceneTex.SampleLevel( ss, sampleUV, 0 ).rgb );
+        float lumWeight = ComputeDoFBokehWeightBoost( sampleColor, false );
+        colorAccum += sampleColor * ( weight * lumWeight );
+        weightAccum += weight * lumWeight;
     }
 
-    float coverage = saturate( weightAccum / float(DOF_SKY_SPILL_SAMPLES) );
-    if ( weightAccum > 0.0f )
-    {
-        float avgBoost = boostAccum / weightAccum;
-        float skyLumBoost = 1.0f + dot( skyColor, float3( 0.2126f, 0.7152f, 0.0722f ) );
-        float geometryShare = coverage * avgBoost;
-        float skyShare = ( 1.0f - coverage ) * skyLumBoost;
-        coverage = saturate( geometryShare / max( geometryShare + skyShare, 1e-4f ) );
-    }
-
-    float3 color = boostAccum > 0.0f ? colorAccum / boostAccum : skyColor;
+    float rawCoverage = saturate( weightAccum / ( float(DOF_SKY_SPILL_SAMPLES) * 1.15f ) );
+    float coverage = rawCoverage * rawCoverage * ( 3.0f - 2.0f * rawCoverage );
+    float3 color = weightAccum > 1e-4f ? ( colorAccum / weightAccum ) : skyColor;
     return float4( color, DOF_SKY_ALPHA_BASE + coverage );
 }
 
 // Bilinear upsample of the half-res blur that keeps sky and geometry texels apart.
 // For a sky pixel, .a is the blend factor (spill coverage); geometry pixels use only .rgb and blend by their CoC.
-float4 DoFUpsampleBlur( Texture2D blurTex, SamplerState ss, float2 uv, bool skyPixel )
+float4 DoFUpsampleBlur( Texture2D blurTex, SamplerState ss, float2 uv, bool skyPixel, float blurSmoothness )
 {
     float2 size;
     blurTex.GetDimensions( size.x, size.y );
@@ -88,21 +142,42 @@ float4 DoFUpsampleBlur( Texture2D blurTex, SamplerState ss, float2 uv, bool skyP
 
     // Gather order: x = (-0.5, 0.5), y = (0.5, 0.5), z = (0.5, -0.5), w = (-0.5, -0.5)
     float4 bilinear = float4( ( 1.0f - f.x ) * f.y, f.x * f.y, f.x * ( 1.0f - f.y ), ( 1.0f - f.x ) * ( 1.0f - f.y ) );
+#if FEATURE_LEVEL_10
+    float2 texelCoord = floor( uv * size - 0.5f ) + 0.5f;
+    float2 invSize = 1.0f / size;
+    float4 s0 = blurTex.SampleLevel( ss, ( texelCoord + float2( 0.0f, 1.0f ) ) * invSize, 0 );
+    float4 s1 = blurTex.SampleLevel( ss, ( texelCoord + float2( 1.0f, 1.0f ) ) * invSize, 0 );
+    float4 s2 = blurTex.SampleLevel( ss, ( texelCoord + float2( 1.0f, 0.0f ) ) * invSize, 0 );
+    float4 s3 = blurTex.SampleLevel( ss, texelCoord * invSize, 0 );
+    float4 r = float4( s0.r, s1.r, s2.r, s3.r );
+    float4 g = float4( s0.g, s1.g, s2.g, s3.g );
+    float4 b = float4( s0.b, s1.b, s2.b, s3.b );
+    float4 a = float4( s0.a, s1.a, s2.a, s3.a );
+#else
     float4 r = blurTex.GatherRed( ss, uv );
     float4 g = blurTex.GatherGreen( ss, uv );
     float4 b = blurTex.GatherBlue( ss, uv );
     float4 a = blurTex.GatherAlpha( ss, uv );
+#endif
     float4 isSky = step( DOF_SKY_ALPHA_MIN, a );
 
-    float4 w = skyPixel
-        ? bilinear * lerp( smoothstep( 0.0f, 1.0f, saturate( a ) ), a - DOF_SKY_ALPHA_BASE, isSky )
-        : bilinear * lerp( 1.0f, 1e-3f, isSky ); // sky texels only as a fallback for thin geometry
-    float wSum = dot( w, 1.0f );
-    if ( wSum <= 1e-5f )
+    if ( skyPixel )
     {
-        return skyPixel ? float4( 0.0f, 0.0f, 0.0f, 0.0f ) : blurTex.SampleLevel( ss, uv, 0 );
+        float4 w = bilinear * lerp( smoothstep( 0.0f, 1.0f, saturate( a ) ) * 0.45f, a - DOF_SKY_ALPHA_BASE, isSky );
+        float wSum = dot( w, 1.0f );
+        if ( wSum <= 1e-4f )
+            return float4( 0.0f, 0.0f, 0.0f, 0.0f );
+        return float4( float3( dot( r, w ), dot( g, w ), dot( b, w ) ) / wSum, wSum );
     }
-    return float4( float3( dot( r, w ), dot( g, w ), dot( b, w ) ) / wSum, wSum );
+
+    // Geometry pixel: average only true geometry texels so thin pine needles / twigs bordered by
+    // sky texels never pull DoFSkySpill's unblended dark-geometry color across them.
+    float4 wGeo = bilinear * ( 1.0f - isSky );
+    float geomWeightSum = dot( wGeo, 1.0f );
+    float geomTrust = saturate( geomWeightSum * 2.5f );
+    if ( geomWeightSum <= 1e-4f )
+        return float4( 0.0f, 0.0f, 0.0f, 0.0f );
+    return float4( float3( dot( r, wGeo ), dot( g, wGeo ), dot( b, wGeo ) ) / geomWeightSum, geomTrust );
 }
 
 #endif

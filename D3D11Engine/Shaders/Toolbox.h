@@ -51,7 +51,7 @@ float2 parallax_occlusion_mapping( float3 N, float3 viewPosition, Texture2D heig
 
     viewDirTS.z = max( viewDirTS.z, 0.15f );
     const float layerCount = lerp( 20.0f, 8.0f, saturate(viewDirTS.z) );
-    const float layerDepth = rcp( layerCount );
+    const float layerDepth = 1.0f / layerCount;
     const float2 uvGradientX = ddx( texcoord );
     const float2 uvGradientY = ddy( texcoord );
     const float2 deltaUV = (viewDirTS.xy / viewDirTS.z) * heightScale / layerCount;

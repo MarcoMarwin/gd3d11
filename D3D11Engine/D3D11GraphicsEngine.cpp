@@ -778,14 +778,17 @@ void ConstantBufferPool::BeginFrame() {
     m_currentOffset = 0;
 }
 
-ConstantBufferAllocation ConstantBufferPool::Allocate( ID3D11DeviceContext* context, const void* pData, uint32_t sizeInBytes ) {
+ConstantBufferAllocation ConstantBufferPool::Allocate( ID3D11DeviceContext* context, const void* pData, uint32_t sizeInBytes, bool allowNoOverwrite ) {
     uint32_t alignedSize = (sizeInBytes + 255) & ~255;
 
-    if ( m_currentOffset + alignedSize > m_bufferSize ) {
-        m_currentOffset = 0; // Reset the offset if out of memory
+    if ( !allowNoOverwrite || m_currentOffset + alignedSize > m_bufferSize ) {
+        m_currentOffset = 0; // Reset the offset if out of memory or NO_OVERWRITE unsupported
     }
     D3D11_MAPPED_SUBRESOURCE mappedResource;
-    if ( SUCCEEDED( context->Map( m_poolBuffer.Get(), 0, m_currentOffset == 0 ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE, 0, &mappedResource ) ) ) {
+    const D3D11_MAP mapType = ( !allowNoOverwrite || m_currentOffset == 0 )
+        ? D3D11_MAP_WRITE_DISCARD
+        : D3D11_MAP_WRITE_NO_OVERWRITE;
+    if ( SUCCEEDED( context->Map( m_poolBuffer.Get(), 0, mapType, 0, &mappedResource ) ) ) {
         memcpy( static_cast<uint8_t*>(mappedResource.pData) + m_currentOffset, pData, sizeInBytes );
         context->Unmap( m_poolBuffer.Get(), 0 );
     }
@@ -799,6 +802,24 @@ ConstantBufferAllocation ConstantBufferPool::Allocate( ID3D11DeviceContext* cont
     m_currentOffset += alignedSize;
 
     return alloc;
+}
+
+void D3D11GraphicsEngine::BindPerObjectMaterialCB( UINT slot, const void* data, UINT sizeInBytes ) {
+    if ( CanUsePooledMaterialCB() ) {
+        auto allocation = PerObjectMaterialInfoPooledBuffer->Allocate( GetContext().Get(), data, sizeInBytes, m_SupportsConstantBufferNoOverwrite );
+        UINT firstConstant = allocation.offsetInBytes / 16;
+        UINT numConstants = allocation.sizeInBytes / 16;
+        GetContext()->PSSetConstantBuffers1( slot, 1, &allocation.pBuffer, &firstConstant, &numConstants );
+        return;
+    }
+
+    if ( !m_FallbackMaterialCB ) {
+        m_FallbackMaterialCB = std::make_unique<D3D11ConstantBuffer>( static_cast<int>( sizeInBytes ), nullptr );
+    }
+    if ( m_FallbackMaterialCB ) {
+        m_FallbackMaterialCB->UpdateBuffer( data, sizeInBytes );
+        m_FallbackMaterialCB->BindToPixelShader( static_cast<int>( slot ) );
+    }
 }
 
 void ConstantBufferPool::EndFrame( ) {
@@ -1606,8 +1627,10 @@ XRESULT D3D11GraphicsEngine::Init() {
     }
 
 
-    Device11.As( &Device );
-    Context11.As( &Context );
+    if ( FAILED( Device11.As( &Device ) ) || FAILED( Context11.As( &Context ) ) || !Device || !Context ) {
+        LogError() << "Failed to acquire ID3D11Device1 / ID3D11DeviceContext1 interfaces (Windows 7 SP1 Platform Update required).";
+        return XR_FAILED;
+    }
     s_tracyD3D11Ctx = TracyD3D11Context( Device.Get(), Context.Get() );
 
     Context.As( &m_UserDefinedAnnotation );
@@ -1620,20 +1643,60 @@ XRESULT D3D11GraphicsEngine::Init() {
         FeatureLevel10Compatibility = true;
     }
 
-    // R11G11B10_FLOAT halves the bandwidth of the resolution-sized HDR
-    // targets. It is only safe when the device supports every bind used by
-    // HDRBackBuffer: RTV, SRV and (on FL11+) typed UAV access.
+    if ( FeatureLevel10Compatibility ) {
+        ApplyFeatureLevel10Downgrades( Engine::GAPI->GetRendererState().RendererSettings );
+    }
+
     {
-        UINT formatSupport = 0;
+        D3D11_FEATURE_DATA_D3D11_OPTIONS options1 = {};
+        if ( SUCCEEDED( Device->CheckFeatureSupport( D3D11_FEATURE_D3D11_OPTIONS, &options1, sizeof( options1 ) ) ) ) {
+            m_SupportsConstantBufferNoOverwrite = options1.MapNoOverwriteOnDynamicConstantBuffer != FALSE;
+            m_SupportsConstantBufferOffsetting = options1.ConstantBufferOffsetting != FALSE;
+        } else {
+            m_SupportsConstantBufferNoOverwrite = false;
+            m_SupportsConstantBufferOffsetting = false;
+        }
+
+        auto checkUavSupport = [&]( DXGI_FORMAT fmt, bool requireTypedLoad ) -> bool {
+            if ( FeatureLevel10Compatibility )
+                return false;
+            UINT formatSupport = 0;
+            if ( FAILED( Device->CheckFormatSupport( fmt, &formatSupport ) ) )
+                return false;
+            const UINT requiredBase = D3D11_FORMAT_SUPPORT_RENDER_TARGET
+                | D3D11_FORMAT_SUPPORT_SHADER_SAMPLE
+                | D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW;
+            if ( (formatSupport & requiredBase) != requiredBase )
+                return false;
+            if ( !requireTypedLoad )
+                return true;
+
+            D3D11_FEATURE_DATA_D3D11_OPTIONS2 options2 = {};
+            if ( FAILED( Device->CheckFeatureSupport( D3D11_FEATURE_D3D11_OPTIONS2, &options2, sizeof( options2 ) ) )
+                || !options2.TypedUAVLoadAdditionalFormats ) {
+                return false;
+            }
+            D3D11_FEATURE_DATA_FORMAT_SUPPORT2 support2 = {};
+            support2.InFormat = fmt;
+            if ( FAILED( Device->CheckFeatureSupport( D3D11_FEATURE_FORMAT_SUPPORT2, &support2, sizeof( support2 ) ) ) )
+                return false;
+            return (support2.OutFormatSupport2 & D3D11_FORMAT_SUPPORT2_UAV_TYPED_LOAD) != 0;
+        };
+
+        m_SupportsR16F_UAV = checkUavSupport( DXGI_FORMAT_R16G16B16A16_FLOAT, false );
+        m_SupportsTypedUAVLoadR16F = checkUavSupport( DXGI_FORMAT_R16G16B16A16_FLOAT, true );
+
+        UINT r11FormatSupport = 0;
         const HRESULT supportResult = Device->CheckFormatSupport(
-            DXGI_FORMAT_R11G11B10_FLOAT, &formatSupport );
+            DXGI_FORMAT_R11G11B10_FLOAT, &r11FormatSupport );
         const UINT requiredSupport = D3D11_FORMAT_SUPPORT_RENDER_TARGET
             | D3D11_FORMAT_SUPPORT_SHADER_SAMPLE
-            | ( Device->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_0
+            | ( !FeatureLevel10Compatibility
                 ? D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW
                 : 0 );
         m_CompressedBackBufferSupported = SUCCEEDED( supportResult )
-            && (formatSupport & requiredSupport) == requiredSupport;
+            && (r11FormatSupport & requiredSupport) == requiredSupport;
+        m_SupportsTypedUAVLoadR11G11B10F = checkUavSupport( DXGI_FORMAT_R11G11B10_FLOAT, true );
 
         auto& settings = Engine::GAPI->GetRendererState().RendererSettings;
         if ( settings.CompressBackBuffer && !m_CompressedBackBufferSupported ) {
@@ -1643,6 +1706,11 @@ XRESULT D3D11GraphicsEngine::Init() {
         } else if ( settings.CompressBackBuffer ) {
             LogInfo() << "Using compressed HDR backbuffer format R11G11B10_FLOAT.";
         }
+
+        const DXGI_FORMAT activeBackBufferFmt = GetBackBufferFormat();
+        m_SupportsTiledDeferredUAVLoad = ( activeBackBufferFmt == DXGI_FORMAT_R11G11B10_FLOAT )
+            ? m_SupportsTypedUAVLoadR11G11B10F
+            : m_SupportsTypedUAVLoadR16F;
     }
     FetchDisplayModeList();
 
@@ -1669,11 +1737,14 @@ XRESULT D3D11GraphicsEngine::Init() {
         EndUAVOverlap = Stub_EndUAVOverlap;
     }
 
-    D3D11_FEATURE_DATA_D3D11_OPTIONS3 options3;
+    D3D11_FEATURE_DATA_D3D11_OPTIONS3 options3 = {};
     hr = Device->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS3, &options3, sizeof( options3 ) );
-    if ( SUCCEEDED( hr ) ) {
+    if ( !FeatureLevel10Compatibility && SUCCEEDED( hr ) ) {
         FeatureRTArrayIndexFromAnyShader = options3.VPAndRTArrayIndexFromAnyShaderFeedingRasterizer;
         Engine::GAPI->GetRendererState().RendererSettings.DebugSettings.FeatureSet.UseLayeredRendering = FeatureRTArrayIndexFromAnyShader;
+    } else {
+        FeatureRTArrayIndexFromAnyShader = false;
+        Engine::GAPI->GetRendererState().RendererSettings.DebugSettings.FeatureSet.UseLayeredRendering = false;
     }
 
     LogInfo() << "Creating ShaderManager";
@@ -1884,10 +1955,13 @@ XRESULT D3D11GraphicsEngine::Init() {
 void D3D11GraphicsEngine::SelectActiveRenderer() {
     auto& settings = Engine::GAPI->GetRendererState().RendererSettings;
     auto mode = settings.RendererMode;
-    if ( mode == GothicRendererSettings::RM_ForwardPlus ) {
+    if ( !FeatureLevel10Compatibility && mode == GothicRendererSettings::RM_ForwardPlus ) {
         ActiveSceneRenderer = &ForwardPlusRenderer;
         settings.EnableTiledLighting = true;
     } else {
+        if ( FeatureLevel10Compatibility && mode == GothicRendererSettings::RM_ForwardPlus ) {
+            settings.RendererMode = GothicRendererSettings::RM_Deferred;
+        }
         ActiveSceneRenderer = &DeferredRenderer;
     }
 }
@@ -1972,8 +2046,11 @@ XRESULT D3D11GraphicsEngine::SetWindow( HWND hWnd ) {
 /** Reset BackBuffer */
 void D3D11GraphicsEngine::OnResetBackBuffer() {
     auto res = GetResolution();
-    HDRBackBuffer = std::make_unique<RenderToTextureBuffer>( GetDevice().Get(), res.x, res.y, GetBackBufferFormat(), nullptr, DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN, 1, 1,
-        D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE | (Device->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_0 ? D3D11_BIND_UNORDERED_ACCESS : 0));
+    const DXGI_FORMAT fmt = GetBackBufferFormat();
+    const bool allowHDRUav = !FeatureLevel10Compatibility
+        && (fmt == DXGI_FORMAT_R11G11B10_FLOAT ? m_CompressedBackBufferSupported : m_SupportsR16F_UAV);
+    HDRBackBuffer = std::make_unique<RenderToTextureBuffer>( GetDevice().Get(), res.x, res.y, fmt, nullptr, DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN, 1, 1,
+        D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE | (allowHDRUav ? D3D11_BIND_UNORDERED_ACCESS : 0));
     SetDebugName( HDRBackBuffer->GetShaderResView().Get(), "Backbuffer->ShaderResourceView" );
     SetDebugName( HDRBackBuffer->GetRenderTargetView().Get(), "Backbuffer->RenderTargetView" );
 }
@@ -2110,7 +2187,7 @@ XRESULT D3D11GraphicsEngine::RecreateBuffers() {
     OnResetBackBuffer();
 
     Backbuffer = std::make_unique<RenderToTextureBuffer>( GetDevice().Get(), Resolution.x, Resolution.y, DXGI_FORMAT_R16G16B16A16_FLOAT, nullptr, DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN, 1, 1,
-    D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE | (Device->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_0 ? D3D11_BIND_UNORDERED_ACCESS : 0) );
+    D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE | ((!FeatureLevel10Compatibility && m_SupportsR16F_UAV) ? D3D11_BIND_UNORDERED_ACCESS : 0) );
 
     m_SwapchainDepthStencilBuffer = std::make_unique<RenderToDepthStencilBuffer>(
         GetDevice().Get(), Resolution.x, Resolution.y, DXGI_FORMAT_R32_TYPELESS, nullptr,
@@ -3513,10 +3590,7 @@ bool D3D11GraphicsEngine::BindTextureNRFX( zCTexture* tex, bool bindShader, bool
         if ( materialClassMarker != 0.0f ) {
             materialBuffer.Color.w = materialClassMarker;
         }
-        auto allocation = PerObjectMaterialInfoPooledBuffer->Allocate( GetContext().Get(), &materialBuffer, sizeof( materialBuffer ) );
-        UINT firstConstant = allocation.offsetInBytes / 16;
-        UINT numConstants = allocation.sizeInBytes / 16;
-        GetContext()->PSSetConstantBuffers1( 2, 1, &allocation.pBuffer, &firstConstant, &numConstants );
+        BindPerObjectMaterialCB( 2, &materialBuffer, sizeof( materialBuffer ) );
     }
 
     if ( D3D11Texture* fxmap = surface->GetFxMap() ) {
@@ -3594,11 +3668,8 @@ bool D3D11GraphicsEngine::BindUntexturedSkeletalMaterial( zCMaterial* mat, Skele
     materialBuffer.WetGroundSSRStrength = 0.0f;
     materialBuffer.Color = float4( 1.0f, 1.0f, 1.0f, materialClassMarker );
 
-    if ( PerObjectMaterialInfoPooledBuffer && GetActivePS() ) {
-        auto allocation = PerObjectMaterialInfoPooledBuffer->Allocate( GetContext().Get(), &materialBuffer, sizeof( materialBuffer ) );
-        UINT firstConstant = allocation.offsetInBytes / 16;
-        UINT numConstants = allocation.sizeInBytes / 16;
-        GetContext()->PSSetConstantBuffers1( 2, 1, &allocation.pBuffer, &firstConstant, &numConstants );
+    if ( GetActivePS() ) {
+        BindPerObjectMaterialCB( 2, &materialBuffer, sizeof( materialBuffer ) );
     }
 
     ID3D11ShaderResourceView* srvs[3] = {
@@ -3640,23 +3711,21 @@ XRESULT  D3D11GraphicsEngine::DrawSkeletalVertexNormals( SkeletalVobInfo* vi,
     perInstanceBuf.Update( &cb2 ).Bind();
     perInstanceBuf.GetRawBuffer()->BindToGeometryShader( 1 );
 
-    bool useStructuredBones = !FeatureLevel10Compatibility;
-    if ( useStructuredBones ) {
+    if ( !FeatureLevel10Compatibility ) {
         const std::vector<XMFLOAT4X4> packedCurrent( transforms.begin(), transforms.begin() + std::min<size_t>( transforms.size(), NUM_MAX_BONES ) );
         if ( !UploadStructuredMatrixBuffer( SkeletalBoneTransformsBufferTransient, packedCurrent, "SkeletalBoneTransformsBufferTransient" )
             || !SkeletalBoneTransformsBufferTransient
             || !SkeletalBoneTransformsBufferTransient->GetShaderResourceView().Get() ) {
-            useStructuredBones = false;
-        } else {
-            ActiveVS->BindResource( "BoneTransforms", SkeletalBoneTransformsBufferTransient->GetShaderResourceView().Get() );
             VS_ExConstantBuffer_SkeletalBoneRange range = {};
-            range.BoneCount = static_cast<unsigned int>(packedCurrent.size());
-            range.UseStructuredBones = 1u;
             ActiveVS->GetBuffer( "BoneTransformRange" ).Update( &range ).Bind();
+            return XR_FAILED;
         }
-    }
-
-    if ( !useStructuredBones ) {
+        ActiveVS->BindResource( "BoneTransforms", SkeletalBoneTransformsBufferTransient->GetShaderResourceView().Get() );
+        VS_ExConstantBuffer_SkeletalBoneRange range = {};
+        range.BoneCount = static_cast<unsigned int>(packedCurrent.size());
+        range.UseStructuredBones = 1u;
+        ActiveVS->GetBuffer( "BoneTransformRange" ).Update( &range ).Bind();
+    } else {
         // Copy bones using legacy cbuffer path.
         ActiveVS->GetBuffer( "BoneTransforms" ).Update( &transforms[0], sizeof( XMFLOAT4X4 ) * std::min<UINT>( transforms.size(), NUM_MAX_BONES ) ).Bind();
     }
@@ -3740,7 +3809,9 @@ XRESULT D3D11GraphicsEngine::DrawSkeletalMesh( SkeletalVobInfo* vi,
             || !SkeletalPrevBoneTransformsBufferTransient
             || !SkeletalBoneTransformsBufferTransient->GetShaderResourceView().Get()
             || !SkeletalPrevBoneTransformsBufferTransient->GetShaderResourceView().Get() ) {
-            useStructuredBones = false;
+            VS_ExConstantBuffer_SkeletalBoneRange range = {};
+            ActiveVS->GetBuffer( "BoneTransformRange" ).Update( &range ).Bind();
+            return XR_FAILED;
         } else {
             ActiveVS->BindResource( "BoneTransforms", SkeletalBoneTransformsBufferTransient->GetShaderResourceView().Get() );
             ActiveVS->BindResource( "PrevBoneTransforms", SkeletalPrevBoneTransformsBufferTransient->GetShaderResourceView().Get() );
@@ -3752,7 +3823,7 @@ XRESULT D3D11GraphicsEngine::DrawSkeletalMesh( SkeletalVobInfo* vi,
         }
     }
 
-    if ( !useStructuredBones ) {
+    if ( FeatureLevel10Compatibility ) {
         // Copy bones
         ActiveVS->GetBuffer("BoneTransforms").Update( &transforms[0], sizeof( XMFLOAT4X4 ) * std::min<UINT>( transforms.size(), NUM_MAX_BONES ) ).Bind();
 
@@ -3850,23 +3921,21 @@ XRESULT D3D11GraphicsEngine::DrawSkeletalMesh_Layered( SkeletalVobInfo* vi,
     cb2.PI_ModelFatness = fatness;
     ActiveVS->GetBuffer("Matrices_PerInstances").Update( &cb2 ).Bind();
 
-    bool useStructuredBones = !FeatureLevel10Compatibility;
-    if ( useStructuredBones ) {
+    if ( !FeatureLevel10Compatibility ) {
         const std::vector<XMFLOAT4X4> packedCurrent( transforms.begin(), transforms.begin() + std::min<size_t>( transforms.size(), NUM_MAX_BONES ) );
         if ( !UploadStructuredMatrixBuffer( SkeletalBoneTransformsBufferTransient, packedCurrent, "SkeletalBoneTransformsBufferTransient" )
             || !SkeletalBoneTransformsBufferTransient
             || !SkeletalBoneTransformsBufferTransient->GetShaderResourceView().Get() ) {
-            useStructuredBones = false;
-        } else {
-            ActiveVS->BindResource( "BoneTransforms", SkeletalBoneTransformsBufferTransient->GetShaderResourceView().Get() );
             VS_ExConstantBuffer_SkeletalBoneRange range = {};
-            range.BoneCount = static_cast<unsigned int>(packedCurrent.size());
-            range.UseStructuredBones = 1u;
             ActiveVS->GetBuffer( "BoneTransformRange" ).Update( &range ).Bind();
+            return XR_FAILED;
         }
-    }
-
-    if ( !useStructuredBones ) {
+        ActiveVS->BindResource( "BoneTransforms", SkeletalBoneTransformsBufferTransient->GetShaderResourceView().Get() );
+        VS_ExConstantBuffer_SkeletalBoneRange range = {};
+        range.BoneCount = static_cast<unsigned int>(packedCurrent.size());
+        range.UseStructuredBones = 1u;
+        ActiveVS->GetBuffer( "BoneTransformRange" ).Update( &range ).Bind();
+    } else {
         // Copy bones
         ActiveVS->GetBuffer("BoneTransforms").Update( &transforms[0], sizeof( XMFLOAT4X4 ) * std::min<UINT>( transforms.size(), NUM_MAX_BONES ) ).Bind();
     }
@@ -4178,6 +4247,12 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
     auto boneTransformsCb = GraphicsShaderConstantBuffer();
     auto prevBoneTransformsCb = GraphicsShaderConstantBuffer();
 
+    if ( !FeatureLevel10Compatibility && !useStructuredBones ) {
+        VS_ExConstantBuffer_SkeletalBoneRange range = {};
+        boneRangeCb.Update( &range ).Bind();
+        return XR_FAILED;
+    }
+
     if ( useStructuredBones ) {
         // The frame cache is shared by main, CSM and pointlight shadow
         // stages. Do not switch back to the old transient shadow buffers;
@@ -4187,7 +4262,9 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
 
         if ( !currentBuffer || !currentBuffer->GetShaderResourceView().Get()
             || ( !useLayeredShadowPath && ( !prevBuffer || !prevBuffer->GetShaderResourceView().Get() ) ) ) {
-            useStructuredBones = false;
+            VS_ExConstantBuffer_SkeletalBoneRange range = {};
+            boneRangeCb.Update( &range ).Bind();
+            return XR_FAILED;
         } else {
             ActiveVS->BindResource( "BoneTransforms", currentBuffer->GetShaderResourceView().Get() );
             if ( !useLayeredShadowPath ) {
@@ -6101,7 +6178,8 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
     bool compositionLowClouds = (!isDragonIsland && rendererState.RendererSettings.EnableDynamicClouds
         && rendererState.RendererSettings.DrawFog && isOutdoor && dynamicCloudRainWeight < 0.60f
         && dynamicCloudsVisibleThroughWorldFog);
-    const bool fsr3UpscalingActive = GetDevice()->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_0
+    const bool fsr3UpscalingActive = !FeatureLevel10Compatibility
+        && GetDevice()->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_0
         && rendererState.RendererSettings.Upscaler == GothicRendererSettings::UPSCALER_FSR_3
         && rendererState.RendererSettings.ResolutionScalePercent <= 100
         && rendererState.RendererSettings.AntiAliasingMode == GothicRendererSettings::AA_FSR3
@@ -6309,6 +6387,45 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
     const bool useWaterfallOverlay = rendererState.RendererSettings.CompressBackBuffer
         && GetBackBufferFormat() == DXGI_FORMAT_R11G11B10_FLOAT;
 
+    if ( compositionGodRays && compositionActive ) {
+        // Compute GodRays before DrawWaterSurfaces so TX_Scene pre-composition can include light shafts in water reflections/refractions.
+        graph.AddPass( RG_PASS_NAME("GodRays Compute"), [&]( RGBuilder& builder, RenderPass& pass ) {
+            builder.Read( backBufferHandle );
+            if ( compositionLowClouds ) {
+                builder.Read( lowCloudLayerResource );
+            }
+
+            pass.m_executeCallback = [this, backBufferHandle, compositionLowClouds, lowCloudLayerResource, &compositionGodRaysSRV](const RenderGraph& graph) {
+                TracyD3D11ZoneCGX( "D3D11GraphicsEngine::Draw GodRays (Compute)" );
+
+                Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> srv;
+                GetContext()->PSSetShaderResources( 5, 1, srv.GetAddressOf() );
+
+                auto backbufferResource = graph.GetPhysicalTexture(backBufferHandle);
+                ID3D11ShaderResourceView* lowCloudLayerSRV = nullptr;
+                if ( compositionLowClouds ) {
+                    auto* lowCloudLayer = graph.GetPhysicalTexture( lowCloudLayerResource );
+                    lowCloudLayerSRV = lowCloudLayer && lowCloudLayer->GetShaderResView().Get() ? lowCloudLayer->GetShaderResView().Get() : nullptr;
+                }
+                const auto godRayMode = Engine::GAPI->GetRendererState().RendererSettings.GodRayMode;
+                if ( godRayMode == GothicRendererSettings::E_GodRayMode::GODRAYS_HIGH ) {
+                    PfxRenderer->RenderCombinedGodRaysToTexture(
+                        backbufferResource->GetShaderResView().Get(),
+                        GetDepthBuffer()->GetShaderResView().Get(),
+                        lowCloudLayerSRV,
+                        &compositionGodRaysSRV );
+                } else if ( godRayMode == GothicRendererSettings::E_GodRayMode::GODRAYS_LOW ) {
+                    PfxRenderer->RenderGodRaysToTexture(
+                        backbufferResource->GetShaderResView().Get(),
+                        GetDepthBuffer()->GetShaderResView().Get(),
+                        lowCloudLayerSRV,
+                        &compositionGodRaysSRV );
+                }
+                GetContext()->PSSetSamplers( 0, 1, DefaultSamplerState.GetAddressOf() );
+            };
+        });
+    }
+
     graph.AddPass( RG_PASS_NAME("DrawWaterSurfaces"), [&]( RGBuilder& builder, RenderPass& pass ) {
         builder.Read( backBufferHandle );
         builder.Read( specularResource );
@@ -6325,7 +6442,7 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
             builder.Read( lowCloudLayerResource );
         }
 
-        pass.m_executeCallback = [this, renderWaterMask, waterMaskResource, waterCoverageResource, specularResource, fsr3ActiveForReactiveMask, reactiveMaskResource, compositionLowClouds, lowCloudLayerResource](const RenderGraph& graph) {
+        pass.m_executeCallback = [this, renderWaterMask, waterMaskResource, waterCoverageResource, specularResource, fsr3ActiveForReactiveMask, reactiveMaskResource, compositionLowClouds, lowCloudLayerResource, &compositionGodRaysSRV](const RenderGraph& graph) {
             SetViewport( ViewportInfo( 0, 0, GetResolution() ) );
             ID3D11RenderTargetView* waterMaskRTV = nullptr;
             if ( renderWaterMask ) {
@@ -6360,7 +6477,8 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
                 fsr3ReactiveMaskRTV,
                 lowCloudLayerSRV,
                 waterCoverageRTV,
-                materialClassSRV );
+                materialClassSRV,
+                compositionGodRaysSRV );
         };
     });
 
@@ -6376,7 +6494,11 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
               builder.Read( lowCloudLayerResource );
           }
           builder.Write( backBufferHandle );
-          pass.m_executeCallback = [this, backBufferHandle, normalsResource, waterMaskResource, specularResource, compositionLowClouds, lowCloudLayerResource](const RenderGraph& graph)
+          if ( fsr3ActiveForReactiveMask ) {
+              builder.Read( reactiveMaskResource );
+              builder.Write( reactiveMaskResource );
+          }
+          pass.m_executeCallback = [this, backBufferHandle, normalsResource, waterMaskResource, specularResource, compositionLowClouds, lowCloudLayerResource, fsr3ActiveForReactiveMask, reactiveMaskResource](const RenderGraph& graph)
           {
               TracyD3D11ZoneCGX( "D3D11GraphicsEngine::Wet Ground SSR" );
               auto* backBuffer = graph.GetPhysicalTexture( backBufferHandle );
@@ -6395,6 +6517,11 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
                   lowCloudLayerSRV = lowCloudLayer ? lowCloudLayer->GetShaderResView().Get() : nullptr;
               }
               GetContext()->CopyResource( tempBuffer->GetTexture().Get(), backBuffer->GetTexture().Get() );
+              ID3D11RenderTargetView* fsr3ReactiveMaskRTV = nullptr;
+              if ( fsr3ActiveForReactiveMask ) {
+                  auto* fsr3Mask = graph.GetPhysicalTexture( reactiveMaskResource );
+                  fsr3ReactiveMaskRTV = fsr3Mask ? fsr3Mask->GetRenderTargetView().Get() : nullptr;
+              }
               PfxRenderer->RenderWetGroundSSR(
                   backBuffer->GetRenderTargetView().Get(),
                   tempBuffer->GetShaderResView().Get(),
@@ -6402,7 +6529,8 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
                   normals->GetShaderResView().Get(),
                   waterMask->GetShaderResView().Get(),
                   specular->GetShaderResView().Get(),
-                  lowCloudLayerSRV
+                  lowCloudLayerSRV,
+                  fsr3ReactiveMaskRTV
               );
           };
       });
@@ -6599,44 +6727,46 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
         });
     }
 
-    if ( compositionGodRays && compositionActive ) {
-        // GodRays compute-only pass writes to pool texture and skips the final additive blit.
-        graph.AddPass( RG_PASS_NAME("GodRays Compute"), [&]( RGBuilder& builder, RenderPass& pass ) {
+    if ( compositionLowClouds ) {
+        graph.AddPass( RG_PASS_NAME("PostFX Low Clouds"), [&]( RGBuilder& builder, RenderPass& pass ) {
             builder.Read( backBufferHandle );
-            if ( compositionLowClouds ) {
-                builder.Read( lowCloudLayerResource );
-            }
+            builder.Read( lowCloudLayerResource );
+            builder.Read( lowCloudDepthResource );
+            builder.Read( skyCloudLayerResource );
+            builder.Write( backBufferHandle );
 
-            pass.m_executeCallback = [this, backBufferHandle, compositionLowClouds, lowCloudLayerResource, &compositionGodRaysSRV](const RenderGraph& graph) {
-                TracyD3D11ZoneCGX( "D3D11GraphicsEngine::Draw GodRays (Compute)" );
+            pass.m_executeCallback = [this, backBufferHandle, lowCloudLayerResource, lowCloudDepthResource, skyCloudLayerResource](const RenderGraph& graph) {
+                TracyD3D11ZoneCGX( "D3D11GraphicsEngine::PostFX Low Clouds" );
 
-                Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> srv;
-                GetContext()->PSSetShaderResources( 5, 1, srv.GetAddressOf() );
-
-                auto backbufferResource = graph.GetPhysicalTexture(backBufferHandle);
-                ID3D11ShaderResourceView* lowCloudLayerSRV = nullptr;
-                if ( compositionLowClouds ) {
-                    auto* lowCloudLayer = graph.GetPhysicalTexture( lowCloudLayerResource );
-                    lowCloudLayerSRV = lowCloudLayer && lowCloudLayer->GetShaderResView().Get() ? lowCloudLayer->GetShaderResView().Get() : nullptr;
+                auto* backBuffer = graph.GetPhysicalTexture(backBufferHandle);
+                auto* lowCloudLayer = graph.GetPhysicalTexture(lowCloudLayerResource);
+                auto* lowCloudDepth = graph.GetPhysicalTexture(lowCloudDepthResource);
+                auto* skyCloudLayer = graph.GetPhysicalTexture(skyCloudLayerResource);
+                auto tempBuffer = PfxRenderer->GetTempBuffer();
+                if ( !PfxRenderer
+                    || !backBuffer || !backBuffer->GetTexture().Get() || !backBuffer->GetShaderResView().Get()
+                    || !lowCloudLayer || !lowCloudLayer->GetShaderResView().Get()
+                    || !lowCloudDepth || !lowCloudDepth->GetShaderResView().Get()
+                    || !skyCloudLayer || !skyCloudLayer->GetShaderResView().Get()
+                    || !tempBuffer || !tempBuffer->GetTexture().Get() || !tempBuffer->GetRenderTargetView().Get() || !tempBuffer->GetShaderResView().Get() ) {
+                    return;
                 }
-                const auto godRayMode = Engine::GAPI->GetRendererState().RendererSettings.GodRayMode;
-                if ( godRayMode == GothicRendererSettings::E_GodRayMode::GODRAYS_HIGH ) {
-                    PfxRenderer->RenderCombinedGodRaysToTexture(
-                        backbufferResource->GetShaderResView().Get(),
-                        GetDepthBuffer()->GetShaderResView().Get(),
-                        lowCloudLayerSRV,
-                        &compositionGodRaysSRV );
-                } else if ( godRayMode == GothicRendererSettings::E_GodRayMode::GODRAYS_LOW ) {
-                    PfxRenderer->RenderGodRaysToTexture(
-                        backbufferResource->GetShaderResView().Get(),
-                        GetDepthBuffer()->GetShaderResView().Get(),
-                        lowCloudLayerSRV,
-                        &compositionGodRaysSRV );
-                }
+
+                GetContext()->CopyResource( tempBuffer->GetTexture().Get(), backBuffer->GetTexture().Get() );
+
+                PfxRenderer->CompositeLowClouds(
+                    backBuffer->GetRenderTargetView().Get(),
+                    tempBuffer->GetShaderResView().Get(),
+                    lowCloudLayer->GetShaderResView().Get(),
+                    lowCloudDepth->GetShaderResView().Get(),
+                    GetDepthBuffer()->GetShaderResView().Get(),
+                    skyCloudLayer->GetShaderResView().Get() );
+
                 GetContext()->PSSetSamplers( 0, 1, DefaultSamplerState.GetAddressOf() );
             };
         });
     }
+
     // PostFX Composition pass merges the enabled atmospheric effects in one full-screen blit.
     if ( compositionActive ) {
         graph.AddPass( RG_PASS_NAME("PostFX Composition"), [&]( RGBuilder& builder, RenderPass& pass ) {
@@ -6680,46 +6810,6 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
                     compositionHeightFog,
                     transparencyAndCompositionMaskRTV,
                     reactiveMaskRTV );
-
-                GetContext()->PSSetSamplers( 0, 1, DefaultSamplerState.GetAddressOf() );
-            };
-        });
-    }
-
-    if ( compositionLowClouds ) {
-        graph.AddPass( RG_PASS_NAME("PostFX Low Clouds"), [&]( RGBuilder& builder, RenderPass& pass ) {
-            builder.Read( backBufferHandle );
-            builder.Read( lowCloudLayerResource );
-            builder.Read( lowCloudDepthResource );
-            builder.Read( skyCloudLayerResource );
-            builder.Write( backBufferHandle );
-
-            pass.m_executeCallback = [this, backBufferHandle, lowCloudLayerResource, lowCloudDepthResource, skyCloudLayerResource](const RenderGraph& graph) {
-                TracyD3D11ZoneCGX( "D3D11GraphicsEngine::PostFX Low Clouds" );
-
-                auto* backBuffer = graph.GetPhysicalTexture(backBufferHandle);
-                auto* lowCloudLayer = graph.GetPhysicalTexture(lowCloudLayerResource);
-                auto* lowCloudDepth = graph.GetPhysicalTexture(lowCloudDepthResource);
-                auto* skyCloudLayer = graph.GetPhysicalTexture(skyCloudLayerResource);
-                auto tempBuffer = PfxRenderer->GetTempBuffer();
-                if ( !PfxRenderer
-                    || !backBuffer || !backBuffer->GetTexture().Get() || !backBuffer->GetShaderResView().Get()
-                    || !lowCloudLayer || !lowCloudLayer->GetShaderResView().Get()
-                    || !lowCloudDepth || !lowCloudDepth->GetShaderResView().Get()
-                    || !skyCloudLayer || !skyCloudLayer->GetShaderResView().Get()
-                    || !tempBuffer || !tempBuffer->GetTexture().Get() || !tempBuffer->GetRenderTargetView().Get() || !tempBuffer->GetShaderResView().Get() ) {
-                    return;
-                }
-
-                GetContext()->CopyResource( tempBuffer->GetTexture().Get(), backBuffer->GetTexture().Get() );
-
-                PfxRenderer->CompositeLowClouds(
-                    backBuffer->GetRenderTargetView().Get(),
-                    tempBuffer->GetShaderResView().Get(),
-                    lowCloudLayer->GetShaderResView().Get(),
-                    lowCloudDepth->GetShaderResView().Get(),
-                    GetDepthBuffer()->GetShaderResView().Get(),
-                    skyCloudLayer->GetShaderResView().Get() );
 
                 GetContext()->PSSetSamplers( 0, 1, DefaultSamplerState.GetAddressOf() );
             };
@@ -7762,8 +7852,13 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
         const size_t numMeshes = meshList.size();
         std::vector<UINT> materialInfoCbOffsets( numMeshes );
 
-        ConstantBufferAllocation INVALID_MATERIAL = PerObjectMaterialInfoPooledBuffer->Allocate( GetContext().Get(), &defInfo.buffer, sizeof( defInfo.buffer ) );
-        ConstantBufferAllocation lastMatCbAllocation = INVALID_MATERIAL;
+        const bool usePooledMaterialCB = CanUsePooledMaterialCB();
+        ConstantBufferAllocation lastMatCbAllocation = {};
+        if ( usePooledMaterialCB ) {
+            lastMatCbAllocation = PerObjectMaterialInfoPooledBuffer->Allocate( GetContext().Get(), &defInfo.buffer, sizeof( defInfo.buffer ), m_SupportsConstantBufferNoOverwrite );
+        } else {
+            BindPerObjectMaterialCB( materialInfoBuffer.GetSlot(), &defInfo.buffer, sizeof( defInfo.buffer ) );
+        }
         MaterialInfo* lastInfo = nullptr;
 
 
@@ -7799,24 +7894,22 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
                 }
 
 
-                auto materialInfoBufferAllocation = lastMatCbAllocation;
-                if ( info ) {
-                    if ( info->IsSame( lastInfo ) ) {
-                        materialInfoBufferAllocation = lastMatCbAllocation;
+                if ( info && !info->IsSame( lastInfo ) ) {
+                    auto materialBuffer = GetEffectiveMaterialBuffer( info, surface );
+                    if ( usePooledMaterialCB ) {
+                        auto materialInfoBufferAllocation = PerObjectMaterialInfoPooledBuffer->Allocate( GetContext().Get(), &materialBuffer, sizeof( materialBuffer ), m_SupportsConstantBufferNoOverwrite );
+                        UINT firstConstant = materialInfoBufferAllocation.offsetInBytes / 16;
+                        UINT numConstants = materialInfoBufferAllocation.sizeInBytes / 16; // aligned size
+
+                        if ( lastMatCbAllocation != materialInfoBufferAllocation ) {
+                            GetContext()->PSSetConstantBuffers1( materialInfoBuffer.GetSlot(), 1, &materialInfoBufferAllocation.pBuffer, &firstConstant, &numConstants );
+                            lastMatCbAllocation = materialInfoBufferAllocation;
+                        }
                     } else {
-                        auto materialBuffer = GetEffectiveMaterialBuffer( info, surface );
-                        materialInfoBufferAllocation = PerObjectMaterialInfoPooledBuffer->Allocate( GetContext().Get(), &materialBuffer, sizeof( materialBuffer ) );
+                        BindPerObjectMaterialCB( materialInfoBuffer.GetSlot(), &materialBuffer, sizeof( materialBuffer ) );
                     }
                 }
                 lastInfo = info;
-
-                UINT firstConstant = materialInfoBufferAllocation.offsetInBytes / 16;
-                UINT numConstants = materialInfoBufferAllocation.sizeInBytes / 16; // aligned size
-
-                if ( lastMatCbAllocation != materialInfoBufferAllocation ) {
-                    GetContext()->PSSetConstantBuffers1( materialInfoBuffer.GetSlot(), 1, &materialInfoBufferAllocation.pBuffer, &firstConstant, &numConstants );
-                    lastMatCbAllocation = materialInfoBufferAllocation;
-                }
                 bound = mesh.first.Texture;
             }
 
@@ -7834,7 +7927,7 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
 
 /** Draws the given mesh infos as water */
 void D3D11GraphicsEngine::DrawWaterSurfaces() {
-    DrawWaterSurfaces( nullptr, nullptr, nullptr, nullptr, nullptr );
+    DrawWaterSurfaces( nullptr, nullptr, nullptr, nullptr, nullptr, nullptr );
 }
 
 void D3D11GraphicsEngine::DrawWaterSurfaces(
@@ -7842,7 +7935,8 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
     ID3D11RenderTargetView* fsr3ReactiveMaskRTV,
     ID3D11ShaderResourceView* lowCloudLayerSRV,
     ID3D11RenderTargetView* waterCoverageRTV,
-    ID3D11ShaderResourceView* materialClassSRV ) {
+    ID3D11ShaderResourceView* materialClassSRV,
+    ID3D11ShaderResourceView* godRaysSRV ) {
     if ( FrameWaterSurfaces.empty() ) {
         return;
     }
@@ -7860,23 +7954,26 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
         && Engine::GAPI->GetLoadedWorldInfo()->BspTree->GetBspTreeMode() == zBSP_MODE_OUTDOOR;
     const bool compositionHeightFog = rendererSettings.DrawFog && isOutdoor;
 
-    if ( compositionHeightFog && PfxRenderer && GetDepthBuffer() ) {
+    if ( (compositionHeightFog || godRaysSRV) && PfxRenderer && GetDepthBuffer() ) {
         // Save old rendertargets so OM state is preserved exactly like CopyTextureToRTV
         Microsoft::WRL::ComPtr<ID3D11RenderTargetView> oldRTV;
         Microsoft::WRL::ComPtr<ID3D11DepthStencilView> oldDSV;
         GetContext()->OMGetRenderTargets( 1, oldRTV.GetAddressOf(), oldDSV.GetAddressOf() );
 
-        // Pre-compose atmospheric heightfog / night veil / rain veil directly into tempBuffer (TX_Scene).
-        // This ensures reflections and refractions on water naturally see the exact fogged scene
+        // Pre-compose atmospheric heightfog / night veil / rain veil / light shafts directly into tempBuffer (TX_Scene).
+        // This ensures reflections and refractions on water naturally see fog and god rays
         // using the modern postfx composition shader, without altering the main backbuffer.
         PfxRenderer->RenderPostFXComposition(
             tempBuffer->GetRenderTargetView().Get(),
             HDRBackBuffer->GetShaderResView().Get(),
-            nullptr,
+            godRaysSRV,
             GetDepthBuffer()->GetShaderResView().Get(),
-            true,
+            compositionHeightFog,
             nullptr,
             nullptr );
+
+        ID3D11ShaderResourceView* nullSRVs[3] = { nullptr, nullptr, nullptr };
+        GetContext()->PSSetShaderResources( 0, 3, nullSRVs );
 
         GetContext()->OMSetRenderTargets( 1, oldRTV.GetAddressOf(), oldDSV.Get() );
         SetDefaultStates();
@@ -8014,7 +8111,7 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
             GetContext()->PSSetShader( nullptr, nullptr, 0 );
         }
 
-        if ( regularWaterDrawCount > 0 && !FeatureLevel10Compatibility ) {
+        if ( regularWaterDrawCount > 0 && !FeatureLevel10Compatibility && WaterIndirectBuffer && WaterIndirectBuffer->GetIndirectBuffer() ) {
             DrawMultiIndexedInstancedIndirect( Context.Get(),
                 regularWaterDrawCount,
                 WaterIndirectBuffer->GetIndirectBuffer().Get(),
@@ -10121,10 +10218,7 @@ XRESULT D3D11GraphicsEngine::DrawVOBsInstanced() {
         // Use default material info for now
         MaterialInfo defInfo = {};
         UINT materialInfoSlot = ActivePS->GetBuffer( "MI_MaterialInfo" ).GetSlot();
-        auto defaultMaterialAllocation = PerObjectMaterialInfoPooledBuffer->Allocate( GetContext().Get(), &defInfo.buffer, sizeof( defInfo.buffer ) );
-        UINT firstConstant = defaultMaterialAllocation.offsetInBytes / 16;
-        UINT numConstants = defaultMaterialAllocation.sizeInBytes / 16;
-        GetContext()->PSSetConstantBuffers1( materialInfoSlot, 1, &defaultMaterialAllocation.pBuffer, &firstConstant, &numConstants );
+        BindPerObjectMaterialCB( materialInfoSlot, &defInfo.buffer, sizeof( defInfo.buffer ) );
 
         XMMATRIX view = Engine::GAPI->GetViewMatrixXM();
         Engine::GAPI->SetViewTransformXM( view );
@@ -10645,10 +10739,7 @@ XRESULT D3D11GraphicsEngine::DrawVOBsInstanced() {
                                     if ( materialClassMarker != 0.0f ) {
                                         materialBuffer.Color.w = materialClassMarker;
                                     }
-                                    auto matAllocation = PerObjectMaterialInfoPooledBuffer->Allocate( GetContext().Get(), &materialBuffer, sizeof( materialBuffer ) );
-                                    UINT firstConstant = matAllocation.offsetInBytes / 16;
-                                    UINT numConstants = matAllocation.sizeInBytes / 16;
-                                    GetContext()->PSSetConstantBuffers1( materialInfoSlot, 1, &matAllocation.pBuffer, &firstConstant, &numConstants );
+                                    BindPerObjectMaterialCB( materialInfoSlot, &materialBuffer, sizeof( materialBuffer ) );
 
                                     lastMatInfo = info;
                                 }

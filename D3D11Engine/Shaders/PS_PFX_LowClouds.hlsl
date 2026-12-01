@@ -102,20 +102,20 @@ void ApplyLowCloudSunBacklight(
     float sunWeight,
     float3 transmittedSunColor )
 {
-    float sunTransmissionMask = saturate( sunCore * 0.42f + sunHalo * 0.18f );
-    float mediumDensityGlow = saturate( 1.0f - abs( cloudAlpha - 0.52f ) / 0.42f );
-    float denseCloudSuppression = lerp( 0.28f, 1.0f, 1.0f - smoothstep( 0.68f, 0.94f, cloudAlpha ) );
+    float sunTransmissionMask = saturate( sunCore * 0.62f + sunHalo * 0.30f );
+    float mediumDensityGlow = saturate( 1.0f - abs( cloudAlpha - 0.45f ) / 0.45f );
+    float denseCloudSuppression = lerp( 0.42f, 1.0f, 1.0f - smoothstep( 0.64f, 0.94f, cloudAlpha ) );
     float backlightDensity = mediumDensityGlow * denseCloudSuppression;
     float sunBacklightMask = sunTransmissionMask * saturate( sunWeight ) * max( 0.0f, AC_LowCloudSunLight );
 
-    float broadSunMask = smoothstep( 0.82f, 0.97f, sunAlignment ) * saturate( sunWeight ) * max( 0.0f, AC_LowCloudSunLight );
-    float broadBodyDensity = smoothstep( 0.14f, 0.46f, cloudAlpha )
-        * lerp( 0.22f, 1.0f, 1.0f - smoothstep( 0.72f, 0.95f, cloudAlpha ) );
-    float thinEdgeDensity = smoothstep( 0.05f, 0.22f, cloudAlpha )
-        * ( 1.0f - smoothstep( 0.30f, 0.50f, cloudAlpha ) );
+    float broadSunMask = smoothstep( 0.80f, 0.97f, sunAlignment ) * saturate( sunWeight ) * max( 0.0f, AC_LowCloudSunLight );
+    float broadBodyDensity = smoothstep( 0.12f, 0.44f, cloudAlpha )
+        * lerp( 0.30f, 1.0f, 1.0f - smoothstep( 0.68f, 0.95f, cloudAlpha ) );
+    float thinEdgeDensity = smoothstep( 0.04f, 0.22f, cloudAlpha )
+        * ( 1.0f - smoothstep( 0.30f, 0.52f, cloudAlpha ) );
 
-    cloudRgb += transmittedSunColor * sunBacklightMask * backlightDensity * 0.24f;
-    cloudRgb += transmittedSunColor * broadSunMask * ( broadBodyDensity * 0.11f + thinEdgeDensity * 0.07f );
+    cloudRgb += transmittedSunColor * sunBacklightMask * backlightDensity * 0.36f;
+    cloudRgb += transmittedSunColor * broadSunMask * ( broadBodyDensity * 0.16f + thinEdgeDensity * 0.12f );
 }
 
 PS_OUTPUT PSMain( PS_INPUT Input )

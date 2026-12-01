@@ -304,7 +304,8 @@ PS_OUTPUT PSMain( PS_INPUT Input )
     const float fsr3Rain = saturate(AR_Pad1.y);
     const float postUpscaleRain = AR_Pad1.z > 0.0f ? 1.0f : 0.0f;
 #ifndef SNOW_FEATURE
-    directionalLight.w *= lerp(1.0f, 0.80f, postUpscaleRain);
+    directionalLight.rgb = pow(saturate(directionalLight.rgb), lerp(1.0f, 0.72f, postUpscaleRain));
+    directionalLight.w *= lerp(1.0f, 1.28f, postUpscaleRain);
 #endif
     directionalLight.w = saturate(directionalLight.w * lerp(1.0f, 1.45f, fsr3Rain));
     output.color = directionalLight;

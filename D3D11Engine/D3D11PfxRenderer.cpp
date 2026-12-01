@@ -320,7 +320,7 @@ bool D3D11PfxRenderer::BuildSceneDepthHierarchy(ID3D11ShaderResourceView* depthS
     return false;
 }
 
-XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV, ID3D11ShaderResourceView* sceneSRV, ID3D11ShaderResourceView* depthSRV, ID3D11ShaderResourceView* normalsSRV, ID3D11ShaderResourceView* waterMaskSRV, ID3D11ShaderResourceView* materialSRV, ID3D11ShaderResourceView* lowCloudLayerSRV ) {
+XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV, ID3D11ShaderResourceView* sceneSRV, ID3D11ShaderResourceView* depthSRV, ID3D11ShaderResourceView* normalsSRV, ID3D11ShaderResourceView* waterMaskSRV, ID3D11ShaderResourceView* materialSRV, ID3D11ShaderResourceView* lowCloudLayerSRV, ID3D11RenderTargetView* reactiveMaskRTV ) {
     auto* engine = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
     auto& context = engine->GetContext();
     auto* rainShadow = engine->Effects ? engine->Effects->GetRainShadowmap() : nullptr;
@@ -389,8 +389,12 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
     context->PSGetSamplers( 1, 1, previousSampler1.GetAddressOf() );
     context->PSGetSamplers( 2, 1, previousSampler2.GetAddressOf() );
     context->PSGetSamplers( 3, 1, previousSampler3.GetAddressOf() );
-    context->OMSetRenderTargets( 1, &outputRTV, nullptr );
-    ID3D11ShaderResourceView* resources[4] = { sceneSRV, depthSRV, normalsSRV, rainShadow->GetShaderResView().Get() };
+    ID3D11BlendState* reactiveBlendState = reactiveMaskRTV ? GetFogCompositionBlendState() : nullptr;
+    const bool writeReactiveMask = reactiveMaskRTV && reactiveBlendState;
+    ID3D11RenderTargetView* renderTargets[2] = { outputRTV, reactiveMaskRTV };
+    context->OMSetRenderTargets( writeReactiveMask ? 2u : 1u, renderTargets, nullptr );
+    ID3D11ShaderResourceView* rainShadowSRV = rainShadow ? rainShadow->GetShaderResView().Get() : nullptr;
+    ID3D11ShaderResourceView* resources[4] = { sceneSRV, depthSRV, normalsSRV, rainShadowSRV };
     context->PSSetShaderResources( 0, 4, resources );
     engine->GetDistortionTexture()->BindToPixelShader( 4 );
     context->PSSetShaderResources( 5, 1, &waterMaskSRV );
@@ -421,7 +425,20 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
     Engine::GAPI->GetRendererState().RasterizerState.CullMode = GothicRasterizerStateInfo::CM_CULL_NONE;
     Engine::GAPI->GetRendererState().RasterizerState.SetDirty();
     engine->SetViewport( ViewportInfo( 0, 0, resolution ) );
-    DrawFullScreenQuad();
+    engine->UpdateRenderStates();
+    Microsoft::WRL::ComPtr<ID3D11BlendState> previousBlendState;
+    FLOAT previousBlendFactor[4] = {};
+    UINT previousSampleMask = 0xffffffff;
+    if ( writeReactiveMask ) {
+        context->OMGetBlendState( previousBlendState.GetAddressOf(), previousBlendFactor, &previousSampleMask );
+        const FLOAT blendFactor[4] = {};
+        context->OMSetBlendState( reactiveBlendState, blendFactor, 0xffffffff );
+    }
+    context->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+    context->Draw( 3, 0 );
+    if ( writeReactiveMask ) {
+        context->OMSetBlendState( previousBlendState.Get(), previousBlendFactor, previousSampleMask );
+    }
 
     ID3D11ShaderResourceView* nullResources[11] = {};
     context->PSSetShaderResources( 0, 11, nullResources );
@@ -825,7 +842,7 @@ ID3D11BlendState* D3D11PfxRenderer::GetFogCompositionBlendState() {
     }
 
     auto* engine = reinterpret_cast<D3D11GraphicsEngine*>( Engine::GraphicsEngine );
-    if ( !engine || !engine->GetDevice().Get() ) {
+    if ( !engine || !engine->GetDevice().Get() || engine->GetDevice()->GetFeatureLevel() < D3D_FEATURE_LEVEL_10_1 ) {
         return nullptr;
     }
 

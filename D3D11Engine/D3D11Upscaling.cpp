@@ -103,10 +103,11 @@ namespace {
 void D3D11Upscaling::UpdateUpscaling( D3D11GraphicsEngine& engine )
 {
     auto& settings = Engine::GAPI->GetRendererState().RendererSettings;
-    if ( engine.GetDevice()->GetFeatureLevel() < D3D_FEATURE_LEVEL_11_0 ) {
+    if ( FeatureLevel10Compatibility || engine.GetDevice()->GetFeatureLevel() < D3D_FEATURE_LEVEL_11_0 ) {
         if ( settings.AntiAliasingMode == GothicRendererSettings::AA_FSR3
-            && settings.Upscaler == GothicRendererSettings::UPSCALER_FSR_3 ) {
-            settings.AntiAliasingMode = GothicRendererSettings::AA_SMAA;
+            || settings.AntiAliasingMode == GothicRendererSettings::AA_SMAA
+            || settings.Upscaler == GothicRendererSettings::UPSCALER_FSR_3 ) {
+            settings.AntiAliasingMode = GothicRendererSettings::AA_NONE;
             settings.Upscaler = GothicRendererSettings::UPSCALER_DEFAULT;
             settings.ResolutionScalePercent = 100;
             settings.SharpenFactor = 0.2f;
@@ -134,7 +135,7 @@ bool D3D11Upscaling::AddUpscalingPass( RenderGraph& graph,
     auto& settings = Engine::GAPI->GetRendererState().RendererSettings;
 
 
-    if ( engine.GetDevice()->GetFeatureLevel() < D3D_FEATURE_LEVEL_11_0 ) {
+    if ( FeatureLevel10Compatibility || engine.GetDevice()->GetFeatureLevel() < D3D_FEATURE_LEVEL_11_0 ) {
         return false;
     }
 

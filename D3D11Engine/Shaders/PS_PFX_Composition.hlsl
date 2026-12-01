@@ -284,6 +284,9 @@ float rainVeil = max(rainFogOpacity, effectiveRainVeilBase) * activeWeatherFog;
         godrays *= horizonFade;
 #endif
         color.rgb += godrays;
+        float godrayLuma = dot(max(godrays, 0.0f), float3(0.2126f, 0.7152f, 0.0722f));
+        // Keep godray reactive-mask influence subtle so FSR3 keeps temporally anti-aliasing alpha foliage edges in front of light shafts.
+        fogReactiveMask = max(fogReactiveMask, saturate(godrayLuma * 0.08f));
     }
 #endif
 

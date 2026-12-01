@@ -71,7 +71,7 @@ bool IsSkyDepth( float depth )
 
 #include "DoFSky.h"
 
-static const int SAMPLE_COUNT = 48;
+static const int SAMPLE_COUNT = 32;
 
 [numthreads(8, 8, 1)]
 void CSMain( uint3 DTid : SV_DispatchThreadID )
@@ -88,6 +88,7 @@ void CSMain( uint3 DTid : SV_DispatchThreadID )
     float2 sceneSize;
     TX_Scene.GetDimensions( sceneSize.x, sceneSize.y );
     float2 texelSize = 1.0f / sceneSize;
+    float phaseOffset = GetBokehPhaseOffset( float2( DTid.xy ) );
 
     float focusDepth = TX_Focus.SampleLevel( SS_Linear, float2( 0.5f, 0.5f ), 0 ).r;
 
@@ -128,11 +129,10 @@ void CSMain( uint3 DTid : SV_DispatchThreadID )
     [unroll]
     for ( int i = 0; i < GAUSS_SAMPLE_COUNT; i++ )
     {
-        float2 offset = GetSpiralSample( i, GAUSS_SAMPLE_COUNT );
+        float2 offset = GetRotatedSpiralSample( i, GAUSS_SAMPLE_COUNT, phaseOffset );
         float2 sampleUV = texcoord + offset * blurRadius * texelSize;
 
-        float3 sampleColor = TX_Scene.SampleLevel( SS_Linear, sampleUV, 0 ).rgb;
-        float sampleDepth = TX_Depth.SampleLevel( SS_Linear, sampleUV, 0 ).r;
+        float3 sampleColor = StabilizeDoFSampleColor( TX_Scene.SampleLevel( SS_Linear, sampleUV, 0 ).rgb );
 
         float r2 = dot( offset, offset );
         float weight = exp( -r2 * 3.0f );
@@ -141,19 +141,18 @@ void CSMain( uint3 DTid : SV_DispatchThreadID )
         weightAccum += weight;
     }
 #else
-    // --- Bokeh spiral blur (48 taps) ---
-    float centerLum = dot( centerColor, float3( 0.2126f, 0.7152f, 0.0722f ) );
-    float centerBoost = 1.0f + min( centerLum, 3.0f ) * 2.0f;
-    float3 colorAccum = centerColor * centerBoost;
+    // --- Bokeh spiral blur (32 Bayer-phased taps with Karis firefly suppression) ---
+    float3 stabilizedCenter = StabilizeDoFSampleColor( centerColor );
+    float centerBoost = ComputeDoFBokehWeightBoost( stabilizedCenter, false );
+    float3 colorAccum = stabilizedCenter * centerBoost;
     float weightAccum = centerBoost;
 
     [unroll]
     for ( int i = 0; i < SAMPLE_COUNT; i++ )
     {
-        float2 offset = GetSpiralSample( i, SAMPLE_COUNT );
+        float2 offset = GetRotatedSpiralSample( i, SAMPLE_COUNT, phaseOffset );
         float2 sampleUV = texcoord + offset * blurRadius * texelSize;
 
-        float3 sampleColor = TX_Scene.SampleLevel( SS_Linear, sampleUV, 0 ).rgb;
         float sampleDepth = TX_Depth.SampleLevel( SS_Linear, sampleUV, 0 ).r;
         const bool isSkySample = IsSkyDepth( sampleDepth );
         float sampleLinear = isSkySample ? 1e6f : CameraDistanceFromDepth( sampleDepth, sampleUV );
@@ -161,18 +160,21 @@ void CSMain( uint3 DTid : SV_DispatchThreadID )
 
         float weight = ( sampleCoC >= length( offset ) * centerCoC ) ? 1.0f : sampleCoC;
 
-        // Asymmetric foreground rejection: prevent sharp/in-focus foreground samples
-        // from leaking into background blur.
+        // Asymmetric rejection for sharp in-focus foreground only: equally blurred distant foliage
+        // (e.g. trees in front of distant waterfalls) blends naturally instead of isolating bright specks.
         float depthMargin = max( centerLinear * 0.05f, 5.0f );
-        float foregroundReject = saturate( ( sampleLinear - centerLinear + depthMargin ) / depthMargin );
-        weight *= foregroundReject;
+        float rawReject = saturate( ( sampleLinear - centerLinear + depthMargin ) / depthMargin );
+        float foregroundInFocus = 1.0f - smoothstep( 0.08f, 0.50f, sampleCoC );
+        weight *= lerp( 1.0f, rawReject, foregroundInFocus );
+        if ( weight > 1e-4f )
+        {
+            float3 sampleColor = StabilizeDoFSampleColor( TX_Scene.SampleLevel( SS_Linear, sampleUV, 0 ).rgb );
+            float boost = ComputeDoFBokehWeightBoost( sampleColor, isSkySample );
+            weight *= boost;
 
-        float luminance = dot( sampleColor, float3( 0.2126f, 0.7152f, 0.0722f ) );
-        float boost = isSkySample ? ( 1.0f + min( luminance, 1.0f ) ) : ( 1.0f + min( luminance, 3.0f ) * 2.0f );
-        weight *= boost;
-
-        colorAccum += sampleColor * weight;
-        weightAccum += weight;
+            colorAccum += sampleColor * weight;
+            weightAccum += weight;
+        }
     }
 #endif
 

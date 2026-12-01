@@ -513,9 +513,9 @@ XRESULT D3D11PFX_GodRays::RenderVolumetricToTexture(
         ResetTemporalHistory();
         return XR_SUCCESS;
     }
-    // Keep rich low/mid-sun atmospheric scattering up through ~35 deg and fade cleanly toward high noon (~64 deg).
-    constexpr float volumetricSunFadeStart = 0.58f;
-    constexpr float volumetricSunFadeEnd = 0.90f;
+    // Keep volumetric light shafts active across sunlit walls/canopies through steep afternoon sun (~51-79 deg).
+    constexpr float volumetricSunFadeStart = 0.78f;
+    constexpr float volumetricSunFadeEnd = 0.98f;
     const float sunHeight = std::clamp( atmosphere.AC_LightPos.y, 0.0f, 1.0f );
     if ( sunHeight >= volumetricSunFadeEnd ) {
         ResetTemporalHistory();
@@ -558,8 +558,8 @@ XRESULT D3D11PFX_GodRays::RenderVolumetricToTexture(
     cb.GRV_FogHeight = std::max( settings.FogHeight, cb.GRV_CameraPosition.y - 500.0f );
     cb.GRV_HeightFalloff = 0.00010f;
     cb.GRV_GlobalDensity = std::max( settings.FogGlobalDensity, 0.00009f );
-    cb.GRV_WeightZNear = 250.0f;
-    cb.GRV_WeightZFar = std::clamp( cb.GRV_MaxDistance * 0.25f, 2400.0f, 4500.0f );
+    cb.GRV_WeightZNear = 120.0f;
+    cb.GRV_WeightZFar = std::clamp( cb.GRV_MaxDistance * 0.14f, 1200.0f, 2200.0f );
     cb.GRV_RainFogHeight = cb.GRV_FogHeight;
     cb.GRV_RainHeightFalloff = cb.GRV_HeightFalloff;
     cb.GRV_RainGlobalDensity = settings.RainFogDensity;

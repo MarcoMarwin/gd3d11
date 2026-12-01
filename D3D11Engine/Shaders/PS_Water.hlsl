@@ -269,22 +269,23 @@ float3 SampleSkyWithoutCelestialBodies(float2 uv, float3 ray, float3 fallback)
     // Fade celestial discs with engine visibility to avoid sunrise/moonrise pops.
     float sunDiscVisibility = smoothstep(0.0f, 0.08f, saturate(AC_SunVisibility));
     float moonDiscVisibility = smoothstep(0.0f, 0.08f, saturate(AC_MoonVisibility));
-    float sm = smoothstep(0.9962f, 0.9988f, dot(r, normalize(AC_LightPos))) * sunDiscVisibility;
-    float mm = smoothstep(0.9925f, 0.9982f, dot(r, normalize(AC_MoonPos))) * moonDiscVisibility;
+    // Restrict celestial cutout tightly to the solar/lunar disc core so surrounding light shafts and clouds remain in water reflections.
+    float sm = smoothstep(0.9982f, 0.9994f, dot(r, normalize(AC_LightPos))) * sunDiscVisibility;
+    float mm = smoothstep(0.9945f, 0.9988f, dot(r, normalize(AC_MoonPos))) * moonDiscVisibility;
     float3 sunP = ProjectCelestial(AC_LightPos.xyz);
     float3 moonP = ProjectCelestial(AC_MoonPos.xyz);
     float sunPixelDist = length((uv - sunP.xy) * RI_ViewportSize);
     float moonPixelDist = length((uv - moonP.xy) * RI_ViewportSize);
-    float sunScreenMask = (1.0f - smoothstep(12.0f, 48.0f, sunPixelDist)) * sunP.z * sunDiscVisibility;
-    float moonScreenMask = (1.0f - smoothstep(8.0f, 32.0f, moonPixelDist)) * moonP.z * moonDiscVisibility;
+    float sunScreenMask = (1.0f - smoothstep(5.0f, 18.0f, sunPixelDist)) * sunP.z * sunDiscVisibility;
+    float moonScreenMask = (1.0f - smoothstep(4.0f, 14.0f, moonPixelDist)) * moonP.z * moonDiscVisibility;
     sm = max(sm, sunScreenMask);
     mm = max(mm, moonScreenMask);
     float m = saturate(max(sm, mm));
     if (m <= 0.0001f) return cur;
 
     float2 p = 1.0f / RI_ViewportSize;
-    float2 n = p * 64;
-    float2 f = p * 128;
+    float2 n = p * 20;
+    float2 f = p * 42;
     float3 sum = 0;
     float w = 0;
 
@@ -604,7 +605,7 @@ float ComputeWaterGlintVisibility(
 //--------------------------------------------------------------------------------------
 static const float3 WATER_FOAM_ALBEDO = float3(0.92f, 0.95f, 0.97f);
 static const float WATER_FOAM_BUMP = 2.4f;
-static const float WATER_FOAM_FADE_DISTANCE = 16000.0f;
+static const float WATER_FOAM_FADE_DISTANCE = 11000.0f;
 
 // PCG2D (Jarzynski & Olano) in [0, 1)
 float2 WaterFoamHash(int2 cell)
@@ -1101,8 +1102,9 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     {
         coast = WaterReadShore(Input.vWorldPosition.xz);
         surf = WaterSurfAt(coast, Input.vWorldPosition.xz, RI_Time, isOcean);
+        float swellDistanceFade = 1.0f - smoothstep(4500.0f, 9500.0f, waterViewDistance);
         float flatness = smoothstep(0.64278761f, 0.77714596f, abs(normalize(Input.vNormalWS).y));
-        float3 swell = float3(-surf.swellSlope.x, 0.0f, -surf.swellSlope.y) * flatness;
+        float3 swell = float3(-surf.swellSlope.x, 0.0f, -surf.swellSlope.y) * (flatness * swellDistanceFade);
         wf = normalize(wf / max(wf.y, 0.2f) + swell);
         ws = normalize(ws / max(ws.y, 0.2f) + swell);
     }
@@ -1211,9 +1213,11 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         }
     }
 
-    skyValid *= step(.0001f, skyDir.y) * waterTopSide * ssrEnabled;
-    skyOffscreenValid *= step(.0001f, skyDir.y) * waterTopSide * ssrEnabled;
-    float3 liveSky = (skyValid > 0.5f)
+    float skyHorizonFade = smoothstep(0.0f, 0.045f, skyDir.y) * waterTopSide * ssrEnabled;
+    float hasSkySample = step(0.5f, skyValid) * step(0.0001f, skyDir.y) * waterTopSide * ssrEnabled;
+    skyValid *= skyHorizonFade;
+    skyOffscreenValid *= skyHorizonFade;
+    float3 liveSky = (hasSkySample > 0.5f)
         ? ApplyHorizonAtmosphereVeil(
             SampleSkyWithoutCelestialBodies(
                 skyUV,
@@ -1224,33 +1228,28 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             rainAmount)
         : fallback;
 
-    float4 clouds = (skyValid > 0.5f)
-        ? ResolveLowCloudLayer(
-            TX_LowClouds.SampleLevel(
-                SS_Clamp,
-                skyUV,
-                0),
-            liveSky)
+    float4 rawClouds = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    if (hasSkySample > 0.5f)
+    {
+        // Light 5-tap cross filter suppresses half-res cloud contours on gentle wave normals.
+        float2 cloudOffset = 2.8f / max(RI_ViewportSize, float2(1.0f, 1.0f));
+        rawClouds = TX_LowClouds.SampleLevel(SS_Clamp, skyUV, 0) * 0.40f
+            + TX_LowClouds.SampleLevel(SS_Clamp, skyUV + float2( cloudOffset.x, 0.0f), 0) * 0.15f
+            + TX_LowClouds.SampleLevel(SS_Clamp, skyUV + float2(-cloudOffset.x, 0.0f), 0) * 0.15f
+            + TX_LowClouds.SampleLevel(SS_Clamp, skyUV + float2(0.0f,  cloudOffset.y), 0) * 0.15f
+            + TX_LowClouds.SampleLevel(SS_Clamp, skyUV + float2(0.0f, -cloudOffset.y), 0) * 0.15f;
+    }
+    float4 clouds = (hasSkySample > 0.5f)
+        ? ResolveLowCloudLayer(rawClouds, liveSky)
         : float4(0.0f, 0.0f, 0.0f, 0.0f);
 
-    float3 liveSkyReflection =
-    max(
-        liveSky
-        + (
-            liveSky * (1.0f - clouds.a)
-            + clouds.rgb
-            - liveSky)
-        * lerp(
-            1.12f,
-            1.30f,
-            saturate(clouds.a)),
-        0.0f);
+    float3 liveSkyReflection = max(liveSky * (1.0f - clouds.a) + clouds.rgb, 0.0f);
 
     float2 skyEdge = saturate(abs(skyUV - 0.5f) * 2.0f);
-    float skyMarchWeight = skyValid * (1.0f - smoothstep(0.78f, 1.0f, max(skyEdge.x, skyEdge.y)));
+    float skyMarchWeight = skyValid * (1.0f - smoothstep(0.76f, 1.0f, max(skyEdge.x, skyEdge.y)));
     float3 skyReflection = lerp(fallback, liveSkyReflection, skyMarchWeight);
 
-    float isUpwardSkyRay = smoothstep(0.10f, 0.35f, geoDir.y);
+    float isUpwardSkyRay = smoothstep(-0.04f, 0.24f, geoDir.y);
     // Real screen-space sky is valid anywhere (near and far) if the marched ray hit the sky (skyValid > 0).
     // Off-screen sky fallback (e.g. when camera tilts down towards open water) is allowed whenever
     // the ray stepped into the sky un-occluded by foreground geometry.
@@ -1261,6 +1260,8 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float skyWeight = skyAllowed * hemi * ssrEnabled;
 
     float3 geometryMissFallback = sceneRefr;
+    float nearMissProtection = max(1.0f - farEnvironmentFallbackBlend, skyOccluded);
+    float3 openWaterMissFallback = lerp(fallback, geometryMissFallback, nearMissProtection);
     float3 geoColor = lerp(geometryMissFallback, skyReflection, isUpwardSkyRay * skyAllowed);
     float3 geoWorld = Input.vWorldPosition;
     float geoValid = 0.0f;
@@ -1291,15 +1292,10 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             float edgeFade = saturate(trace.edgeOcclusionWeight * 1.5f);
             geoColor = lerp(geometryMissFallback, edgeColor, edgeFade);
         }
-        else if (isUpwardSkyRay < 0.5f || skyAllowed < 0.001f)
+        else
         {
-            // Flat ray or miss without valid sky:
-            // In near field or near occluders (boats, docks), strictly retain dark geometry miss fallback.
-            // On open water or in rain, smoothly fallback to ambient horizon rain veil/sky to prevent dark blotches.
-            float occluderProtection = skyOccluded;
-            float boatDistanceProtection = (1.0f - farEnvironmentFallbackBlend);
-            float nearProtection = max(boatDistanceProtection, occluderProtection);
-            geoColor = lerp(fallback, geometryMissFallback, nearProtection);
+            // Continuous transition between open-water miss fallback and upward sky reflection across gentle waves.
+            geoColor = lerp(openWaterMissFallback, skyReflection, isUpwardSkyRay * skyAllowed);
         }
     }
 
@@ -1328,7 +1324,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     // Keep the legacy color response; use shared SSR for hit position and confidence.
     const float3 reflectionLumaWeights = WATER_LUMA_WEIGHTS;
     float processedLuma = dot(processedReflection, reflectionLumaWeights);
-    processedReflection *= rcp(1.0f + max(0.0f, processedLuma - 6.0f) * .12f);
+    processedReflection /= (1.0f + max(0.0f, processedLuma - 6.0f) * .12f);
     processedLuma = dot(processedReflection, reflectionLumaWeights);
 
     // Increase reflected geometry contrast while keeping night restrained.
@@ -1547,8 +1543,8 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         oceanReflection *= lerp(1.0f, 1.08f, oceanGeometryReadability);
 
         // Fresnel controls strength, while confidence controls only coverage.
-        // This avoids early loss of correctly scaling nearby reflections.
-        float oceanSkySelected = step(0.001f, oceanSkyAvailability) * (1.0f - oceanGeometryCoverage);
+        // Smooth sky selection prevents contour bands where wave slopes cross horizon grazing angles.
+        float oceanSkySelected = smoothstep(0.0f, 0.35f, oceanSkyAvailability) * (1.0f - oceanGeometryCoverage);
         float oceanBaseFresnel = lerp(
             0.035f,
             0.94f,

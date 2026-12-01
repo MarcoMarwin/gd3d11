@@ -733,8 +733,9 @@ void ApplyFeatureLevel10Downgrades(GothicRendererSettings& s) {
     // one 4k texture, 1/2 2k textures max.
     s.NumShadowCascades = s.GetStoredShadowCascadeCount();
     if ( s.AntiAliasingMode == GothicRendererSettings::AA_FSR3
-        && s.Upscaler == GothicRendererSettings::UPSCALER_FSR_3 ) {
-        s.AntiAliasingMode = GothicRendererSettings::AA_SMAA;
+        || s.AntiAliasingMode == GothicRendererSettings::AA_SMAA
+        || s.Upscaler == GothicRendererSettings::UPSCALER_FSR_3 ) {
+        s.AntiAliasingMode = GothicRendererSettings::AA_NONE;
         s.Upscaler = GothicRendererSettings::UPSCALER_DEFAULT;
         s.ResolutionScalePercent = 100;
         s.SharpenFactor = 0.2f;
@@ -1136,6 +1137,18 @@ void ImGuiShim::OnSettingsOpened() {
     ResetStrengthControlMemories();
 }
 
+static void SetWrappedItemTooltip( const char* text ) {
+    if ( text && text[0] != '\0'
+        && ImGui::IsItemHovered( ImGuiHoveredFlags_DelayShort | ImGuiHoveredFlags_AllowWhenDisabled ) ) {
+        if ( ImGui::BeginTooltip() ) {
+            ImGui::PushTextWrapPos( ImGui::GetFontSize() * 24.0f );
+            ImGui::TextUnformatted( text );
+            ImGui::PopTextWrapPos();
+            ImGui::EndTooltip();
+        }
+    }
+}
+
 void ImGuiShim::RenderSettingsWindow()
 {
     // Autosized settings by child objects & centered
@@ -1224,15 +1237,19 @@ void ImGuiShim::RenderSettingsWindow()
 
         const float topHeaderGap = style.ItemSpacing.x;
         // The spacing belongs to each pair as well: label + gap + combo must
-        // occupy exactly the corresponding normal field width underneath.
-        const float profileHeaderFieldWidth = std::max(
-            1.0f, ( labelWidth - topHeaderGap ) * 0.5f );
+        // occupy the exact normal field width underneath.
+        const char* presetLabelText = Tr( "Preset", u8"Profil", u8"Profil", u8"\u041F\u0440\u043E\u0444\u0438\u043B\u044C" );
+        const float profileLabelWidth = std::clamp(
+            std::round( ImGui::CalcTextSize( presetLabelText ).x + style.FramePadding.x * 2.0f ),
+            62.0f * menuScale, 70.0f * menuScale );
+        const float profileComboWidth = std::max(
+            1.0f, labelWidth - topHeaderGap - profileLabelWidth );
         const float languageHeaderFieldWidth = std::max(
             1.0f, ( controlWidth - topHeaderGap ) * 0.5f );
-        ImText( Tr( "Preset", u8"Profil", u8"Profil", u8"\u041F\u0440\u043E\u0444\u0438\u043B\u044C" ), ImVec2( profileHeaderFieldWidth, 0.0f ) );
+        ImText( presetLabelText, ImVec2( profileLabelWidth, 0.0f ) );
         ImGui::SameLine( 0.0f, topHeaderGap );
 
-        ImGui::SetNextItemWidth( profileHeaderFieldWidth );
+        ImGui::SetNextItemWidth( profileComboWidth );
         if ( ImGui::BeginCombo( "##GraphicsPreset", graphicsPresetPreview ) ) {
             for ( const auto& preset : graphicsPresets ) {
                 const bool isSelected = static_cast<int>(settings.GraphicsPreset) == preset.second;
@@ -1247,7 +1264,7 @@ void ImGuiShim::RenderSettingsWindow()
             }
             ImGui::EndCombo();
         }
-        ImGui::SetItemTooltip( "%s", Tr(
+        SetWrappedItemTooltip( Tr(
             "Applies a graphics profile and restores its Advanced values.",
             u8"Wendet ein Grafikprofil an und stellt dessen erweiterte Werte wieder her.",
             u8"Stosuje profil graficzny i przywraca jego zaawansowane warto\u015Bci.",
@@ -1282,11 +1299,11 @@ void ImGuiShim::RenderSettingsWindow()
             }
             ImGui::EndCombo();
         }
-        ImGui::SetItemTooltip( "%s", Tr(
-            "Sets the renderer language.",
-            u8"Legt die Sprache des Renderers fest.",
-            u8"Ustawia j\u0119zyk renderera.",
-            u8"\u0412\u044B\u0431\u0438\u0440\u0430\u0435\u0442 \u044F\u0437\u044B\u043A \u0440\u0435\u043D\u0434\u0435\u0440\u0435\u0440\u0430." ) );
+        SetWrappedItemTooltip( Tr(
+            "Sets the F11 menu language.",
+            u8"Legt die Sprache des F11-Men\u00FCs fest.",
+            u8"Ustawia j\u0119zyk menu F11.",
+            u8"\u0412\u044B\u0431\u0438\u0440\u0430\u0435\u0442 \u044F\u0437\u044B\u043A \u043C\u0435\u043D\u044E F11." ) );
 
         const float f11CloseButtonSize = ImGui::GetFrameHeight();
         const float f11CloseButtonX = std::max(
@@ -1315,7 +1332,7 @@ void ImGuiShim::RenderSettingsWindow()
         if ( ImGui::Button( advancedButtonText, ImVec2( advancedButtonWidth, 0.0f ) ) ) {
             ImGui::OpenPopup( "##AdvancedPerformance" );
         }
-        ImGui::SetItemTooltip( "%s", Tr(
+        SetWrappedItemTooltip( Tr(
             "Opens additional graphics options.",
             u8"\u00D6ffnet zus\u00E4tzliche Grafikeinstellungen.",
             u8"Otwiera dodatkowe opcje graficzne.",
@@ -1332,15 +1349,20 @@ void ImGuiShim::RenderSettingsWindow()
                 SettingsVisible = false;
             }
         }
-        ImGui::SetItemTooltip( "%s", Tr(
+        SetWrappedItemTooltip( Tr(
             "Closes the F11 menu.",
             u8"Schlie\u00DFt das F11-Men\u00FC.",
             u8"Zamyka menu F11.",
             u8"\u0417\u0430\u043A\u0440\u044B\u0432\u0430\u0435\u0442 \u043C\u0435\u043D\u044E F11." ) );
         const float advancedPopupMaxHeight = std::max( 320.0f, std::round( framebufferHeight * 0.5f ) );
+        const float advancedPopupMinWidth = std::min( 500.0f, std::max( 320.0f, framebufferWidth - 32.0f ) );
+        const float advancedPopupMaxWidth = std::max( advancedPopupMinWidth, framebufferWidth - 32.0f );
+        ImGui::SetNextWindowSize(
+            ImVec2( std::min( 520.0f, advancedPopupMaxWidth ), advancedPopupMaxHeight ),
+            ImGuiCond_Appearing );
         ImGui::SetNextWindowSizeConstraints(
-            ImVec2( 440.0f, advancedPopupMaxHeight ),
-            ImVec2( std::max( 440.0f, framebufferWidth - 32.0f ), advancedPopupMaxHeight ) );
+            ImVec2( advancedPopupMinWidth, advancedPopupMaxHeight ),
+            ImVec2( advancedPopupMaxWidth, advancedPopupMaxHeight ) );
         if ( ImGui::BeginPopup( "##AdvancedPerformance" ) ) {
             const float advancedPopupCloseButtonSize = ImGui::GetFrameHeight();
             if ( ImGui::BeginTable( "##AdvancedPerformanceHeader", 2,
@@ -1360,16 +1382,16 @@ void ImGuiShim::RenderSettingsWindow()
                         Engine::GAPI->ReleasePointlightShadowResources();
                     }
                 }
-                ImGui::SetItemTooltip( "%s", Tr(
+                SetWrappedItemTooltip( Tr(
                     "Enables extra options; turning it off restores the profile values.",
                     u8"Aktiviert Zusatzoptionen; beim Ausschalten gelten wieder die Profilwerte.",
                     u8"W\u0142\u0105cza dodatkowe opcje; ich wy\u0142\u0105czenie przywraca profil.",
-                    u8"\u0412\u043A\u043B\u044E\u0447\u0438\u0442\u044C \u0434\u043E\u043F. \u043E\u043F\u0446\u0438\u0438; \u043E\u0442\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u0435 \u0432\u043E\u0437\u0432\u0440\u0430\u0449\u0430\u0435\u0442 \u043F\u0440\u043E\u0444\u0438\u043B\u044C." ) );
+                    u8"\u0412\u043A\u043B\u044E\u0447\u0430\u0435\u0442 \u0434\u043E\u043F. \u043E\u043F\u0446\u0438\u0438; \u043E\u0442\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u0435 \u0432\u043E\u0437\u0432\u0440\u0430\u0449\u0430\u0435\u0442 \u043F\u0440\u043E\u0444\u0438\u043B\u044C." ) );
                 ImGui::TableSetColumnIndex( 1 );
                 if ( ImGui::Button( "X", ImVec2( advancedPopupCloseButtonSize, 0.0f ) ) ) {
                     ImGui::CloseCurrentPopup();
                 }
-                ImGui::SetItemTooltip( "%s", Tr(
+                SetWrappedItemTooltip( Tr(
                     "Closes the Advanced menu.",
                     u8"Schlie\u00DFt das Men\u00FC f\u00FCr erweiterte Einstellungen.",
                     u8"Zamyka menu zaawansowane.",
@@ -1412,7 +1434,7 @@ void ImGuiShim::RenderSettingsWindow()
                 // true enables the atmospheric night presentation.
                 settings.AdvancedNightEnhance = enhancedNightPresentation;
             }
-            ImGui::SetItemTooltip( "%s", Tr(
+            SetWrappedItemTooltip( Tr(
                 "Adds haze and darker distance at night.",
                 u8"F\u00FCgt nachts Dunst und dunklere Ferne hinzu.",
                 u8"Dodaje mg\u0142\u0119 i ciemniejszy horyzont noc\u0105.",
@@ -1420,15 +1442,15 @@ void ImGuiShim::RenderSettingsWindow()
 
             advancedRow( Tr( "Window Transparency", u8"Fenstertransparenz", u8"Przezroczysto\u015B\u0107 okien", u8"\u041F\u0440\u043E\u0437\u0440\u0430\u0447\u043D\u043E\u0441\u0442\u044C \u043E\u043A\u043E\u043D" ) );
             MenuCheckbox( "##AdvancedCityWindowTransparency", &settings.AdvancedCityWindowTransparency );
-            ImGui::SetItemTooltip( "%s", Tr(
+            SetWrappedItemTooltip( Tr(
                 "Makes selected city windows transparent.",
                 u8"Macht ausgew\u00E4hlte Stadtfenster durchsichtig.",
                 u8"Sprawia, \u017Ce wybrane okna w mie\u015Bcie s\u0105 przezroczyste.",
                 u8"\u0414\u0435\u043B\u0430\u0435\u0442 \u043E\u043A\u043D\u0430 \u0432 \u0433\u043E\u0440\u043E\u0434\u0435 \u043F\u0440\u043E\u0437\u0440\u0430\u0447\u043D\u044B\u043C\u0438." ) );
 
-            advancedRow( Tr( "Backlit Vegetation", u8"Gegenlicht Vegetation", u8"Pod\u015Bwietlenie ro\u015Blin", u8"\u041F\u043E\u0434\u0441\u0432\u0435\u0442\u043A\u0430 \u0440\u0430\u0441\u0442\u0435\u043D\u0438\u0439" ) );
+            advancedRow( Tr( "Backlit Vegetation", u8"Gegenlicht-Vegetation", u8"Pod\u015Bwietlenie ro\u015Blin", u8"\u041F\u043E\u0434\u0441\u0432\u0435\u0442\u043A\u0430 \u0440\u0430\u0441\u0442\u0435\u043D\u0438\u0439" ) );
             MenuCheckbox( "##AdvancedBacklitVegetation", &settings.AdvancedBacklitVegetation );
-            ImGui::SetItemTooltip( "%s", Tr(
+            SetWrappedItemTooltip( Tr(
                 "Highlights vegetation in backlight.",
                 u8"Betont Vegetation im Gegenlicht.",
                 u8"Pod\u015Bwietla ro\u015Blinno\u015B\u0107 pod \u015Bwiat\u0142o.",
@@ -1436,7 +1458,7 @@ void ImGuiShim::RenderSettingsWindow()
 
             advancedRow( Tr( "Vegetation Interaction", u8"Vegetationsreaktion", u8"Reakcja ro\u015Blin", u8"\u0420\u0435\u0430\u043A\u0446\u0438\u044F \u0440\u0430\u0441\u0442\u0435\u043D\u0438\u0439" ) );
             MenuCheckbox( "##AdvancedVegetationPush", &settings.HeroAffectsObjects );
-            ImGui::SetItemTooltip( "%s", Tr(
+            SetWrappedItemTooltip( Tr(
                 "Makes nearby vegetation react to passing characters.",
                 u8"L\u00E4sst Pflanzen in der N\u00E4he auf vorbeigehende Figuren reagieren.",
                 u8"Sprawia, \u017Ce pobliskie ro\u015Bliny reaguj\u0105 na ruch postaci.",
@@ -1444,7 +1466,7 @@ void ImGuiShim::RenderSettingsWindow()
 
             advancedRow( Tr( "Rain Rendering", u8"Regendarstellung", u8"Rysowanie deszczu", u8"\u041E\u0442\u043E\u0431\u0440\u0430\u0436\u0435\u043D\u0438\u0435 \u0434\u043E\u0436\u0434\u044F" ) );
             MenuCheckbox( "##AdvancedRainRendering", &settings.EnableRain );
-            ImGui::SetItemTooltip( "%s", Tr(
+            SetWrappedItemTooltip( Tr(
                 "Shows rain in the game world.",
                 u8"Zeigt Regen in der Spielwelt an.",
                 u8"W\u0142\u0105cza opady deszczu w \u015Bwiecie gry.",
@@ -1457,14 +1479,14 @@ void ImGuiShim::RenderSettingsWindow()
 
             if ( ImGui::BeginChild( "##AdvancedCSMSection", ImVec2( 0.0f, 0.0f ),
                 ImGuiChildFlags_Borders | ImGuiChildFlags_FrameStyle | ImGuiChildFlags_AutoResizeY ) ) {
-            ImGui::SeparatorText( Tr( "CSM Shadows", u8"CSM-Schatten", u8"Cienie CSM", u8"\u0422\u0435\u043D\u0438 CSM" ) );
+            ImGui::SeparatorText( Tr( "World Shadows", u8"Weltschatten", u8"Cienie \u015Bwiata", u8"\u0422\u0435\u043D\u0438 \u043C\u0438\u0440\u0430" ) );
             if ( beginAdvancedTable( "##AdvancedCSMSettings" ) ) {
             bool csmShadowsEnabled = settings.EnableShadows;
             advancedRow( Tr( "Enabled", u8"Aktiv", u8"W\u0142\u0105czone", u8"\u0412\u043A\u043B\u044E\u0447\u0435\u043D\u043E" ) );
             if ( MenuCheckbox( "##AdvancedCSMEnabled", &csmShadowsEnabled ) ) {
                 settings.EnableShadows = csmShadowsEnabled;
             }
-            ImGui::SetItemTooltip( "%s", Tr(
+            SetWrappedItemTooltip( Tr(
                 "Enables world shadows independently of pointlight shadows.",
                 u8"Aktiviert Weltschatten unabh\u00E4ngig von Punktlichtschatten.",
                 u8"W\u0142\u0105cza cienie \u015Bwiata niezale\u017Cnie od cieni punktowych.",
@@ -1481,11 +1503,11 @@ void ImGuiShim::RenderSettingsWindow()
             if ( ImComboBoxC( "##AdvancedCSMResolution", csmResolutions, &settings.ShadowMapSize, []{} ) ) {
                 ImGui::EndCombo();
             }
-            ImGui::SetItemTooltip( "%s", Tr(
-                "Higher resolution sharpens world shadows but uses more VRAM.",
+            SetWrappedItemTooltip( Tr(
+                "Higher resolution sharpens world shadows but uses more video memory.",
                 u8"H\u00F6here Aufl\u00F6sung sch\u00E4rft Weltschatten, ben\u00F6tigt aber mehr Videospeicher.",
                 u8"Wy\u017Csza rozdzielczo\u015B\u0107 wyostrza cienie \u015Bwiata, lecz zu\u017Cywa wi\u0119cej VRAM.",
-                u8"\u0411\u043E\u043B\u044C\u0448\u0435\u0435 \u0440\u0430\u0437\u0440\u0435\u0448\u0435\u043D\u0438\u0435 \u0447\u0451\u0442\u0447\u0435, \u043D\u043E \u0442\u0440\u0435\u0431\u0443\u0435\u0442 \u0431\u043E\u043B\u044C\u0448\u0435 VRAM." ) );
+                u8"\u0411\u043E\u043B\u044C\u0448\u0435\u0435 \u0440\u0430\u0437\u0440\u0435\u0448\u0435\u043D\u0438\u0435 \u0447\u0451\u0442\u0447\u0435, \u043D\u043E \u0442\u0440\u0435\u0431\u0443\u0435\u0442 \u0431\u043E\u043B\u044C\u0448\u0435 \u0432\u0438\u0434\u0435\u043E\u043F\u0430\u043C\u044F\u0442\u0438." ) );
 
             const bool pcssAvailable = !FeatureLevel10Compatibility
                 && !settings.DebugSettings.FeatureSet.UseShadowAtlas;
@@ -1503,7 +1525,7 @@ void ImGuiShim::RenderSettingsWindow()
             if ( ImComboBoxC( "##AdvancedCSMFilter", csmFilters, &settings.CSMShadowKernel, []{} ) ) {
                 ImGui::EndCombo();
             }
-            ImGui::SetItemTooltip( "%s", Tr(
+            SetWrappedItemTooltip( Tr(
                 "Chooses the world-shadow filter.",
                 u8"W\u00E4hlt den Filter f\u00FCr Weltschatten.",
                 u8"Wybiera filtr cieni \u015Bwiata.",
@@ -1519,7 +1541,7 @@ void ImGuiShim::RenderSettingsWindow()
             char csmSoftnessText[16] = {};
             std::snprintf( csmSoftnessText, sizeof( csmSoftnessText ), "%.1f", settings.ShadowSoftness );
             SliderNormalizedUiStrength( "##AdvancedCSMShadowSoftness", &settings.ShadowSoftness, false, csmSoftnessText );
-            ImGui::SetItemTooltip( "%s", Tr(
+            SetWrappedItemTooltip( Tr(
                 "Softens world-shadow edges.",
                 u8"Macht die Kanten von Weltschatten weicher.",
                 u8"Zmi\u0119kcza kraw\u0119dzie cieni \u015Bwiata.",
@@ -1528,7 +1550,7 @@ void ImGuiShim::RenderSettingsWindow()
             settings.WorldShadowRangeScale = std::clamp( settings.WorldShadowRangeScale, 0.5f, 2.0f );
             advancedRow( Tr( "Range", u8"Reichweite", u8"Zasi\u0119g", u8"\u0414\u0430\u043B\u044C\u043D\u043E\u0441\u0442\u044C" ) );
             ImGui::SliderFloat( "##AdvancedCSMShadowRange", &settings.WorldShadowRangeScale, 0.5f, 2.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp );
-            ImGui::SetItemTooltip( "%s", Tr(
+            SetWrappedItemTooltip( Tr(
                 "Sets how far world shadows remain visible.",
                 u8"Legt fest, wie weit Weltschatten sichtbar bleiben.",
                 u8"Okre\u015Bla odleg\u0142o\u015B\u0107 rysowania cieni \u015Bwiata.",
@@ -1543,7 +1565,7 @@ void ImGuiShim::RenderSettingsWindow()
 
             if ( ImGui::BeginChild( "##AdvancedPointlightSection", ImVec2( 0.0f, 0.0f ),
                 ImGuiChildFlags_Borders | ImGuiChildFlags_FrameStyle | ImGuiChildFlags_AutoResizeY ) ) {
-            ImGui::SeparatorText( Tr( "Pointlight Shadows", u8"Pointlight-Schatten", u8"Cienie punktowe", u8"\u0422\u043E\u0447\u0435\u0447\u043D\u044B\u0435 \u0442\u0435\u043D\u0438" ) );
+            ImGui::SeparatorText( Tr( "Pointlight Shadows", u8"Punktlichtschatten", u8"Cienie punktowe", u8"\u0422\u043E\u0447\u0435\u0447\u043D\u044B\u0435 \u0442\u0435\u043D\u0438" ) );
             if ( beginAdvancedTable( "##AdvancedPointlightSettings" ) ) {
             // Pointlight shadows use one public on/off switch. With shadows
             // enabled, the Dynamic shadows option below selects the static or
@@ -1566,7 +1588,7 @@ void ImGuiShim::RenderSettingsWindow()
                     Engine::GAPI->ReleasePointlightShadowResources();
                 }
             }
-            ImGui::SetItemTooltip( "%s", Tr(
+            SetWrappedItemTooltip( Tr(
                 "Enables pointlight shadows. Dynamic shadows can be enabled below.",
                 u8"Aktiviert Punktlichtschatten. Dynamische Schatten k\u00F6nnen darunter aktiviert werden.",
                 u8"W\u0142\u0105cza cienie punktowe. Dynamiczne cienie mo\u017Cna w\u0142\u0105czy\u0107 poni\u017Cej.",
@@ -1586,11 +1608,11 @@ void ImGuiShim::RenderSettingsWindow()
             } ) ) {
                 ImGui::EndCombo();
             }
-            ImGui::SetItemTooltip( "%s", Tr(
-                "Higher resolution sharpens pointlight shadows but uses more memory.",
-                u8"H\u00F6here Aufl\u00F6sung sch\u00E4rft Punktlichtschatten, ben\u00F6tigt aber mehr Speicher.",
-                u8"Wy\u017Csza rozdzielczo\u015B\u0107 wyostrza cienie punktowe, lecz zu\u017Cywa wi\u0119cej pami\u0119ci.",
-                u8"\u0411\u043E\u043B\u044C\u0448\u0435\u0435 \u0440\u0430\u0437\u0440\u0435\u0448\u0435\u043D\u0438\u0435 \u0447\u0451\u0442\u0447\u0435, \u043D\u043E \u0442\u0440\u0435\u0431\u0443\u0435\u0442 \u0431\u043E\u043B\u044C\u0448\u0435 \u043F\u0430\u043C\u044F\u0442\u0438." ) );
+            SetWrappedItemTooltip( Tr(
+                "Higher resolution sharpens pointlight shadows but uses more video memory.",
+                u8"H\u00F6here Aufl\u00F6sung sch\u00E4rft Punktlichtschatten, ben\u00F6tigt aber mehr Videospeicher.",
+                u8"Wy\u017Csza rozdzielczo\u015B\u0107 wyostrza cienie punktowe, lecz zu\u017Cywa wi\u0119cej VRAM.",
+                u8"\u0411\u043E\u043B\u044C\u0448\u0435\u0435 \u0440\u0430\u0437\u0440\u0435\u0448\u0435\u043D\u0438\u0435 \u0447\u0451\u0442\u0447\u0435, \u043D\u043E \u0442\u0440\u0435\u0431\u0443\u0435\u0442 \u0431\u043E\u043B\u044C\u0448\u0435 \u0432\u0438\u0434\u0435\u043E\u043F\u0430\u043C\u044F\u0442\u0438." ) );
 
             const std::array<std::pair<const char*, GothicRendererSettings::E_ShadowKernelQuality>, 2> pointlightFilters = {{
                 { Tr( "PCF", u8"PCF", u8"PCF", u8"PCF" ), GothicRendererSettings::E_ShadowKernelQuality::SHADOW_KERNEL_PCF_LOW },
@@ -1600,7 +1622,7 @@ void ImGuiShim::RenderSettingsWindow()
             if ( ImComboBoxC( "##AdvancedPointlightFilter", pointlightFilters, &settings.PointlightShadowKernel, []{} ) ) {
                 ImGui::EndCombo();
             }
-            ImGui::SetItemTooltip( "%s", Tr(
+            SetWrappedItemTooltip( Tr(
                 "Chooses the pointlight-shadow filter.",
                 u8"W\u00E4hlt den Filter f\u00FCr Punktlichtschatten.",
                 u8"Wybiera filtr cieni punktowych.",
@@ -1610,7 +1632,7 @@ void ImGuiShim::RenderSettingsWindow()
             char pointlightSoftnessText[16] = {};
             std::snprintf( pointlightSoftnessText, sizeof( pointlightSoftnessText ), "%.1f", settings.PointlightShadowSoftness );
             SliderNormalizedUiStrength( "##AdvancedPointlightShadowSoftness", &settings.PointlightShadowSoftness, false, pointlightSoftnessText );
-            ImGui::SetItemTooltip( "%s", Tr(
+            SetWrappedItemTooltip( Tr(
                 "Softens shadows cast by point lights.",
                 u8"Macht die Schatten von Punktlichtern weicher.",
                 u8"Zmi\u0119kcza cienie rzucane przez \u015Bwiat\u0142a punktowe.",
@@ -1622,7 +1644,7 @@ void ImGuiShim::RenderSettingsWindow()
                     ? GothicRendererSettings::EPointLightShadowMode::PLS_UPDATE_DYNAMIC
                     : GothicRendererSettings::EPointLightShadowMode::PLS_STATIC_ONLY;
             }
-            ImGui::SetItemTooltip( "%s", Tr(
+            SetWrappedItemTooltip( Tr(
                 "Enables dynamic pointlight shadows for moving figures.",
                 u8"Aktiviert dynamische Punktlichtschatten f\u00FCr bewegte Figuren.",
                 u8"W\u0142\u0105cza dynamiczne cienie punktowe dla postaci.",
@@ -1655,32 +1677,32 @@ void ImGuiShim::RenderSettingsWindow()
             if ( ImComboBoxC( "##AdvancedXeGTAOQuality", xegtaoQualityOptions, &settings.XegtaoSettings.QualityLevel, []{} ) ) {
                 ImGui::EndCombo();
             }
-            ImGui::SetItemTooltip( "%s", Tr(
-                "Higher quality produces cleaner ambient occlusion but costs GPU time.",
-                u8"H\u00F6here Qualit\u00E4t erzeugt sauberere Umgebungsverdeckung, kostet aber GPU-Leistung.",
-                u8"Wy\u017Csza jako\u015B\u0107 daje czystsze zacienienie, lecz obci\u0105\u017Ca GPU.",
-                u8"\u0411\u043E\u043B\u044C\u0448\u0435\u0435 \u043A\u0430\u0447\u0435\u0441\u0442\u0432\u043E \u0447\u0438\u0449\u0435, \u043D\u043E \u0442\u0440\u0435\u0431\u0443\u0435\u0442 \u0431\u043E\u043B\u044C\u0448\u0435 GPU." ) );
+            SetWrappedItemTooltip( Tr(
+                "Higher quality produces cleaner ambient occlusion but costs performance.",
+                u8"H\u00F6here Qualit\u00E4t erzeugt sauberere Umgebungsverdeckung, kostet aber Leistung.",
+                u8"Wy\u017Csza jako\u015B\u0107 daje czystsze zacienienie, lecz obni\u017Ca wydajno\u015B\u0107.",
+                u8"\u0411\u043E\u043B\u044C\u0448\u0435\u0435 \u043A\u0430\u0447\u0435\u0441\u0442\u0432\u043E \u0447\u0438\u0449\u0435, \u043D\u043E \u0441\u043D\u0438\u0436\u0430\u0435\u0442 \u043F\u0440\u043E\u0438\u0437\u0432\u043E\u0434\u0438\u0442\u0435\u043B\u044C\u043D\u043E\u0441\u0442\u044C." ) );
 
             const std::array<std::pair<const char*, int>, 3> xegtaoDenoiseOptions = {{
-                { Tr( "1 pass", u8"1 Durchlauf", u8"1 przebieg", u8"1 \u043F\u0440\u043E\u0445\u043E\u0434" ), 1 },
-                { Tr( "2 passes", u8"2 Durchl\u00E4ufe", u8"2 przebiegi", u8"2 \u043F\u0440\u043E\u0445\u043E\u0434\u0430" ), 2 },
-                { Tr( "3 passes", u8"3 Durchl\u00E4ufe", u8"3 przebiegi", u8"3 \u043F\u0440\u043E\u0445\u043E\u0434\u0430" ), 3 },
+                { Tr( "Light", u8"Leicht", u8"Lekkie", u8"\u0421\u043B\u0430\u0431\u043E\u0435" ), 1 },
+                { Tr( "Medium", u8"Mittel", u8"\u015Arednie", u8"\u0421\u0440\u0435\u0434\u043D\u0435\u0435" ), 2 },
+                { Tr( "Strong", u8"Stark", u8"Mocne", u8"\u0421\u0438\u043B\u044C\u043D\u043E\u0435" ), 3 },
             }};
             settings.XegtaoSettings.DenoisePasses = std::clamp( settings.XegtaoSettings.DenoisePasses, 1, 3 );
-            advancedRow( Tr( "AO Denoise", u8"AO-Gl\u00E4ttung", u8"Odszumianie AO", u8"\u0428\u0443\u043C\u043E\u043F\u043E\u0434\u0430\u0432\u043B\u0435\u043D\u0438\u0435 AO" ) );
+            advancedRow( Tr( "Smoothing", u8"Gl\u00E4ttung", u8"Wyg\u0142adzanie", u8"\u0421\u0433\u043B\u0430\u0436\u0438\u0432\u0430\u043D\u0438\u0435" ) );
             if ( ImComboBoxC( "##AdvancedXeGTAODenoise", xegtaoDenoiseOptions, &settings.XegtaoSettings.DenoisePasses, []{} ) ) {
                 ImGui::EndCombo();
             }
-            ImGui::SetItemTooltip( "%s", Tr(
-                "More passes reduce AO noise but cost GPU time.",
-                u8"Mehr Durchl\u00E4ufe verringern das AO-Rauschen, kosten aber GPU-Leistung.",
-                u8"Wi\u0119cej przebieg\u00F3w redukuje szum AO, lecz obci\u0105\u017Ca GPU.",
-                u8"\u0411\u043E\u043B\u044C\u0448\u0435 \u043F\u0440\u043E\u0445\u043E\u0434\u043E\u0432 \u0441\u043D\u0438\u0436\u0430\u044E\u0442 \u0448\u0443\u043C, \u043D\u043E \u043D\u0430\u0433\u0440\u0443\u0436\u0430\u044E\u0442 GPU." ) );
+            SetWrappedItemTooltip( Tr(
+                "Smooths grain in contact shading; stronger smoothing costs performance.",
+                u8"Gl\u00E4ttet K\u00F6rnigkeit in der Umgebungsverdeckung; st\u00E4rkere Gl\u00E4ttung kostet Leistung.",
+                u8"Wyg\u0142adza ziarnisto\u015B\u0107 okluzji otoczenia; mocniejsze wyg\u0142adzanie obni\u017Ca wydajno\u015B\u0107.",
+                u8"\u0421\u0433\u043B\u0430\u0436\u0438\u0432\u0430\u0435\u0442 \u0437\u0435\u0440\u043D\u0438\u0441\u0442\u043E\u0441\u0442\u044C \u0437\u0430\u0442\u0435\u043D\u0435\u043D\u0438\u044F; \u0441\u0438\u043B\u044C\u043D\u0435\u0435 \u0441\u0433\u043B\u0430\u0436\u0438\u0432\u0430\u043D\u0438\u0435 \u0441\u043D\u0438\u0436\u0430\u0435\u0442 FPS." ) );
 
             settings.XegtaoSettings.Radius = std::clamp( settings.XegtaoSettings.Radius, 50.0f, 400.0f );
-            advancedRow( Tr( "AO Radius", u8"AO-Reichweite", u8"Promie\u0144 AO", u8"\u0420\u0430\u0434\u0438\u0443\u0441 AO" ) );
+            advancedRow( Tr( "Radius", u8"Radius", u8"Promie\u0144", u8"\u0420\u0430\u0434\u0438\u0443\u0441" ) );
             ImGui::SliderFloat( "##AdvancedXeGTAORadius", &settings.XegtaoSettings.Radius, 50.0f, 400.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp );
-            ImGui::SetItemTooltip( "%s", Tr(
+            SetWrappedItemTooltip( Tr(
                 "Sets how far Ambient Occlusion searches for nearby shading.",
                 u8"Legt fest, wie weit die Umgebungsverdeckung nach nahen Kontaktstellen sucht.",
                 u8"Okre\u015Bla promie\u0144 szukania obiekt\u00F3w dla cieniowania kontaktowego.",
@@ -1703,9 +1725,10 @@ void ImGuiShim::RenderSettingsWindow()
         const float standardComboWidth = controlWidth;
         const float inlineToggleWidth = (buttonWidth.x - style.ItemSpacing.x) * 0.5f;
         const float inlineToggleLabelWidth = inlineToggleWidth - ImGui::GetFrameHeight() - style.ItemSpacing.x;
-        const float compactAALabelWidth = std::round( ImGui::CalcTextSize(
-            reinterpret_cast<const char*>( u8"Kantengl\u00E4ttung" ) ).x
-            + style.FramePadding.x * 2.0f + 2.0f );
+        const char* aaLabelText = Tr( "Anti-Aliasing", u8"Kantengl\u00E4ttung", "Antyaliasing", u8"\u0421\u0433\u043B\u0430\u0436\u0438\u0432\u0430\u043D\u0438\u0435" );
+        const float compactAALabelWidth = std::min(
+            std::round( ImGui::CalcTextSize( aaLabelText ).x + style.FramePadding.x * 2.0f + 2.0f ),
+            std::round( buttonWidth.x * 0.56f ) );
         const float compactAAMethodWidth = buttonWidth.x - style.ItemSpacing.x - compactAALabelWidth;
         
         {
@@ -1735,14 +1758,14 @@ void ImGuiShim::RenderSettingsWindow()
                 }
                 ImGui::EndCombo();
             }
-            ImGui::SetItemTooltip( "%s", Tr(
+            SetWrappedItemTooltip( Tr(
                 "Changes the game's output resolution.",
                 u8"\u00C4ndert die Ausgabeaufl\u00F6sung des Spiels.",
                 u8"Zmienia rozdzielczo\u015B\u0107 obrazu w grze.",
                 u8"\u0418\u0437\u043C\u0435\u043D\u044F\u0435\u0442 \u0440\u0430\u0437\u0440\u0435\u0448\u0435\u043D\u0438\u0435 \u044D\u043A\u0440\u0430\u043D\u0430 \u0432 \u0438\u0433\u0440\u0435." ) );
 
             ImText( Tr( "Display Mode *", u8"Anzeigemodus *", u8"Tryb ekranu *", u8"\u0420\u0435\u0436\u0438\u043C \u044D\u043A\u0440\u0430\u043D\u0430 *" ), buttonWidth );
-            ImGui::SetItemTooltip( "%s", Tr(
+            SetWrappedItemTooltip( Tr(
                 "Selects fullscreen or windowed mode. * Takes effect after restarting the game.",
                 u8"W\u00E4hlt Vollbild oder Fenstermodus. * Wird erst nach einem Neustart des Spiels wirksam.",
                 u8"Wybiera pe\u0142ny ekran lub tryb w oknie. * Wymaga restartu gry.",
@@ -1768,28 +1791,41 @@ void ImGuiShim::RenderSettingsWindow()
             }
 
 
-            ImGui::SetItemTooltip( "%s", Tr(
+            SetWrappedItemTooltip( Tr(
                 "Selects fullscreen or windowed mode. * Takes effect after restarting the game.",
                 u8"W\u00E4hlt Vollbild oder Fenstermodus. * Wird erst nach einem Neustart des Spiels wirksam.",
                 u8"Wybiera pe\u0142ny ekran lub tryb w oknie. * Wymaga restartu gry.",
                 u8"\u0412\u044B\u0431\u043E\u0440 \u043F\u043E\u043B\u043D\u043E\u044D\u043A\u0440\u0430\u043D\u043D\u043E\u0433\u043E \u0438\u043B\u0438 \u043E\u043A\u043E\u043D\u043D\u043E\u0433\u043E \u0440\u0435\u0436\u0438\u043C\u0430. * \u0422\u0440\u0435\u0431\u0443\u0435\u0442\u0441\u044F \u043F\u0435\u0440\u0435\u0437\u0430\u043F\u0443\u0441\u043A." ) );
 
-            const std::array<std::tuple<const char*, GothicRendererSettings::E_AntiAliasingMode, const char*>, 3> antiAliasing = {{
+            std::vector<std::tuple<const char*, GothicRendererSettings::E_AntiAliasingMode, const char*>> antiAliasing = {
                 {Tr( "Off", u8"Aus", u8"Wy\u0142.", u8"\u0412\u044B\u043A\u043B." ), GothicRendererSettings::E_AntiAliasingMode::AA_NONE, nullptr },
-                {"SMAA", GothicRendererSettings::E_AntiAliasingMode::AA_SMAA, nullptr },
-                {"FSR 3", GothicRendererSettings::E_AntiAliasingMode::AA_FSR3,
+            };
+            if ( !FeatureLevel10Compatibility ) {
+                antiAliasing.emplace_back(
+                    "SMAA",
+                    GothicRendererSettings::E_AntiAliasingMode::AA_SMAA,
+                    Tr( "Fast edge smoothing.",
+                        u8"Schnelle Kantengl\u00E4ttung.",
+                        u8"Szybkie wyg\u0142adzanie kraw\u0119dzi.",
+                        u8"\u0411\u044B\u0441\u0442\u0440\u043E\u0435 \u0441\u0433\u043B\u0430\u0436\u0438\u0432\u0430\u043D\u0438\u0435 \u043A\u0440\u0430\u0451\u0432." ) );
+                antiAliasing.emplace_back(
+                    "FSR 3",
+                    GothicRendererSettings::E_AntiAliasingMode::AA_FSR3,
                     Tr( "Upscaling and anti-aliasing for higher performance.",
                         u8"Upscaling und Kantengl\u00E4ttung f\u00FCr mehr Leistung.",
                         u8"Skalowanie i wyg\u0142adzanie kraw\u0119dzi dla wi\u0119kszej wydajno\u015Bci.",
-                        u8"\u041C\u0430\u0441\u0448\u0442\u0430\u0431\u0438\u0440\u043E\u0432\u0430\u043D\u0438\u0435 \u0438 \u0441\u0433\u043B\u0430\u0436\u0438\u0432\u0430\u043D\u0438\u0435 \u0434\u043B\u044F FPS." )},
-            }};
+                        u8"\u041C\u0430\u0441\u0448\u0442\u0430\u0431\u0438\u0440\u043E\u0432\u0430\u043D\u0438\u0435 \u0438 \u0441\u0433\u043B\u0430\u0436\u0438\u0432\u0430\u043D\u0438\u0435 \u0434\u043B\u044F FPS." ) );
+            }
             {
                 ImGui::PushID( "AntiAliasingSettings" );
-                auto selectedMode = settings.AntiAliasingMode;
+                auto selectedMode = FeatureLevel10Compatibility
+                    ? GothicRendererSettings::E_AntiAliasingMode::AA_NONE
+                    : settings.AntiAliasingMode;
                 const bool wasFSRAntiAliasing = settings.AntiAliasingMode == GothicRendererSettings::E_AntiAliasingMode::AA_FSR3;
                 ImGui::PushStyleVar( ImGuiStyleVar_FramePadding, ImVec2( 1.0f, style.FramePadding.y ) );
-                ImText( Tr( "Anti-Aliasing", u8"Kantengl\u00E4ttung", u8"Antyaliasing", u8"\u0421\u0433\u043B\u0430\u0436\u0438\u0432\u0430\u043D\u0438\u0435" ), ImVec2( compactAALabelWidth, buttonWidth.y ) );
+                ImText( aaLabelText, ImVec2( compactAALabelWidth, buttonWidth.y ) );
                 ImGui::SameLine();
+                ImGui::BeginDisabled( FeatureLevel10Compatibility );
                 ImGui::SetNextItemWidth( compactAAMethodWidth );
                 if ( ImComboBoxCT( "##AntiAliasing", antiAliasing, &selectedMode, [&selectedMode, &settings, wasFSRAntiAliasing] {
                     const bool selectsFSRAntiAliasing = selectedMode == GothicRendererSettings::E_AntiAliasingMode::AA_FSR3;
@@ -1805,11 +1841,18 @@ void ImGuiShim::RenderSettingsWindow()
                     } ) ) {
                     ImGui::EndCombo();
                 }
-                ImGui::SetItemTooltip( "%s", Tr(
-                    "Smooths jagged edges in the final image.",
-                    u8"Gl\u00E4ttet Treppenkanten im fertigen Bild.",
-                    u8"Wyg\u0142adza postrz\u0119pione kraw\u0119dzie obiekt\u00F3w.",
-                    u8"\u0423\u0441\u0442\u0440\u0430\u043D\u044F\u0435\u0442 \u043D\u0435\u0440\u043E\u0432\u043D\u043E\u0441\u0442\u0438 \u0438 \u043B\u0435\u0441\u0435\u043D\u043A\u0438 \u043D\u0430 \u043A\u0440\u0430\u044F\u0445." ) );
+                ImGui::EndDisabled();
+                SetWrappedItemTooltip( FeatureLevel10Compatibility
+                    ? Tr(
+                        "Requires Direct3D 11 (Feature Level 11.0).",
+                        u8"Ben\u00F6tigt Direct3D 11 (Feature Level 11.0).",
+                        u8"Wymaga Direct3D 11 (Feature Level 11.0).",
+                        u8"\u0422\u0440\u0435\u0431\u0443\u0435\u0442\u0441\u044F Direct3D 11 (Feature Level 11.0)." )
+                    : Tr(
+                        "Smooths jagged edges in the final image.",
+                        u8"Gl\u00E4ttet Treppenkanten im fertigen Bild.",
+                        u8"Wyg\u0142adza postrz\u0119pione kraw\u0119dzie obiekt\u00F3w.",
+                        u8"\u0423\u0441\u0442\u0440\u0430\u043D\u044F\u0435\u0442 \u043D\u0435\u0440\u043E\u0432\u043D\u043E\u0441\u0442\u0438 \u0438 \u043B\u0435\u0441\u0435\u043D\u043A\u0438 \u043D\u0430 \u043A\u0440\u0430\u044F\u0445." ) );
                 ImGui::PopStyleVar();
                 ImGui::SameLine();
                 ImGui::SetNextItemWidth( standardComboWidth );
@@ -1826,7 +1869,7 @@ void ImGuiShim::RenderSettingsWindow()
                     if ( ImComboBox( "##ResolutionScalePercent", fsrLevels, &settings.ResolutionScalePercent ) ) {
                         ImGui::EndCombo();
                     }
-                    ImGui::SetItemTooltip( "%s", Tr(
+                    SetWrappedItemTooltip( Tr(
                         "Balances FSR 3 image quality and performance.",
                         u8"Stellt das Verh\u00E4ltnis von FSR-3-Bildqualit\u00E4t und Leistung ein.",
                         u8"Reguluje balans jako\u015Bci obrazu FSR 3 i wydajno\u015Bci.",
@@ -1841,7 +1884,7 @@ void ImGuiShim::RenderSettingsWindow()
                         settings.ResolutionScalePercent = resolutionScale;
                         FixupSettings( settings );
                     }
-                    ImGui::SetItemTooltip( "%s", Tr(
+                    SetWrappedItemTooltip( Tr(
                         "Changes internal resolution; higher values show more detail but cost performance.",
                         u8"\u00C4ndert die interne Aufl\u00F6sung; h\u00F6here Werte zeigen mehr Details, kosten aber Leistung.",
                         u8"Zmienia wewn\u0119trzn\u0105 rozdzielczo\u015B\u0107; wy\u017Csze warto\u015Bci zwi\u0119kszaj\u0105 ostro\u015B\u0107 kosztem FPS.",
@@ -1852,7 +1895,7 @@ void ImGuiShim::RenderSettingsWindow()
 
             ImText( Tr( "VSync", u8"VSync", u8"VSync", u8"VSync" ), { inlineToggleLabelWidth, buttonWidth.y } ); ImGui::SameLine();
             MenuCheckbox( "##Enable VSync", &settings.EnableVSync );
-            ImGui::SetItemTooltip( "%s", Tr(
+            SetWrappedItemTooltip( Tr(
                 "Matches frame presentation to the monitor refresh rate to prevent tearing.",
                 u8"Passt die Bildausgabe an die Monitorfrequenz an und verhindert Bildrisse.",
                 u8"Synchronizuje klatki z od\u015Bwie\u017Caniem monitora, eliminuj\u0105c rozrywanie obrazu.",
@@ -1864,13 +1907,13 @@ void ImGuiShim::RenderSettingsWindow()
             }
             bool fpsLimitEnabled = settings.FpsLimit > 0;
             ImGui::BeginDisabled( settings.EnableVSync );
-            ImText( Tr( "Limit", u8"Limit", u8"Limit", u8"\u041B\u0438\u043C\u0438\u0442" ), { inlineToggleLabelWidth, buttonWidth.y } ); ImGui::SameLine();
+            ImText( Tr( "FPS Limit", u8"FPS-Limit", u8"Limit FPS", u8"\u041B\u0438\u043C\u0438\u0442 FPS" ), { inlineToggleLabelWidth, buttonWidth.y } ); ImGui::SameLine();
             if ( MenuCheckbox( "##Enable FPS Limit", &fpsLimitEnabled ) ) {
                 settings.FpsLimit = fpsLimitEnabled ? settings.FpsLimitLastEnabled : 0;
             }
-            ImGui::SetItemTooltip( "%s", settings.EnableVSync
+            SetWrappedItemTooltip( settings.EnableVSync
                 ? Tr( "VSync controls the frame rate while enabled.", u8"Bei aktivem VSync bestimmt VSync die Bildrate.", u8"Gdy VSync jest w\u0142\u0105czony, to on kontroluje p\u0142ynno\u015B\u0107.", u8"\u041F\u0440\u0438 \u0432\u043A\u043B\u044E\u0447\u0435\u043D\u043D\u043E\u043C VSync \u0447\u0430\u0441\u0442\u043E\u0442\u0443 \u043A\u0430\u0434\u0440\u043E\u0432 \u0437\u0430\u0434\u0430\u0451\u0442 \u043C\u043E\u043D\u0438\u0442\u043E\u0440." )
-                : Tr( "Turns the FPS limit on or off.", u8"Schaltet das FPS-Limit ein oder aus.", u8"W\u0142\u0105cza lub wy\u0142\u0105cza limit FPS.", u8"\u0412\u043A\u043B\u044E\u0447\u0430\u0435\u0442 \u0438\u043B\u0438 \u043E\u0442\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u0435 \u043B\u0438\u043C\u0438\u0442\u0430 FPS." ) );
+                : Tr( "Turns the FPS limit on or off.", u8"Schaltet das FPS-Limit ein oder aus.", u8"W\u0142\u0105cza lub wy\u0142\u0105cza limit FPS.", u8"\u0412\u043A\u043B\u044E\u0447\u0430\u0435\u0442 \u0438\u043B\u0438 \u043E\u0442\u043A\u043B\u044E\u0447\u0430\u0435\u0442 \u043B\u0438\u043C\u0438\u0442 FPS." ) );
             ImGui::SameLine();
 
             int inactiveFpsLimit = settings.FpsLimitLastEnabled;
@@ -1885,7 +1928,7 @@ void ImGuiShim::RenderSettingsWindow()
                 settings.FpsLimitLastEnabled = settings.FpsLimit;
             }
             ImGui::EndDisabled();
-            ImGui::SetItemTooltip( "%s", settings.EnableVSync
+            SetWrappedItemTooltip( settings.EnableVSync
                 ? Tr( "VSync controls the frame rate.", u8"Bei aktivem VSync bestimmt VSync die Bildrate.", u8"VSync kontroluje cz\u0119stotliwo\u015B\u0107 od\u015Bwie\u017Cania klatek.", u8"\u0427\u0430\u0441\u0442\u043E\u0442\u0443 \u043A\u0430\u0434\u0440\u043E\u0432 \u043A\u043E\u043D\u0442\u0440\u043E\u043B\u0438\u0440\u0443\u0435\u0442 VSync." )
                 : (fpsLimitEnabled
                     ? Tr( "Sets the maximum frame rate.", u8"Legt die maximale Bildrate fest.", u8"Okre\u015Bla maksymaln\u0105 liczb\u0119 klatek na sekund\u0119.", u8"\u0417\u0430\u0434\u0430\u0451\u0442 \u043C\u0430\u043A\u0441\u0438\u043C\u0443\u043C FPS." )
@@ -1899,38 +1942,38 @@ void ImGuiShim::RenderSettingsWindow()
         {
             ImGui::BeginGroup();
 
-            ImText( Tr( "Contrast", u8"Kontrast", u8"Kontrast", u8"\u041A\u043E\u043D\u0442\u0440\u0430\u0441\u0442" ), buttonWidth ); ImGui::SameLine();
+            ImText( Tr( "Gamma", u8"Gamma", u8"Gamma", u8"\u0413\u0430\u043C\u043C\u0430" ), buttonWidth ); ImGui::SameLine();
             ImGui::SetNextItemWidth( standardComboWidth );
             SliderDisplayTuningStrength( "##Contrast", &settings.GammaValue );
-            ImGui::SetItemTooltip( "%s", Tr(
-                "Adjusts image contrast.",
-                u8"Passt den Bildkontrast an.",
-                u8"Reguluje kontrast obrazu.",
-                u8"\u041D\u0430\u0441\u0442\u0440\u0430\u0438\u0432\u0430\u0435\u0442 \u043A\u043E\u043D\u0442\u0440\u0430\u0441\u0442\u043D\u043E\u0441\u0442\u044C." ) );
+            SetWrappedItemTooltip( Tr(
+                "Adjusts midtone brightness (gamma).",
+                u8"Passt die Helligkeit der Mittelt\u00F6ne (Gamma) an.",
+                u8"Reguluje jasno\u015B\u0107 p\u00F3\u0142ton\u00F3w (gamma).",
+                u8"\u041D\u0430\u0441\u0442\u0440\u0430\u0438\u0432\u0430\u0435\u0442 \u0433\u0430\u043C\u043C\u0443 (\u044F\u0440\u043A\u043E\u0441\u0442\u044C \u0441\u0440\u0435\u0434\u043D\u0438\u0445 \u0442\u043E\u043D\u043E\u0432)." ) );
 
             ImText( Tr( "Brightness", u8"Helligkeit", u8"Jasno\u015B\u0107", u8"\u042F\u0440\u043A\u043E\u0441\u0442\u044C" ), buttonWidth ); ImGui::SameLine();
             ImGui::SetNextItemWidth( standardComboWidth );
             SliderDisplayTuningStrength( "##Brightness", &settings.BrightnessValue );
-            ImGui::SetItemTooltip( "%s", Tr(
+            SetWrappedItemTooltip( Tr(
                 "Adjusts image brightness.",
                 u8"Passt die Bildhelligkeit an.",
                 u8"Reguluje jasno\u015B\u0107 obrazu.",
                 u8"\u041D\u0430\u0441\u0442\u0440\u0430\u0438\u0432\u0430\u0435\u0442 \u044F\u0440\u043A\u043E\u0441\u0442\u044C." ) );
 
-            ImText( Tr( "HDR Tonemapping", u8"HDR-Tonemapping", u8"Mapowanie HDR", u8"\u0422\u043E\u043D\u043E\u043C\u0435\u043F\u043F\u0438\u043D\u0433 HDR" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
+            ImText( Tr( "HDR Tone Mapping", u8"HDR-Tonemapping", u8"Mapowanie HDR", u8"\u0422\u043E\u043D\u043E\u043C\u0435\u043F\u043F\u0438\u043D\u0433 HDR" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
             MenuCheckbox( "##Enable HDR Tone Mapping", &settings.EnableHDR );
-            ImGui::SetItemTooltip( "%s", Tr(
+            SetWrappedItemTooltip( Tr(
                 "Preserves detail in bright and dark areas through HDR tone mapping.",
                 u8"Erh\u00E4lt durch HDR-Tonemapping Details in hellen und dunklen Bereichen.",
                 u8"Zachowuje detale w jasnych i ciemnych partiach dzi\u0119ki HDR.",
                 u8"\u0421\u043E\u0445\u0440\u0430\u043D\u044F\u0435\u0442 \u0434\u0435\u0442\u0430\u043B\u0438 \u0432 \u0441\u0432\u0435\u0442\u043B\u044B\u0445 \u0438 \u0442\u0451\u043C\u043D\u044B\u0445 \u0437\u043E\u043D\u0430\u0445 HDR." ) );
-            ImText( Tr( "Motion Blur", u8"Bewegungsunsch\u00E4rfe", u8"Rozmycie w ruchu", u8"\u0420\u0430\u0437\u043C\u044B\u0442\u0438\u0435 \u043F\u0440\u0438 \u0434\u0432\u0438\u0436\u0435\u043D\u0438\u0438" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
+            ImText( Tr( "Motion Blur", u8"Bewegungsunsch\u00E4rfe", u8"Rozmycie w ruchu", u8"\u0420\u0430\u0437\u043C\u044B\u0442\u0438\u0435 \u0434\u0432\u0438\u0436\u0435\u043D\u0438\u044F" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
             MenuCheckbox( "##Enable Motion Blur", &settings.EnableMotionBlur );
-            ImGui::SetItemTooltip( "%s", Tr(
+            SetWrappedItemTooltip( Tr(
                 "Applies cinematic motion blur during movement and camera rotation.",
                 u8"Erzeugt filmische Bewegungsunsch\u00E4rfe bei Bewegung und Kameradrehungen.",
                 u8"Stosuje filmowe rozmycie w ruchu podczas poruszania si\u0119 i obrotu kamery.",
-                u8"\u041F\u0440\u0438\u043C\u0435\u043D\u044F\u0435\u0442 \u0440\u0430\u0437\u043C\u044B\u0442\u0438\u0435 \u0432 \u0434\u0432\u0438\u0436\u0435\u043D\u0438\u0438 \u043F\u0440\u0438 \u043F\u043E\u0432\u043E\u0440\u043E\u0442\u0435 \u043A\u0430\u043C\u0435\u0440\u044B." ) );
+                u8"\u041F\u0440\u0438\u043C\u0435\u043D\u044F\u0435\u0442 \u0440\u0430\u0437\u043C\u044B\u0442\u0438\u0435 \u043F\u0440\u0438 \u0434\u0432\u0438\u0436\u0435\u043D\u0438\u0438 \u0438 \u043F\u043E\u0432\u043E\u0440\u043E\u0442\u0435 \u043A\u0430\u043C\u0435\u0440\u044B." ) );
             ImGui::EndGroup();
         }
 
@@ -1965,11 +2008,11 @@ void ImGuiShim::RenderSettingsWindow()
             {
                 ImGui::EndCombo();
             }
-            ImGui::SetItemTooltip( "%s", Tr(
+            SetWrappedItemTooltip( Tr(
                 "Higher texture quality shows finer detail but uses more video memory.",
                 u8"H\u00F6here Texturqualit\u00E4t zeigt feinere Details, ben\u00F6tigt aber mehr Videospeicher.",
                 u8"Wy\u017Csza jako\u015B\u0107 tekstur zwi\u0119ksza szczeg\u00F3\u0142y, lecz zu\u017Cywa wi\u0119cej VRAM.",
-                u8"\u0411\u043E\u043B\u044C\u0448\u0435\u0435 \u043A\u0430\u0447\u0435\u0441\u0442\u0432\u043E \u0442\u0435\u043A\u0441\u0442\u0443\u0440 \u0447\u0451\u0442\u0447\u0435, \u043D\u043E \u0442\u0440\u0435\u0431\u0443\u0435\u0442 \u0431\u043E\u043B\u044C\u0448\u0435 VRAM." ) );
+                u8"\u0411\u043E\u043B\u044C\u0448\u0435\u0435 \u043A\u0430\u0447\u0435\u0441\u0442\u0432\u043E \u0442\u0435\u043A\u0441\u0442\u0443\u0440 \u0447\u0451\u0442\u0447\u0435, \u043D\u043E \u0442\u0440\u0435\u0431\u0443\u0435\u0442 \u0431\u043E\u043B\u044C\u0448\u0435 \u0432\u0438\u0434\u0435\u043E\u043F\u0430\u043C\u044F\u0442\u0438." ) );
 
             const std::array<std::pair<const char*, GothicRendererSettings::E_ShadowQuality>, 6> shadowQualities = {{
                 {Tr( "Off", u8"Aus", u8"Wy\u0142.", u8"\u0412\u044B\u043A\u043B." ), GothicRendererSettings::E_ShadowQuality::SHADOW_QUALITY_OFF},
@@ -2021,13 +2064,13 @@ void ImGuiShim::RenderSettingsWindow()
                 ImGui::EndCombo();
             }
             if ( shadowQualityCustom ) {
-                ImGui::SetItemTooltip( "%s", Tr(
-                    "Advanced shadow settings differ from this profile.",
-                    u8"Die erweiterten Schatteneinstellungen weichen von diesem Profil ab.",
-                    u8"Zaawansowane opcje cieni r\u00F3\u017Cni\u0105 si\u0119 od profilu.",
-                    u8"\u0414\u043E\u043F. \u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0438 \u0442\u0435\u043D\u0435\u0439 \u043E\u0442\u043B\u0438\u0447\u0430\u044E\u0442\u0441\u044F \u043E\u0442 \u043F\u0440\u043E\u0444\u0438\u043B\u044F." ) );
+                SetWrappedItemTooltip( Tr(
+                    "Advanced shadow settings differ from standard profiles.",
+                    u8"Die erweiterten Schatteneinstellungen weichen von den Profilen ab.",
+                    u8"Zaawansowane ustawienia cieni r\u00F3\u017Cni\u0105 si\u0119 od profili.",
+                    u8"\u0414\u043E\u043F. \u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0438 \u0442\u0435\u043D\u0435\u0439 \u043E\u0442\u043B\u0438\u0447\u0430\u044E\u0442\u0441\u044F \u043E\u0442 \u043F\u0440\u043E\u0444\u0438\u043B\u0435\u0439." ) );
             } else {
-                ImGui::SetItemTooltip( "%s", Tr(
+                SetWrappedItemTooltip( Tr(
                     "Applies a profile for world and pointlight shadows.",
                     u8"Wendet ein Profil f\u00FCr Welt- und Punktlichtschatten an.",
                     u8"Stosuje profil dla cieni \u015Bwiata i \u015Bwiate\u0142 punktowych.",
@@ -2036,32 +2079,32 @@ void ImGuiShim::RenderSettingsWindow()
 
             ImText( Tr( "World Draw Distance", u8"Weltsichtweite", u8"Zasi\u0119g \u015Bwiata", u8"\u0414\u0430\u043B\u044C\u043D\u043E\u0441\u0442\u044C \u043C\u0438\u0440\u0430" ), buttonWidth ); ImGui::SameLine();
             ImGui::SliderInt( "##SectionDrawRadius", &settings.SectionDrawRadius, 1, 10, "%d", ImGuiSliderFlags_::ImGuiSliderFlags_ClampOnInput );
-            ImGui::SetItemTooltip( "%s", Tr(
+            SetWrappedItemTooltip( Tr(
                 "Sets how far terrain and buildings remain visible.",
                 u8"Legt fest, wie weit Gel\u00E4nde und Geb\u00E4ude sichtbar bleiben.",
                 u8"Okre\u015Bla odleg\u0142o\u015B\u0107 widzenia terenu i budynk\u00F3w.",
                 u8"\u0417\u0430\u0434\u0430\u0451\u0442 \u0434\u0430\u043B\u044C\u043D\u043E\u0441\u0442\u044C \u0432\u0438\u0434\u0438\u043C\u043E\u0441\u0442\u0438 \u043B\u0430\u043D\u0434\u0448\u0430\u0444\u0442\u0430 \u0438 \u0437\u0434\u0430\u043D\u0438\u0439." ) );
 
             int objectDrawDistance = ObjectDrawDistanceMetersToUi( settings.OutdoorSmallVobDrawRadius );
-            ImText( Tr( "Object Draw Distance", u8"Objektsichtweite", u8"Zasi\u0119g obiekt\u00F3w", u8"\u0414\u0430\u043B\u044C\u043D\u043E\u0441\u0442\u044C \u043E\u0431\u044A\u0435\u043A\u0442\u043E\u0432" ), buttonWidth ); ImGui::SameLine();
+            ImText( Tr( "Small Objects", u8"Kleine Objekte", u8"Ma\u0142e obiekty", u8"\u041C\u0435\u043B\u043A\u0438\u0435 \u043E\u0431\u044A\u0435\u043A\u0442\u044B" ), buttonWidth ); ImGui::SameLine();
             if ( ImGui::SliderInt( "##OutdoorSmallVobDrawRadius", &objectDrawDistance, OBJECT_DRAW_DISTANCE_UI_MIN, OBJECT_DRAW_DISTANCE_UI_MAX, "%d", ImGuiSliderFlags_::ImGuiSliderFlags_ClampOnInput ) ) {
                 settings.OutdoorSmallVobDrawRadius = ObjectDrawDistanceUiToMeters( objectDrawDistance );
             }
-            ImGui::SetItemTooltip( "%s", Tr(
+            SetWrappedItemTooltip( Tr(
                 "Sets how far small objects and vegetation remain visible.",
                 u8"Legt fest, wie weit kleine Objekte und Vegetation sichtbar bleiben.",
                 u8"Okre\u015Bla odleg\u0142o\u015B\u0107 widzenia ma\u0142ych obiekt\u00F3w i ro\u015Blin.",
-                u8"\u0417\u0430\u0434\u0430\u0451\u0442 \u0434\u0430\u043B\u044C\u043D\u043E\u0441\u0442\u044C \u0432\u0438\u0434\u0438\u043C\u043E\u0441\u0442\u0438 \u043C\u0435\u043B\u043A\u0438\u0445 \u043E\u0431\u044A\u0435\u043A\u0442\u043E\u0432." ) );
+                u8"\u0417\u0430\u0434\u0430\u0451\u0442 \u0434\u0430\u043B\u044C\u043D\u043E\u0441\u0442\u044C \u0432\u0438\u0434\u0438\u043C\u043E\u0441\u0442\u0438 \u043C\u0435\u043B\u043A\u0438\u0445 \u043E\u0431\u044A\u0435\u043A\u0442\u043E\u0432 \u0438 \u0440\u0430\u0441\u0442\u0438\u0442\u0435\u043B\u044C\u043D\u043E\u0441\u0442\u0438." ) );
 
             settings.GrassDetailsLevel = std::clamp( settings.GrassDetailsLevel, 0, 4 );
             ImText( Tr( "Grass Details", u8"Grasdetails", u8"Szczeg\u00F3\u0142y trawy", u8"\u0414\u0435\u0442\u0430\u043B\u0438 \u0442\u0440\u0430\u0432\u044B" ), buttonWidth ); ImGui::SameLine();
             ImGui::SliderInt( "##GrassDetailsLevel", &settings.GrassDetailsLevel,
                 0, 4, "%d", ImGuiSliderFlags_::ImGuiSliderFlags_ClampOnInput );
-            ImGui::SetItemTooltip( "%s", Tr(
-                "Controls grass density; higher values show more grass. Large polygons are unaffected.",
-                u8"Steuert die Grasdichte; h\u00F6here Werte zeigen mehr Gras. Gro\u00DFe Polygone bleiben unver\u00E4ndert.",
+            SetWrappedItemTooltip( Tr(
+                "Controls grass density; higher values show more grass.",
+                u8"Steuert die Grasdichte; h\u00F6here Werte zeigen mehr Gras.",
                 u8"Reguluje g\u0119sto\u015B\u0107 trawy; wy\u017Csze warto\u015Bci to wi\u0119cej trawy.",
-                u8"\u0413\u0443\u0441\u0442\u043E\u0442\u0430 \u0442\u0440\u0430\u0432\u044B; \u0432\u044B\u0448\u0435 \u2014 \u0431\u043E\u043B\u044C\u0448\u0435 \u0442\u0440\u0430\u0432\u044B. \u041A\u0440\u0443\u043F\u043D\u044B\u0435 \u043F\u043E\u043B\u0438\u0433\u043E\u043D\u044B \u0431\u0435\u0437 \u0438\u0437\u043C." ) );
+                u8"\u0413\u0443\u0441\u0442\u043E\u0442\u0430 \u0442\u0440\u0430\u0432\u044B; \u0432\u044B\u0448\u0435 \u2014 \u0431\u043E\u043B\u044C\u0448\u0435 \u0442\u0440\u0430\u0432\u044B." ) );
 
             const bool ambientOcclusionAvailable = !FeatureLevel10Compatibility;
             bool ambientOcclusionEnabled = ambientOcclusionAvailable && settings.AoMode == AOMode::AO_XEGTAO;
@@ -2072,11 +2115,18 @@ void ImGuiShim::RenderSettingsWindow()
                 settings.AoMode = ambientOcclusionEnabled ? AOMode::AO_XEGTAO : AOMode::AO_NONE;
             }
             ImGui::EndDisabled();
-            ImGui::SetItemTooltip( "%s", Tr(
-                "Adds soft shading where objects and surfaces are close together.",
-                u8"Erzeugt weiche Abdunklungen an Kontaktstellen und zwischen nahen Objekten.",
-                u8"Dodaje mi\u0119kkie cienie w miejscach styku powierzchni.",
-                u8"\u0414\u043E\u0431\u0430\u0432\u043B\u044F\u0435\u0442 \u043C\u044F\u0433\u043A\u0438\u0435 \u0442\u0435\u043D\u0438 \u043D\u0430 \u0441\u0442\u044B\u043A\u0430\u0445 \u043F\u043E\u0432\u0435\u0440\u0445\u043D\u043E\u0441\u0442\u0435\u0439." ) );
+            const char* aoUnavailableTooltip = Tr(
+                "Requires Direct3D 11 (Feature Level 11.0).",
+                u8"Ben\u00F6tigt Direct3D 11 (Feature Level 11.0).",
+                u8"Wymaga Direct3D 11 (Feature Level 11.0).",
+                u8"\u0422\u0440\u0435\u0431\u0443\u0435\u0442\u0441\u044F Direct3D 11 (Feature Level 11.0)." );
+            SetWrappedItemTooltip( ambientOcclusionAvailable
+                ? Tr(
+                    "Adds soft shading where objects and surfaces are close together.",
+                    u8"Erzeugt weiche Abdunklungen an Kontaktstellen und zwischen nahen Objekten.",
+                    u8"Dodaje mi\u0119kkie cienie w miejscach styku powierzchni.",
+                    u8"\u0414\u043E\u0431\u0430\u0432\u043B\u044F\u0435\u0442 \u043C\u044F\u0433\u043A\u0438\u0435 \u0442\u0435\u043D\u0438 \u043D\u0430 \u0441\u0442\u044B\u043A\u0430\u0445 \u043F\u043E\u0432\u0435\u0440\u0445\u043D\u043E\u0441\u0442\u0435\u0439." )
+                : aoUnavailableTooltip );
             ImGui::SameLine();
             ImGui::BeginDisabled( !ambientOcclusionAvailable );
             ImGui::SetNextItemWidth( standardComboWidth );
@@ -2085,11 +2135,13 @@ void ImGuiShim::RenderSettingsWindow()
                 settings.AoMode = ambientOcclusionEnabled ? AOMode::AO_XEGTAO : AOMode::AO_NONE;
             }
             ImGui::EndDisabled();
-            ImGui::SetItemTooltip( "%s", Tr(
-                "Adjusts the intensity of the ambient shading.",
-                u8"Passt die St\u00E4rke der Umgebungsverdeckung an.",
-                u8"Reguluje intensywno\u015B\u0107 okluzji otoczenia.",
-                u8"\u041D\u0430\u0441\u0442\u0440\u0430\u0438\u0432\u0430\u0435\u0442 \u0438\u043D\u0442\u0435\u043D\u0441\u0438\u0432\u043D\u043E\u0441\u0442\u044C \u0437\u0430\u0442\u0435\u043D\u0435\u043D\u0438\u044F." ) );
+            SetWrappedItemTooltip( ambientOcclusionAvailable
+                ? Tr(
+                    "Adjusts the intensity of the ambient shading.",
+                    u8"Passt die St\u00E4rke der Umgebungsverdeckung an.",
+                    u8"Reguluje intensywno\u015B\u0107 okluzji otoczenia.",
+                    u8"\u041D\u0430\u0441\u0442\u0440\u0430\u0438\u0432\u0430\u0435\u0442 \u0438\u043D\u0442\u0435\u043D\u0441\u0438\u0432\u043D\u043E\u0441\u0442\u044C \u0437\u0430\u0442\u0435\u043D\u0435\u043D\u0438\u044F." )
+                : aoUnavailableTooltip );
 
             bool godRaysEnabled = settings.EnableGodRays;
             ImText( Tr( "Light Shafts", u8"Lichtstrahlen", u8"Promienie \u015Bwiat\u0142a", u8"\u041B\u0443\u0447\u0438 \u0441\u0432\u0435\u0442\u0430" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
@@ -2098,7 +2150,7 @@ void ImGuiShim::RenderSettingsWindow()
                 settings.EnableGodRays = godRaysEnabled;
                 settings.NormalizeGodRayMode( FeatureLevel10Compatibility );
             }
-            ImGui::SetItemTooltip( "%s", Tr(
+            SetWrappedItemTooltip( Tr(
                 "Adds sunbeams and light scattering.",
                 u8"F\u00FCgt Sonnenstrahlen und Lichtstreuung hinzu.",
                 u8"Dodaje promienie s\u0142oneczne i rozproszenie \u015Bwiat\u0142a.",
@@ -2110,11 +2162,11 @@ void ImGuiShim::RenderSettingsWindow()
                 settings.EnableGodRays = godRaysEnabled;
                 settings.NormalizeGodRayMode( FeatureLevel10Compatibility );
             }
-            ImGui::SetItemTooltip( "%s", Tr(
+            SetWrappedItemTooltip( Tr(
                 "Adjusts the intensity of sunbeams and light scattering.",
                 u8"Passt die St\u00E4rke von Sonnenstrahlen und Lichtstreuung an.",
                 u8"Reguluje intensywno\u015B\u0107 promieni i rozproszenia.",
-                u8"\u041D\u0430\u0441\u0442\u0440\u0430\u0438\u0432\u0430\u0435\u0442 \u0441\u0438\u043B\u0443 \u0441\u043E\u043B\u043D\u0435\u0447\u043D\u044B\u0445 \u043B\u0443\u0447\u0435\u0439." ) );
+                u8"\u041D\u0430\u0441\u0442\u0440\u0430\u0438\u0432\u0430\u0435\u0442 \u0441\u0438\u043B\u0443 \u0441\u043E\u043B\u043D\u0435\u0447\u043D\u044B\u0445 \u043B\u0443\u0447\u0435\u0439 \u0438 \u0440\u0430\u0441\u0441\u0435\u044F\u043D\u0438\u044F \u0441\u0432\u0435\u0442\u0430." ) );
             ImGui::PopItemWidth();
             ImGui::EndGroup();
         }
@@ -2128,8 +2180,8 @@ void ImGuiShim::RenderSettingsWindow()
             ImText( Tr( "Depth of Field", u8"Tiefensch\u00E4rfe", u8"G\u0142\u0119bia ostro\u015Bci", u8"\u0413\u043B\u0443\u0431\u0438\u043D\u0430 \u0440\u0435\u0437\u043A\u043E\u0441\u0442\u0438" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
             CoupledStrengthCheckbox( "##Enable Depth of Field", "DepthOfFieldBlurStrength",
                 &settings.EnableDoF, &depthOfFieldStrength, 1.0f );
-            ImGui::SetItemTooltip( "%s", Tr(
-                "Makes areas outside the focus unsharp.",
+            SetWrappedItemTooltip( Tr(
+                "Makes areas outside the focus blurred.",
                 u8"Macht Bereiche au\u00DFerhalb des Fokus unscharf.",
                 u8"Rozmywa obszary poza punktem ostro\u015Bci.",
                 u8"\u0420\u0430\u0437\u043C\u044B\u0432\u0430\u0435\u0442 \u043E\u0431\u043B\u0430\u0441\u0442\u0438 \u0432\u043D\u0435 \u0444\u043E\u043A\u0443\u0441\u0430." ) );
@@ -2138,7 +2190,7 @@ void ImGuiShim::RenderSettingsWindow()
             CoupledStrengthSlider( "##DepthOfFieldBlurStrength", "DepthOfFieldBlurStrength",
                 &settings.EnableDoF, &depthOfFieldStrength );
             settings.DoFBokehRadius = depthOfFieldStrength * 3.5f;
-            ImGui::SetItemTooltip( "%s", Tr(
+            SetWrappedItemTooltip( Tr(
                 "Adjusts the strength of depth-of-field blur.",
                 u8"Passt die St\u00E4rke der Tiefenunsch\u00E4rfe an.",
                 u8"Reguluje si\u0142\u0119 rozmycia g\u0142\u0119bi ostro\u015Bci.",
@@ -2157,7 +2209,7 @@ void ImGuiShim::RenderSettingsWindow()
                         ? GothicRendererSettings::EWindEffectsState::ENABLED
                         : GothicRendererSettings::EWindEffectsState::DISABLED;
                 }
-                ImGui::SetItemTooltip( "%s", Tr(
+                SetWrappedItemTooltip( Tr(
                     "Moves vegetation in the wind.",
                     u8"Bewegt die Vegetation im Wind.",
                     u8"Powoduje ko\u0142ysanie ro\u015Blin na wietrze.",
@@ -2170,7 +2222,7 @@ void ImGuiShim::RenderSettingsWindow()
                         ? GothicRendererSettings::EWindEffectsState::ENABLED
                         : GothicRendererSettings::EWindEffectsState::DISABLED;
                 }
-                ImGui::SetItemTooltip( "%s", Tr(
+                SetWrappedItemTooltip( Tr(
                     "Adjusts how strongly vegetation moves in the wind.",
                     u8"Passt an, wie stark sich Vegetation im Wind bewegt.",
                     u8"Reguluje si\u0142\u0119 ruchu ro\u015Blin na wietrze.",
@@ -2185,7 +2237,7 @@ void ImGuiShim::RenderSettingsWindow()
                     &waterReflections, &settings.SSRStrength, 1.0f ) ) {
                 settings.EnableSSR = waterReflections;
             }
-            ImGui::SetItemTooltip( "%s", Tr(
+            SetWrappedItemTooltip( Tr(
                 "Reflects the world on water surfaces.",
                 u8"Spiegelt die Umgebung auf Wasserfl\u00E4chen.",
                 u8"Odbija otoczenie na powierzchni wody.",
@@ -2196,7 +2248,7 @@ void ImGuiShim::RenderSettingsWindow()
                     &waterReflections, &settings.SSRStrength ) ) {
                 settings.EnableSSR = waterReflections;
             }
-            ImGui::SetItemTooltip( "%s", Tr(
+            SetWrappedItemTooltip( Tr(
                 "Adjusts the intensity of water reflections.",
                 u8"Passt die St\u00E4rke der Wasserreflexionen an.",
                 u8"Reguluje intensywno\u015B\u0107 odbi\u0107 w wodzie.",
@@ -2204,23 +2256,23 @@ void ImGuiShim::RenderSettingsWindow()
 
             ImText( Tr( "Water Waves", u8"Wasserwellen", u8"Fale wodne", u8"\u0412\u043E\u043B\u043D\u044B \u043D\u0430 \u0432\u043E\u0434\u0435" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
             MenuCheckbox( "##Enable Water Waves", &settings.AdvancedWaterAnimation );
-            ImGui::SetItemTooltip( "%s", Tr(
+            SetWrappedItemTooltip( Tr(
                 "Simulates 3D waves and coastal surf with foam.",
                 u8"Simuliert 3D-Wellen und K\u00FCstenbrandung mit Schaum.",
                 u8"Symuluje tr\u00F3jwymiarowe fale i przybrze\u017Cn\u0105 pian\u0119.",
                 u8"\u0421\u0438\u043C\u0443\u043B\u0438\u0440\u0443\u0435\u0442 3D-\u0432\u043E\u043B\u043D\u044B \u0438 \u043F\u0440\u0438\u0431\u043E\u0439 \u0441 \u043F\u0435\u043D\u043E\u0439." ) );
 
-            ImText( Tr( "Rain Puddles", u8"Regenpf\u00FCtzen", u8"Ka\u0142u\u017Ce", u8"\u041B\u0443\u0436\u0438" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
+            ImText( Tr( "Rain Puddles", u8"Regenpf\u00FCtzen", u8"Ka\u0142u\u017Ce deszczu", u8"\u0414\u043E\u0436\u0434\u0435\u0432\u044B\u0435 \u043B\u0443\u0436\u0438" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
             MenuCheckbox( "##Enable Rain Puddles", &settings.RainPuddles );
-            ImGui::SetItemTooltip( "%s", Tr(
-                "Adds procedural puddles while it rains.",
-                u8"Erzeugt bei Regen prozedurale Pf\u00FCtzen.",
-                u8"Tworzy proceduralne ka\u0142u\u017Ce podczas deszczu.",
-                u8"\u0421\u043E\u0437\u0434\u0430\u0451\u0442 \u043F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u043D\u044B\u0435 \u043B\u0443\u0436\u0438 \u0432\u043E \u0432\u0440\u0435\u043C\u044F \u0434\u043E\u0436\u0434\u044F." ) );
+            SetWrappedItemTooltip( Tr(
+                "Creates puddles on the ground while it rains.",
+                u8"Erzeugt bei Regen Pf\u00FCtzen auf dem Boden.",
+                u8"Tworzy ka\u0142u\u017Ce na ziemi podczas deszczu.",
+                u8"\u0421\u043E\u0437\u0434\u0430\u0451\u0442 \u043B\u0443\u0436\u0438 \u043D\u0430 \u0437\u0435\u043C\u043B\u0435 \u0432\u043E \u0432\u0440\u0435\u043C\u044F \u0434\u043E\u0436\u0434\u044F." ) );
 
             ImText( Tr( "Dynamic Clouds", u8"Dynamische Wolken", u8"Dynamiczne chmury", u8"\u0414\u0438\u043D\u0430\u043C\u0438\u0447\u0435\u0441\u043A\u0438\u0435 \u043E\u0431\u043B\u0430\u043A\u0430" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
             MenuCheckbox( "##Enable Dynamic Clouds", &settings.EnableDynamicClouds );
-            ImGui::SetItemTooltip( "%s", Tr(
+            SetWrappedItemTooltip( Tr(
                 "Adds moving low clouds to the sky.",
                 u8"F\u00FCgt bewegte tiefe Wolken am Himmel hinzu.",
                 u8"Dodaje poruszaj\u0105ce si\u0119 niskie chmury na niebie.",
@@ -2233,7 +2285,7 @@ void ImGuiShim::RenderSettingsWindow()
                     Engine::GAPI->ReloadSurfaceDetailMaps();
                 }
             }
-            ImGui::SetItemTooltip( "%s", Tr(
+            SetWrappedItemTooltip( Tr(
                 "Adds fine surface relief and depth.",
                 u8"F\u00FCgt feine Relief- und Tiefendetails auf Oberfl\u00E4chen hinzu.",
                 u8"Dodaje wypuk\u0142o\u015B\u0107 i g\u0142\u0119bi\u0119 powierzchniom.",

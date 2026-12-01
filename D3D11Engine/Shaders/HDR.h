@@ -12,6 +12,10 @@ cbuffer HDR_Settings : register(b0)
 #define FFX_GPU
 #define FFX_HLSL
 #include "FidelityFX/ffx_core.h"
+#if FEATURE_LEVEL_10
+// ps_4_0 does not support the SM5 rcp() intrinsic required inside ffx_lpm.h.
+#define rcp(x) (1.0f / (x))
+#endif
 
 cbuffer LPM_Constants : register(b1)
 {

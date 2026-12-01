@@ -1,6 +1,7 @@
 //--------------------------------------------------------------------------------------
 // World/VOB-Pixelshader for G2D3D11 by Degenerated
 //--------------------------------------------------------------------------------------
+#include "DepthReconstruction.h"
 
 //--------------------------------------------------------------------------------------
 // Textures and Samplers
@@ -26,17 +27,13 @@ struct PS_INPUT
 //--------------------------------------------------------------------------------------
 float4 PSMain( PS_INPUT Input ) : SV_TARGET
 {
-	float4 color = TX_Texture0.Sample(SS_Linear, Input.vTexcoord);
-	
-	// Sky detection via depth buffer (reversed-Z: sky has depth == 0.0)
-	float depth = TX_Depth.Sample(SS_Linear, Input.vTexcoord).r;
-	if ( !(depth > 0.0000001f) )
-	{
-		float cloudAlpha = saturate(TX_LowClouds.Sample(SS_Linear, Input.vTexcoord).a);
-		float cloudTransmission = 1.0f - smoothstep(0.03f, 0.62f, cloudAlpha);
-		return color * cloudTransmission;
-	}
-	
-	return float4(0,0,0,0);
+	uint depthWidth = 0;
+	uint depthHeight = 0;
+	TX_Depth.GetDimensions(depthWidth, depthHeight);
+	float2 subTexelStep = (depthWidth > 0 && depthHeight > 0)
+		? (1.36f / float2(depthWidth, depthHeight))
+		: float2(0.001f, 0.001f);
+	float3 skyMask = GR_EvaluateSoftSkyMask(TX_Texture0, TX_Depth, TX_LowClouds, SS_Linear, Input.vTexcoord, subTexelStep);
+	return float4(skyMask, (skyMask.r + skyMask.g + skyMask.b > 0.0001f) ? 1.0f : 0.0f);
 }
 
