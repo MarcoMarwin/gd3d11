@@ -1907,7 +1907,7 @@ void ImGuiShim::RenderSettingsWindow()
             }
             bool fpsLimitEnabled = settings.FpsLimit > 0;
             ImGui::BeginDisabled( settings.EnableVSync );
-            ImText( Tr( "FPS Limit", u8"FPS-Limit", u8"Limit FPS", u8"\u041B\u0438\u043C\u0438\u0442 FPS" ), { inlineToggleLabelWidth, buttonWidth.y } ); ImGui::SameLine();
+            ImText( Tr( "FPS Limit", u8"FPS-Limit", u8"Limit FPS", u8"\u041E\u0433\u0440. FPS" ), { inlineToggleLabelWidth, buttonWidth.y } ); ImGui::SameLine();
             if ( MenuCheckbox( "##Enable FPS Limit", &fpsLimitEnabled ) ) {
                 settings.FpsLimit = fpsLimitEnabled ? settings.FpsLimitLastEnabled : 0;
             }

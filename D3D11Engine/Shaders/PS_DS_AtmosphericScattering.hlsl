@@ -284,7 +284,7 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
 		AC_SSSIntensity, moonLightActive);
 	litPixel = PLS_ApplyRainVegetationWetness(
 		litPixel, normal, V, wsNormalRain, vegetationReceiverMask,
-		AC_RainFXWeight, AC_LightPos.y, saturate(vertLighting * 1.4f));
+		AC_SceneWettness, AC_LightPos.y, saturate(vertLighting * 1.4f));
 
 	// Atmospheric scattering affects reflected surface lighting, not light
 	// emitted by the lamp itself.

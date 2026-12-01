@@ -362,6 +362,8 @@ public:
     XRESULT ReloadShaders( ShaderCategory categories = ShaderCategory::All) override;
 
     /** Draws the given mesh infos as water */
+    void PrepareWaterZPrepass( ID3D11RenderTargetView* waterCoverageRTV );
+    void SetupWaterVertexPipeline();
     void DrawWaterSurfaces() override;
     void DrawWaterSurfaces( ID3D11RenderTargetView* waterMaskRTV,
                             ID3D11RenderTargetView* fsr3ReactiveMaskRTV = nullptr,
@@ -737,8 +739,16 @@ private:
     FrameInstancingBufferPool m_MainVobInstancingPool;
     FrameInstancingBufferPool m_ShadowVobInstancingPool;
 
-    /** Water surface indirect buffer */
+    /** Water surface indirect buffer and prepared per-frame draw batches */
+    struct WaterTextureBatch {
+        zCTexture* texture;
+        unsigned int argsOffset;
+        unsigned int drawCount;
+    };
     std::unique_ptr<D3D11IndirectBuffer> WaterIndirectBuffer;
+    std::vector<D3D11_DRAW_INDEXED_INSTANCED_INDIRECT_ARGS> m_WaterDrawArgs;
+    std::vector<WaterTextureBatch> m_WaterBatches;
+    bool m_WaterZPrepassReady = false;
 
     /** FL11 packed structured buffers for skeletal skinning (shared by main and shadow stages per frame). */
     std::unique_ptr<D3D11VertexBuffer> SkeletalBoneTransformsBuffer;

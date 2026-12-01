@@ -122,13 +122,24 @@ float4 ComputeRefinedLowClouds( float2 texcoord, float depth )
         depth, texcoord, HF_ProjParams.xy );
     float3 worldPosition = mul( float4( viewPosition, 1.0f ), HF_InvView ).xyz;
     float cameraDistance = length( worldPosition - HF_CameraPosition );
+    float cloudDistanceScale = max( 0.45f, AC_LowCloudDistanceScale );
+    if ( cameraDistance <= 15000.0f * cloudDistanceScale )
+    {
+        return float4( 0.0f, 0.0f, 0.0f, 0.0f );
+    }
+    float worldFogCloudVisibility = 1.0f - smoothstep( 0.08f, 0.55f, saturate( HF_FogOverride ) );
+    if ( worldFogCloudVisibility <= 0.001f )
+    {
+        return float4( 0.0f, 0.0f, 0.0f, 0.0f );
+    }
+    float horizonSkyBlend = smoothstep( 50000.0f * cloudDistanceScale, 82000.0f * cloudDistanceScale, cameraDistance );
     float nightTimeBlend = smoothstep( 0.0f, 1.0f, saturate( -AC_LightPos.y * 4.0f ) )
         * saturate( AC_EnableNightAtmosphere );
     float sunWeight = saturate( AC_SunVisibility )
         * smoothstep( 0.04f, 0.42f, AC_LightPos.y );
     float4 clouds = ComputeWorldLowCloudVolumeWithSteps(
-        HF_CameraPosition, worldPosition, cameraDistance, 0.0f,
-        HF_FogHeight, HF_FogColorMod, nightTimeBlend, 4 );
+        HF_CameraPosition, worldPosition, cameraDistance, horizonSkyBlend,
+        HF_FogHeight, HF_FogColorMod, nightTimeBlend, 12 );
     float nightFogBrightness = lerp( 1.0f, max( 0.0f, AC_NightFogBrightness ),
         saturate( AC_EnableNightAtmosphere ) );
     float3 nightRainVeilColor = float3( 0.12f, 0.18f, 0.27f )
@@ -137,10 +148,10 @@ float4 ComputeRefinedLowClouds( float2 texcoord, float depth )
         * lerp( 0.045f, 0.30f, nightTimeBlend );
     float veilDistance = SmootherStep01( saturate(
         ( cameraDistance - 3500.0f ) / 52000.0f ) );
-    float veilAmount = rainVeil * 0.45f * veilDistance;
+    float veilAmount = rainVeil * lerp( 0.45f, 1.0f, horizonSkyBlend ) * veilDistance;
     clouds.rgb = lerp( clouds.rgb, nightRainVeilColor, veilAmount );
     clouds.a *= 1.0f - veilAmount * 0.34f;
-    float originalCloudAlpha = saturate( clouds.a );
+    float originalCloudAlpha = saturate( clouds.a ) * worldFogCloudVisibility;
     float3 viewDir = normalize( worldPosition - HF_CameraPosition );
     float3 transmittedSunColor = lerp(
         float3( 1.00f, 0.72f, 0.42f ),

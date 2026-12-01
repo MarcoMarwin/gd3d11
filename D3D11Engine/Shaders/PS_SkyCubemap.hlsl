@@ -3,7 +3,6 @@
 // Evaluates real-time 360-degree atmospheric sky radiance for cubemap faces
 //--------------------------------------------------------------------------------------
 
-#define ENABLE_LOW_CLOUDS 1
 #include <AtmosphericScattering.h>
 
 SamplerState SS_Linear : register( s0 );
@@ -202,27 +201,6 @@ float4 PSMain(VS_OUTPUT input) : SV_TARGET
     float clearCloudWeight = 1.0f - rainCloudWeight * 0.85f;
 
     atmoColor = lerp(atmoColor, clouds.rgb, clouds.a * 0.4f * clearCloudWeight * cubemapHorizonMask);
-
-    [branch]
-    if (AC_Pad12 > 0.5f && AC_LowCloudDensity > 0.001f && AC_RainFXWeight < 0.58f && dir.y > -0.02f)
-    {
-        float nightTimeBlend = smoothstep(0.0f, 1.0f, saturate(-AC_LightPos.y * 4.0f))
-            * saturate(AC_EnableNightAtmosphere);
-        float4 lowClouds = ComputeWorldLowCloudVolumeWithSteps(
-            AC_WorldCameraPos,
-            AC_WorldCameraPos + skyDir * 100000.0f,
-            100000.0f,
-            1.0f,
-            AC_LowCloudPad0,
-            float3(0.78f, 0.78f, 0.78f),
-            nightTimeBlend,
-            6);
-        lowClouds = ResolveLowCloudLayer(lowClouds, atmoColor);
-        float worldFogCloudVisibility = 1.0f - smoothstep(0.08f, 0.55f, saturate(AC_Pad13));
-        float cloudHorizonFade = smoothstep(-0.02f, 0.06f, dir.y);
-        float lowCloudFade = worldFogCloudVisibility * cloudHorizonFade;
-        atmoColor = atmoColor * (1.0f - lowClouds.a * lowCloudFade) + lowClouds.rgb * lowCloudFade;
-    }
 
     [branch]
     if (rainCloudWeight > 0.001f)

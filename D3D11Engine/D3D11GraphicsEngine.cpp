@@ -6172,7 +6172,7 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
         && isOutdoor && godRayAtmosphereVisible);
     bool compositionHeightFog = (rendererState.RendererSettings.DrawFog && isOutdoor);
     const float dynamicCloudRainWeight = rendererState.RendererSettings.GetEffectiveRain()
-        ? Engine::GAPI->GetLiquidRainFXWeight()
+        ? Engine::GAPI->GetRainFXWeight()
         : 0.0f;
     const float dynamicCloudWorldFog = std::clamp( Engine::GAPI->GetFogOverride(), 0.0f, 1.0f );
     // The shader fades clouds continuously from fog override 0.08 to 0.55 and liquid rain 0.15 to 0.58.
@@ -6390,10 +6390,30 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
     const bool useWaterfallOverlay = rendererState.RendererSettings.CompressBackBuffer
         && GetBackBufferFormat() == DXGI_FORMAT_R11G11B10_FLOAT;
 
+    // Run Water Z-Prepass before GodRays Compute so volumetric light shafts stop at the water
+    // surface instead of raymarching through underwater seabed shadows and depth edges.
+    graph.AddPass( RG_PASS_NAME("Water ZPrepass"), [&]( RGBuilder& builder, RenderPass& pass ) {
+        builder.Write( waterCoverageResource );
+        pass.m_executeCallback = [this, waterCoverageResource](const RenderGraph& graph) {
+            SetViewport( ViewportInfo( 0, 0, GetResolution() ) );
+            ID3D11RenderTargetView* waterCoverageRTV = nullptr;
+            if ( auto* waterCoverage = graph.GetPhysicalTexture( waterCoverageResource ) ) {
+                waterCoverageRTV = waterCoverage->GetRenderTargetView().Get();
+                if ( waterCoverageRTV ) {
+                    const float clearCoverage[4] = {};
+                    GetContext()->ClearRenderTargetView( waterCoverageRTV, clearCoverage );
+                }
+            }
+            PrepareWaterZPrepass( waterCoverageRTV );
+        };
+    });
+
     if ( compositionGodRays && compositionActive ) {
-        // Compute GodRays before DrawWaterSurfaces so TX_Scene pre-composition can include light shafts in water reflections/refractions.
+        // Compute GodRays before DrawWaterSurfaces::Refraction so TX_Scene pre-composition can
+        // include sky light shafts in water reflections while DepthBuffer already holds water depth.
         graph.AddPass( RG_PASS_NAME("GodRays Compute"), [&]( RGBuilder& builder, RenderPass& pass ) {
             builder.Read( backBufferHandle );
+            builder.Read( waterCoverageResource );
             if ( compositionLowClouds ) {
                 builder.Read( lowCloudLayerResource );
             }
@@ -6432,8 +6452,8 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
     graph.AddPass( RG_PASS_NAME("DrawWaterSurfaces"), [&]( RGBuilder& builder, RenderPass& pass ) {
         builder.Read( backBufferHandle );
         builder.Read( specularResource );
+        builder.Read( waterCoverageResource );
         builder.Write( backBufferHandle );
-        builder.Write( waterCoverageResource );
         if ( renderWaterMask ) {
             builder.Write( waterMaskResource );
         }
@@ -6442,10 +6462,10 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
             builder.Write( reactiveMaskResource );
         }
         if ( compositionLowClouds ) {
-            builder.Read( lowCloudLayerResource );
+            builder.Read( skyCloudLayerResource );
         }
 
-        pass.m_executeCallback = [this, renderWaterMask, waterMaskResource, waterCoverageResource, specularResource, fsr3ActiveForReactiveMask, reactiveMaskResource, compositionLowClouds, lowCloudLayerResource, &compositionGodRaysSRV](const RenderGraph& graph) {
+        pass.m_executeCallback = [this, renderWaterMask, waterMaskResource, waterCoverageResource, specularResource, fsr3ActiveForReactiveMask, reactiveMaskResource, compositionLowClouds, skyCloudLayerResource, &compositionGodRaysSRV](const RenderGraph& graph) {
             SetViewport( ViewportInfo( 0, 0, GetResolution() ) );
             ID3D11RenderTargetView* waterMaskRTV = nullptr;
             if ( renderWaterMask ) {
@@ -6461,16 +6481,12 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
             }
             ID3D11ShaderResourceView* lowCloudLayerSRV = nullptr;
             if ( compositionLowClouds ) {
-                auto* lowCloudLayer = graph.GetPhysicalTexture( lowCloudLayerResource );
-                lowCloudLayerSRV = lowCloudLayer && lowCloudLayer->GetShaderResView().Get() ? lowCloudLayer->GetShaderResView().Get() : nullptr;
+                auto* skyCloudLayer = graph.GetPhysicalTexture( skyCloudLayerResource );
+                lowCloudLayerSRV = skyCloudLayer && skyCloudLayer->GetShaderResView().Get() ? skyCloudLayer->GetShaderResView().Get() : nullptr;
             }
             ID3D11RenderTargetView* waterCoverageRTV = nullptr;
             if ( auto* waterCoverage = graph.GetPhysicalTexture( waterCoverageResource ) ) {
                 waterCoverageRTV = waterCoverage->GetRenderTargetView().Get();
-                if ( waterCoverageRTV ) {
-                    const float clearCoverage[4] = {};
-                    GetContext()->ClearRenderTargetView( waterCoverageRTV, clearCoverage );
-                }
             }
             auto* materialClassTexture = graph.GetPhysicalTexture( specularResource );
             ID3D11ShaderResourceView* materialClassSRV = materialClassTexture
@@ -7933,6 +7949,151 @@ void D3D11GraphicsEngine::DrawWaterSurfaces() {
     DrawWaterSurfaces( nullptr, nullptr, nullptr, nullptr, nullptr, nullptr );
 }
 
+void D3D11GraphicsEngine::SetupWaterVertexPipeline() {
+    XMMATRIX view = Engine::GAPI->GetViewMatrixXM();
+    Engine::GAPI->SetViewTransformXM( view );  // Update view transform
+
+    ActivePS = nullptr;
+    SetActiveVertexShader( VShaderID::VS_ExWater );
+    SetupVS_ExMeshDrawCall();
+    SetupVS_ExConstantBuffer();
+
+    const auto& rendererSettings = Engine::GAPI->GetRendererState().RendererSettings;
+    const float totalTime = Engine::GAPI->GetTotalTime();
+    WaterAnimationTimeConstantBuffer waterTimes = {};
+    // M_TotalTime keeps the existing UV animation alive. Only the vertex-wave
+    // clock is gated by the Advanced F11 option.
+    waterTimes.M_TotalTime = totalTime;
+    waterTimes.M_WaterWaveTime = rendererSettings.GetEffectiveWaterAnimation()
+        ? totalTime : 0.0f;
+    ActiveVS->GetBuffer( "Matrices_PerInstances" )
+        .Update( &waterTimes, sizeof( waterTimes ) )
+        .Bind();
+
+    DrawVertexBufferIndexedUINT(
+        Engine::GAPI->GetWrappedWorldMesh()->MeshVertexBuffer,
+        Engine::GAPI->GetWrappedWorldMesh()->MeshIndexBuffer, 0, 0 );
+}
+
+void D3D11GraphicsEngine::PrepareWaterZPrepass( ID3D11RenderTargetView* waterCoverageRTV ) {
+    m_WaterZPrepassReady = false;
+    m_WaterDrawArgs.clear();
+    m_WaterBatches.clear();
+
+    // Always capture the pre-water/seabed depth before writing water surface depth into DepthStencilBuffer.
+    CopyDepthStencil();
+
+    if ( FrameWaterSurfaces.empty() ) {
+        m_WaterZPrepassReady = true;
+        return;
+    }
+
+    ZoneScopedN( "DrawWaterSurfaces::ZPrepass" );
+    auto _scopeWaterZPrepass = RecordGraphicsEvent( GE_NAME( "DrawWaterSurfaces::ZPrepass" ) );
+
+    SetDefaultStates();
+    SetupWaterVertexPipeline();
+
+    {
+        ZoneScopedN( "DrawWaterSurfaces::BuildBatches" );
+        auto _scopeBuildBatches = RecordGraphicsEvent( GE_NAME( "DrawWaterSurfaces::BuildBatches" ) );
+        for ( const auto& [texture, meshes] : FrameWaterSurfaces ) {
+            WaterTextureBatch batch;
+            batch.texture = texture;
+            batch.argsOffset = static_cast<unsigned int>( m_WaterDrawArgs.size() );
+            batch.drawCount = 0;
+
+            for ( const auto& mesh : meshes ) {
+                D3D11_DRAW_INDEXED_INSTANCED_INDIRECT_ARGS args;
+                args.IndexCountPerInstance = static_cast<UINT>( mesh->Indices.size() );
+                args.InstanceCount = 1;
+                args.StartIndexLocation = mesh->BaseIndexLocation;
+                args.BaseVertexLocation = 0;
+                args.StartInstanceLocation = 0;
+                m_WaterDrawArgs.push_back( args );
+                batch.drawCount++;
+            }
+
+            m_WaterBatches.push_back( batch );
+        }
+    }
+
+    constexpr unsigned int argStride = sizeof( D3D11_DRAW_INDEXED_INSTANCED_INDIRECT_ARGS );
+    unsigned int regularWaterDrawCount = 0;
+    for ( const WaterTextureBatch& batch : m_WaterBatches ) {
+        regularWaterDrawCount += batch.drawCount;
+    }
+
+    if ( !FeatureLevel10Compatibility ) {
+        const size_t requiredSize = m_WaterDrawArgs.size() * argStride;
+        if ( requiredSize == 0 ) {
+            WaterIndirectBuffer.reset();
+        } else if ( !WaterIndirectBuffer || WaterIndirectBuffer->GetSizeInBytes() < requiredSize ) {
+            WaterIndirectBuffer = std::make_unique<D3D11IndirectBuffer>();
+            if ( WaterIndirectBuffer->Init(
+                nullptr, static_cast<unsigned int>( requiredSize ),
+                D3D11IndirectBuffer::B_INDEXBUFFER, D3D11IndirectBuffer::U_DEFAULT,
+                D3D11IndirectBuffer::CA_NONE ) != XR_SUCCESS
+                || WaterIndirectBuffer->UpdateBufferSubresource(
+                    m_WaterDrawArgs.data(), static_cast<unsigned int>( requiredSize ) ) != XR_SUCCESS ) {
+                WaterIndirectBuffer.reset();
+            }
+        } else {
+            WaterIndirectBuffer->UpdateBufferSubresource(
+                m_WaterDrawArgs.data(), static_cast<unsigned int>( requiredSize ) );
+        }
+    }
+
+    const bool writeWaterCoverage = waterCoverageRTV != nullptr;
+    Engine::GAPI->GetRendererState().BlendState.ColorWritesEnabled = writeWaterCoverage;
+    Engine::GAPI->GetRendererState().BlendState.SetDirty();
+    Engine::GAPI->GetRendererState().DepthState.DepthWriteEnabled = true;
+    Engine::GAPI->GetRendererState().DepthState.SetDirty();
+    UpdateRenderStates();
+
+    if ( writeWaterCoverage ) {
+        GetContext()->OMSetRenderTargets( 1, &waterCoverageRTV,
+            DepthStencilBuffer->GetDepthStencilView().Get() );
+        SetActivePixelShader( PShaderID::PS_Water );
+        if ( ActivePS ) {
+            ActivePS->Apply();
+            WaterMaterialInfoConstantBuffer coverageCB = {};
+            // WM_CoveragePass is a runtime-only coverage-pass flag. The
+            // pixel shader returns before reading scene resources.
+            coverageCB.WM_CoveragePass = 1.0f;
+            ActivePS->GetBuffer( "WaterMaterialInfo" ).Update( &coverageCB ).Bind();
+        }
+    } else {
+        GetContext()->OMSetRenderTargets( 0, nullptr,
+            DepthStencilBuffer->GetDepthStencilView().Get() );
+        GetContext()->PSSetShader( nullptr, nullptr, 0 );
+    }
+
+    if ( regularWaterDrawCount > 0 && !FeatureLevel10Compatibility && WaterIndirectBuffer && WaterIndirectBuffer->GetIndirectBuffer() ) {
+        DrawMultiIndexedInstancedIndirect( Context.Get(),
+            regularWaterDrawCount,
+            WaterIndirectBuffer->GetIndirectBuffer().Get(),
+            0, argStride );
+    } else if ( regularWaterDrawCount > 0 ) {
+        // FL10 fallback: direct DrawIndexed per mesh
+        for ( unsigned int i = 0; i < regularWaterDrawCount; ++i ) {
+            const auto& args = m_WaterDrawArgs[i];
+            DrawVertexBufferIndexedUINT( nullptr, nullptr,
+                args.IndexCountPerInstance, args.StartIndexLocation );
+        }
+    }
+
+    Engine::GAPI->GetRendererState().BlendState.ColorWritesEnabled = true;
+    Engine::GAPI->GetRendererState().BlendState.SetDirty();
+    Engine::GAPI->GetRendererState().DepthState.DepthWriteEnabled = true;
+    Engine::GAPI->GetRendererState().DepthState.SetDirty();
+    UpdateRenderStates();
+
+    // Unbind DSV before GodRays Compute reads DepthStencilBuffer as SRV.
+    GetContext()->OMSetRenderTargets( 1, HDRBackBuffer->GetRenderTargetView().GetAddressOf(), nullptr );
+    m_WaterZPrepassReady = true;
+}
+
 void D3D11GraphicsEngine::DrawWaterSurfaces(
     ID3D11RenderTargetView* waterMaskRTV,
     ID3D11RenderTargetView* fsr3ReactiveMaskRTV,
@@ -7940,6 +8101,11 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
     ID3D11RenderTargetView* waterCoverageRTV,
     ID3D11ShaderResourceView* materialClassSRV,
     ID3D11ShaderResourceView* godRaysSRV ) {
+    if ( !m_WaterZPrepassReady ) {
+        PrepareWaterZPrepass( waterCoverageRTV );
+    }
+    m_WaterZPrepassReady = false;
+
     if ( FrameWaterSurfaces.empty() ) {
         return;
     }
@@ -7957,20 +8123,19 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
         && Engine::GAPI->GetLoadedWorldInfo()->BspTree->GetBspTreeMode() == zBSP_MODE_OUTDOOR;
     const bool compositionHeightFog = rendererSettings.DrawFog && isOutdoor;
 
-    if ( (compositionHeightFog || godRaysSRV) && PfxRenderer && GetDepthBuffer() ) {
+    if ( (compositionHeightFog || godRaysSRV) && PfxRenderer && GetDepthBufferCopy() && GetDepthBufferCopy()->GetShaderResView() ) {
         // Save old rendertargets so OM state is preserved exactly like CopyTextureToRTV
         Microsoft::WRL::ComPtr<ID3D11RenderTargetView> oldRTV;
         Microsoft::WRL::ComPtr<ID3D11DepthStencilView> oldDSV;
         GetContext()->OMGetRenderTargets( 1, oldRTV.GetAddressOf(), oldDSV.GetAddressOf() );
 
-        // Pre-compose atmospheric heightfog / night veil / rain veil / light shafts directly into tempBuffer (TX_Scene).
-        // This ensures reflections and refractions on water naturally see fog and god rays
-        // using the modern postfx composition shader, without altering the main backbuffer.
+        // Pre-compose atmospheric heightfog / night veil / rain veil / light shafts directly into tempBuffer (TX_Scene)
+        // using the pre-water depth copy so underwater seabed refraction fog stays accurate.
         PfxRenderer->RenderPostFXComposition(
             tempBuffer->GetRenderTargetView().Get(),
             HDRBackBuffer->GetShaderResView().Get(),
             godRaysSRV,
-            GetDepthBuffer()->GetShaderResView().Get(),
+            GetDepthBufferCopy()->GetShaderResView().Get(),
             compositionHeightFog,
             nullptr,
             nullptr,
@@ -7988,27 +8153,8 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
             tempBuffer->GetRenderTargetView(),
             GetResolution() );
     }
-    CopyDepthStencil();
 
-    XMMATRIX view = Engine::GAPI->GetViewMatrixXM();
-    Engine::GAPI->SetViewTransformXM( view );  // Update view transform
-
-    // Bind vertex water shader
-    ActivePS = nullptr;
-    SetActiveVertexShader( VShaderID::VS_ExWater );
-    SetupVS_ExMeshDrawCall();
-    SetupVS_ExConstantBuffer();
-
-    const float totalTime = Engine::GAPI->GetTotalTime();
-    WaterAnimationTimeConstantBuffer waterTimes = {};
-    // M_TotalTime keeps the existing UV animation alive. Only the vertex-wave
-    // clock is gated by the Advanced F11 option.
-    waterTimes.M_TotalTime = totalTime;
-    waterTimes.M_WaterWaveTime = rendererSettings.GetEffectiveWaterAnimation()
-        ? totalTime : 0.0f;
-    ActiveVS->GetBuffer( "Matrices_PerInstances" )
-        .Update( &waterTimes, sizeof( waterTimes ) )
-        .Bind();
+    SetupWaterVertexPipeline();
 
     ID3D11RenderTargetView* waterTargets[3] = {
         HDRBackBuffer->GetRenderTargetView().Get(), waterMaskRTV, fsr3ReactiveMaskRTV
@@ -8017,118 +8163,7 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
     GetContext()->OMSetRenderTargets( waterTargetCount, waterTargets,
         DepthStencilBuffer->GetDepthStencilView().Get() );
 
-    // Bind wrapped mesh vertex buffers
-    DrawVertexBufferIndexedUINT(
-        Engine::GAPI->GetWrappedWorldMesh()->MeshVertexBuffer,
-        Engine::GAPI->GetWrappedWorldMesh()->MeshIndexBuffer, 0, 0 );
-
-    // Build per-texture batch descriptors and flat indirect draw args
-    struct WaterTextureBatch {
-        zCTexture* texture;
-        unsigned int argsOffset; // index into waterDrawArgs
-        unsigned int drawCount;
-    };
-
-    static std::vector<D3D11_DRAW_INDEXED_INSTANCED_INDIRECT_ARGS> waterDrawArgs;
-    static std::vector<WaterTextureBatch> waterBatches;
-    waterDrawArgs.clear();
-    waterBatches.clear();
-
-    {
-        ZoneScopedN( "DrawWaterSurfaces::BuildBatches" );
-        auto _scopeBuildBatches = RecordGraphicsEvent( GE_NAME( "DrawWaterSurfaces::BuildBatches" ) );
-        for ( const auto& [texture, meshes] : FrameWaterSurfaces ) {
-            WaterTextureBatch batch;
-            batch.texture = texture;
-            batch.argsOffset = static_cast<unsigned int>( waterDrawArgs.size() );
-            batch.drawCount = 0;
-
-            for ( const auto& mesh : meshes ) {
-                D3D11_DRAW_INDEXED_INSTANCED_INDIRECT_ARGS args;
-                args.IndexCountPerInstance = static_cast<UINT>( mesh->Indices.size() );
-                args.InstanceCount = 1;
-                args.StartIndexLocation = mesh->BaseIndexLocation;
-                args.BaseVertexLocation = 0;
-                args.StartInstanceLocation = 0;
-                waterDrawArgs.push_back( args );
-                batch.drawCount++;
-            }
-
-            waterBatches.push_back( batch );
-        }
-
-    }
-
     constexpr unsigned int argStride = sizeof( D3D11_DRAW_INDEXED_INSTANCED_INDIRECT_ARGS );
-    unsigned int regularWaterDrawCount = 0;
-    for ( const WaterTextureBatch& batch : waterBatches ) {
-        regularWaterDrawCount += batch.drawCount;
-    }
-
-    if ( !FeatureLevel10Compatibility ) {
-        const size_t requiredSize = waterDrawArgs.size() * argStride;
-        if ( requiredSize == 0 ) {
-            WaterIndirectBuffer.reset();
-        } else if ( !WaterIndirectBuffer || WaterIndirectBuffer->GetSizeInBytes() < requiredSize ) {
-            WaterIndirectBuffer = std::make_unique<D3D11IndirectBuffer>();
-            if ( WaterIndirectBuffer->Init(
-                nullptr, static_cast<unsigned int>( requiredSize ),
-                D3D11IndirectBuffer::B_INDEXBUFFER, D3D11IndirectBuffer::U_DEFAULT,
-                D3D11IndirectBuffer::CA_NONE ) != XR_SUCCESS
-                || WaterIndirectBuffer->UpdateBufferSubresource(
-                    waterDrawArgs.data(), static_cast<unsigned int>( requiredSize ) ) != XR_SUCCESS ) {
-                WaterIndirectBuffer.reset();
-            }
-        } else {
-            WaterIndirectBuffer->UpdateBufferSubresource(
-                waterDrawArgs.data(), static_cast<unsigned int>( requiredSize ) );
-        }
-    }
-
-    // === Z-Prepass ===
-    {
-        ZoneScopedN( "DrawWaterSurfaces::ZPrepass" );
-        auto _scopeWaterZPrepass = RecordGraphicsEvent( GE_NAME( "DrawWaterSurfaces::ZPrepass" ) );
-        const bool writeWaterCoverage = waterCoverageRTV != nullptr;
-        // The coverage pass reuses the existing water Z-prepass draw. It
-        // writes a binary R8 mask and still updates the water depth buffer;
-        // without a coverage target we retain the old depth-only fallback.
-        Engine::GAPI->GetRendererState().BlendState.ColorWritesEnabled = writeWaterCoverage;
-        Engine::GAPI->GetRendererState().BlendState.SetDirty();
-        Engine::GAPI->GetRendererState().DepthState.DepthWriteEnabled = true;
-        Engine::GAPI->GetRendererState().DepthState.SetDirty();
-        UpdateRenderStates();
-
-        if ( writeWaterCoverage ) {
-            GetContext()->OMSetRenderTargets( 1, &waterCoverageRTV,
-                DepthStencilBuffer->GetDepthStencilView().Get() );
-            SetActivePixelShader( PShaderID::PS_Water );
-            if ( ActivePS ) {
-                ActivePS->Apply();
-                WaterMaterialInfoConstantBuffer coverageCB = {};
-                // WM_CoveragePass is a runtime-only coverage-pass flag. The
-                // pixel shader returns before reading scene resources.
-                coverageCB.WM_CoveragePass = 1.0f;
-                ActivePS->GetBuffer( "WaterMaterialInfo" ).Update( &coverageCB ).Bind();
-            }
-        } else {
-            GetContext()->PSSetShader( nullptr, nullptr, 0 );
-        }
-
-        if ( regularWaterDrawCount > 0 && !FeatureLevel10Compatibility && WaterIndirectBuffer && WaterIndirectBuffer->GetIndirectBuffer() ) {
-            DrawMultiIndexedInstancedIndirect( Context.Get(),
-                regularWaterDrawCount,
-                WaterIndirectBuffer->GetIndirectBuffer().Get(),
-                0, argStride );
-        } else if ( regularWaterDrawCount > 0 ) {
-            // FL10 fallback: direct DrawIndexed per mesh
-            for ( unsigned int i = 0; i < regularWaterDrawCount; ++i ) {
-                const auto& args = waterDrawArgs[i];
-                DrawVertexBufferIndexedUINT( nullptr, nullptr,
-                    args.IndexCountPerInstance, args.StartIndexLocation );
-            }
-        }
-    }
 
     // === Refraction Pass ===
     {
@@ -8207,7 +8242,7 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
 
         if ( !FeatureLevel10Compatibility ) {
             // MDI path: one MDI call per texture batch
-            for ( const auto& batch : waterBatches ) {
+            for ( const auto& batch : m_WaterBatches ) {
                 batch.texture->CacheIn( -1 );
                 batch.texture->Bind( 0 );
 
@@ -8222,7 +8257,7 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
             }
         } else {
             // FL10 fallback: per-texture loop with direct DrawIndexed
-            for ( const auto& batch : waterBatches ) {
+            for ( const auto& batch : m_WaterBatches ) {
                 batch.texture->CacheIn( -1 );
                 batch.texture->Bind( 0 );
 
@@ -8231,7 +8266,7 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
                 ActivePS->GetBuffer( "WaterMaterialInfo" ).Update( &wmcb ).Bind();
 
                 for ( unsigned int i = 0; i < batch.drawCount; i++ ) {
-                    const auto& args = waterDrawArgs[batch.argsOffset + i];
+                    const auto& args = m_WaterDrawArgs[batch.argsOffset + i];
                     DrawVertexBufferIndexedUINT( nullptr, nullptr,
                         args.IndexCountPerInstance, args.StartIndexLocation );
                 }

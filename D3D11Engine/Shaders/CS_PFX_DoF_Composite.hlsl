@@ -124,10 +124,10 @@ void CSMain( uint3 DTid : SV_DispatchThreadID )
     float nearCoC = ComputeNearCoCFromDepth( depthC, texcoord ) * ( 1.0f - ReflectionReceiverMask( texcoord ) );
     float compositeCoC = max( farMinCoC, nearCoC );
 
-    // Upsample half-res blur (separating sky texels from geometry texels; alpha carries geometry confidence)
-    float4 blurSample = DoFUpsampleBlur( TX_Blur, SS_Linear, texcoord, false, compositeCoC );
-
-    float blendFactor = smoothstep( 0.0f, 1.0f, compositeCoC ) * saturate( blurSample.a );
-    float3 finalColor = lerp( sharpColor, blurSample.rgb, blendFactor );
+    // Upsample half-res blur with subpixel-silhouette fallback so thin branches against sky blur smoothly
+    float3 finalColor = DoFResolveGeometryComposite(
+        TX_Scene, TX_Blur, TX_Depth, SS_Linear,
+        texcoord, dtexel, float2( DTid.xy ),
+        sharpColor, focusDepth, depthC, compositeCoC, nearCoC );
     OutputComposite[DTid.xy] = float4( finalColor, 1.0f );
 }

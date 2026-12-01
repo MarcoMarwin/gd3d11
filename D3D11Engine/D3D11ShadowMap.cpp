@@ -147,9 +147,14 @@ static bool ShadowDirectionMovedByOneTexel(
     FXMVECTOR targetDirection,
     UINT shadowMapSize ) {
     const float safeMapSize = static_cast<float>( std::max<UINT>( shadowMapSize, 1u ) );
-    // A cascade spans two radii, so 2 / resolution is approximately one
-    // projected texel of angular motion at the cascade radius.
-    const float texelAngle = 2.0f / safeMapSize;
+    // Scale the angular threshold smoothly for low sun/moon elevation (1/sin^2 ground-shadow
+    // elongation) while keeping a finite ~0.24-texel step overhead for 12:00 zenith stability.
+    const float targetSinElev = std::clamp(
+        std::abs( XMVectorGetY( targetDirection ) ),
+        0.16f,
+        0.70f );
+    const float elevationScale = std::clamp( targetSinElev / 0.70f, 0.22f, 1.0f );
+    const float texelAngle = ( 2.0f / safeMapSize ) * 0.24f * elevationScale;
     const float deltaSq = XMVectorGetX( XMVector3LengthSq(
         XMVectorSubtract( committedDirection, targetDirection ) ) );
     return deltaSq >= texelAngle * texelAngle;
@@ -598,7 +603,7 @@ bool D3D11ShadowMap::ShouldRenderCSMShadows() {
     // Snow uses the same normalized precipitation channel in the renderer,
     // and disabled rain effects must never suppress the sun's CSM shadows.
     const float rainWeight = Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveRain()
-        ? Engine::GAPI->GetLiquidRainFXWeight()
+        ? Engine::GAPI->GetRainFXWeight()
         : 0.0f;
     const bool wasSuppressed = m_CsmSuppressedByHeavyRain;
     if ( m_CsmSuppressedByHeavyRain ) {
@@ -896,7 +901,6 @@ XRESULT D3D11ShadowMap::PrepareRender()
         }
 
         const UINT primaryCascadePixelSize = GetCascadePixelSize( 0 );
-        bool directionCommittedThisFrame = false;
         if ( !m_HasCommittedLightDirection
             || resetCascadeDirections
             || forceCsmUpdate
@@ -904,7 +908,6 @@ XRESULT D3D11ShadowMap::PrepareRender()
                 XMLoadFloat3( &m_CommittedLightDirection ), dir, primaryCascadePixelSize ) ) {
             XMStoreFloat3( &m_CommittedLightDirection, dir );
             m_HasCommittedLightDirection = true;
-            directionCommittedThisFrame = true;
         }
         const XMVECTOR committedLightDir = XMLoadFloat3( &m_CommittedLightDirection );
 
@@ -921,7 +924,7 @@ XRESULT D3D11ShadowMap::PrepareRender()
                     shouldUpdateCascade = ( perFrameCascadeData.frameCount % cascade2Period ) == 0;
                 }
             }
-            if ( resetCascadeDirections || forceCsmUpdate || directionCommittedThisFrame ) {
+            if ( resetCascadeDirections || forceCsmUpdate ) {
                 shouldUpdateCascade = true;
             }
             if ( !m_CascadeCRs[cascadeIdx].frustum.IsValid() ) {

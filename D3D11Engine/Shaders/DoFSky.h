@@ -182,4 +182,71 @@ float4 DoFUpsampleBlur( Texture2D blurTex, SamplerState ss, float2 uv, bool skyP
     return float4( float3( dot( r, wGeo ), dot( g, wGeo ), dot( b, wGeo ) ) / geomWeightSum, geomTrust );
 }
 
+// Subpixel geometry fallback shared by PS/CS DoF Composite: runs only when an out-of-focus
+// geometry pixel (e.g. 1-2 px tree twigs against sky) loses half-res geometry coverage.
+float3 DoFResolveGeometryComposite(
+    Texture2D sceneTex,
+    Texture2D blurTex,
+    Texture2D depthTex,
+    SamplerState ss,
+    float2 uv,
+    float2 sceneTexelSize,
+    float2 pixelPos,
+    float3 sharpColor,
+    float focusDepth,
+    float centerDepth,
+    float compositeCoC,
+    float nearCoC )
+{
+    float4 blurSample = DoFUpsampleBlur( blurTex, ss, uv, false, compositeCoC );
+    float3 resolvedBlur = blurSample.rgb;
+    float resolvedWeight = smoothstep( 0.0f, 1.0f, compositeCoC ) * saturate( blurSample.a );
+
+    [branch]
+    if ( compositeCoC > 0.02f && blurSample.a < 0.99f )
+    {
+        float centerLinear = CameraDistanceFromDepth( centerDepth, uv );
+        float blurRadius = nearCoC > 0.001f
+            ? min( nearCoC * 3.5f, 5.25f )
+            : min( compositeCoC * DoF_BokehRadius, DoF_MaxBlur );
+        float phaseOffset = GetBokehPhaseOffset( pixelPos );
+
+        float3 stabilizedCenter = StabilizeDoFSampleColor( sharpColor );
+        float centerBoost = ComputeDoFBokehWeightBoost( stabilizedCenter, false );
+        float3 colorAccum = stabilizedCenter * ( centerBoost * 0.25f );
+        float weightAccum = centerBoost * 0.25f;
+
+        static const int SUBPIXEL_FALLBACK_TAPS = 8;
+        [unroll]
+        for ( int i = 0; i < SUBPIXEL_FALLBACK_TAPS; ++i )
+        {
+            float2 offset = GetRotatedSpiralSample( i, SUBPIXEL_FALLBACK_TAPS, phaseOffset );
+            float2 sampleUV = uv + offset * blurRadius * sceneTexelSize;
+
+            float sampleDepth = depthTex.SampleLevel( ss, sampleUV, 0 ).r;
+            bool isSkySample = IsSkyDepth( sampleDepth );
+            float sampleLinear = isSkySample ? 1e6f : CameraDistanceFromDepth( sampleDepth, sampleUV );
+            float sampleCoC = isSkySample ? 1.0f : ComputeCoC( sampleLinear, focusDepth, sampleUV );
+
+            float depthMargin = max( centerLinear * 0.05f, 5.0f );
+            float rawReject = saturate( ( sampleLinear - centerLinear + depthMargin ) / depthMargin );
+            float foregroundInFocus = 1.0f - smoothstep( 0.08f, 0.50f, sampleCoC );
+            float weight = lerp( 1.0f, rawReject, foregroundInFocus );
+            if ( weight > 1e-4f )
+            {
+                float3 sampleColor = StabilizeDoFSampleColor( sceneTex.SampleLevel( ss, sampleUV, 0 ).rgb );
+                weight *= ComputeDoFBokehWeightBoost( sampleColor, isSkySample );
+                colorAccum += sampleColor * weight;
+                weightAccum += weight;
+            }
+        }
+
+        float3 subpixelBlur = colorAccum / max( weightAccum, 0.001f );
+        resolvedBlur = lerp( subpixelBlur, blurSample.rgb, saturate( blurSample.a ) );
+        resolvedWeight = smoothstep( 0.0f, 1.0f, compositeCoC );
+    }
+
+    return lerp( sharpColor, resolvedBlur, resolvedWeight );
+}
+
 #endif

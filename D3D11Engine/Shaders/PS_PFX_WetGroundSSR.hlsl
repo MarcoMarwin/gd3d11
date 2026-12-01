@@ -290,7 +290,7 @@ float3 CalculateSmoothedWetGroundNormal(
 
 float3 ApplyWetGroundRainHaze(float3 reflectedColor, float reflectedDepth, float2 reflectedUV)
 {
-    float rainAmount = saturate(max(WG_RainFXWeight, AC_RainFXWeight));
+    float rainAmount = saturate(WG_RainFXWeight);
     if (rainAmount <= 0.001f || reflectedDepth <= 1e-7f || WG_RainFogDensity <= 0.0f)
         return reflectedColor;
     float3 reflectedWSPosition = ReconstructWorldPosition(reflectedDepth, reflectedUV);

@@ -1,3 +1,18 @@
+## Build 315
+- **LowClouds & Wasserreflexionen (`PS_SkyCubemap.hlsl`, `GSky.cpp`, `D3D11GraphicsEngine.cpp`, `PS_Water.hlsl`, `AtmosphericScattering.h`, `PS_PFX_LowCloudComposite.hlsl`):**
+  - LowClouds aus `PS_SkyCubemap.hlsl` entfernt und `DrawWaterSurfaces` auf `skyCloudLayerResource` umgestellt; `PS_Water.hlsl` filtert über `SampleValidSkyLowCloudsRaw`/`SampleValidLowCloudLayer` nur gültige Himmelstexel (`alpha >= 0`), verengt `skyOnScreenWeight`/`skyHorizonFade` und gleicht horizontferne March-/Fade-Distanzen mit dem Himmel an.
+- **Light Shafts vor Wasseroberflächen (`D3D11GraphicsEngine.h/.cpp`):**
+  - Neuer `Water ZPrepass`-Pass (`PrepareWaterZPrepass`) schreibt Wasser-Tiefe und `waterCoverageResource` vor `GodRays Compute` (während `DepthStencilBufferCopy` die Vor-Wasser-Szene für Refraktion bewahrt), damit Lichtstrahlen sauber an der Wasseroberfläche enden und keine scharfe Unterwasser-Kante erzeugen.
+- **CSM-Schattenbewegung & Zenit-Stabilität (`D3D11ShadowMap.cpp`):**
+  - Winkel-Hysterese in `ShadowDirectionMovedByOneTexel` sonnenhöhen-skaliert (`0.24f * elevationScale`), ohne `lazyCascadeUpdate` bei jeder Richtungskorrektur komplett zurückzusetzen; Zenit-Schutz um 12:00 Uhr bleibt vollständig erhalten.
+- **Depth-of-Field-Silhouetten (`DoFSky.h`, `PS_PFX_DoF_Composite.hlsl`, `CS_PFX_DoF_Composite.hlsl`):**
+  - Gemeinsamer `[branch]`-Subpixel-Fallback (`DoFResolveGeometryComposite`) glättet feine Geometrie-Silhouetten wie Äste vor dem Himmel bei fehlender Half-Res-Deckung.
+- **Schneefall mit Wolkenbedeckung ohne Nässe & deckendere Flocken (`GSky.cpp`, `D3D11GraphicsEngine.cpp`, `D3D11ShadowMap.cpp`, `PS_DS_AtmosphericScattering.hlsl`, `ForwardPlusLighting.hlsl`, `PS_PFX_WetGroundSSR.hlsl`, `PS_Water.hlsl`, `PS_Rain.hlsl`):**
+  - Wolkenbedeckung, Himmelsverdunkelung und CSM-Unterdrückung nutzen `GetRainFXWeight()`, während Nässe, Pfützen, Regentropfen auf Wasser und atmosphärischer Regen-Veil (`AC_Pad12`) auf `GetLiquidRainFXWeight()`/`AC_SceneWettness` begrenzt bleiben.
+  - `PS_Rain.hlsl` (`SNOW_FEATURE`) rendert Schneeflocken mit höherer Eigen-Deckkraft und tag-/nachtangepasster Beleuchtung.
+- **F11-Menü (Russisch) (`ImGuiShim.cpp`):**
+  - Russisches Label für `FPS Limit` auf `Огр. FPS` gekürzt, damit es innerhalb von `inlineToggleLabelWidth` nicht mehr abgeschnitten wird.
+
 ## Build 314
 - **Sauberer `system/`-Ordner (nur `ddraw.dll`) (`GMesh.cpp`, `RuntimeDllLoader.h/.cpp`, `Launcher/dllmain.cpp`, `DLLMain.cpp`, `D3D11GraphicsEngine.cpp`, `D3D11GraphicsShader.cpp`, `D3D11PFX_FSR3.cpp`, `D3D11TemporalState.cpp`, `D3D11Engine.vcxproj/.filters`, `D3D11Engine/CMakeLists.txt`, `cmake/PrepareRedist.cmake`, `.github/actions/package-artifacts/action.yml`):**
   - `assimp-vc143-mt.dll` / `.lib` und Assimp-Header entfernt; `.obj`/`.mtl`-Meshes in `GMesh::LoadMesh()` über eigenen internen OBJ/MTL-Loader ersetzt.

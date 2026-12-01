@@ -304,6 +304,49 @@ float3 SampleSkyWithoutCelestialBodies(float2 uv, float3 ray, float3 fallback)
 // Atmosphaerischer horizontaler Nebelschleier (identisch zur Engine-PFX-Komposition am Horizont).
 // Sorgt dafuer, dass der naechtliche Horizontalschleier und der 360-Grad-Regenschleier
 // nahtlos in die Himmels- und Umgebungsreflexionen einfliessen.
+float4 SampleValidSkyLowCloudsRaw(float2 uv)
+{
+    uint cloudW = 1, cloudH = 1;
+    TX_LowClouds.GetDimensions(cloudW, cloudH);
+    int2 cloudSize = max(int2((int)cloudW, (int)cloudH), int2(1, 1));
+    int2 maxPixel = cloudSize - int2(1, 1);
+    float2 cloudPos = saturate(uv) * float2(cloudSize) - 0.5f;
+    int2 basePixel = int2(floor(cloudPos));
+    float2 f = frac(cloudPos);
+
+    float4 accum = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    float weightSum = 0.0f;
+    [unroll]
+    for (int y = 0; y < 2; ++y)
+    {
+        [unroll]
+        for (int x = 0; x < 2; ++x)
+        {
+            int2 px = clamp(basePixel + int2(x, y), int2(0, 0), maxPixel);
+            float4 s = TX_LowClouds.Load(int3(px, 0));
+            if (s.a < 0.0f)
+                continue;
+
+            float w = (x == 0 ? (1.0f - f.x) : f.x) * (y == 0 ? (1.0f - f.y) : f.y);
+            accum += s * w;
+            weightSum += w;
+        }
+    }
+
+    if (weightSum <= 0.0001f)
+        return float4(0.0f, 0.0f, 0.0f, -1.0f);
+
+    return accum / weightSum;
+}
+
+float4 SampleValidLowCloudLayer(float2 uv, float3 backgroundColor)
+{
+    float4 rawSample = SampleValidSkyLowCloudsRaw(uv);
+    return (rawSample.a >= 0.0f)
+        ? ResolveLowCloudLayer(rawSample, backgroundColor)
+        : float4(0.0f, 0.0f, 0.0f, 0.0f);
+}
+
 float3 ApplyHorizonAtmosphereVeil(float3 skyColor, float3 rayDir, float nightBlend, float rainBlend)
 {
     float horizonUpward = smoothstep(-0.04f, 0.04f, rayDir.y);
@@ -1000,9 +1043,10 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         waterRainRingFullCos,
         waterGeometryUp) * (1.0f - waterfallSurfaceMask);
 
+    float liquidRainAmount = min(rainAmount, saturate(AC_Pad12)) * step(0.001f, AC_SceneWettness);
     float2 waterRainNormalDistortion = CalculateWaterRainNormalDistortion(
         Input.vWorldPosition,
-        rainAmount,
+        liquidRainAmount,
         horizontalWaterRainMask,
         waterRainTopSide);
     float actorWakeMask = 0.0f;
@@ -1208,7 +1252,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         {
             skyUV = farUV;
             float2 edgeDist = min(farUV, 1.0f - farUV);
-            skyOnScreenWeight = smoothstep(0.0f, 0.14f, min(edgeDist.x, edgeDist.y));
+            skyOnScreenWeight = smoothstep(0.0f, 0.05f, min(edgeDist.x, edgeDist.y));
             float2 farProbeOffset = 2.5f / max(RI_ViewportSize, float2(1.0f, 1.0f));
             float farSkySum =
                 (1.0f - step(0.000001f, LoadWaterSceneDepth(farUV))) * 0.40f
@@ -1221,7 +1265,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         }
     }
 
-    float skyHorizonFade = smoothstep(-0.01f, 0.09f, skyDir.y) * waterTopSide * ssrEnabled;
+    float skyHorizonFade = smoothstep(-0.01f, 0.045f, skyDir.y) * waterTopSide * ssrEnabled;
     float skyClearPath = (1.0f - skyOccluded) * skyHorizonFade;
     float skyValid = skyClearPath * skyOnScreenWeight * farSkyUnoccluded;
     float skyOffscreenValid = skyClearPath * (1.0f - skyOnScreenWeight * farSkyUnoccluded);
@@ -1245,6 +1289,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
 
     float3 liveSky = fallback;
     float4 rawClouds = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    bool hasValidClouds = false;
     [branch]
     if (skyValid > 0.001f)
     {
@@ -1264,8 +1309,8 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             liveSky *= compressedLuma / liveSkyLuma;
         }
 
-        // Sky-depth-weighted 9-tap filter suppresses half-res cloud contours on wave slopes
-        // without bleeding below-horizon geometry cloud texels into sky reflections.
+        // Sky-only 9-tap filter reads exclusively valid SkyClouds texels (alpha >= 0) so
+        // below-horizon water or island pixels never contaminate distant water reflections.
         float2 cloudOffset = 3.5f / max(RI_ViewportSize, float2(1.0f, 1.0f));
         float4 cloudAccum = float4(0.0f, 0.0f, 0.0f, 0.0f);
         float cloudWeightSum = 0.0f;
@@ -1273,16 +1318,28 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         for (int c = 0; c < 9; ++c)
         {
             float2 tapUV = saturate(skyUV + cloudOffsets[c] * cloudOffset);
-            float tapSky = 1.0f - step(0.000001f, LoadWaterSceneDepth(tapUV));
+            float4 tapClouds = SampleValidSkyLowCloudsRaw(tapUV);
+            float tapSky = (1.0f - step(0.000001f, LoadWaterSceneDepth(tapUV))) * step(0.0f, tapClouds.a);
             float w = cloudWeights[c] * tapSky;
-            cloudAccum += TX_LowClouds.SampleLevel(SS_Clamp, tapUV, 0) * w;
+            cloudAccum += max(tapClouds, 0.0f) * w;
             cloudWeightSum += w;
         }
-        rawClouds = (cloudWeightSum > 0.001f)
-            ? (cloudAccum / cloudWeightSum)
-            : TX_LowClouds.SampleLevel(SS_Clamp, skyUV, 0);
+        if (cloudWeightSum > 0.001f)
+        {
+            rawClouds = cloudAccum / cloudWeightSum;
+            hasValidClouds = true;
+        }
+        else if (LoadWaterSceneDepth(skyUV) <= 0.000001f)
+        {
+            float4 centerClouds = SampleValidSkyLowCloudsRaw(skyUV);
+            if (centerClouds.a >= 0.0f)
+            {
+                rawClouds = centerClouds;
+                hasValidClouds = true;
+            }
+        }
     }
-    float4 clouds = (skyValid > 0.001f)
+    float4 clouds = (skyValid > 0.001f && hasValidClouds)
         ? ResolveLowCloudLayer(rawClouds, liveSky)
         : float4(0.0f, 0.0f, 0.0f, 0.0f);
 
@@ -1418,8 +1475,8 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float glintBlock = saturate(geometryBlocked + edgeBlocked + skyPathBlocked + downwardRay);
     float3 sunProj = ProjectCelestial(AC_LightPos.xyz);
     float3 moonProj = ProjectCelestial(AC_MoonPos.xyz);
-    float sunCloudA = ResolveLowCloudLayer(TX_LowClouds.SampleLevel(SS_Clamp, sunProj.xy, 0), TX_Scene.SampleLevel(SS_Clamp, sunProj.xy, 0).rgb).a * sunProj.z;
-    float moonCloudA = ResolveLowCloudLayer(TX_LowClouds.SampleLevel(SS_Clamp, moonProj.xy, 0), TX_Scene.SampleLevel(SS_Clamp, moonProj.xy, 0).rgb).a * moonProj.z;
+    float sunCloudA = SampleValidLowCloudLayer(sunProj.xy, TX_Scene.SampleLevel(SS_Clamp, sunProj.xy, 0).rgb).a * sunProj.z;
+    float moonCloudA = SampleValidLowCloudLayer(moonProj.xy, TX_Scene.SampleLevel(SS_Clamp, moonProj.xy, 0).rgb).a * moonProj.z;
     float reflectedCloudTransmission = 1 - smoothstep(.08f, .88f, saturate(clouds.a));
     float sunCloudTransmission = min(
         1 - smoothstep(.08f, .88f, sunCloudA),
@@ -1510,9 +1567,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         // When the underwater effect is active and no scene depth blocks the
         // view, the complete rendered sky remains visible through the surface,
         // including clouds, sun and moon contained in TX_Scene/TX_LowClouds.
-        float4 underClouds = ResolveLowCloudLayer(
-            TX_LowClouds.SampleLevel(SS_Clamp, distUV, 0),
-            sceneRefr);
+        float4 underClouds = SampleValidLowCloudLayer(distUV, sceneRefr);
         float3 underComposedSky =
             sceneRefr * (1 - underClouds.a) + underClouds.rgb;
         float underSky = cameraBelowSurface * (1 - refrValid);
@@ -2066,9 +2121,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         float legacyCameraBelowSurface = step(0.5f, WM_CameraUnderwater);
         float legacyUnderwaterSky = legacyCameraBelowSurface
             * (1.0f - legacyVolumeValid);
-        float4 legacyUnderClouds = ResolveLowCloudLayer(
-            TX_LowClouds.SampleLevel(SS_Clamp, legacyDistUV, 0),
-            legacyScene);
+        float4 legacyUnderClouds = SampleValidLowCloudLayer(legacyDistUV, legacyScene);
         float3 legacyUnderComposedSky =
             legacyScene * (1.0f - legacyUnderClouds.a)
             + legacyUnderClouds.rgb;

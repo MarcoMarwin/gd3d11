@@ -303,7 +303,7 @@ float3 FP_ComputeSunLighting(
         AC_SSSIntensity, moonLightActive );
     litPixel = PLS_ApplyRainVegetationWetness(
         litPixel, normal, V, wsNormalRain, materialBacklitMask,
-        AC_RainFXWeight, AC_LightPos.y, saturate( vertLighting * 1.4f ) );
+        AC_SceneWettness, AC_LightPos.y, saturate( vertLighting * 1.4f ) );
 
     return litPixel;
 }

@@ -367,8 +367,8 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
     float cloudDistanceScale = max(0.45f, AC_LowCloudDistanceScale);
     float layerMin = cloudBase - 3200.0f * cloudHeightScale;
     float layerMax = cloudBase + 18200.0f * cloudHeightScale;
-    float marchDistance = lerp(min(cameraDistance, 105000.0f), 78000.0f, skyPixel) * cloudDistanceScale;
-    float startDistance = lerp(16500.0f, 14500.0f, skyPixel) * cloudDistanceScale;
+    float marchDistance = lerp(min(cameraDistance, 88000.0f), 88000.0f, skyPixel) * cloudDistanceScale;
+    float startDistance = lerp(19000.0f, 18000.0f, skyPixel) * cloudDistanceScale;
     float skyHorizonWeight = lerp(1.0f, lerp(0.12f, 1.0f, 1.0f - SmootherStep01(saturate((rayDir.y - 0.20f) / 0.52f))), skyPixel);
     float skyHorizonFill = skyPixel * (1.0f - SmootherStep01(
         saturate((abs(rayDir.y) - 0.008f) / 0.115f)));
@@ -409,9 +409,9 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
     float3 lightDir = normalize(lerp(float3(-0.25f, 0.72f, 0.18f), AC_LightPos, saturate(abs(AC_LightPos.y) + 0.12f)));
 
     float nearCloudFadeStart = lerp(19500.0f, 18000.0f, skyPixel) * cloudDistanceScale;
-    float nearCloudFadeEnd = lerp(36000.0f, 32000.0f, skyPixel) * cloudDistanceScale;
-    float farCloudFadeStart = lerp(105000.0f, 72000.0f, skyPixel) * cloudDistanceScale;
-    float farCloudFadeEnd = lerp(140000.0f, 98000.0f, skyPixel) * cloudDistanceScale;
+    float nearCloudFadeEnd = lerp(35000.0f, 32000.0f, skyPixel) * cloudDistanceScale;
+    float farCloudFadeStart = 64000.0f * cloudDistanceScale;
+    float farCloudFadeEnd = 88000.0f * cloudDistanceScale;
 
     float3 litColor = lerp(nightLit, dayLit, dayWeight);
     float3 shadowColor = lerp(nightShadow, dayShadow, dayWeight);

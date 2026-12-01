@@ -209,6 +209,20 @@ void rainResponse(PS_INPUT input, float3 lightVector, float lightIntensity, floa
         float3 tex3 = float3(textureCoordsH1, input.vTexcoord.y, texIndicesV2.x);        
         float3 tex4 = float3(textureCoordsH2, input.vTexcoord.y, texIndicesV2.y);
 
+#ifdef SNOW_FEATURE
+        // Sample snowflake opacity directly without raindrop lookup normalization factors
+        // so snowfall reads as solid, soft flakes instead of near-invisible ghosts.
+        float col1 = TX_RainTextureArray.Sample(SS_Anisotropic, tex1).r;
+        float col2 = TX_RainTextureArray.Sample(SS_Anisotropic, tex2).r;
+        float col3 = TX_RainTextureArray.Sample(SS_Anisotropic, tex3).r;
+        float col4 = TX_RainTextureArray.Sample(SS_Anisotropic, tex4).r;
+
+        float hOpacity1 = lerp(col1, col2, s);
+        float hOpacity2 = lerp(col3, col4, s);
+
+        opacity = saturate(lerp(hOpacity1, hOpacity2, t));
+        opacity = saturate(pow(opacity, 0.72f) * saturate(0.55f + 0.45f * lightIntensity) * 0.82f * fallOff);
+#else
 		const float v2MaxFactor = 0.010f;
 		
         // Sample opacity from the textures
@@ -227,6 +241,7 @@ void rainResponse(PS_INPUT input, float3 lightVector, float lightIntensity, floa
         opacity = 4*lightIntensity * opacity * fallOff;
 		
 		opacity = opacity;
+#endif
     }
          
    rainResponseVal = float4(lightColor,opacity);
@@ -301,13 +316,12 @@ PS_OUTPUT PSMain( PS_INPUT Input )
 	
 	//float tx = TX_RainTextureArray.Sample(SS_Anisotropic, float3(Input.vTexcoord, 0)).r;
 	
-	// if snow, then white-ish
+	// if snow, then softly day/night-lit white
 #ifdef SNOW_FEATURE
-	directionalLight = float4(
-		1.0-(1.0/255.0),
-		1.0-(1.0/250.0),
-		1.0-(1.0/250.0),
-		directionalLight.w);
+	float snowSunHeight = normalize(AR_LightPosition - AR_CameraPosition).y;
+	float snowNightBlend = smoothstep(0.0f, 1.0f, saturate(-snowSunHeight * 4.0f));
+	float3 snowColor = lerp(float3(0.92f, 0.94f, 0.97f), float3(0.32f, 0.37f, 0.46f), snowNightBlend);
+	directionalLight = float4(snowColor, directionalLight.w);
 #endif
     PS_OUTPUT output;
     const float fsr3Rain = saturate(AR_Pad1.y);
