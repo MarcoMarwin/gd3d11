@@ -507,12 +507,15 @@ XRESULT D3D11PFX_GodRays::RenderVolumetricToTexture(
     const auto& atmosphere = sky->GetAtmosphereCB();
     if ( sky->GetAtmosphereSettings().LightDirection.y <= 0.0f || atmosphere.AC_SunVisibility <= 0.0001f || GetSunHorizonFade() <= 0.0001f )
         return XR_SUCCESS;
-    // The low-sun volumetric look remains unchanged through 30 degrees of elevation.
-    // Above that, fade only the volumetric contribution while keeping radial godrays,
-    // low clouds and the FL10 path untouched. At 53 degrees the expensive volumetric
-    // and temporal passes are fully unnecessary and the combined path falls back to radial.
-    constexpr float volumetricSunFadeStart = 0.50f;
-    constexpr float volumetricSunFadeEnd = 0.80f;
+    const DS_ScreenQuadConstantBuffer sunCB = shadowMaps->FillSunCSMConstantBuffer();
+    const bool csmShadowsActive = sunCB.SQ_ShadowRuntimeParams.z > 0.5f && shadowMaps->GetRuntimeCsmCascadeCount() > 0;
+    if ( !csmShadowsActive ) {
+        ResetTemporalHistory();
+        return XR_SUCCESS;
+    }
+    // Keep rich low/mid-sun atmospheric scattering up through ~35 deg and fade cleanly toward high noon (~64 deg).
+    constexpr float volumetricSunFadeStart = 0.58f;
+    constexpr float volumetricSunFadeEnd = 0.90f;
     const float sunHeight = std::clamp( atmosphere.AC_LightPos.y, 0.0f, 1.0f );
     if ( sunHeight >= volumetricSunFadeEnd ) {
         ResetTemporalHistory();
@@ -542,7 +545,6 @@ XRESULT D3D11PFX_GodRays::RenderVolumetricToTexture(
     if ( cascadeFarDistance <= 1.0f )
         return XR_FAILED;
     cb.GRV_MaxDistance = std::min( worldDrawDistance, cascadeFarDistance );
-    const DS_ScreenQuadConstantBuffer sunCB = shadowMaps->FillSunCSMConstantBuffer();
     for ( int i = 0; i < MAX_CSM_CASCADES; ++i )
         cb.GRV_ShadowViewProj[i] = sunCB.SQ_ShadowViewProj[i];
     cb.GRV_LightColor = sunCB.SQ_LightColor;
@@ -551,11 +553,13 @@ XRESULT D3D11PFX_GodRays::RenderVolumetricToTexture(
     cb.GRV_LightColor.z *= settings.GodRayColorMod.z;
     cb.GRV_LightDirectionWS = sky->GetMainLightDirection();
     cb.GRV_ShadowmapSize = std::max( sunCB.SQ_ShadowmapSize, 1.0f );
-    cb.GRV_FogHeight = settings.FogHeight;
-    cb.GRV_HeightFalloff = settings.FogHeightFalloff;
-    cb.GRV_GlobalDensity = std::max( settings.FogGlobalDensity, 0.00012f );
-    cb.GRV_WeightZNear = 0.0f;
-    cb.GRV_WeightZFar = std::max( cb.GRV_MaxDistance * 0.55f, 1.0f );
+    // Anchor clear-air aerosol scattering to the player's terrain elevation instead of sea-level HeightFog
+    // so forest/hillside shafts stay equally vivid across Khorinis, Onar's Farm, and mountain ridges.
+    cb.GRV_FogHeight = std::max( settings.FogHeight, cb.GRV_CameraPosition.y - 500.0f );
+    cb.GRV_HeightFalloff = 0.00010f;
+    cb.GRV_GlobalDensity = std::max( settings.FogGlobalDensity, 0.00009f );
+    cb.GRV_WeightZNear = 250.0f;
+    cb.GRV_WeightZFar = std::clamp( cb.GRV_MaxDistance * 0.25f, 2400.0f, 4500.0f );
     cb.GRV_RainFogHeight = cb.GRV_FogHeight;
     cb.GRV_RainHeightFalloff = cb.GRV_HeightFalloff;
     cb.GRV_RainGlobalDensity = settings.RainFogDensity;
@@ -566,7 +570,7 @@ XRESULT D3D11PFX_GodRays::RenderVolumetricToTexture(
     if ( cb.GRV_FogOverride > 0.0f ) {
         cb.GRV_FogHeight = Toolbox::lerp( cb.GRV_FogHeight, cb.GRV_CameraPosition.y + 10000.0f, cb.GRV_FogOverride );
         cb.GRV_HeightFalloff = Toolbox::lerp( cb.GRV_HeightFalloff, 0.000001f, cb.GRV_FogOverride );
-        cb.GRV_GlobalDensity = Toolbox::lerp( cb.GRV_GlobalDensity, cb.GRV_GlobalDensity * 2.0f, cb.GRV_FogOverride );
+        cb.GRV_GlobalDensity = Toolbox::lerp( cb.GRV_GlobalDensity, std::max( settings.FogGlobalDensity, 0.00012f ) * 2.0f, cb.GRV_FogOverride );
         cb.GRV_WeightZNear = Toolbox::lerp( cb.GRV_WeightZNear, WORLD_SECTION_SIZE * 0.09f, cb.GRV_FogOverride );
         cb.GRV_WeightZFar = Toolbox::lerp( cb.GRV_WeightZFar, WORLD_SECTION_SIZE * 0.8f, cb.GRV_FogOverride );
     }
@@ -575,10 +579,7 @@ XRESULT D3D11PFX_GodRays::RenderVolumetricToTexture(
     cb.GRV_SunVisibility = std::clamp( atmosphere.AC_SunVisibility, 0.0f, 1.0f ) * GetRainSkyVisibility() * GetSunHorizonFade();
     cb.GRV_Strength = std::max( settings.GodRayStrength, 0.0f ) * volumetricSunFade;
     cb.GRV_FrameIndex = static_cast<uint32_t>(std::max( Engine::GAPI->GetTimeSeconds(), 0.0f ) * 60.0f);
-    const bool csmShadowsActive = sunCB.SQ_ShadowRuntimeParams.z > 0.5f;
-    cb.GRV_NumCascades = csmShadowsActive
-        ? static_cast<uint32_t>( shadowMaps->GetRuntimeCsmCascadeCount() )
-        : 0u;
+    cb.GRV_NumCascades = static_cast<uint32_t>( shadowMaps->GetRuntimeCsmCascadeCount() );
     cb.GRV_PreviousViewProjection = m_PreviousViewProjection;
     cb.GRV_InvOutputSize = float2( 1.0f / std::max( ds4Size.x, 1 ), 1.0f / std::max( ds4Size.y, 1 ) );
     cb.GRV_HistoryValid = 0.0f;

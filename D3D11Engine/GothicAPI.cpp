@@ -7543,6 +7543,7 @@ MaterialInfo* GothicAPI::GetMaterialInfoFrom( zCTexture* tex, const std::string_
 
 /** Adds a surface */
 void GothicAPI::AddSurface( const std::string& name, MyDirectDrawSurface7* surface ) {
+    std::lock_guard<std::mutex> lock( SurfacesMutex );
     SurfacesByName[name] = surface;
 
     for ( size_t i = 0; i < PARTICLE_TEXTURE_REPLACEMENTS.size(); ++i ) {
@@ -7561,7 +7562,9 @@ void GothicAPI::AddSurface( const std::string& name, MyDirectDrawSurface7* surfa
 
 /** Gets a surface by texturename */
 MyDirectDrawSurface7* GothicAPI::GetSurface( const std::string& name ) {
-    return SurfacesByName[name];
+    std::lock_guard<std::mutex> lock( SurfacesMutex );
+    auto it = SurfacesByName.find( name );
+    return it != SurfacesByName.end() ? it->second : nullptr;
 }
 
 /** Removes a surface */
@@ -7569,6 +7572,7 @@ void GothicAPI::RemoveSurface( MyDirectDrawSurface7* surface ) {
     if ( !surface )
         return;
 
+    std::lock_guard<std::mutex> lock( SurfacesMutex );
     SurfacesByName.erase( surface->GetTextureName() );
 
     for ( size_t i = 0; i < ParticleDarkSurfaces.size(); ++i ) {
@@ -7578,6 +7582,23 @@ void GothicAPI::RemoveSurface( MyDirectDrawSurface7* surface ) {
             ParticleBrightSurfaces[i] = nullptr;
             ParticleBrightTextures[i] = nullptr;
             ParticleBrightTextureLoadAttempted[i] = false;
+        }
+    }
+}
+
+/** Loads missing normal/FX/displacement maps for already resident surfaces when Surface Detail is enabled live. */
+void GothicAPI::ReloadSurfaceDetailMaps() {
+    if ( Engine::IsShuttingDown() || !RendererState.RendererSettings.AllowNormalmaps )
+        return;
+
+    std::lock_guard<std::mutex> lock( SurfacesMutex );
+    for ( const auto& entry : SurfacesByName ) {
+        MyDirectDrawSurface7* surface = entry.second;
+        if ( !surface || surface->IsMovieSurface() || surface->GetNormalmap() != nullptr )
+            continue;
+
+        if ( zCTexture* tex = surface->GetGothicTexture() ) {
+            surface->LoadAdditionalResources( tex );
         }
     }
 }

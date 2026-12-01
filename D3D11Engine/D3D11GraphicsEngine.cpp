@@ -11618,28 +11618,54 @@ DirectX::XMFLOAT3 D3D11GraphicsEngine::GetDynamicWorldCubemapCaptureOrigin() con
     return m_LastWorldCubemapCamPos;
 }
 
+static bool TryGetAttachedPlayerCubemapOrigin( XMVECTOR& outOrigin ) {
+    if ( !Engine::GAPI || zCCamera::IsFreeLookActive() )
+        return false;
+    zCVob* player = Engine::GAPI->GetPlayerVob();
+    if ( !player )
+        return false;
+    XMVECTOR camPos = Engine::GAPI->GetCameraPositionXM();
+    XMVECTOR playerPos = player->GetPositionWorldXM();
+    float distToPlayerSq = XMVectorGetX( XMVector3LengthSq( camPos - playerPos ) );
+    // 25 meters (2500 units): maximum 3rd-person zoom is ~12-15m, anything beyond is detached camera
+    if ( distToPlayerSq < 2500.0f * 2500.0f ) {
+        outOrigin = XMVectorAdd( playerPos, XMVectorSet( 0.0f, 10.0f, 0.0f, 0.0f ) );
+        return true;
+    }
+    return false;
+}
+
+bool D3D11GraphicsEngine::IsDetachedWorldCubemapCamera() const {
+    XMVECTOR attachedOrigin;
+    return !TryGetAttachedPlayerCubemapOrigin( attachedOrigin );
+}
+
 /** Calculates projection origin for dynamic world cubemap:
  *  - Player near camera (<25m): Anchored at player position near ground (10cm above player origin, puddle surface level).
- *  - Freecam (MARVIN F6 / detached camera): Follows the camera directly.
+ *  - Freecam / detached camera: Vertically anchored onto the ground below camera so panning never moves Origin and parallax matches puddle height.
  */
 static XMVECTOR CalculateDynamicWorldCubemapOrigin() {
-    XMVECTOR camPos = Engine::GAPI->GetCameraPositionXM();
-    if ( zCCamera::IsFreeLookActive() ) {
-        return camPos;
+    XMVECTOR origin;
+    if ( TryGetAttachedPlayerCubemapOrigin( origin ) ) {
+        return origin;
     }
-    if ( zCVob* player = Engine::GAPI->GetPlayerVob() ) {
-        XMVECTOR playerPos = player->GetPositionWorldXM();
-        float distToPlayerSq = XMVectorGetX( XMVector3LengthSq( camPos - playerPos ) );
-        // 25 meters (2500 units): maximum 3rd-person zoom is ~12-15m, anything beyond is detached camera
-        if ( distToPlayerSq < 2500.0f * 2500.0f ) {
-            return XMVectorAdd( playerPos, XMVectorSet( 0.0f, 10.0f, 0.0f, 0.0f ) );
+
+    XMVECTOR camPos = Engine::GAPI->GetCameraPositionXM();
+    XMFLOAT3 camOrigin;
+    XMStoreFloat3( &camOrigin, camPos );
+    const XMFLOAT3 downDir( 0.0f, -1.0f, 0.0f );
+    XMFLOAT3 worldHit;
+    if ( Engine::GAPI->TraceWorldMesh( camOrigin, downDir, worldHit, nullptr, nullptr, nullptr, nullptr, nullptr, true ) ) {
+        const float heightAboveGround = camOrigin.y - worldHit.y;
+        if ( std::isfinite( heightAboveGround ) && heightAboveGround >= -20.0f && heightAboveGround <= 3500.0f ) {
+            return XMVectorSet( camOrigin.x, worldHit.y + 95.0f, camOrigin.z, 0.0f );
         }
     }
     return camPos;
 }
 
 /** Renders a single geometry-only world cubemap face (alpha = 1 geometry, alpha = 0 transparent sky void) */
-bool D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
+bool D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky, const DirectX::XMVECTOR* originOverride ) {
     if ( face < 0 || face >= 6 || !DynamicWorldCubemap || !Context || !sky )
         return false;
 
@@ -11702,11 +11728,13 @@ bool D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky ) {
         XMVectorSet(  0.f,  1.f,  0.f, 0.f )  // -Z: Up
     };
 
-    XMVECTOR p = m_WorldCubemapCapturePending
-        ? XMLoadFloat3( &m_PendingWorldCubemapOrigin )
-        : ( m_WorldCubemapOriginInitialized
-            ? XMLoadFloat3( &m_WorldCubemapCaptureOrigin )
-            : CalculateDynamicWorldCubemapOrigin() );
+    XMVECTOR p = originOverride
+        ? *originOverride
+        : ( m_WorldCubemapCapturePending
+            ? XMLoadFloat3( &m_PendingWorldCubemapOrigin )
+            : ( m_WorldCubemapOriginInitialized
+                ? XMLoadFloat3( &m_WorldCubemapCaptureOrigin )
+                : CalculateDynamicWorldCubemapOrigin() ) );
 
     XMVECTOR lookAt = XMVectorAdd( p, c_FaceLookDirs[face] );
     XMMATRIX crView = XMMatrixLookAtLH( p, lookAt, c_FaceUpDirs[face] );
@@ -12088,7 +12116,7 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
     if ( immediateCapture ) {
         bool allFacesRendered = true;
         for ( int f = 0; f < 5; ++f ) {
-            if ( !RenderDynamicWorldCubemapFace( captureFaces[f], sky ) ) {
+            if ( !RenderDynamicWorldCubemapFace( captureFaces[f], sky, &rawOrigin ) ) {
                 allFacesRendered = false;
                 break;
             }

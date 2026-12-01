@@ -1,3 +1,16 @@
+## Build 312
+- **KCD2-inspirierte Light Shafts & atmosphärische Volumetrie (`D3D11PFX_GodRays.cpp`, `Shaders/CS_PFX_GodRayZoom.hlsl`):**
+  - Volumetrisches Raymarching sauber auf aktive CSM-Schatten gegated (`csmShadowsActive`), breiteren Sonnenhöhen-Fade (`0.58f .. 0.90f`) ergänzt und Nebelparameter kameranah verankert (`GRV_FogHeight`, `GRV_HeightFalloff`, `GRV_GlobalDensity`, `GRV_WeightZNear = 250.0f`, `GRV_WeightZFar` im Bereich `2400.0f .. 4500.0f`).
+  - `CS_PFX_GodRayZoom.hlsl` nutzt Dual-Lobe Henyey-Greenstein (`g = 0.52` / `0.84`), frontgewichtetes Raymarching, rotierendes 64-Frame-Temporal-IGN, warm-goldene Sonnenstreuung, weiche HDR-Kompression und ausgewogene Kombination (`CSCombine`).
+- **Live-Umschaltung für Surface Detail / Normalmaps (`GothicAPI.h/.cpp`, `ImGuiShim.cpp`):**
+  - Thread-sicherer `SurfacesMutex` und `ReloadSurfaceDetailMaps()` laden bzw. deaktivieren `_NORMAL`/`_FX`/`_DISP`-Detailmaps live im laufenden Spiel für residente `SurfacesByName` (F11-Menü & Grafik-Presets), ohne Diffuse-Texturen zu verwerfen.
+- **Regen-Vegetation & sonnige Ähren-/Blattspitzen (`Shaders/Include/PointLightShadows.h`, `Shaders/Include/ForwardPlusLighting.hlsl`, `Shaders/PS_DS_AtmosphericScattering.hlsl`):**
+  - Gemeinsames `PLS_ApplyRainVegetationWetness()` für Poren-Abdunklung, leichte Sättigung und kühlen Streiflicht-Schimmer auf Vegetation bei flüssigem Regen (ausgeschaltet bei Schnee und Indoor).
+  - Erweiterte `warmFoliageMask`-Erkennung für strohiges Getreide, sanfterer `wideScatter`-Durchlichtterm sowie `PLS_ApplySunlitFoliageSheen()` für warmen Tagessonnen-Glanz an besonnten Ähren- und Grasspitzen in Deferred und Forward+.
+- **Pfützen-Stabilität, Freecam-Cubemap & Post-Rain-Himmelsübergang (`D3D11GraphicsEngine.h/.cpp`, `ConstantBufferStructs.h`, `D3D11PfxRenderer.cpp`, `Shaders/PS_PFX_WetGroundSSR.hlsl`):**
+  - Pfützen-Schwellwerte und Steigungsgrenzen beruhigt (`puddleWarp` & `shorelineMicro` erhalten), rotierter 5-Tap-`RainShadowmap`-Slope-Bias gegen Eigenabschattung an schrägen Straßen, schnelle 4-Richtungs-Kontinuität ohne unnötige Normalmap-Loads sowie Actor-/Gras-Filter in `TryLoadGroundSamplePosition()`.
+  - Freecam / losgelöste Kameras (`IsDetachedWorldCubemapCamera()`, `WG_IsDetachedCamera`) verankern die Welt-Cubemap per vertikalem BVH-`TraceWorldMesh`-Strahl auf Bodenhöhe (`worldHit.y + 95.0f`), begrenzen den Overhang-Schutz sauber auf `<= 3.4 m` um den Spieler, nutzen hardware-gefilterte Cubemap-Mips und komprimieren grellen Post-Rain-Himmel sanft für ruhige Silhouetten.
+
 ## Build 311
 - **Regen/Schnee-Trennung & Outdoor-/EffectiveRain-Gating (`GothicAPI.h/.cpp`, `GSky.cpp`, `D3D11PfxRenderer.cpp`, `D3D11ShadowMap.cpp`, `D3D11Effect.cpp`, `D3D11GraphicsEngine.cpp`):**
   - `GothicAPI::IsSnowWeather()` und `GothicAPI::GetLiquidRainFXWeight()` trennen Schnee (`zTWEATHER_SNOW`) konsequent von flüssigen Regeneffekten (`OnWorldLoaded`, `GetSceneWetness`, `GSky`, `WG_RainFXWeight`, `ShouldRenderCSMShadows`).

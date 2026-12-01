@@ -37,7 +37,8 @@ cbuffer WetGroundSSRConstantBuffer : register(b0)
     float WG_CubemapCaptureRadius;
 
     float2 WG_JitterOffset;
-    float2 WG_JitterPadding;
+    float WG_IsDetachedCamera;
+    float WG_Padding0;
 };
 
 SamplerState SS_Linear : register(s0);
@@ -102,10 +103,9 @@ float3 DecodeWorldNormal(float2 uv)
     return DecodeWorldNormalPixel(UVToPixel(uv, GetViewportSize()));
 }
 
-bool EvaluateWetGroundReceiverSample(
+bool TryLoadGroundSamplePosition(
     float2 sampleUV,
     float3 centerWSPosition,
-    float3 centerWSNormal,
     out float3 sampleWSPosition)
 {
     float2 halfTexel = WG_InvResolution * 0.5f;
@@ -117,7 +117,8 @@ bool EvaluateWetGroundReceiverSample(
 
     int2 samplePixel = UVToPixel(sampleUV, GetViewportSize());
     float4 sampleMat = TX_Material.Load(int3(samplePixel, 0));
-    if (sampleMat.x < -0.5f && sampleMat.x > -2.5f) // Only reject dynamic actors (NPCs/Player), never grass (mat.x <= -2.5f) or static world
+    // Reject dynamic actors (-2.5 < mat.x < -0.5) and grass/foliage (mat.x <= -2.5) so blades never punch holes in ground puddles.
+    if (sampleMat.x < -0.5f)
     {
         sampleWSPosition = centerWSPosition;
         return false;
@@ -131,7 +132,18 @@ bool EvaluateWetGroundReceiverSample(
     }
 
     sampleWSPosition = ReconstructWorldPosition(sampleDepth, sampleUV);
-    float3 sampleWSNormal = DecodeWorldNormalPixel(samplePixel);
+    return true;
+}
+
+bool EvaluateWetGroundReceiverSample(
+    float2 sampleUV,
+    float3 centerWSPosition,
+    float3 centerWSNormal,
+    out float3 sampleWSPosition)
+{
+    if (!TryLoadGroundSamplePosition(sampleUV, centerWSPosition, sampleWSPosition))
+        return false;
+
     float3 surfaceDelta = sampleWSPosition - centerWSPosition;
     float tangentDistance = length(
         surfaceDelta - centerWSNormal * dot(surfaceDelta, centerWSNormal));
@@ -140,9 +152,9 @@ bool EvaluateWetGroundReceiverSample(
     float planeTolerance = max(
         12.0f,
         max(tangentDistance * 0.22f, cameraDistance * 0.0015f));
-    float normalAgreement = dot(centerWSNormal, sampleWSNormal);
 
-    return planeDeviation <= planeTolerance && normalAgreement >= 0.35f;
+    // Ignore G-buffer normalmap differences so bumped cobblestones remain coherent geometric planes.
+    return planeDeviation <= planeTolerance;
 }
 
 float3 CalculateGeometricWorldNormal(
@@ -202,52 +214,24 @@ float3 CalculateGeometricWorldNormal(
         geometricNormal = -geometricNormal;
 
     // If G-buffer normal disagrees because the visible surface is a downward-facing
-    // ceiling/underside viewed from below, preserve the true camera-facing geometric normal
-    // rather than falling back to an inverted upward normal.
+    // ceiling/underside viewed from below, preserve the true downward normal rather than
+    // falling back on upward normal-mapped cobblestones.
     float normalAgreement = dot(geometricNormal, centerWSNormal);
-    if (normalAgreement < 0.35f && geometricNormal.y >= 0.20f)
+    if (centerWSNormal.y < -0.10f && normalAgreement < 0.35f && geometricNormal.y >= 0.20f)
         return centerWSNormal;
 
     return geometricNormal;
 }
 
-bool EvaluatePuddleReceiverSample(
-    float2 sampleUV,
-    float3 centerWSPosition,
-    float3 centerGeometricNormal,
-    out float3 sampleWSPosition)
+float ApplyOrganicTransitionEdge(
+    float edgeWeight,
+    float centeredNoise,
+    float amplitude,
+    float lowThreshold,
+    float highThreshold)
 {
-    float2 halfTexel = WG_InvResolution * 0.5f;
-    if (any(sampleUV < halfTexel) || any(sampleUV > 1.0f - halfTexel))
-    {
-        sampleWSPosition = centerWSPosition;
-        return false;
-    }
-
-    int2 samplePixel = UVToPixel(sampleUV, GetViewportSize());
-    float4 sampleMat = TX_Material.Load(int3(samplePixel, 0));
-    if (sampleMat.x < -0.5f && sampleMat.x > -2.5f) // Only reject dynamic actors (NPCs/Player), never grass (mat.x <= -2.5f) or static world
-    {
-        sampleWSPosition = centerWSPosition;
-        return false;
-    }
-
-    float sampleDepth = TX_Depth.Load(int3(samplePixel, 0)).r;
-    if (sampleDepth <= 1e-7f)
-    {
-        sampleWSPosition = centerWSPosition;
-        return false;
-    }
-    sampleWSPosition = ReconstructWorldPosition(sampleDepth, sampleUV);
-    float3 surfaceDelta = sampleWSPosition - centerWSPosition;
-    float tangentDistance = length(
-        surfaceDelta - centerGeometricNormal * dot(surfaceDelta, centerGeometricNormal));
-    float planeDeviation = abs(dot(surfaceDelta, centerGeometricNormal));
-    float cameraDistance = length(centerWSPosition - WG_CameraPosition);
-    float planeTolerance = max(
-        8.0f,
-        max(tangentDistance * 0.18f, cameraDistance * 0.0012f));
-    return planeDeviation <= planeTolerance;
+    float transitionBand = saturate(4.0f * edgeWeight * (1.0f - edgeWeight));
+    return smoothstep(lowThreshold, highThreshold, edgeWeight + centeredNoise * amplitude * transitionBand);
 }
 float3 CalculateSmoothedWetGroundNormal(
     float2 uv,
@@ -321,8 +305,10 @@ float3 ApplyWetGroundRainHaze(float3 reflectedColor, float reflectedDepth, float
     float limitedFogAmount = min(rainFogAmount, lerp(0.48f, 0.72f, normalizedDistance));
     return lerp(reflectedColor, WG_RainFogColor, limitedFogAmount);
 }
-float GetRainExposure(float3 wsPosition)
+float GetRainExposure(float3 wsPosition, float3 wsNormal)
 {
+    if (wsNormal.y <= 0.15f)
+        return 0.0f;
     float4 shadowPosition = mul(float4(wsPosition, 1.0f), WG_RainViewProj);
     float2 shadowUV = shadowPosition.xy * float2(0.5f, -0.5f) + 0.5f;
     if (any(shadowUV < 0.0f) || any(shadowUV > 1.0f))
@@ -331,24 +317,28 @@ float GetRainExposure(float3 wsPosition)
     uint shadowHeight;
     TX_RainShadow.GetDimensions(shadowWidth, shadowHeight);
     float2 shadowTexelSize = 1.0f / max(float2(shadowWidth, shadowHeight), 1.0f);
-    float comparisonDepth = shadowPosition.z - 0.0001f;
-    float exposure = TX_RainShadow.SampleCmpLevelZero(
-        SS_Comp, shadowUV, comparisonDepth) * 0.40f;
-    exposure += TX_RainShadow.SampleCmpLevelZero(
-        SS_Comp, shadowUV + float2(shadowTexelSize.x, 0.0f), comparisonDepth) * 0.15f;
-    exposure += TX_RainShadow.SampleCmpLevelZero(
-        SS_Comp, shadowUV - float2(shadowTexelSize.x, 0.0f), comparisonDepth) * 0.15f;
-    exposure += TX_RainShadow.SampleCmpLevelZero(
-        SS_Comp, shadowUV + float2(0.0f, shadowTexelSize.y), comparisonDepth) * 0.15f;
-    exposure += TX_RainShadow.SampleCmpLevelZero(
-        SS_Comp, shadowUV - float2(0.0f, shadowTexelSize.y), comparisonDepth) * 0.15f;
+    // Scale depth bias by surface slope so offset taps (~1.32 texels = ~10.5cm) never self-shadow sloped roads.
+    float ny = saturate(wsNormal.y);
+    float slopeTan = sqrt(max(0.0f, 1.0f - ny * ny)) / max(ny, 0.35f);
+    float depthBias = 0.00018f + min(slopeTan, 1.5f) * 0.00065f;
+    float comparisonDepth = shadowPosition.z - depthBias;
+    static const float2 rainOffsets[4] =
+    {
+        float2( 1.20f,  0.55f), float2(-1.20f, -0.55f),
+        float2(-0.55f,  1.20f), float2( 0.55f, -1.20f)
+    };
+    float exposure = TX_RainShadow.SampleCmpLevelZero(SS_Comp, shadowUV, comparisonDepth) * 0.36f;
+    [unroll]
+    for (int i = 0; i < 4; ++i)
+    {
+        exposure += TX_RainShadow.SampleCmpLevelZero(
+            SS_Comp, shadowUV + rainOffsets[i] * shadowTexelSize, comparisonDepth) * 0.16f;
+    }
     return saturate(exposure);
 }
-float GetRainExposure(float3 wsPosition, float3 wsNormal)
+float GetRainExposure(float3 wsPosition)
 {
-    if (wsNormal.y <= 0.15f)
-        return 0.0f;
-    return GetRainExposure(wsPosition);
+    return GetRainExposure(wsPosition, float3(0.0f, 1.0f, 0.0f));
 }
 
 float SampleWetSSRBlockMask(float2 pixelPosition)
@@ -408,10 +398,8 @@ float CalculateRawPuddleShape(float2 worldXZ, float wetness, bool highDetail = t
     float smallNoise = PuddleValueNoise(warpedXZ * 0.00560f + float2(61.19f, 8.53f));
     float shorelineMicro = PuddleValueNoise(warpedXZ * 0.01750f + float2(23.71f, 91.13f));
     float puddleField = broadNoise * 0.14f + mediumNoise * 0.46f + smallNoise * 0.30f + shorelineMicro * 0.10f;
-    // Expand puddle footprints outward from high-peak basins rather than fading full-size patches linearly.
-    float fillProgress = saturate(wetness);
-    float threshold = 0.678f - fillProgress * 0.102f;
-    float shapeFeather = lerp(0.048f, 0.068f, fillProgress);
+    float threshold = 0.640f - saturate(wetness) * 0.035f;
+    float shapeFeather = 0.070f;
     float puddleShape = smoothstep(
         threshold - shapeFeather,
         threshold + shapeFeather,
@@ -420,12 +408,12 @@ float CalculateRawPuddleShape(float2 worldXZ, float wetness, bool highDetail = t
     [branch]
     if (!highDetail)
     {
-        float rareLargePuddle = smoothstep(0.83f - fillProgress * 0.04f, 0.985f, broadNoise) * 0.20f;
+        float rareLargePuddle = smoothstep(0.82f, 0.985f, broadNoise) * 0.20f;
         return saturate(puddleShape * 0.76f + rareLargePuddle * (1.0f - puddleShape * 0.76f));
     }
 
     float breakupNoise = PuddleValueNoise(warpedXZ * 0.01450f + float2(93.41f, 27.19f));
-    float puddleBreakup = smoothstep(0.18f, 0.80f, breakupNoise);
+    float puddleBreakup = smoothstep(0.16f, 0.80f, breakupNoise);
     float separatedPuddles = puddleShape * lerp(0.24f, 1.0f, puddleBreakup);
 
     float fillMediumNoise = PuddleValueNoise(
@@ -435,17 +423,17 @@ float CalculateRawPuddleShape(float2 worldXZ, float wetness, bool highDetail = t
     float fillBreakupNoise = PuddleValueNoise(
         warpedXZ * 0.01260f + float2(43.13f, 317.29f));
     float fillField = fillMediumNoise * 0.56f + fillShapeNoise * 0.34f + shorelineMicro * 0.10f;
-    float fillThreshold = 0.690f - fillProgress * 0.095f;
+    float fillThreshold = 0.655f - saturate(wetness) * 0.025f;
     float fillPuddle = smoothstep(
-        fillThreshold - 0.050f,
-        fillThreshold + 0.070f,
+        fillThreshold - 0.060f,
+        fillThreshold + 0.075f,
         fillField);
     float fillBreakup = smoothstep(0.22f, 0.78f, fillBreakupNoise);
     fillPuddle *= lerp(0.28f, 0.82f, fillBreakup);
     float emptyAreaWeight = 1.0f - smoothstep(0.16f, 0.52f, separatedPuddles);
     float distributedFill = fillPuddle * emptyAreaWeight * 0.72f;
 
-    float rareLargePuddle = smoothstep(0.83f - fillProgress * 0.04f, 0.985f, broadNoise) * 0.20f;
+    float rareLargePuddle = smoothstep(0.82f, 0.985f, broadNoise) * 0.20f;
     float combinedPuddles = separatedPuddles + distributedFill * (1.0f - separatedPuddles);
     return saturate(combinedPuddles + rareLargePuddle * (1.0f - combinedPuddles));
 }
@@ -461,10 +449,10 @@ float CalculatePuddleMask(float3 wsPosition, float wsNormalY, float wetness)
     float centerShape = CalculateRawPuddleShape(worldXZ, wetness, true);
 
     float compactShape = smoothstep(0.090f, 0.590f, saturate(centerShape));
-    float slopeFeather = lerp(0.024f, 0.042f, saturate(cameraDistance / 3500.0f));
+    float slopeFeather = lerp(0.012f, 0.022f, saturate(cameraDistance / 3500.0f));
     float puddleFlatness = smoothstep(
-        0.885f - slopeFeather,
-        0.992f + slopeFeather,
+        0.952f - slopeFeather,
+        0.992f,
         wsNormalY);
     float softSlopeFade = puddleFlatness * puddleFlatness * (3.0f - 2.0f * puddleFlatness);
     return saturate(compactShape * softSlopeFade * puddleDistanceFade);
@@ -551,7 +539,7 @@ void CalculatePuddleSurfaceContinuity(
         float2(0.0f, -1.0f)
     };
 
-    float slopeEligibility = smoothstep(0.88f, 0.985f, geometricNormal.y);
+    float slopeEligibility = smoothstep(0.952f, 0.992f, geometricNormal.y);
     float supportSum = 1.0f;
     float supportValiditySum = 1.0f;
     float eligibilitySum = slopeEligibility * 2.0f;
@@ -561,10 +549,9 @@ void CalculatePuddleSurfaceContinuity(
     for (int sampleIndex = 0; sampleIndex < 4; ++sampleIndex)
     {
         float3 sampleWSPosition = wsPosition;
-        if (!EvaluatePuddleReceiverSample(
+        if (!TryLoadGroundSamplePosition(
             uv + directions[sampleIndex] * sampleOffset,
             wsPosition,
-            geometricNormal,
             sampleWSPosition))
         {
             continue;
@@ -574,6 +561,11 @@ void CalculatePuddleSurfaceContinuity(
         float tangentDistance = length(
             surfaceDelta - geometricNormal * dot(surfaceDelta, geometricNormal));
         float planeDeviation = abs(dot(surfaceDelta, geometricNormal));
+        float planeTolerance = max(
+            8.0f,
+            max(tangentDistance * 0.18f, cameraDistance * 0.0012f));
+        if (planeDeviation > planeTolerance)
+            continue;
 
         float supportTolerance = max(8.0f, tangentDistance * 0.18f);
         supportSum += 1.0f - smoothstep(
@@ -744,13 +736,14 @@ float3 SamplePuddleWorldCubemap(float3 rayDirection, float3 wsPosition)
 
     float rainWeight = saturate(WG_RainFXWeight);
 
-    // 5-tap cone on Mip 0 of 128x128 geometry cube + live sky cube composition.
+    // 5-tap filtered sample on mip-smoothed 128x128 geometry cube + live sky cube composition.
     // TX_ReflectionCube stores premultiplied geometry (rgb * alpha, alpha) over (0,0,0,0) sky void,
     // so unpremultiplying the weighted sum eliminates dark bilinear/mip fringes at geometry silhouettes.
     float3 upAxis = abs(cubeRayDir.y) < 0.99f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
     float3 cubeTangent = normalize(cross(upAxis, cubeRayDir));
     float3 cubeBitangent = cross(cubeRayDir, cubeTangent);
-    float blurSpread = lerp(0.024f, 0.010f, rainWeight);
+    float blurSpread = lerp(0.015f, 0.008f, rainWeight);
+    float geomMipLevel = lerp(0.95f, 0.40f, rainWeight);
 
     float3 sampleDirs[5] = {
         cubeRayDir,
@@ -761,26 +754,44 @@ float3 SamplePuddleWorldCubemap(float3 rayDirection, float3 wsPosition)
     };
     static const float sampleWeights[5] = { 0.36f, 0.16f, 0.16f, 0.16f, 0.16f };
 
+    float puddleOriginDist = length(P_rel);
+    float hitOriginDist = length(P_rel + rayDirection * tHit);
+    bool allowOverhangFilter = (WG_IsDetachedCamera < 0.5f) && (puddleOriginDist > 180.0f);
     float3 geomPremulSum = 0.0f;
     float geomAlphaSum = 0.0f;
+    float validWeightSum = 0.0f;
     [unroll]
     for (int i = 0; i < 5; ++i)
     {
-        float4 geomSample = TX_ReflectionCube.SampleLevel(SS_Cube, sampleDirs[i], 0.0f);
+        if (allowOverhangFilter)
+        {
+            float geomDist = TX_WorldDistCube.SampleLevel(SS_CubePoint, sampleDirs[i], 0.0f).r;
+            // Skip close overhang geometry (<3.4m) directly around the player over outside puddles.
+            if (geomDist > 1.0f && geomDist < min(puddleOriginDist - 25.0f, 340.0f) && geomDist < hitOriginDist * 0.55f)
+                continue;
+        }
+
+        float4 geomSample = TX_ReflectionCube.SampleLevel(SS_Cube, sampleDirs[i], geomMipLevel);
         float sampleAlpha = saturate(geomSample.a);
         geomPremulSum += max(geomSample.rgb, 0.0f) * sampleWeights[i];
         geomAlphaSum += sampleAlpha * sampleWeights[i];
+        validWeightSum += sampleWeights[i];
     }
 
     float3 geomColor = geomAlphaSum > 1e-4f ? (geomPremulSum / geomAlphaSum) : 0.0f;
-    float geomCoverage = smoothstep(0.0f, 0.65f, geomAlphaSum);
+    float normalizedGeomAlpha = validWeightSum > 1e-4f ? (geomAlphaSum / validWeightSum) : 0.0f;
+    float geomCoverage = smoothstep(0.04f, 0.78f, normalizedGeomAlpha);
 
-    float skyMipLevel = lerp(1.25f, 0.35f, rainWeight);
+    float skyMipLevel = lerp(1.15f, 0.35f, rainWeight);
     float3 skyCubeColor = max(TX_SkyCube.SampleLevel(SS_Cube, cubeRayDir, skyMipLevel).rgb, 0.0f);
 
-    // Attenuate bright upper-hemisphere sky glare while keeping geometry silhouettes crisp.
-    float skyHemisphere = smoothstep(0.05f, 0.40f, cubeRayDir.y);
-    float skyDimming = lerp(1.0f, 0.65f, skyHemisphere);
+    // Compress intense post-rain blue sky luminance and smoothly attenuate from horizon upward
+    // so crisp sky stays naturally blue without jarring high-contrast seams at geometry edges.
+    float skyLuma = dot(skyCubeColor, float3(0.2126f, 0.7152f, 0.0722f));
+    skyCubeColor *= rcp(1.0f + max(0.0f, skyLuma - 0.52f) * 0.52f);
+
+    float skyHemisphere = smoothstep(0.0f, 0.35f, cubeRayDir.y);
+    float skyDimming = lerp(lerp(0.90f, 0.96f, rainWeight), lerp(0.58f, 0.66f, rainWeight), skyHemisphere);
     float3 rawCubeReflection = lerp(skyCubeColor * skyDimming, geomColor, geomCoverage);
 
     // Water turbidity & ground mist veil:
@@ -1067,6 +1078,7 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
 
     float3 puddleGeometricWSNormal = geometricWSNormal;
     float puddleGeometryValidity = step(0.35f, geometricWSNormal.y);
+    float puddleEdgeNoise = 0.0f;
     float puddleMask = 0.0f;
     [branch]
     if (pixelCameraDist < 3500.0f && WG_ProceduralPuddlesStrength > 0.001f && puddleAccumulation > 0.001f)
@@ -1084,6 +1096,7 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
                 pixelCameraDist,
                 puddleSurfaceSupport,
                 puddleBoundaryMask);
+            puddleEdgeNoise = PuddleValueNoise(wsPosition.xz * 0.0185f + float2(19.3f, 67.1f)) - 0.5f;
             float puddleSupportFade = lerp(0.82f, 1.0f, smoothstep(0.05f, 0.95f, puddleSurfaceSupport));
             puddleMask = saturate(rawPuddleMask
                 * puddleSupportFade
@@ -1093,10 +1106,11 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
         }
     }
 
-    float puddleRainExposure = smoothstep(0.10f, 0.72f, rainExposure);
-    float puddleCoreOpacity = smoothstep(0.01f, 0.42f, puddleAccumulation);
+    float puddleRainExposure = (puddleMask > 0.001f)
+        ? ApplyOrganicTransitionEdge(rainExposure, puddleEdgeNoise, 0.36f, 0.16f, 0.80f)
+        : 0.0f;
     float puddleWetMask = saturate(
-        puddleCoreOpacity * wetSSRVisibility * puddleMask * puddleRainExposure * 1.12f);
+        puddleAccumulation * wetSSRVisibility * puddleMask * puddleRainExposure * 1.12f);
     float wetMask = saturate(materialWetMask + puddleWetMask * (1.0f - materialWetMask));
     float rainAmount = saturate(WG_RainFXWeight);
     float rainImpactDistFade = 1.0f - smoothstep(1500.0f, 3000.0f, pixelCameraDist);
@@ -1138,9 +1152,9 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     float3 viewRay = normalize(wsPosition - WG_CameraPosition);
     float puddleTransitionMask = smoothstep(0.002f, 0.42f, puddleWetMask);
     float puddleInteriorMask = smoothstep(0.12f, 0.88f, puddleWetMask);
-    float slopeWaterFeather = lerp(0.018f, 0.036f, saturate(pixelCameraDist / 3500.0f));
+    float slopeWaterFeather = lerp(0.012f, 0.022f, saturate(pixelCameraDist / 3500.0f));
     float slopeWaterFade = smoothstep(
-        0.955f - slopeWaterFeather, 0.992f + slopeWaterFeather, puddleGeometricWSNormal.y)
+        0.950f - slopeWaterFeather, 0.992f, puddleGeometricWSNormal.y)
         * puddleGeometryValidity;
     slopeWaterFade = slopeWaterFade * slopeWaterFade * (3.0f - 2.0f * slopeWaterFade);
     float puddleWaterMask = puddleTransitionMask * slopeWaterFade;
@@ -1178,7 +1192,7 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     float2 rainNormalDistortion = rippleDistortion * ringNormalStrength * (1.0f + ringShapeStrength);
 
     float3 puddlePlaneNormal = normalize(
-        lerp(puddleGeometricWSNormal, float3(0.0f, 1.0f, 0.0f), 0.78f));
+        lerp(puddleGeometricWSNormal, float3(0.0f, 1.0f, 0.0f), 0.93f));
 
     // Subtle organic surface tension micro-undulation after rainfall ends:
     float postRainWaveTime = animationTime * 0.45f;

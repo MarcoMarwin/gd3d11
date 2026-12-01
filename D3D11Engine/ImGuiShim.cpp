@@ -948,6 +948,9 @@ void ApplyGraphicsPresets( GothicRendererSettings& s, bool applyRuntimeUpdates =
         return;
     }
 
+    const int prevTextureMaxSize = s.textureMaxSize;
+    const bool prevAllowNormalmaps = s.AllowNormalmaps;
+
     // Presets own the quality controls displayed below the menu separator and
     // are the reset source for all Advanced overrides.
     s.EnableGodRays = true;
@@ -1044,8 +1047,15 @@ void ApplyGraphicsPresets( GothicRendererSettings& s, bool applyRuntimeUpdates =
         s.AOStrength = 0.0f;
     }
 
+    s.EnableParallaxOcclusionMapping = s.AllowNormalmaps;
+
     if ( applyRuntimeUpdates ) {
-        Engine::GAPI->UpdateTextureMaxSize();
+        if ( s.textureMaxSize != prevTextureMaxSize ) {
+            Engine::GAPI->UpdateTextureMaxSize();
+        }
+        if ( s.AllowNormalmaps && (!prevAllowNormalmaps || s.textureMaxSize != prevTextureMaxSize) ) {
+            Engine::GAPI->ReloadSurfaceDetailMaps();
+        }
     }
 }
 
@@ -2219,7 +2229,9 @@ void ImGuiShim::RenderSettingsWindow()
             ImText( Tr( "Surface Detail", u8"Oberfl\u00E4chendetail", u8"Detale powierzchni", u8"\u0420\u0435\u043B\u044C\u0435\u0444 \u043F\u043E\u0432\u0435\u0440\u0445\u043D\u043E\u0441\u0442\u0435\u0439" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
             if ( MenuCheckbox( "##Enable Surface Detail", &settings.AllowNormalmaps ) ) {
                 settings.EnableParallaxOcclusionMapping = settings.AllowNormalmaps;
-                Engine::GAPI->UpdateTextureMaxSize();
+                if ( settings.AllowNormalmaps ) {
+                    Engine::GAPI->ReloadSurfaceDetailMaps();
+                }
             }
             ImGui::SetItemTooltip( "%s", Tr(
                 "Adds fine surface relief and depth.",

@@ -295,6 +295,16 @@ float3 FP_ComputeSunLighting(
     float fresnel = pow( 1.0f - saturate( dot( normal, V ) ), 10.0f );
     litPixel += lerp( fresnel * litPixel * 0.5f, 0.0f, baselineSun );
 
+    float3 wsNormalRain = normalize( mul( float4( normal, 0.0f ), SQ_InvView ).xyz );
+    litPixel = PLS_ApplySunlitFoliageSheen(
+        litPixel, diffuseColor, normal, V, wsNormalRain, lightColor.rgb,
+        shadow, vegetationBacklitMask, vertLighting,
+        AC_LightPos.y, AC_SunVisibility, GetRainSkyVisibility(),
+        AC_SSSIntensity, moonLightActive );
+    litPixel = PLS_ApplyRainVegetationWetness(
+        litPixel, normal, V, wsNormalRain, materialBacklitMask,
+        AC_RainFXWeight, AC_LightPos.y, saturate( vertLighting * 1.4f ) );
+
     return litPixel;
 }
 

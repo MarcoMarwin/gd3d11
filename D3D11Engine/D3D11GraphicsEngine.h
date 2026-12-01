@@ -562,9 +562,10 @@ public:
     float m_LastWorldCubemapSunY = -2.0f;
     float m_LastWorldCubemapRain = -1.0f;
     DirectX::XMFLOAT3 GetDynamicWorldCubemapCaptureOrigin() const;
+    bool IsDetachedWorldCubemapCamera() const;
     void CreateDynamicWorldCubemapResources();
     void RenderDynamicWorldCubemap();
-    bool RenderDynamicWorldCubemapFace( int face, GSky* sky );
+    bool RenderDynamicWorldCubemapFace( int face, GSky* sky, const DirectX::XMVECTOR* originOverride = nullptr );
     bool AreRainPuddlesActive() const;
 private:
     struct FrameGeometryCache;

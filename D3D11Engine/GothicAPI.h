@@ -2,6 +2,7 @@
 
 #include "pch.h"
 #include <atomic>
+#include <mutex>
 #include "AlignedAllocator.h"
 #include "Frustum.h"
 #include "GothicGraphicsState.h"
@@ -686,6 +687,9 @@ public:
     /** Removes a surface */
     void RemoveSurface( MyDirectDrawSurface7* surface );
 
+    /** Loads missing normal/FX/displacement maps for already resident surfaces when Surface Detail is enabled live. */
+    void ReloadSurfaceDetailMaps();
+
     /** Returns a texture from the given surface */
     zCTexture* GetTextureBySurface( MyDirectDrawSurface7* surface );
 
@@ -1007,6 +1011,7 @@ private:
 
     /** Map of textures */
     gtl::flat_hash_map<std::string, MyDirectDrawSurface7*> SurfacesByName;
+    mutable std::mutex SurfacesMutex;
 
     /** Pre-resolved particle texture pairs used while dynamic particle darkening is active. */
     std::array<MyDirectDrawSurface7*, 4> ParticleDarkSurfaces{};

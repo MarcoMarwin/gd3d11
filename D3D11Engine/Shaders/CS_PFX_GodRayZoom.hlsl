@@ -216,12 +216,12 @@ void CSCombine( uint3 DTid : SV_DispatchThreadID )
         volumetric = foundCompatible > 0.5f ? bestVolumetric : 0.0f;
     }
     float3 radialContribution = max( TX_RadialGodRays.SampleLevel( SS_CombineClamp, fullUV, 0 ).rgb, 0.0f );
-    const float volumetricContributionStrength = 0.35f;
+    const float volumetricContributionStrength = 0.62f;
     // 2D radial zoom blur is a screen-space sky effect with no 3D shadow occlusion.
     // It must strictly apply ONLY to the sky (fullSky > 0.5f).
     // Solid geometry receives exclusively 3D shadow-mapped volumetric scattering.
     OutputTexture[DTid.xy] = float4(
-        volumetric * volumetricContributionStrength + radialContribution * fullSky,
+        volumetric * volumetricContributionStrength + radialContribution * fullSky * 0.72f,
         1.0f );
 }
 #elif VOLUMETRIC_GODRAYS
@@ -267,7 +267,15 @@ RWTexture2D<float4> OutputTexture : register( u0 );
 
 float GRV_Noise( uint2 p )
 {
-    return frac( 52.9829189f * frac( dot( float2( p ) + GRV_FrameIndex, float2( 0.06711056f, 0.00583715f ) ) ) );
+    float2 temporalCoord = float2( p ) + float( GRV_FrameIndex & 63u ) * 5.588238f;
+    return frac( 52.9829189f * frac( dot( temporalCoord, float2( 0.06711056f, 0.00583715f ) ) ) );
+}
+
+float GRV_HenyeyGreenstein( float cosTheta, float g )
+{
+    float g2 = g * g;
+    float denom = max( 1.0f + g2 - 2.0f * g * cosTheta, 0.001f );
+    return (1.0f - g2) / (4.0f * 3.14159265f * pow( denom, 1.5f ));
 }
 
 float GRV_Density( float3 worldPos, float distanceToCamera, float fogHeight, float falloff, float density, float nearDistance, float farDistance )
@@ -314,12 +322,14 @@ void CSVolumetric( uint3 DTid : SV_DispatchThreadID )
     // scaling up to the full 64 steps for open landscapes (>= 60m) and sky.
     float distanceFactor = saturate( (viewDistance - 800.0f) / 5200.0f );
     uint sampleCount = (uint)clamp( round( lerp( 16.0f, 64.0f, distanceFactor ) ), 16.0f, 64.0f );
-    float stepLength = viewDistance / max( float( sampleCount ), 1.0f );
     float jitter = GRV_Noise( DTid.xy );
     float transmittance = 1.0f;
     float scattering = 0.0f;
-    float cosTheta = saturate( dot( viewDirectionWS, normalize( GRV_LightDirectionWS ) ) );
-    float phase = pow( cosTheta, 10.0f );
+    float cosTheta = dot( viewDirectionWS, normalize( GRV_LightDirectionWS ) );
+    // Dual-lobe Mie scattering: broad warm valley air veil off-axis + crisp directional sun shafts through foliage.
+    float broadPhase = GRV_HenyeyGreenstein( cosTheta, 0.52f ) * 2.15f;
+    float shaftPhase = GRV_HenyeyGreenstein( cosTheta, 0.84f ) * 0.20f;
+    float phase = broadPhase * 0.38f + shaftPhase * 0.62f;
     float cloudTransmission = 1.0f;
     uint cloudWidth;
     uint cloudHeight;
@@ -329,15 +339,21 @@ void CSVolumetric( uint3 DTid : SV_DispatchThreadID )
         float cloudAlpha = saturate( TX_LowClouds.SampleLevel( SS_Clamp, uv, 0 ).a );
         cloudTransmission = 1.0f - smoothstep( 0.03f, 0.62f, cloudAlpha );
     }
+    float invSampleCount = rcp( max( float( sampleCount ), 1.0f ) );
+    float tPrev = 0.0f;
     [loop]
     for ( uint sampleIndex = 0; sampleIndex < sampleCount; ++sampleIndex )
     {
-        float distanceToCamera = (sampleIndex + 0.15f + jitter * 0.70f) * stepLength;
+        float s1 = float( sampleIndex + 1 ) * invSampleCount;
+        float tCurr = (s1 * sqrt( s1 )) * viewDistance;
+        float localStepLength = max( tCurr - tPrev, 1.0f );
+        float distanceToCamera = lerp( tPrev, tCurr, 0.20f + jitter * 0.65f );
+        tPrev = tCurr;
         float3 worldPosition = GRV_CameraPosition + viewDirectionWS * distanceToCamera;
         float worldDensity = GRV_Density( worldPosition, distanceToCamera, GRV_FogHeight, GRV_HeightFalloff, GRV_GlobalDensity, GRV_WeightZNear, GRV_WeightZFar );
         float rainDensity = GRV_Density( worldPosition, distanceToCamera, GRV_RainFogHeight, GRV_RainHeightFalloff, GRV_RainGlobalDensity, GRV_RainWeightZNear, GRV_RainWeightZFar );
         float mediumDensity = lerp( worldDensity, rainDensity, saturate( GRV_RainWeight ) );
-        float extinction = mediumDensity * stepLength;
+        float extinction = mediumDensity * localStepLength;
         float sampleTransmittance = exp( -extinction );
         float visibility = GRV_ShadowVisibility( worldPosition );
         scattering += transmittance * (1.0f - sampleTransmittance) * visibility;
@@ -346,10 +362,13 @@ void CSVolumetric( uint3 DTid : SV_DispatchThreadID )
             break;
     }
     float3 lightColor = max( GRV_LightColor.rgb, 0.0f );
+    float daylightElev = saturate( (GRV_LightDirectionWS.y - 0.05f) / 0.35f );
+    float3 goldenWarmTint = lerp( float3( 1.06f, 0.90f, 0.70f ), float3( 1.00f, 0.96f, 0.90f ), daylightElev );
     // Smoothly fade volumetric godrays to 0 before the engine's hard cutoff at sunset (19:00) and sunrise (06:00)
     float horizonFade = saturate( GRV_LightDirectionWS.y / 0.08f );
     horizonFade = horizonFade * horizonFade * (3.0f - 2.0f * horizonFade);
-    float3 result = scattering * lightColor * phase * GRV_SunVisibility * cloudTransmission * GRV_Strength * horizonFade;
+    float3 result = scattering * lightColor * goldenWarmTint * phase * GRV_SunVisibility * cloudTransmission * GRV_Strength * horizonFade;
+    result *= rcp( 1.0f + result * 0.40f );
     OutputTexture[DTid.xy] = float4( result, 1.0f );
 }
 #else

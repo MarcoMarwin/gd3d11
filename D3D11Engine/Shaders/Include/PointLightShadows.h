@@ -54,10 +54,10 @@ float PLS_ComputeBacklitVegetationMask(
     float greenDominanceMask = saturate( (diffuseColor.g - max(diffuseColor.r, diffuseColor.b)) * 1.8f + 0.10f );
     // Include golden/straw wheat and warm dry foliage (high R & G, low B) while excluding stone, bark, and red surfaces.
     float warmYellowFloor = min( diffuseColor.r, diffuseColor.g );
-    float blueSuppression = saturate( (warmYellowFloor - diffuseColor.b * 1.15f) * 2.2f );
-    float greenToRedRatio = smoothstep( 0.55f, 0.80f, diffuseColor.g / max( diffuseColor.r, 0.05f ) );
-    float strawBrightness = smoothstep( 0.16f, 0.42f, warmYellowFloor );
-    float warmFoliageMask = blueSuppression * greenToRedRatio * strawBrightness * 0.82f;
+    float blueSuppression = saturate( (warmYellowFloor - diffuseColor.b * 1.04f) * 3.4f );
+    float greenToRedRatio = smoothstep( 0.52f, 0.76f, diffuseColor.g / max( diffuseColor.r, 0.05f ) );
+    float strawBrightness = smoothstep( 0.14f, 0.34f, warmYellowFloor );
+    float warmFoliageMask = blueSuppression * greenToRedRatio * strawBrightness * 0.95f;
     return alphaTestedMaterial * (1.0f - saturate(twoSidedBacklitMaterial))
         * max( max(greenLeafMask, greenDominanceMask), warmFoliageMask );
 }
@@ -90,13 +90,88 @@ float PLS_ComputeBacklitTransmissionWeight(
     float back = saturate( dot( lightDirVS, -normalVS ) );
     float rim = pow( 1.0f - saturate( abs( dot( normalVS, viewDirVS ) ) ), 2.0f );
     float viewBacklight = saturate( dot( lightDirVS, -viewDirVS ) );
-    float vegetationCore = pow( viewBacklight, 2.25f ) * lerp( 0.55f, 1.0f, max( back, rim * 0.75f ) );
+    float wideScatter = pow( saturate( dot( lightDirVS, -viewDirVS ) * 0.5f + 0.5f ), 2.0f );
+    float vegetationCore = pow( viewBacklight, 2.25f ) * lerp( 0.55f, 1.0f, max( back, rim * 0.75f ) )
+        + rim * saturate( 0.28f + 0.72f * back ) * wideScatter * 0.24f;
     float exceptionCore = back * lerp( 0.22f, 0.72f, rim )
         + pow( viewBacklight, 2.5f ) * lerp( 0.25f, 0.80f, rim ) * 0.42f;
     float materialCore = vegetationCore * saturate(vegetationBacklitMask)
         + exceptionCore * saturate(twoSidedBacklitMaterial);
     return saturate(materialCore * saturate(shadowGate) * saturate(sssEnabled) * saturate(sssIntensity) * lightScale);
 }
+
+// Adds a subtle sunlit golden tip and grazing sheen on daytime foliage (wheat ears, grass tips, leaves).
+float3 PLS_ApplySunlitFoliageSheen(
+    float3 litPixel,
+    float3 diffuseColor,
+    float3 viewNormal,
+    float3 viewDir,
+    float3 wsNormal,
+    float3 lightColor,
+    float shadow,
+    float vegetationMask,
+    float vertLighting,
+    float sunHeight,
+    float sunVisibility,
+    float rainSkyVisibility,
+    float sssIntensity,
+    bool moonLightActive )
+{
+    if ( moonLightActive || vegetationMask <= 0.001f )
+        return litPixel;
+
+    float daylightWeight = saturate( (sunHeight - 0.04f) * 3.2f ) * saturate( sunVisibility ) * saturate( rainSkyVisibility );
+    if ( daylightWeight <= 0.001f )
+        return litPixel;
+
+    float bladeLuma = dot( diffuseColor, float3( 0.30f, 0.55f, 0.15f ) );
+    float tipExposure = smoothstep( 0.18f, 0.50f, bladeLuma ) * saturate( vertLighting * 1.45f );
+    float shadowGate = smoothstep( 0.08f, 0.85f, shadow );
+    float grazing = pow( 1.0f - saturate( abs( dot( viewNormal, viewDir ) ) ), 2.5f );
+    float upwardBias = saturate( wsNormal.y * 0.45f + 0.55f );
+    float intensityScale = clamp( sssIntensity, 0.50f, 1.35f );
+
+    float3 warmTipTint = lightColor * float3( 1.08f, 0.95f, 0.76f );
+    float sheenStrength = saturate( vegetationMask ) * daylightWeight * shadowGate * tipExposure
+        * (0.055f + grazing * 0.145f) * upwardBias * intensityScale;
+
+    return litPixel + diffuseColor * warmTipTint * sheenStrength;
+}
+
+float3 PLS_ApplyRainVegetationWetness(
+    float3 litColor,
+    float3 viewNormal,
+    float3 viewDir,
+    float3 wsNormal,
+    float vegetationMask,
+    float rainWeight,
+    float lightPosY,
+    float skyExposure )
+{
+    float rainStrength = smoothstep( 0.04f, 0.75f, saturate( rainWeight ) );
+    float vegWet = saturate( vegetationMask ) * rainStrength;
+    if ( vegWet <= 0.001f )
+        return litColor;
+
+    // Porosity darkening & slight saturation boost keep bright grass cohesive with soaked earth.
+    float luma = dot( litColor, float3( 0.2126f, 0.7152f, 0.0722f ) );
+    float daylightWeight = saturate( (lightPosY + 0.08f) * 3.5f );
+    float darkenAmount = lerp( 0.08f, 0.18f, daylightWeight ) * vegWet;
+    float3 wetColor = lerp( float3( luma, luma, luma ), litColor, 1.0f + vegWet * 0.14f );
+    wetColor *= lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.94f, 1.0f, 1.04f ), vegWet * 0.45f );
+    wetColor *= (1.0f - darkenAmount);
+
+    // Subtle cool overcast sky sheen at grazing blade angles, strictly attenuated at night and in deep cover.
+    float grazing = 1.0f - saturate( abs( dot( viewNormal, viewDir ) ) );
+    float wetFresnel = grazing * grazing * grazing;
+    float skyFacing = saturate( wsNormal.y * 0.45f + 0.55f );
+    float3 rainSkyTint = float3( 0.46f, 0.52f, 0.60f );
+    float sheenIntensity = 0.075f * daylightWeight * skyFacing * saturate( skyExposure ) * vegWet;
+    wetColor += rainSkyTint * (wetFresnel * sheenIntensity);
+
+    return wetColor;
+}
+
 float PLS_ComputePointLightNdl(
     float3 lightDirVS,
     float3 normalVS,

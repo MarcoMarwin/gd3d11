@@ -471,7 +471,8 @@ struct WetGroundSSRConstantBuffer {
     float WG_CubemapCaptureRadius;
 
     DirectX::XMFLOAT2 WG_JitterOffset;
-    DirectX::XMFLOAT2 WG_JitterPadding;
+    float WG_IsDetachedCamera;
+    float WG_Padding0;
 };
 
 static_assert( sizeof(WetGroundSSRConstantBuffer) == 320, "WetGroundSSRConstantBuffer must be exactly 320 bytes" );

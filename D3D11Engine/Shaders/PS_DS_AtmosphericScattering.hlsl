@@ -268,6 +268,16 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
 	float fresnel = f8*f2;
     litPixel += lerp(fresnel * litPixel * 0.5f, 0.0f, sun);
 
+	float3 wsNormalRain = normalize(mul(float4(normal, 0.0f), SQ_InvView).xyz);
+	litPixel = PLS_ApplySunlitFoliageSheen(
+		litPixel, diffuse.rgb, normal, V, wsNormalRain, lightColor.rgb,
+		shadow, vegetationMask, vertLighting,
+		AC_LightPos.y, AC_SunVisibility, GetRainSkyVisibility(),
+		AC_SSSIntensity, moonLightActive);
+	litPixel = PLS_ApplyRainVegetationWetness(
+		litPixel, normal, V, wsNormalRain, vegetationReceiverMask,
+		AC_RainFXWeight, AC_LightPos.y, saturate(vertLighting * 1.4f));
+
 	// Atmospheric scattering affects reflected surface lighting, not light
 	// emitted by the lamp itself.
 	litPixel = ApplyAtmosphericScatteringGround(wsPosition, litPixel.rgb);
