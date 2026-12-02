@@ -1,6 +1,6 @@
 ## Build 317
-- **Korrekturpush für Build 317 (Auflösungswechsel & AO-Geisterschatten) (`D3D11GraphicsEngine.cpp`):**
-  - `SetDefaultStates(true)` nach `ClearState()` in `OnResize` ergänzt und `OnBeginFrame()` bei fehlgeschlagenem Resize/fehlenden Kernpuffern sauber abgesichert.
+- **Korrekturpush für Build 317 (Auflösungswechsel & AO-Geisterschatten) (`D3D11GraphicsEngine.h/.cpp`, `Logging.h/.cpp`):**
+  - `SetDefaultStates(true)` nach `ClearState()` in `OnResize` ergänzt, `OnBeginFrame()` bei fehlgeschlagenem Resize/fehlenden Kernpuffern sauber abgesichert sowie synchrone `FlushSync()`-Checkpoints für Laufzeit-Resizes (`SyncGothicResolutionState`/`OnResize`) zur Diagnose des `Gothic2.exe`-Absturzes ergänzt.
   - `XeGTAO` in `D3D11GraphicsEngine::OnStartWorldRendering` auf den aktuellen Tiefenpuffer (`GetDepthBuffer()`) statt `GetDepthBufferCopy()` umgestellt, um 1-Frame-verzögerte AO-Geisterschatten beim Kameradrehen zu beheben.
 - **Korrekturpush für Build 316 (`Release_G1_12f`) (`GothicGraphicsState.h`, `BspPortalCuller.cpp`, `D3D11GraphicsEngineBase.cpp`, `D3D11GraphicsEngine.cpp`, `D3D11PfxRenderer.cpp`, `D3D11ForwardPlusRenderer.cpp`, `GothicAPI.cpp`, `Toolbox.h/.cpp`):**
   - Doppelte `ThreadedShadowCulling`-Deklaration in `GothicGraphicsState.h` entfernt (`C2086`), `plane.Normal` in `BspPortalCuller.cpp` direkt als `XMFLOAT3` übernommen (`C2039`), `#include "D3D11PipelineStateCache.h"` explizit ergänzt (`C2653`/`C3861`), `context.Get()` in `D3D11PfxRenderer.cpp` und `D3D11ForwardPlusRenderer.cpp` übergeben (`C2664`) sowie `Toolbox::ComputePointAABBDistanceSq` in `Toolbox.h/.cpp` nachgezogen.

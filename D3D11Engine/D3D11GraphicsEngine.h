@@ -93,7 +93,7 @@ public:
     int GetWindowMode();
 
     /** Syncs Gothic's logical view/camera state to the real game resolution. */
-    void SyncGothicResolutionState( bool refreshCamera );
+    void SyncGothicResolutionState( bool refreshCamera, bool traceSteps = false );
 
     XRESULT RecreateBuffers();
     /** Called on window resize/resolution change */

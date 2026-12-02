@@ -341,6 +341,10 @@ namespace Logging {
         state.Wake.notify_one();
     }
 
+    void FlushSync() {
+        FlushOnce( Get() );
+    }
+
     void Shutdown() {
         State& state = Get();
 

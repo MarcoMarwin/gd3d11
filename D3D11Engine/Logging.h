@@ -79,6 +79,9 @@ namespace Logging {
     /** Asks the worker to write out what is queued; returns without waiting for it. */
     void Flush();
 
+    /** Synchronously drains the active log queue to disk on the calling thread. */
+    void FlushSync();
+
     /** Final synchronous drain. Safe to call from DllMain: it never waits on the worker thread. */
     void Shutdown();
 

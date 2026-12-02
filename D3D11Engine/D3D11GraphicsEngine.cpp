@@ -2091,20 +2091,32 @@ int D3D11GraphicsEngine::GetWindowMode() {
         : WINDOW_MODE_WINDOWED;
 }
 
-void D3D11GraphicsEngine::SyncGothicResolutionState( bool refreshCamera ) {
+static void LogResizeCheckpoint( const char* step, const INT2& res, bool trace ) {
+    if ( !trace ) {
+        return;
+    }
+    LogInfo() << "ResizeCheckpoint: " << step << " (" << res.x << "x" << res.y << ")";
+    Logging::FlushSync();
+}
+
+void D3D11GraphicsEngine::SyncGothicResolutionState( bool refreshCamera, bool traceSteps ) {
     const INT2 realResolution = GetBackbufferResolution();
     if ( realResolution.x <= 0 || realResolution.y <= 0 ) {
         return;
     }
 
+    LogResizeCheckpoint( "SyncGothic::BeforeSetWindowMode", realResolution, traceSteps );
     zCView::SetWindowMode( realResolution.x, realResolution.y, 32 );
+    LogResizeCheckpoint( "SyncGothic::AfterSetWindowMode", realResolution, traceSteps );
     zCView::SetVirtualMode(
         static_cast<int>(realResolution.x),
         static_cast<int>(realResolution.y),
         32 );
+    LogResizeCheckpoint( "SyncGothic::AfterSetVirtualMode", realResolution, traceSteps );
 
     POINT virtualSize = { 8192, 8192 };
     zCViewDraw::GetScreen().SetVirtualSize( virtualSize );
+    LogResizeCheckpoint( "SyncGothic::AfterSetVirtualSize", realResolution, traceSteps );
 
     if ( refreshCamera ) {
         if ( zCCamera* camera = zCCamera::GetCamera() ) {
@@ -2113,6 +2125,7 @@ void D3D11GraphicsEngine::SyncGothicResolutionState( bool refreshCamera ) {
             camera->UpdateViewport( realResolution );
             SetViewport( ViewportInfo( 0, 0, realResolution ) );
         }
+        LogResizeCheckpoint( "SyncGothic::AfterCameraUpdate", realResolution, traceSteps );
     }
 }
 XRESULT D3D11GraphicsEngine::RecreateBuffers() {
@@ -2283,8 +2296,9 @@ XRESULT D3D11GraphicsEngine::OnResize( INT2 newSize ) {
     NewResolution = newSize;
     m_swapchainResolution = requestedSwapchainSize;
     INT2 bbres = GetBackbufferResolution();
+    const bool traceResize = SwapChain.Get() != nullptr;
 
-    SyncGothicResolutionState( true );
+    SyncGothicResolutionState( true, traceResize );
 
 #ifndef BUILD_SPACER
     BOOL isFullscreen = 0;
@@ -2326,6 +2340,7 @@ XRESULT D3D11GraphicsEngine::OnResize( INT2 newSize ) {
         }
     }
 #endif
+    LogResizeCheckpoint( "OnResize::AfterSetWindowPos", newSize, traceResize );
 
     // Release all referenced buffer resources before we can resize the swapchain. Needed!
     BackbufferRTV.Reset();
@@ -2443,13 +2458,16 @@ XRESULT D3D11GraphicsEngine::OnResize( INT2 newSize ) {
         }
     } else {
         LogInfo() << "Resizing swapchain  (Format: DXGI_FORMAT_SWAPCHAIN )";
+        LogResizeCheckpoint( "OnResize::BeforeResizeBuffers", m_swapchainResolution, traceResize );
         GetContext()->ClearState();
         D3D11PipelineStateCache::InvalidateAll();
         hr = SwapChain->ResizeBuffers( 0, m_swapchainResolution.x, m_swapchainResolution.y, DXGI_FORMAT_ENGINE_SWAPCHAIN, lastSwapchainFlags );
         if ( FAILED( hr ) ) {
             LogError() << "Failed to resize swapchain! HRESULT: " << std::hex << hr;
+            Logging::FlushSync();
             return XR_FAILED;
         }
+        LogResizeCheckpoint( "OnResize::AfterResizeBuffers", m_swapchainResolution, traceResize );
     }
 
     if ( m_lowlatency ) {
@@ -2501,11 +2519,14 @@ XRESULT D3D11GraphicsEngine::OnResize( INT2 newSize ) {
 
     if ( RecreateBuffers() != XR_SUCCESS ) {
         LogError() << "Failed to recreate renderer buffers after swapchain resize.";
+        Logging::FlushSync();
         return XR_FAILED;
     }
+    LogResizeCheckpoint( "OnResize::AfterRecreateBuffers", newSize, traceResize );
 
     if ( !HDRBackBuffer || !HDRBackBuffer->GetRenderTargetView() || !DepthStencilBuffer || !DepthStencilBuffer->GetDepthStencilView() ) {
         LogError() << "Renderer buffers are incomplete after swapchain resize.";
+        Logging::FlushSync();
         return XR_FAILED;
     }
 
@@ -2521,6 +2542,7 @@ XRESULT D3D11GraphicsEngine::OnResize( INT2 newSize ) {
     if ( Engine::ImGuiHandle ) {
         Engine::ImGuiHandle->OnResize( newSize );
     }
+    LogResizeCheckpoint( "OnResize::Done", newSize, traceResize );
 
     return XR_SUCCESS;
 }
