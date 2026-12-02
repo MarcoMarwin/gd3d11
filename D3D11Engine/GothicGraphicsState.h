@@ -1509,8 +1509,6 @@ struct GothicRendererSettings {
     float PortalCullingNearRadius;
     /** Skip outdoor sun-shadow cascades while fully enclosed indoors with no visible outdoor portal. */
     bool EnablePortalShadowSkip;
-    /** Run shadow caster culling in a worker job during the frame. */
-    bool ThreadedShadowCulling;
     bool GetEffectiveWaterAnimation() const {
         return AdvancedWaterAnimation;
     }

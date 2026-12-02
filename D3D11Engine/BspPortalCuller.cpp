@@ -117,7 +117,7 @@ void BspPortalCuller::BuildFromWorld( zCBspTree* tree ) {
             if ( !vertsOk ) continue;
 
             const zTPlane& plane = poly->GetPolyPlane();
-            portal.PlaneNormal = *plane.Normal.toXMFLOAT3();
+            portal.PlaneNormal = plane.Normal;
             portal.PlaneDistance = plane.Distance;
 
             zCBspSector* front = mat->GetBspSectorFront();

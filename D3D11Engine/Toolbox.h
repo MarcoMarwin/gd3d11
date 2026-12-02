@@ -171,6 +171,9 @@ namespace Toolbox {
     /** Computes the normal of a triangle */
     FXMVECTOR ComputeNormal( const XMFLOAT3& v0, const XMFLOAT3& v1, const XMFLOAT3& v2 );
 
+    /** Computes the squared distance of a point to an AABB (XZ plane) */
+    float ComputePointAABBDistanceSq( const XMFLOAT3& p, const XMFLOAT3& min, const XMFLOAT3& max );
+
     /** Computes the distance of a point to an AABB */
     float ComputePointAABBDistance( const XMFLOAT3& p, const XMFLOAT3& min, const XMFLOAT3& max );
 

@@ -9,6 +9,7 @@
 #include "D3D11LineRenderer.h"
 #include "D3D11PShader.h"
 #include "D3D11PfxRenderer.h"
+#include "D3D11PipelineStateCache.h"
 #include "D3D11PipelineStates.h"
 #include "D3D11PointLight.h"
 #include "D3D11ShaderManager.h"

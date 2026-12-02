@@ -1,3 +1,7 @@
+## Build 317
+- **Korrekturpush für Build 316 (`Release_G1_12f`) (`GothicGraphicsState.h`, `BspPortalCuller.cpp`, `D3D11GraphicsEngineBase.cpp`, `D3D11GraphicsEngine.cpp`, `D3D11PfxRenderer.cpp`, `D3D11ForwardPlusRenderer.cpp`, `GothicAPI.cpp`, `Toolbox.h/.cpp`):**
+  - Doppelte `ThreadedShadowCulling`-Deklaration in `GothicGraphicsState.h` entfernt (`C2086`), `plane.Normal` in `BspPortalCuller.cpp` direkt als `XMFLOAT3` übernommen (`C2039`), `#include "D3D11PipelineStateCache.h"` explizit ergänzt (`C2653`/`C3861`), `context.Get()` in `D3D11PfxRenderer.cpp` und `D3D11ForwardPlusRenderer.cpp` übergeben (`C2664`) sowie `Toolbox::ComputePointAABBDistanceSq` in `Toolbox.h/.cpp` nachgezogen.
+
 ## Build 316
 - **FSR-3-Reihenfolge, LowLatency & Frame-Pacing (`D3D11PFX_HDR.h/.cpp`, `D3D11PfxRenderer.h/.cpp`, `D3D11GraphicsEngine.h/.cpp`, `fpslimiter.h`, `GothicGraphicsState.h`, `GothicAPI.h/.cpp`, `BaseGraphicsEngine.h`, `CGameManager.h`):**
   - FSR-3-Upscaling im linearen HDR-Bereich vor Bloom/Tonemapping eingeordnet sowie `LowLatency` und `PausedFpsLimit` (`IsIngameMenuPaused()`) ergänzt.

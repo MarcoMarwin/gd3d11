@@ -70,7 +70,7 @@ void D3D11ForwardPlusRenderer::AddGeometryPasses(
                 engine.GetDepthBuffer()->GetDepthStencilView().Get() );
 
             // Disable pixel shader for depth-only rendering
-            D3D11PipelineStateCache::SetPixelShader( context, nullptr );
+            D3D11PipelineStateCache::SetPixelShader( context.Get(), nullptr );
 
             engine.SetRenderingStage( D3D11ENGINE_RENDER_STAGE::DES_Z_PRE_PASS );
 

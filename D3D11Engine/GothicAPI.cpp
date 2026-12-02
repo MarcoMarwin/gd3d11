@@ -39,6 +39,7 @@
 #include "zCBspTree.h"
 #include "BaseLineRenderer.h"
 #include "D3D11PShader.h"
+#include "D3D11PipelineStateCache.h"
 #include "D3D11VShader.h"
 #include "D3D11TemporalState.h"
 #include "D3D7\MyDirect3DDevice7.h"

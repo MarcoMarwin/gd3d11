@@ -7,6 +7,7 @@
 #include "RenderToTextureBuffer.h"
 #include "Engine.h"
 #include "D3D11GraphicsEngine.h"
+#include "D3D11PipelineStateCache.h"
 #include "D3D11ShaderManager.h"
 #include "D3D11PShader.h"
 #include "D3D11VShader.h"
@@ -429,7 +430,7 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
         const FLOAT blendFactor[4] = {};
         context->OMSetBlendState( reactiveBlendState, blendFactor, 0xffffffff );
     }
-    D3D11PipelineStateCache::SetPrimitiveTopology( context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+    D3D11PipelineStateCache::SetPrimitiveTopology( context.Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
     context->Draw( 3, 0 );
     if ( writeReactiveMask ) {
         context->OMSetBlendState( previousBlendState.Get(), previousBlendFactor, previousSampleMask );
@@ -819,7 +820,7 @@ compositionPS->GetBuffer( "PFXBuffer" ).Update( &cb ).Bind();
         const FLOAT blendFactor[4] = {};
         context->OMSetBlendState( fogMaskBlendState, blendFactor, 0xffffffff );
     }
-    D3D11PipelineStateCache::SetPrimitiveTopology( context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+    D3D11PipelineStateCache::SetPrimitiveTopology( context.Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
     context->Draw( 3, 0 );
     if ( writeFsr3Masks ) {
         context->OMSetBlendState( previousBlendState.Get(), previousBlendFactor, previousSampleMask );
