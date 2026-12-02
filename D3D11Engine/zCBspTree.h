@@ -18,6 +18,7 @@ class zCVob;
 class zCBspLeaf;
 class zCBspNode;
 class zCBspBase;
+class zCBspSector;
 
 enum zTBspNodeType {
     zBSP_LEAF = 1,
@@ -208,6 +209,22 @@ public:
     short					sectorIndex;			// sector this leaf was activated by
 };
 
+/** One room of a portal-compiled world. */
+class zCBspSector {
+public:
+    zCArray<zCBspBase*>& GetSectorNodes() {
+        return *reinterpret_cast<zCArray<zCBspBase*>*>(THISPTR_OFFSET( GothicMemoryLocations::zCBspSector::Offset_SectorNodes ));
+    }
+
+    zCArray<zCPolygon*>& GetSectorPortals() {
+        return *reinterpret_cast<zCArray<zCPolygon*>*>(THISPTR_OFFSET( GothicMemoryLocations::zCBspSector::Offset_SectorPortals ));
+    }
+
+    unsigned long GetSectorIndex() const {
+        return *reinterpret_cast<unsigned long*>(THISPTR_OFFSET( GothicMemoryLocations::zCBspSector::Offset_SectorIndex ));
+    }
+};
+
 /** BspTree-Object which holds the world */
 class zCBspTree {
 public:
@@ -279,6 +296,10 @@ public:
 
     zCMesh* GetMesh() {
         return *reinterpret_cast<zCMesh**>(THISPTR_OFFSET( GothicMemoryLocations::zCBspTree::Offset_WorldMesh ));
+    }
+
+    zCArray<zCBspSector*>& GetSectorList() {
+        return *reinterpret_cast<zCArray<zCBspSector*>*>(THISPTR_OFFSET( GothicMemoryLocations::zCBspTree::Offset_SectorList ));
     }
 
 private:

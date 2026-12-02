@@ -8,8 +8,10 @@
 #include "D3D11GShader.h"
 #include "D3D11CShader.h"
 #include "D3D11PfxRenderer.h"
+#include "D3D11PipelineStateCache.h"
 #include "D3D11ShaderManager.h"
 #include "D3D11GraphicsEngine.h"
+#include "ThreadPool.h"
 #include "zCCamera.h"
 #include "zCVob.h"
 #include "oCGame.h"
@@ -383,9 +385,62 @@ D3D11ShadowMap::D3D11ShadowMap() {
 }
 
 D3D11ShadowMap::~D3D11ShadowMap() {
+    WaitShadowCullingComplete();
     if ( m_TiledDeferred ) {
         m_TiledDeferred->DetachAllOwners();
     }
+}
+
+void D3D11ShadowMap::WaitShadowCullingComplete() {
+    ZoneScopedN( "WaitShadowCullingComplete" );
+    std::lock_guard<std::mutex> lock( m_CullingJobsMutex );
+    for ( auto& job : m_ShadowCullingJobs ) {
+        if ( job.valid() ) {
+            job.wait();
+        }
+    }
+    m_ShadowCullingJobs.clear();
+}
+
+void D3D11ShadowMap::ClearAtlasCascade( UINT cascadeIndex, float depth ) {
+    if ( !m_shadowAtlas || !m_context ) return;
+    auto dsv = m_shadowAtlas->GetDepthStencilView();
+    if ( !dsv ) return;
+
+    auto graphicsEngine = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
+    auto _ = graphicsEngine->RecordGraphicsEvent( GE_NAME( "ClearAtlasCascade" ) );
+
+    D3D11_VIEWPORT vp = m_shadowAtlas->GetCascadeViewport( cascadeIndex );
+    vp.MinDepth = depth;
+    vp.MaxDepth = depth;
+
+    D3D11_VIEWPORT oldVP = {};
+    UINT n = 1;
+    m_context->RSGetViewports( &n, &oldVP );
+    m_context->RSSetViewports( 1, &vp );
+    m_context->OMSetRenderTargets( 0, nullptr, dsv );
+
+    auto& renderState = Engine::GAPI->GetRendererState();
+    renderState.BlendState.SetDefault();
+    renderState.BlendState.ColorWritesEnabled = false;
+    renderState.BlendState.SetDirty();
+    renderState.RasterizerState.SetDefault();
+    renderState.RasterizerState.CullMode = GothicRasterizerStateInfo::CM_CULL_NONE;
+    renderState.RasterizerState.SetDirty();
+    renderState.DepthState.SetDefault();
+    renderState.DepthState.DepthBufferCompareFunc = GothicDepthBufferStateInfo::ECompareFunc::CF_COMPARISON_ALWAYS;
+    renderState.DepthState.SetDirty();
+    graphicsEngine->UpdateRenderStates();
+
+    graphicsEngine->SetActiveVertexShader( VShaderID::VS_PFX );
+    graphicsEngine->GetActiveVS()->Apply();
+    D3D11PipelineStateCache::SetPixelShader( m_context.Get(), nullptr );
+
+    graphicsEngine->GetPfxRenderer()->DrawFullScreenQuad();
+
+    renderState.BlendState.ColorWritesEnabled = true;
+    renderState.BlendState.SetDirty();
+    m_context->RSSetViewports( 1, &oldVP );
 }
 
 bool D3D11ShadowMap::ShouldUseAtlas() const {
@@ -634,6 +689,8 @@ XRESULT D3D11ShadowMap::PrepareRender()
         return XR_SUCCESS;
     }
 
+    WaitShadowCullingComplete();
+
     const bool forceCsmUpdateForCasterChange = m_ForceCsmUpdateAfterHeavyRain;
     m_ForceCsmUpdateAfterHeavyRain = false;
 
@@ -833,10 +890,8 @@ XRESULT D3D11ShadowMap::PrepareRender()
 
         // Increment frame counter for temporal cascade updates
         perFrameCascadeData.frameCount++;
-        // The atlas has a single depth target and is rebuilt as a whole. Keep
-        // lazy updates on the array backend only, as in the stable CSM path.
-        bool lazyCascadeUpdate = !m_useAtlas
-            && settings.GetEffectiveLazyCascadeUpdate();
+        // Lazy cascade cadence runs on both array slices and per-rect atlas cascades.
+        bool lazyCascadeUpdate = settings.GetEffectiveLazyCascadeUpdate();
         // Match the working 226 path: use the actual shadow view direction,
         // rather than the raw or smoothed source direction, to detect the
         // overhead-light interval. This keeps all cascades current while the
@@ -1008,135 +1063,152 @@ XRESULT D3D11ShadowMap::PrepareRender()
         }
     }
 
-    static std::vector<VobInfo*> potentialCasters;
-    static std::vector<VobLightInfo*> _1;
-    static std::vector<SkeletalVobInfo*> _2;
-    potentialCasters.reserve(1024);
-    potentialCasters.clear();
+    const XMFLOAT3 worldShadowPosCopy = m_WorldShadowPos;
+    const float worldShadowRangeScaleCopy = settings.WorldShadowRangeScale;
+    const float casterMinTexelsCopy = std::clamp( settings.ShadowCasterMinTexels, 0.0f, 16.0f );
+    const bool drawVobsCopy = settings.DrawVOBs;
+    const bool drawMobsCopy = settings.DrawMobs;
+    const bool enableDynLightCopy = settings.EnableDynamicLighting;
+    const bool cullVobsCopy = settings.DebugSettings.Culling.CullVobs;
 
-    {
-        RndCullContext ctx;
-        LegacyRenderQueueProxy q(potentialCasters, _1, _2);
+    auto runCullingWork = [this, frustum, worldShadowPosCopy, numCascades,
+        worldShadowRangeScaleCopy, casterMinTexelsCopy,
+        drawVobsCopy, drawMobsCopy, enableDynLightCopy, cullVobsCopy]() {
+        std::vector<VobInfo*> potentialCasters;
+        std::vector<VobLightInfo*> unusedLights;
+        std::vector<SkeletalVobInfo*> unusedMobs;
+        potentialCasters.reserve( 1024 );
 
-        ctx.queue = &q;
-        ctx.frustum = frustum;
-        ctx.cameraPosition = m_WorldShadowPos;
-        ctx.stage = RenderStage::STAGE_DRAW_SHADOWS;
-        const auto& rs = Engine::GAPI->GetRendererState().RendererSettings;
-        const float shadowDistance = 12000.0f
-            + (16000.0f * std::max( 0.1f, rs.WorldShadowRangeScale ));
-        ctx.drawDistances.OutdoorVobs = std::max( 24000.0f, shadowDistance );
-        ctx.drawDistances.OutdoorVobsSmall = std::max( 24000.0f, shadowDistance );
-        ctx.drawDistances.IndoorVobs = std::max( 24000.0f, shadowDistance );
-        ctx.drawDistances.VisualFX = 0.0f;
-        ctx.drawDistancesSq.OutdoorVobs = ctx.drawDistances.OutdoorVobs * ctx.drawDistances.OutdoorVobs;
-        ctx.drawDistancesSq.OutdoorVobsSmall = ctx.drawDistances.OutdoorVobsSmall * ctx.drawDistances.OutdoorVobsSmall;
-        ctx.drawDistancesSq.IndoorVobs = ctx.drawDistances.IndoorVobs * ctx.drawDistances.IndoorVobs;
-        ctx.drawDistancesSq.VisualFX = 0.0f;
+        {
+            RndCullContext ctx;
+            LegacyRenderQueueProxy q( potentialCasters, unusedLights, unusedMobs );
 
-        // The combined cull feeds all cascades. Apply the threshold after the
-        // per-cascade distribution below so each cascade uses its own texel size.
-        ctx.minVobSize = 0.0f;
-        ctx.drawFlags.DrawVOBs = rs.DrawVOBs;
-        ctx.drawFlags.DrawMobs = rs.DrawMobs;
-        ctx.drawFlags.EnableDynamicLighting = rs.EnableDynamicLighting;
-        ctx.drawFlags.CullVobs = rs.DebugSettings.Culling.CullVobs;
-        ctx.drawFlags.CollectIndoorVobs = false;
-        ctx.drawFlags.CollectLargeVobs = true;
-        ctx.drawFlags.CollectSmallVobs = true;
-        ctx.drawFlags.CollectMobs = false;
-        ctx.drawFlags.CollectLights = false;
-        
-        Engine::GAPI->CollectVisibleVobs( ctx );
-    }
-    
-    {
-        ZoneScopedN("CascadeFrustumCulling");
+            ctx.queue = &q;
+            ctx.frustum = frustum;
+            ctx.cameraPosition = worldShadowPosCopy;
+            ctx.stage = RenderStage::STAGE_DRAW_SHADOWS;
+            const float shadowDistance = 12000.0f
+                + (16000.0f * std::max( 0.1f, worldShadowRangeScaleCopy ));
+            ctx.drawDistances.OutdoorVobs = std::max( 24000.0f, shadowDistance );
+            ctx.drawDistances.OutdoorVobsSmall = std::max( 24000.0f, shadowDistance );
+            ctx.drawDistances.IndoorVobs = std::max( 24000.0f, shadowDistance );
+            ctx.drawDistances.VisualFX = 0.0f;
+            ctx.drawDistancesSq.OutdoorVobs = ctx.drawDistances.OutdoorVobs * ctx.drawDistances.OutdoorVobs;
+            ctx.drawDistancesSq.OutdoorVobsSmall = ctx.drawDistances.OutdoorVobsSmall * ctx.drawDistances.OutdoorVobsSmall;
+            ctx.drawDistancesSq.IndoorVobs = ctx.drawDistances.IndoorVobs * ctx.drawDistances.IndoorVobs;
+            ctx.drawDistancesSq.VisualFX = 0.0f;
 
-        for ( int i = 0; i < numCascades; ++i ) {
-            m_RenderQueues[i]->Reset();
+            ctx.minVobSize = 0.0f;
+            ctx.drawFlags.DrawVOBs = drawVobsCopy;
+            ctx.drawFlags.DrawMobs = drawMobsCopy;
+            ctx.drawFlags.EnableDynamicLighting = enableDynLightCopy;
+            ctx.drawFlags.CullVobs = cullVobsCopy;
+            ctx.drawFlags.CollectIndoorVobs = false;
+            ctx.drawFlags.CollectLargeVobs = true;
+            ctx.drawFlags.CollectSmallVobs = true;
+            ctx.drawFlags.CollectMobs = false;
+            ctx.drawFlags.CollectLights = false;
+
+            Engine::GAPI->CollectVisibleVobs( ctx );
         }
 
-        if ( numCascades > 3 ) {
-            for ( auto vob : potentialCasters ) {
+        {
+            ZoneScopedN("CascadeFrustumCulling");
 
-                auto boundingSphere = Frustum::BSphereFromzTBBox3D( vob->Vob->GetBBox() );
-                if ( m_CascadeCRs[0].frustum.Intersects( boundingSphere ) ) {
-                    m_RenderQueues[0]->GetVobs().push_back( vob );
-                    m_RenderQueues[1]->GetVobs().push_back( vob );
-                    m_RenderQueues[2]->GetVobs().push_back( vob );
-                    m_RenderQueues[3]->GetVobs().push_back( vob );
-                    continue;
-                }
-
-                if ( /*m_ShouldUpdateCascade[1] && */m_CascadeCRs[1].frustum.Intersects( boundingSphere ) ) {
-                    m_RenderQueues[1]->GetVobs().push_back( vob );
-                    m_RenderQueues[2]->GetVobs().push_back( vob );
-                    m_RenderQueues[3]->GetVobs().push_back( vob );
-                    continue;
-                }
-
-                if ( m_ShouldUpdateCascade[2] && m_CascadeCRs[2].frustum.Intersects( boundingSphere ) ) {
-                    m_RenderQueues[2]->GetVobs().push_back( vob );
-                    m_RenderQueues[3]->GetVobs().push_back( vob );
-                    continue;
-                }
-
-                if ( m_ShouldUpdateCascade[3] && m_CascadeCRs[3].frustum.Intersects( boundingSphere ) )
-                    m_RenderQueues[3]->GetVobs().push_back( vob );
+            for ( int i = 0; i < numCascades; ++i ) {
+                m_RenderQueues[i]->Reset();
             }
-        } else if ( numCascades > 2 ) {
-            for ( auto vob : potentialCasters ) {
-                auto boundingSphere = Frustum::BSphereFromzTBBox3D( vob->Vob->GetBBox() );
-                if ( m_CascadeCRs[0].frustum.Intersects( boundingSphere ) ) {
-                    m_RenderQueues[0]->GetVobs().push_back( vob );
-                    m_RenderQueues[1]->GetVobs().push_back( vob );
-                    m_RenderQueues[2]->GetVobs().push_back( vob );
-                    continue;
-                }
 
-                if ( /*m_ShouldUpdateCascade[1] && */m_CascadeCRs[1].frustum.Intersects( boundingSphere ) ) {
-                    m_RenderQueues[1]->GetVobs().push_back( vob );
-                    m_RenderQueues[2]->GetVobs().push_back( vob );
-                    continue;
-                }
-                if ( m_ShouldUpdateCascade[2] && m_CascadeCRs[2].frustum.Intersects( boundingSphere ) )
-                    m_RenderQueues[2]->GetVobs().push_back( vob );
-            }
-        } else if ( numCascades > 1 ) {
-            for ( auto vob : potentialCasters ) {
-                auto boundingSphere = Frustum::BSphereFromzTBBox3D( vob->Vob->GetBBox() );
-                if ( m_CascadeCRs[0].frustum.Intersects( boundingSphere ) )                     {
-                    m_RenderQueues[0]->GetVobs().push_back( vob );
-                    m_RenderQueues[1]->GetVobs().push_back( vob );
-                    continue;
-                }
+            if ( numCascades > 3 ) {
+                for ( auto vob : potentialCasters ) {
+                    auto boundingSphere = Frustum::BSphereFromzTBBox3D( vob->Vob->GetBBox() );
+                    if ( m_CascadeCRs[0].frustum.Intersects( boundingSphere ) ) {
+                        m_RenderQueues[0]->GetVobs().push_back( vob );
+                        m_RenderQueues[1]->GetVobs().push_back( vob );
+                        m_RenderQueues[2]->GetVobs().push_back( vob );
+                        m_RenderQueues[3]->GetVobs().push_back( vob );
+                        continue;
+                    }
 
-                if ( /*m_ShouldUpdateCascade[1] && */m_CascadeCRs[1].frustum.Intersects( boundingSphere ) )
-                    m_RenderQueues[1]->GetVobs().push_back( vob );
+                    if ( m_ShouldUpdateCascade[1] && m_CascadeCRs[1].frustum.Intersects( boundingSphere ) ) {
+                        m_RenderQueues[1]->GetVobs().push_back( vob );
+                        m_RenderQueues[2]->GetVobs().push_back( vob );
+                        m_RenderQueues[3]->GetVobs().push_back( vob );
+                        continue;
+                    }
+
+                    if ( m_ShouldUpdateCascade[2] && m_CascadeCRs[2].frustum.Intersects( boundingSphere ) ) {
+                        m_RenderQueues[2]->GetVobs().push_back( vob );
+                        m_RenderQueues[3]->GetVobs().push_back( vob );
+                        continue;
+                    }
+
+                    if ( m_ShouldUpdateCascade[3] && m_CascadeCRs[3].frustum.Intersects( boundingSphere ) )
+                        m_RenderQueues[3]->GetVobs().push_back( vob );
+                }
+            } else if ( numCascades > 2 ) {
+                for ( auto vob : potentialCasters ) {
+                    auto boundingSphere = Frustum::BSphereFromzTBBox3D( vob->Vob->GetBBox() );
+                    if ( m_CascadeCRs[0].frustum.Intersects( boundingSphere ) ) {
+                        m_RenderQueues[0]->GetVobs().push_back( vob );
+                        m_RenderQueues[1]->GetVobs().push_back( vob );
+                        m_RenderQueues[2]->GetVobs().push_back( vob );
+                        continue;
+                    }
+
+                    if ( m_ShouldUpdateCascade[1] && m_CascadeCRs[1].frustum.Intersects( boundingSphere ) ) {
+                        m_RenderQueues[1]->GetVobs().push_back( vob );
+                        m_RenderQueues[2]->GetVobs().push_back( vob );
+                        continue;
+                    }
+                    if ( m_ShouldUpdateCascade[2] && m_CascadeCRs[2].frustum.Intersects( boundingSphere ) )
+                        m_RenderQueues[2]->GetVobs().push_back( vob );
+                }
+            } else if ( numCascades > 1 ) {
+                for ( auto vob : potentialCasters ) {
+                    auto boundingSphere = Frustum::BSphereFromzTBBox3D( vob->Vob->GetBBox() );
+                    if ( m_CascadeCRs[0].frustum.Intersects( boundingSphere ) ) {
+                        m_RenderQueues[0]->GetVobs().push_back( vob );
+                        m_RenderQueues[1]->GetVobs().push_back( vob );
+                        continue;
+                    }
+
+                    if ( m_ShouldUpdateCascade[1] && m_CascadeCRs[1].frustum.Intersects( boundingSphere ) )
+                        m_RenderQueues[1]->GetVobs().push_back( vob );
+                }
+            } else if ( numCascades > 0 ) {
+                for ( auto vob : potentialCasters ) {
+                    auto boundingSphere = Frustum::BSphereFromzTBBox3D( vob->Vob->GetBBox() );
+                    if ( m_CascadeCRs[0].frustum.Intersects( boundingSphere ) )
+                        m_RenderQueues[0]->GetVobs().push_back( vob );
+                }
             }
-        } else if ( numCascades > 0 ) {
-            for ( auto vob : potentialCasters ) {
-                auto boundingSphere = Frustum::BSphereFromzTBBox3D( vob->Vob->GetBBox() );
-                if ( m_CascadeCRs[0].frustum.Intersects( boundingSphere ) )
-                    m_RenderQueues[0]->GetVobs().push_back( vob );
+
+            for ( int cascadeIdx = 0; cascadeIdx < numCascades; ++cascadeIdx ) {
+                float minVobSize = m_CascadeTexelWorld[cascadeIdx] * casterMinTexelsCopy;
+                if ( cascadeIdx >= 2 ) {
+                    minVobSize = std::max( minVobSize, 150.0f );
+                }
+                auto& cascadeVobs = m_RenderQueues[cascadeIdx]->GetVobs();
+                cascadeVobs.erase( std::remove_if( cascadeVobs.begin(), cascadeVobs.end(),
+                    [minVobSize]( const VobInfo* vob ) {
+                        return minVobSize > 0.0f && vob && vob->VisualInfo
+                            && vob->VisualInfo->MeshSize < minVobSize;
+                    } ), cascadeVobs.end() );
             }
         }
+    };
 
-        const float casterMinTexels = std::clamp(
-            settings.ShadowCasterMinTexels, 0.0f, 16.0f );
-        for ( int cascadeIdx = 0; cascadeIdx < numCascades; ++cascadeIdx ) {
-            float minVobSize = m_CascadeTexelWorld[cascadeIdx] * casterMinTexels;
-            if ( cascadeIdx >= 2 ) {
-                minVobSize = std::max( minVobSize, 150.0f );
+    if ( settings.ThreadedShadowCulling && Engine::WorkerThreadPool ) {
+        std::lock_guard<std::mutex> lock( m_CullingJobsMutex );
+        auto task = Engine::WorkerThreadPool->enqueue( [runCullingWork]( CancellationToken token ) {
+            if ( !token.isCancelled() ) {
+                runCullingWork();
             }
-            auto& cascadeVobs = m_RenderQueues[cascadeIdx]->GetVobs();
-            cascadeVobs.erase( std::remove_if( cascadeVobs.begin(), cascadeVobs.end(),
-                [minVobSize]( const VobInfo* vob ) {
-                    return minVobSize > 0.0f && vob && vob->VisualInfo
-                        && vob->VisualInfo->MeshSize < minVobSize;
-                } ), cascadeVobs.end() );
-        }
+        } );
+        m_ShadowCullingJobs.push_back( std::move( task.future ) );
+    } else {
+        runCullingWork();
     }
 
     return XR_SUCCESS;
@@ -1450,17 +1522,17 @@ XRESULT D3D11ShadowMap::DrawWorldShadow( )
         return XR_SUCCESS;
     }
 
+    WaitShadowCullingComplete();
+
     const int numCascades = GetRuntimeCsmCascadeCount();
     bool isOutdoor = Engine::GAPI->GetLoadedWorldInfo()->BspTree->GetBspTreeMode() == zBSP_MODE_OUTDOOR;
 
     if ( isOutdoor ) {
-        // Atlas cascades share one depth-stencil view and are always rebuilt
-        // as a complete atlas (lazy updates are disabled for this backend).
-        // Clear the atlas once before the cascade passes.
-        if ( m_useAtlas && m_shadowAtlas ) {
-            if ( auto dsv = m_shadowAtlas->GetDepthStencilView() ) {
-                m_context->ClearDepthStencilView( dsv, D3D11_CLEAR_DEPTH, 1.0f, 0 );
+        if ( Engine::GAPI->AreSunShadowsFullyOccluded() ) {
+            for ( int cascadeIdx = 0; cascadeIdx < numCascades; ++cascadeIdx ) {
+                m_RenderQueues[cascadeIdx]->Reset();
             }
+            return XR_SUCCESS;
         }
 
         for ( int cascadeIdx = 0; cascadeIdx < numCascades; ++cascadeIdx ) {
@@ -1468,6 +1540,10 @@ XRESULT D3D11ShadowMap::DrawWorldShadow( )
             bool shouldUpdateCascade = m_ShouldUpdateCascade[cascadeIdx];
 
             if ( !shouldUpdateCascade ) continue;
+
+            if ( m_useAtlas && m_shadowAtlas ) {
+                ClearAtlasCascade( static_cast<UINT>(cascadeIdx), 1.0f );
+            }
 
             // Render diese Cascade using the new CascadedShadowMap
             Engine::GAPI->SetCameraReplacementPtr( &m_CascadeCRs[cascadeIdx] );
@@ -1553,7 +1629,7 @@ XRESULT D3D11ShadowMap::DrawPointlightLights(
     RenderToTextureBuffer& color,
     RenderToTextureBuffer& normals,
     RenderToTextureBuffer& specular,
-    RenderToTextureBuffer& depthCopy
+    ID3D11ShaderResourceView* depthSRV
     ) {
     if ( !m_context || !Engine::GAPI || Engine::IsShuttingDown() ) {
         return XR_FAILED;
@@ -1562,10 +1638,10 @@ XRESULT D3D11ShadowMap::DrawPointlightLights(
     auto& settings = Engine::GAPI->GetRendererState().RendererSettings;
 
     if ( m_TiledDeferred && settings.EnableTiledLighting ) {
-        return m_TiledDeferred->DrawPointlightLights( lights, color, normals, specular, depthCopy );
+        return m_TiledDeferred->DrawPointlightLights( lights, color, normals, specular, depthSRV );
     }
 
-    return m_LegacyDeferred.DrawPointlightLights( lights, color, normals, specular, depthCopy );
+    return m_LegacyDeferred.DrawPointlightLights( lights, color, normals, specular, depthSRV );
 }
 
 XRESULT D3D11ShadowMap::DrawLighting( 
@@ -1574,7 +1650,7 @@ XRESULT D3D11ShadowMap::DrawLighting(
     RenderToTextureBuffer& normals,
     RenderToTextureBuffer& specular,
     RenderToTextureBuffer* rainExclusionMask,
-    RenderToTextureBuffer& depthCopy) {
+    ID3D11ShaderResourceView* depthSRV) {
     auto graphicsEngine = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
     if ( !graphicsEngine || !m_context || !Engine::GAPI || Engine::IsShuttingDown()
         || !Engine::GAPI->IsWorldRenderCacheReady()
@@ -1603,7 +1679,7 @@ XRESULT D3D11ShadowMap::DrawLighting(
 
     Engine::GAPI->SetFarPlane(static_cast<float>(settings.SectionDrawRadius) * WORLD_SECTION_SIZE );
 
-    DrawPointlightLights(lights, color, normals, specular, depthCopy);
+    DrawPointlightLights(lights, color, normals, specular, depthSRV);
 
     m_context->OMSetRenderTargets( 1, graphicsEngine->GetHDRBackBuffer().GetRenderTargetView().GetAddressOf(),
         nullptr );
@@ -1611,7 +1687,7 @@ XRESULT D3D11ShadowMap::DrawLighting(
     ID3D11ShaderResourceView* srvs[3] = {
         color.GetShaderResView().Get(),
         normals.GetShaderResView().Get(),
-        depthCopy.GetShaderResView().Get(),
+        depthSRV,
     };
     m_context->PSSetShaderResources( 0, 3, srvs );
 

@@ -10,6 +10,8 @@
 const int zMAT_GROUP_WATER = 5;
 const int zMAT_GROUP_SNOW = 6;
 
+class zCBspSector;
+
 class zCTexAniCtrl {
 public:
     int	AniChannel;
@@ -213,6 +215,14 @@ public:
 
     bool HasTexAniMap() const {
         return *reinterpret_cast<unsigned char*>(THISPTR_OFFSET( GothicMemoryLocations::zCMaterial::Offset_Flags )) & GothicMemoryLocations::zCMaterial::Mask_FlagTexAniMap;
+    }
+
+    zCBspSector* GetBspSectorFront() const {
+        return *reinterpret_cast<zCBspSector**>(THISPTR_OFFSET( GothicMemoryLocations::zCMaterial::Offset_BspSectorFront ));
+    }
+
+    zCBspSector* GetBspSectorBack() const {
+        return *reinterpret_cast<zCBspSector**>(THISPTR_OFFSET( GothicMemoryLocations::zCMaterial::Offset_BspSectorBack ));
     }
 
     bool GetEnvMapEnabled() const {

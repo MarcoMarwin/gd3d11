@@ -29,27 +29,32 @@ D3D11Texture::D3D11Texture()
     : ID(0), TextureFormat(DXGI_FORMAT_UNKNOWN), TextureSize(0, 0), MipMapCount(0) {}
 
 D3D11Texture::~D3D11Texture() {
+    if ( Engine::GAPI ) {
+        Engine::GAPI->RemovePendingTextureCommands( this );
+    }
+    ThumbnailSRV.Reset();
     Thumbnail.Reset();
-    Texture.Reset();
     ShaderResourceView.Reset();
+    Texture.Reset();
 }
 
 /** Initializes the texture object */
-XRESULT D3D11Texture::Init( INT2 size, ETextureFormat format, UINT mipMapCount, void* data, const std::string& fileName ) {
+XRESULT D3D11Texture::Init( INT2 size, ETextureFormat format, UINT mipMapCount, const void* data, const std::string& fileName ) {
     if ( Engine::IsShuttingDown() || !Engine::GraphicsEngine ) {
         return XR_FAILED;
     }
 
     HRESULT hr;
     D3D11GraphicsEngineBase* engine = reinterpret_cast<D3D11GraphicsEngineBase*>(Engine::GraphicsEngine);
-    if ( !engine->GetDevice() ) {
+    if ( !engine->GetDevice() || mipMapCount == 0 ) {
         return XR_FAILED;
     }
 
     TextureFormat = static_cast<DXGI_FORMAT>(format);
     TextureSize = size;
     MipMapCount = mipMapCount;
-    if ( Is16BitTexture() && !NativeSupport16BitTextures ) {
+    const bool convert16 = Is16BitTexture() && !NativeSupport16BitTextures;
+    if ( convert16 ) {
         format = ETextureFormat::TF_B8G8R8A8;
     }
 
@@ -59,17 +64,27 @@ XRESULT D3D11Texture::Init( INT2 size, ETextureFormat format, UINT mipMapCount, 
         size.y,
         1,
         mipMapCount,
-        D3D11_BIND_SHADER_RESOURCE, data ? D3D11_USAGE_IMMUTABLE : D3D11_USAGE_DEFAULT, 0, 1, 0, 0 );
+        D3D11_BIND_SHADER_RESOURCE, D3D11_USAGE_DEFAULT, 0, 1, 0, 0 );
 
-    D3D11_SUBRESOURCE_DATA initialData = {};
-    initialData.pSysMem = data;
-    if ( format == ETextureFormat::TF_B8G8R8A8 ) {
-        initialData.SysMemPitch = size.x * 4;
-    } else if ( format == ETextureFormat::TF_R16G16B16A16_FLOAT ) {
-        initialData.SysMemPitch = size.x * 8;
+    std::vector<D3D11_SUBRESOURCE_DATA> initialDataMips;
+    if ( data ) {
+        initialDataMips.resize( mipMapCount );
+        const uint8_t* mipPtr = reinterpret_cast<const uint8_t*>( data );
+        for ( UINT i = 0; i < mipMapCount; ++i ) {
+            UINT rowPitch = GetRowPitchBytes( static_cast<int>( i ) );
+            UINT mipBytes = GetSizeInBytes( static_cast<int>( i ) );
+            if ( convert16 ) {
+                rowPitch *= 2;
+                mipBytes *= 2;
+            }
+            initialDataMips[i].pSysMem = mipPtr;
+            initialDataMips[i].SysMemPitch = rowPitch;
+            initialDataMips[i].SysMemSlicePitch = 0;
+            mipPtr += mipBytes;
+        }
     }
 
-    LE( engine->GetDevice()->CreateTexture2D( &textureDesc, data ? &initialData : nullptr, Texture.ReleaseAndGetAddressOf() ) );
+    LE( engine->GetDevice()->CreateTexture2D( &textureDesc, data ? initialDataMips.data() : nullptr, Texture.ReleaseAndGetAddressOf() ) );
     SetDebugName( Texture.Get(), "D3D11Texture(\"" + fileName + "\")->Texture" );
 
     D3D11_SHADER_RESOURCE_VIEW_DESC descRV = {};
@@ -194,7 +209,7 @@ XRESULT D3D11Texture::Init( const uint8_t* data, size_t size, const std::string&
 /** Updates the Texture-Object */
 XRESULT D3D11Texture::UpdateData( void* data, int mip ) {
     if ( Engine::IsShuttingDown() || !Engine::GraphicsEngine || !data || !Texture
-        || mip < 0 || static_cast<UINT>(mip) >= MipMapCount ) {
+        || mip < 0 || static_cast<UINT>(mip) >= static_cast<UINT>(MipMapCount) ) {
         return XR_FAILED;
     }
 
@@ -203,15 +218,52 @@ XRESULT D3D11Texture::UpdateData( void* data, int mip ) {
         return XR_FAILED;
     }
 
-    UINT TextureWidth = (TextureSize.x >> mip);
-    UINT TextureHeight = (TextureSize.y >> mip);
+    const int rawWidth = TextureSize.x >> mip;
+    const int rawHeight = TextureSize.y >> mip;
+    const UINT TextureWidth = static_cast<UINT>(rawWidth > 1 ? rawWidth : 1);
+    const UINT TextureHeight = static_cast<UINT>(rawHeight > 1 ? rawHeight : 1);
 
+    const bool convert16 = Is16BitTexture() && !NativeSupport16BitTextures;
     void* srcData = data;
     UINT rowPitch = GetRowPitchBytes( mip );
+    UINT mipBytes = GetSizeInBytes( mip );
 
-    if ( Is16BitTexture() && !NativeSupport16BitTextures ) {
+    if ( convert16 ) {
         srcData = ConvertTextureData( TextureWidth, TextureHeight, TextureFormat, reinterpret_cast<unsigned char*>( data ) );
-        rowPitch = GetRowPitchBytes( mip ) * 2;
+        rowPitch *= 2;
+        mipBytes *= 2;
+    }
+
+    if ( MipMapCount > 1 ) {
+        static thread_local std::vector<uint8_t> stagingBuffer;
+        static thread_local const D3D11Texture* stagingOwner = nullptr;
+        static thread_local int stagingNextMip = 0;
+
+        if ( mip == 0 ) {
+            stagingBuffer.clear();
+            stagingOwner = this;
+            stagingNextMip = 0;
+        }
+
+        if ( stagingOwner == this && mip == stagingNextMip ) {
+            const uint8_t* srcBytes = reinterpret_cast<const uint8_t*>( srcData );
+            stagingBuffer.insert( stagingBuffer.end(), srcBytes, srcBytes + mipBytes );
+            stagingNextMip = mip + 1;
+
+            if ( mip + 1 == MipMapCount ) {
+                XRESULT result = Init( TextureSize, static_cast<ETextureFormat>(TextureFormat), MipMapCount, stagingBuffer.data(), "" );
+                stagingBuffer.clear();
+                stagingOwner = nullptr;
+                stagingNextMip = 0;
+                return result;
+            }
+
+            return XR_SUCCESS;
+        }
+
+        stagingBuffer.clear();
+        stagingOwner = nullptr;
+        stagingNextMip = 0;
     }
 
     // UpdateSubresource directly into the DEFAULT texture — no staging texture needed
@@ -222,21 +274,24 @@ XRESULT D3D11Texture::UpdateData( void* data, int mip ) {
 /** Updates the Texture-Object using the deferred context (For loading in an other thread) */
 XRESULT D3D11Texture::UpdateDataDeferred( void* data, int mip ) {
     if ( Engine::IsShuttingDown() || !Engine::GraphicsEngine || !Engine::GAPI
-        || !data || !Texture || mip < 0 || static_cast<UINT>(mip) >= MipMapCount ) {
+        || !data || mip < 0 || static_cast<UINT>(mip) >= static_cast<UINT>(MipMapCount) ) {
         return XR_FAILED;
     }
 
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> destination = Texture;
     D3D11GraphicsEngineBase* engine = reinterpret_cast<D3D11GraphicsEngineBase*>(Engine::GraphicsEngine);
-    if ( !engine->GetDevice() ) {
+    if ( !destination || !engine->GetDevice() ) {
         return XR_FAILED;
     }
 
-    UINT TextureWidth = (TextureSize.x >> mip);
-    UINT TextureHeight = (TextureSize.y >> mip);
+    const int rawWidth = TextureSize.x >> mip;
+    const int rawHeight = TextureSize.y >> mip;
+    const UINT TextureWidth = static_cast<UINT>(rawWidth > 1 ? rawWidth : 1);
+    const UINT TextureHeight = static_cast<UINT>(rawHeight > 1 ? rawHeight : 1);
 
-    ID3D11Texture2D* stagingTexture = nullptr;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> stagingTexture;
     D3D11_TEXTURE2D_DESC stagingTextureDesc = {};
-    Texture.Get()->GetDesc( &stagingTextureDesc );
+    destination->GetDesc( &stagingTextureDesc );
     stagingTextureDesc.Width = TextureWidth;
     stagingTextureDesc.Height = TextureHeight;
     stagingTextureDesc.MipLevels = 1;
@@ -255,18 +310,19 @@ XRESULT D3D11Texture::UpdateDataDeferred( void* data, int mip ) {
     }
     stagingTextureData.SysMemSlicePitch = 0;
 
-    HRESULT result = engine->GetDevice()->CreateTexture2D( &stagingTextureDesc, &stagingTextureData, &stagingTexture );
+    HRESULT result = engine->GetDevice()->CreateTexture2D( &stagingTextureDesc, &stagingTextureData, stagingTexture.GetAddressOf() );
     if ( FAILED( result ) )
         return XR_FAILED;
-    SetDebugName( stagingTexture, "D3D11Texture->UpdateDataDeferred->stagingTexture" );
+    SetDebugName( stagingTexture.Get(), "D3D11Texture->UpdateDataDeferred->stagingTexture" );
 
-    Engine::GAPI->AddStagingTexture( mip, stagingTexture, Texture.Get() );
+    Engine::GAPI->AddStagingTexture( mip, stagingTexture.Detach(), destination.Get() );
     return XR_SUCCESS;
 }
 
 /** Returns the RowPitch-Bytes */
 UINT D3D11Texture::GetRowPitchBytes( int mip ) {
-    int px = (TextureSize.x >> mip);
+    const int rawPx = TextureSize.x >> mip;
+    const int px = rawPx > 1 ? rawPx : 1;
     //int py = (TextureSize.y >> mip);
 
     if ( TextureFormat == DXGI_FORMAT_R8_UNORM ) {
@@ -287,8 +343,10 @@ UINT D3D11Texture::GetRowPitchBytes( int mip ) {
 
 /** Returns the size of the texture in bytes */
 UINT D3D11Texture::GetSizeInBytes( int mip ) {
-    int px = (TextureSize.x >> mip);
-    int py = (TextureSize.y >> mip);
+    const int rawPx = TextureSize.x >> mip;
+    const int rawPy = TextureSize.y >> mip;
+    const int px = rawPx > 1 ? rawPx : 1;
+    const int py = rawPy > 1 ? rawPy : 1;
 
     if ( TextureFormat == DXGI_FORMAT_R8_UNORM ) {
         return px * py;

@@ -35,7 +35,7 @@ public:
     XRESULT RenderDistanceBlur(ID3D11ShaderResourceView* diffuse );
 
     /** Renders the HDR-Effect */
-    XRESULT RenderHDR(ID3D11RenderTargetView* output, ID3D11ShaderResourceView* backbuffer);
+    XRESULT RenderHDR(ID3D11RenderTargetView* output, ID3D11ShaderResourceView* backbuffer, INT2 targetResolution = INT2( 0, 0 ));
     /** Composites the full-precision waterfall-particle overlay into output. */
     XRESULT CompositeWaterfallOverlay( ID3D11ShaderResourceView* waterfallSRV,
                                        ID3D11RenderTargetView* outputRTV,
@@ -169,7 +169,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D11RasterizerState> m_WetDepthRasterState;
     UINT m_WetDepthWidth = 0;
     UINT m_WetDepthHeight = 0;
-    ID3D11BlendState* GetFogCompositionBlendState();
+    ID3D11BlendState* GetFogCompositionBlendState( bool inPlaceSceneBlend = false );
 
     /** Blur effect referenced here because it's often needed by PFX */
     std::unique_ptr<D3D11PFX_Blur> FX_Blur;
@@ -187,6 +187,8 @@ private:
     std::unique_ptr<D3D11PFX_XeGTAO> PFX_XeGTAO;
     std::unique_ptr<TexturePool> m_texturePool;
     Microsoft::WRL::ComPtr<ID3D11BlendState> m_FogCompositionBlendState;
+    Microsoft::WRL::ComPtr<ID3D11BlendState> m_FogCompositionInPlaceBlendState;
+    Microsoft::WRL::ComPtr<ID3D11BlendState> m_ExtraMaskBlendState;
     float NightFogRainFade = 0.0f;
 float LastNightFogRainFadeTime = 0.0f;
 bool NightFogRainFadeInitialized = false;

@@ -9,6 +9,8 @@
 #include "BaseGraphicsEngine.h"
 #include "zCPolygon.h"
 #include "WorldConverter.h"
+#include "MeshOptimizeCache.h"
+#include "AsyncVisualExtractor.h"
 #include "HookedFunctions.h"
 #include "zCMaterial.h"
 #include "zCTexture.h"
@@ -997,6 +999,7 @@ GothicAPI::GothicAPI() {
 }
 
 GothicAPI::~GothicAPI() {
+    AsyncVisualExtractor::CancelAndWaitAll();
     SAFE_DELETE( WrappedWorldMesh );
 }
 
@@ -1612,6 +1615,8 @@ GothicRendererState& GothicAPI::GetRendererState() { return RendererState; }
 void GothicAPI::ResetWorld() {
     ResetVobs();
     ClearWorldSectionBVH();
+    ClearWorldMeshClusterBVH();
+    PortalCuller.Clear();
     WorldSections.clear();
     ShoreFieldData.reset();
     ShoreFieldBaked = false;
@@ -1760,6 +1765,9 @@ void GothicAPI::ResetVobs() {
     }
     StaticMeshVisuals.clear();
 
+    // Cancel any in-flight async skeletal extractions before deleting SkeletalMeshVisuals/SkeletalMeshNpcs.
+    AsyncVisualExtractor::CancelAndWaitAll();
+
     // Delete skeletal mesh visuals
     for ( auto const& it : SkeletalMeshVisuals ) {
         delete it.second;
@@ -1823,6 +1831,7 @@ void GothicAPI::OnGeometryLoaded( zCBspTree* tree ) {
     }
 #endif
     BuildWorldSectionBVH();
+    BuildWorldMeshClusterBVH();
     GetShoreField();
     LogInfo() << "Done extracting world!";
 }
@@ -1835,6 +1844,8 @@ void GothicAPI::OnLoadWorld( const std::string& levelName, int loadMode ) {
         LogError() << "World load skipped because renderer world state is unavailable.";
         return;
     }
+
+    MeshOptimizeCache::SetMemoryCache( true );
 
     // Clear every renderer-owned reference while the old Gothic world is
     // still valid. MainWorld is nulled by ResetVobs; waiting until DisposeVobs
@@ -1879,6 +1890,7 @@ void GothicAPI::OnWorldLoaded() {
     oCGame* game = oCGame::GetGame();
     zCWorld* loadedWorld = game ? game->_zCSession_world : nullptr;
     if ( !LoadedWorldInfo || !loadedWorld || !loadedWorld->GetBspTree() ) {
+        MeshOptimizeCache::SetMemoryCache( false );
         LogError() << "World finalization skipped because required world data is unavailable.";
         return;
     }
@@ -1971,6 +1983,7 @@ s_puddleReleaseStartAccumulation = 0.0f;
         graphicsEngine->SyncGothicResolutionState( true );
     }
 
+    MeshOptimizeCache::SetMemoryCache( false );
     _canClearVobsByVisual = false;
 }
 
@@ -2981,6 +2994,7 @@ void GothicAPI::OnVisualDeleted( zCVisual* visual ) {
                         }
                     }
 
+                    AsyncVisualExtractor::CancelAndWait( it->second );
                     delete SkeletalMeshVisuals[str];
                     SkeletalMeshVisuals.erase( str );
                 }
@@ -2998,6 +3012,7 @@ void GothicAPI::OnVisualDeleted( zCVisual* visual ) {
                         }
                     }
 
+                    AsyncVisualExtractor::CancelAndWait( it->second );
                     delete SkeletalMeshNpcs[npc];
                     SkeletalMeshNpcs.erase( npc );
                 }
@@ -3607,14 +3622,14 @@ SkeletalMeshVisualInfo* GothicAPI::LoadzCModelData( zCModel* model ) {
     }
 
     SkeletalMeshVisualInfo* mi = SkeletalMeshVisuals[str];
-    if ( !mi || mi->Meshes.empty() ) {
-        // Load the new visual
-        if ( !mi ) mi = new SkeletalMeshVisualInfo;
-
-        WorldConverter::ExtractSkeletalMeshFromVob( model, mi );
+    if ( !mi ) {
+        mi = new SkeletalMeshVisualInfo;
         mi->Visual = model;
-
         SkeletalMeshVisuals[str] = mi;
+        AsyncVisualExtractor::ExtractSkeletal( model, mi );
+    } else if ( mi->Meshes.empty() && mi->Ready.load( std::memory_order_acquire ) && !AsyncVisualExtractor::IsPending( mi ) ) {
+        mi->Visual = model;
+        AsyncVisualExtractor::ExtractSkeletal( model, mi );
     }
     return mi;
 }
@@ -3626,12 +3641,18 @@ SkeletalMeshVisualInfo* GothicAPI::LoadzCModelData( oCNPC* npc ) {
         SkeletalMeshNpcs[npc] = mi;
     }
 
+    AsyncVisualExtractor::CancelAndWait( mi );
     zCModel* model = static_cast<zCModel*>(npc->GetVisual());
     mi->Visual = model;
 
-    // Update a visual information
+    // Update visual information; stream across worker threads during world startup
     mi->ClearMeshes();
-    WorldConverter::ExtractSkeletalMeshFromVob( model, mi );
+    if ( !WorldRenderCacheReady.load( std::memory_order_acquire ) ) {
+        AsyncVisualExtractor::ExtractSkeletal( model, mi );
+    } else {
+        WorldConverter::ExtractSkeletalMeshFromVob( model, mi );
+        mi->Ready.store( true, std::memory_order_release );
+    }
     return mi;
 }
 
@@ -3660,7 +3681,7 @@ int GothicAPI::GetLowestLODNumPolys_SkeletalMesh( zCModel* model ) {
         }
     }
 
-    if ( skeletalMesh ) {
+    if ( skeletalMesh && skeletalMesh->Ready.load( std::memory_order_acquire ) ) {
         for ( auto const& itm : skeletalMesh->SkeletalMeshes ) {
             for ( auto& mesh : itm.second ) {
                 numPolys += static_cast<int>(mesh->Indices.size() / 3);
@@ -3698,7 +3719,7 @@ float3* GothicAPI::GetLowestLODPoly_SkeletalMesh( zCModel* model, const int poly
         }
     }
 
-    if ( skeletalMesh ) {
+    if ( skeletalMesh && skeletalMesh->Ready.load( std::memory_order_acquire ) ) {
         static std::vector<XMFLOAT4X4> transforms;
         for ( auto const& itm : skeletalMesh->SkeletalMeshes ) {
             for ( auto& mesh : itm.second ) {
@@ -3824,7 +3845,10 @@ void GothicAPI::DrawSkeletalMeshVob( SkeletalVobInfo* vi, float distance, bool u
     transforms.clear();
     model->GetBoneTransforms( &transforms );
 
-    if ( !static_cast<SkeletalMeshVisualInfo*>(vi->VisualInfo)->SkeletalMeshes.empty() ) {
+    auto* skeletalVisual = static_cast<SkeletalMeshVisualInfo*>(vi->VisualInfo);
+    if ( !skeletalVisual->Ready.load( std::memory_order_acquire ) ) {
+        // Async skeletal extraction is still in progress on a worker thread.
+    } else if ( !skeletalVisual->SkeletalMeshes.empty() ) {
 #ifdef BUILD_GOTHIC_2_6_fix
         if ( !model->GetDrawHandVisualsOnly() || *reinterpret_cast<BYTE*>(0x57A694) == 0x90 ) {
 #else
@@ -3833,9 +3857,8 @@ void GothicAPI::DrawSkeletalMeshVob( SkeletalVobInfo* vi, float distance, bool u
             Engine::GraphicsEngine->DrawSkeletalMesh( vi, std::span( transforms ), modelColor, world, fatness );
         }
     } else {
-        if ( model->GetMeshSoftSkinList()->NumInArray > 0 ) {
-            // Nothing to draw.
-            WorldConverter::ExtractSkeletalMeshFromVob( model, static_cast<SkeletalMeshVisualInfo*>(vi->VisualInfo) );
+        if ( model->GetMeshSoftSkinList()->NumInArray > 0 && !AsyncVisualExtractor::IsPending( skeletalVisual ) ) {
+            AsyncVisualExtractor::ExtractSkeletal( model, skeletalVisual );
         }
     }
 
@@ -3954,7 +3977,7 @@ void GothicAPI::DrawSkeletalMeshVob( SkeletalVobInfo* vi, float distance, bool u
                         // Update constantbuffer
                         instanceInfo.World = finalWorld;
                         XMStoreFloat4x4( &instanceInfo.PrevWorld, prevWorldNode );
-                        vsBufMPI.Update( &instanceInfo );
+                        vsBufMPI.Update( &instanceInfo ).Bind();
 
                         if ( updateState ) {
                             if ( mvi->LastAniUpdateFrame != now ) {
@@ -3971,7 +3994,7 @@ void GothicAPI::DrawSkeletalMeshVob( SkeletalVobInfo* vi, float distance, bool u
 
                 instanceInfo.World = finalWorld;
                 XMStoreFloat4x4( &instanceInfo.PrevWorld, prevWorldNode );
-                vsBufMPI.Update( &instanceInfo );
+                vsBufMPI.Update( &instanceInfo ).Bind();
 
                 // Go through all materials registered here
 
@@ -4067,7 +4090,10 @@ void GothicAPI::DrawSkeletalMeshVob_Layered( SkeletalVobInfo * vi, float distanc
     transforms.clear();
     model->GetBoneTransforms( &transforms );
 
-    if ( !static_cast<SkeletalMeshVisualInfo*>(vi->VisualInfo)->SkeletalMeshes.empty() ) {
+    auto* skeletalVisual = static_cast<SkeletalMeshVisualInfo*>(vi->VisualInfo);
+    if ( !skeletalVisual->Ready.load( std::memory_order_acquire ) ) {
+        // Async skeletal extraction is still in progress on a worker thread.
+    } else if ( !skeletalVisual->SkeletalMeshes.empty() ) {
 #ifdef BUILD_GOTHIC_2_6_fix
         if ( !model->GetDrawHandVisualsOnly() || *reinterpret_cast<BYTE*>(0x57A694) == 0x90 ) {
 #else
@@ -4076,9 +4102,8 @@ void GothicAPI::DrawSkeletalMeshVob_Layered( SkeletalVobInfo * vi, float distanc
             g->DrawSkeletalMesh_Layered( vi, std::span( transforms ), modelColor, world, fatness );
         }
     } else {
-        if ( model->GetMeshSoftSkinList()->NumInArray > 0 ) {
-            // Nothing to draw.
-            WorldConverter::ExtractSkeletalMeshFromVob( model, static_cast<SkeletalMeshVisualInfo*>(vi->VisualInfo) );
+        if ( model->GetMeshSoftSkinList()->NumInArray > 0 && !AsyncVisualExtractor::IsPending( skeletalVisual ) ) {
+            AsyncVisualExtractor::ExtractSkeletal( model, skeletalVisual );
         }
     }
     g->SetActiveVertexShader( VShaderID::VS_ExNodeLayered );
@@ -4181,7 +4206,7 @@ void GothicAPI::DrawSkeletalMeshVob_Layered( SkeletalVobInfo * vi, float distanc
                 instanceInfo.World = finalWorld;
                 instanceInfo.PrevWorld = finalWorld;
                 // Update constantbuffer
-                vsBufMPI.Update( &instanceInfo );
+                vsBufMPI.Update( &instanceInfo ).Bind();
 
                 auto& VShader = g->GetActiveVS();
                 if ( distance < 1000 && isMMS ) {
@@ -4256,7 +4281,7 @@ void GothicAPI::DrawTransparencyVobs() {
         if ( TransVobInfo.skeletalVob ) {
             // We need to do Z-prepass first
             g->UnbindActivePS();
-            g->GetContext()->PSSetShader( nullptr, nullptr, 0 );
+            D3D11PipelineStateCache::SetPixelShader( g->GetContext().Get(), nullptr );
             DrawSkeletalMeshVob( TransVobInfo.skeletalVob, TransVobInfo.distance );
             RendererState.RendererInfo.FrameDrawnVobs--; // Don't calculate prepass as drawn vob
 
@@ -4281,7 +4306,7 @@ void GothicAPI::DrawTransparencyVobs() {
 
             // We need to do Z-prepass first
             g->UnbindActivePS();
-            g->GetContext()->PSSetShader( nullptr, nullptr, 0 );
+            D3D11PipelineStateCache::SetPixelShader( g->GetContext().Get(), nullptr );
 
             for ( auto const& materialMesh : TransVobInfo.normalVob->VisualInfo->Meshes ) {
                 if ( materialMesh.first && materialMesh.first->GetTexture() ) {
@@ -4360,7 +4385,8 @@ void GothicAPI::DrawSkeletalVN() {
             transforms.clear();
             model->GetBoneTransforms( &transforms );
 
-            if ( !static_cast<SkeletalMeshVisualInfo*>(vi->VisualInfo)->SkeletalMeshes.empty() ) {
+            auto* skeletalVisual = static_cast<SkeletalMeshVisualInfo*>(vi->VisualInfo);
+            if ( skeletalVisual->Ready.load( std::memory_order_acquire ) && !skeletalVisual->SkeletalMeshes.empty() ) {
                 g->DrawSkeletalVertexNormals( vi, world, std::span( transforms ), 0xFFFFFF, fatness);
             }
         }
@@ -5193,6 +5219,12 @@ bool GothicAPI::IsGamePaused() {
     return game->GetSingleStep();
 }
 
+/** Returns true while an in-game menu holds the game paused */
+bool GothicAPI::IsIngameMenuPaused() {
+    oCGame* game = oCGame::GetGame();
+    return game && game->GetSingleStep();
+}
+
 /** Checks if a game is being saved now */
 bool GothicAPI::IsSavingGameNow() {
     oCGame* game = oCGame::GetGame();
@@ -5445,16 +5477,19 @@ void GothicAPI::CollectVisibleVobs(
 
     zCBspBase* rootBsp = tree->GetRootNode();
     Frustum frustum = Frustum::AlwaysContainingFrustum();
+    XMMATRIX worldToClip = XMMatrixIdentity();
+    bool haveCameraMatrices = false;
     if ( auto cam = zCCamera::GetCamera() ) {
         cam->Activate();
 
         // Row-Major view
         const auto& view = cam->trafoView;
         const auto& proj = cam->trafoProjection;
-        frustum.BuildPerspective(
-            XMMatrixTranspose( XMLoadFloat4x4( &view ) ),
-            XMLoadFloat4x4( &proj )
-        );
+        const XMMATRIX mView = XMMatrixTranspose( XMLoadFloat4x4( &view ) );
+        const XMMATRIX mProj = XMLoadFloat4x4( &proj );
+        frustum.BuildPerspective( mView, mProj );
+        worldToClip = mView * mProj;
+        haveCameraMatrices = true;
     }
 
     if ( CameraReplacementPtr ) {
@@ -5470,6 +5505,12 @@ void GothicAPI::CollectVisibleVobs(
     ctx.cameraPosition = GetCameraPosition();
     ctx.stage = RenderStage::STAGE_DRAW_WORLD;
     ctx.frustum = frustum;
+    if ( haveCameraMatrices && PortalCuller.IsActive() ) {
+        ZoneScopedN( "CVV: portal solve" );
+        oCGame* game = oCGame::GetGame();
+        PortalCuller.Solve( worldToClip, ctx.cameraPosition, game ? game->_zCSession_camVob : nullptr );
+        ctx.portalCuller = &PortalCuller;
+    }
     ctx.drawDistances.OutdoorVobs = RendererState.RendererSettings.OutdoorVobDrawRadius;
     ctx.drawDistances.OutdoorVobsSmall = RendererState.RendererSettings.OutdoorSmallVobDrawRadius;
     ctx.drawDistances.IndoorVobs = RendererState.RendererSettings.IndoorVobDrawRadius;
@@ -5721,6 +5762,141 @@ void GothicAPI::BuildWorldSectionBVH() {
     WorldSectionBVHValid = !WorldSectionBVHNodes.empty();
 }
 
+bool GothicAPI::AreSunShadowsFullyOccluded() const {
+    return RendererState.RendererSettings.EnablePortalShadowSkip
+        && PortalCuller.IsActive()
+        && !PortalCuller.IsOutdoorVisible();
+}
+
+void GothicAPI::BuildWorldMeshClusterBVH() {
+    ClearWorldMeshClusterBVH();
+
+    std::vector<WorldMeshClusterRef> primitives;
+    primitives.reserve( 8192 );
+
+    for ( auto& [_, byY] : WorldSections ) {
+        for ( auto& [__, section] : byY ) {
+            if ( !IsValidSectionBounds( section.BoundingBox ) ) {
+                continue;
+            }
+
+            for ( auto& [key, mesh] : section.WorldMeshes ) {
+                if ( !mesh ) {
+                    continue;
+                }
+
+                if ( mesh->Clusters.empty() ) {
+                    WorldMeshClusterRef ref;
+                    ref.Bounds = Frustum::BBoxFromzTBBox3D( mesh->HasBoundingBox ? mesh->BoundingBox : section.BoundingBox );
+                    ref.Center = ref.Bounds.Center;
+                    ref.Mesh = mesh;
+                    ref.Key = key;
+                    ref.ClusterIndex = WorldMeshClusterRef::WHOLE_MESH_CLUSTER;
+                    primitives.push_back( ref );
+                    continue;
+                }
+
+                for ( uint32_t i = 0; i < static_cast<uint32_t>(mesh->Clusters.size()); ++i ) {
+                    const MeshCluster& cluster = mesh->Clusters[i];
+                    WorldMeshClusterRef ref;
+                    ref.Bounds = Frustum::BBoxFromzTBBox3D( cluster.Bounds );
+                    ref.Center = ref.Bounds.Center;
+                    ref.Mesh = mesh;
+                    ref.Key = key;
+                    ref.ClusterIndex = i;
+                    primitives.push_back( ref );
+                }
+            }
+        }
+    }
+
+    if ( primitives.empty() ) {
+        return;
+    }
+
+    WorldMeshClusterTree = SpatialBVH::Build( std::move( primitives ), WORLD_SECTION_BVH_LEAF_SIZE );
+}
+
+void GothicAPI::ClearWorldMeshClusterBVH() {
+    WorldMeshClusterTree = {};
+}
+
+bool GothicAPI::CollectVisibleMeshRanges( const Frustum& frustum,
+    bool useSectionRadiusFilter,
+    std::vector<MeshDrawRange>& outRanges,
+    bool merge ) {
+    if ( !WorldMeshClusterTree.IsValid() ) {
+        return false;
+    }
+
+    ZoneScopedN( "GothicAPI::CollectVisibleMeshRanges" );
+
+    XMFLOAT3 camPos = {};
+    float sectionViewDistWorldSq = 0.0f;
+    if ( useSectionRadiusFilter ) {
+        camPos = Engine::GAPI->GetCameraPosition();
+        const float sectionViewDistWorld = Engine::GAPI->GetRendererState().RendererSettings.SectionDrawRadius * WORLD_SECTION_SIZE;
+        sectionViewDistWorldSq = sectionViewDistWorld * sectionViewDistWorld;
+    }
+
+    static thread_local std::vector<MeshDrawRange> hits;
+    hits.clear();
+    std::vector<MeshDrawRange>& sink = merge ? hits : outRanges;
+
+    SpatialBVH::Query( WorldMeshClusterTree, frustum,
+        [&]( const WorldMeshClusterRef& ref ) {
+            if ( !ref.Mesh ) {
+                return;
+            }
+
+            if ( useSectionRadiusFilter ) {
+                const XMFLOAT3 boundsMin( ref.Bounds.Center.x - ref.Bounds.Extents.x,
+                    ref.Bounds.Center.y - ref.Bounds.Extents.y,
+                    ref.Bounds.Center.z - ref.Bounds.Extents.z );
+                const XMFLOAT3 boundsMax( ref.Bounds.Center.x + ref.Bounds.Extents.x,
+                    ref.Bounds.Center.y + ref.Bounds.Extents.y,
+                    ref.Bounds.Center.z + ref.Bounds.Extents.z );
+                if ( Toolbox::ComputePointAABBDistanceSq( camPos, boundsMin, boundsMax ) >= sectionViewDistWorldSq )
+                    return;
+            }
+
+            MeshDrawRange range;
+            range.Mesh = ref.Mesh;
+            range.Key = ref.Key;
+            if ( ref.ClusterIndex == WorldMeshClusterRef::WHOLE_MESH_CLUSTER ) {
+                range.IndexOffset = 0;
+                range.IndexCount = static_cast<uint32_t>(ref.Mesh->Indices.size());
+            } else {
+                const MeshCluster& cluster = ref.Mesh->Clusters[ref.ClusterIndex];
+                range.IndexOffset = cluster.IndexOffset;
+                range.IndexCount = cluster.IndexCount;
+            }
+
+            sink.push_back( range );
+        } );
+
+    if ( !merge || hits.empty() ) {
+        return true;
+    }
+
+    std::sort( hits.begin(), hits.end(), []( const MeshDrawRange& a, const MeshDrawRange& b ) {
+        return a.Mesh != b.Mesh ? std::less<>{}( a.Mesh, b.Mesh ) : a.IndexOffset < b.IndexOffset;
+    } );
+
+    MeshDrawRange run = hits[0];
+    for ( size_t i = 1; i < hits.size(); ++i ) {
+        const MeshDrawRange& next = hits[i];
+        if ( next.Mesh == run.Mesh && run.IndexOffset + run.IndexCount == next.IndexOffset ) {
+            run.IndexCount += next.IndexCount;
+        } else {
+            outRanges.push_back( run );
+            run = next;
+        }
+    }
+    outRanges.push_back( run );
+    return true;
+}
+
 void GothicAPI::ClearWorldSectionBVH() {
     WorldSectionBVHValid = false;
     WorldSectionBVHNodes.clear();
@@ -5736,7 +5912,7 @@ bool GothicAPI::IsWorldMeshVisibleInFrustum( const WorldMeshInfo* mesh, const Fr
         return true;
     }
 
-    return frustum.Contains( mesh->BoundingBox ) != DirectX::ContainmentType::DISJOINT;
+    return frustum.Intersects( mesh->BoundingBox );
 }
 
 void GothicAPI::QueryWorldSectionBVH( const Frustum& frustum,
@@ -6070,26 +6246,31 @@ static void CVVH_AddNotDrawnVobToList(
         float distSq,
         const RndCullContext& ctx,
         DirectX::ContainmentType bspContainment,
-        BspTreeVobVisitor* visitor
+        BspTreeVobVisitor* visitor,
+        const BspInfo* portalLeaf = nullptr
     ) {
     const auto camPos = XMLoadFloat3( &ctx.cameraPosition );
-    const bool cullingEnabled = ctx.drawFlags.CullVobs;
+    const bool cullingEnabled = ctx.drawFlags.CullVobs && !ctx.drawFlags.SkipVobFrustumCull;
+    const bool needFrustumTest = cullingEnabled && bspContainment != ContainmentType::CONTAINS;
 
     for ( auto const& it : source ) {
+        float vdSq;
+        XMStoreFloat( &vdSq, XMVector3LengthSq( camPos - XMLoadFloat3( &it->LastRenderPosition ) ) );
+        if ( vdSq > distSq ) continue;
+
+        if ( !it->Vob->GetShowVisual() ) continue;
+
+        if ( portalLeaf && ctx.portalCuller
+            && !ctx.portalCuller->IsBoxVisibleInLeafSectors( *portalLeaf, it->LastRenderBBox.Min, it->LastRenderBBox.Max ) ) {
+            continue;
+        }
+
         if ( !visitor->Visit( it ) ) continue;
 
         if ( ctx.minVobSize > 0.0f && it->VisualInfo && it->VisualInfo->MeshSize < ctx.minVobSize )
             continue;
 
-        if ( !it->Vob->GetShowVisual() ) continue;
-        float vdSq;
-        XMStoreFloat( &vdSq, XMVector3LengthSq( camPos - XMLoadFloat3( &it->LastRenderPosition ) ) );
-        if ( vdSq > distSq ) continue;
-
-        if ( !ctx.drawFlags.SkipVobFrustumCull
-            && bspContainment != ContainmentType::CONTAINS // only do frustum check if previously "INTERSECTS"
-            && cullingEnabled
-            && !ctx.frustum.Intersects( it->LastRenderBBox ) ) {
+        if ( needFrustumTest && !ctx.frustum.Intersects( it->LastRenderBBox ) ) {
             continue;
         }
         if ( it->Vob->GetVisualAlpha() ) {
@@ -6108,24 +6289,23 @@ static void CVVH_AddNotDrawnVobToList(
     BspTreeVobVisitor* visitor) {
     const auto camPos = XMLoadFloat3( &ctx.cameraPosition );
 
-    const bool cullingEnabled = ctx.drawFlags.CullVobs;
+    const bool cullingEnabled = ctx.drawFlags.CullVobs && !ctx.drawFlags.SkipVobFrustumCull;
+    const bool needFrustumTest = cullingEnabled && bspContainment != ContainmentType::CONTAINS;
     const auto vDistSq = XMVectorReplicate( distSq );
 
     for ( auto const& it : source ) {
+        if ( XMVector3Greater( XMVector3LengthSq( camPos - it->Vob->GetPositionWorldXM() ), vDistSq ) ) {
+            continue;
+        }
+        if ( !it->Vob->GetShowVisual() )
+            continue;
+
         if ( !visitor->Visit( it ) ) continue;
 
         if ( ctx.minVobSize > 0.0f && it->VisualInfo && it->VisualInfo->MeshSize < ctx.minVobSize )
             continue;
 
-        if ( !it->Vob->GetShowVisual() )
-            continue;
-        if ( XMVector3Greater( XMVector3LengthSq( camPos - it->Vob->GetPositionWorldXM() ), vDistSq ) ) {
-            continue;
-        }
-        if ( !ctx.drawFlags.SkipVobFrustumCull
-            && bspContainment != ContainmentType::CONTAINS // only do frustum check if previously "INTERSECTS"
-            && cullingEnabled
-            && !ctx.frustum.Intersects( it->Vob->GetBBox() ) ) {
+        if ( needFrustumTest && !ctx.frustum.Intersects( it->Vob->GetBBox() ) ) {
             continue;
         }
 
@@ -7370,6 +7550,11 @@ void GothicAPI::BuildBspVobMapCache() {
     // the world or while startup/menu rendering is active.
     BuildBspLeafLinearCache();
 
+    // Needs the BspInfo mirror tree above to exist - tags leaves with their sector ids.
+    PortalCuller.SetEnabled( RendererState.RendererSettings.EnablePortalCulling );
+    PortalCuller.SetNearSectorRadius( RendererState.RendererSettings.PortalCullingNearRadius );
+    PortalCuller.BuildFromWorld( LoadedWorldInfo->BspTree );
+
     // Resolve static window and light/flame data only after the complete world
     // and renderer-side BSP cache have been built. Publish readiness only after
     // both feature configurations are complete, so loading-screen callbacks can
@@ -8114,6 +8299,12 @@ XRESULT GothicAPI::SaveMenuSettings( const std::string& file ) {
         static_cast<int>( storedAntiAliasing ) ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Display", "VSync", std::to_string( s.EnableVSync ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Display", "FpsLimit", std::to_string( s.FpsLimit ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Display", "LowLatency", std::to_string( s.LowLatency ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Display", "PausedFpsLimit", std::to_string( s.PausedFpsLimit ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Display", "EnablePortalCulling", std::to_string( s.EnablePortalCulling ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Display", "PortalCullingNearRadius", float_to_string( s.PortalCullingNearRadius, 1 ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Shadows", "EnablePortalShadowSkip", std::to_string( s.EnablePortalShadowSkip ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Shadows", "ThreadedShadowCulling", std::to_string( s.ThreadedShadowCulling ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Display", "Contrast", float_to_string( s.GammaValue, 6 ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Display", "Brightness", float_to_string( s.BrightnessValue, 6 ).c_str(), ini.c_str() );
 
@@ -8238,7 +8429,7 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
         const bool windowedMode = ( storedDisplayMode == 1 );
         s.ChangeWindowPreset = 0;
         s.DisplayFlip = true;
-        s.LowLatency = false;
+        s.LowLatency = GetPrivateProfileBoolA( "Display", "LowLatency", ds.LowLatency, ini );
         s.StretchWindow = !windowedMode;
         s.ResolutionScalePercent = std::clamp<int>(
             GetPrivateProfileIntStrictA( "Display", "ResolutionScale", ds.ResolutionScalePercent, ini ), 33, 200 );
@@ -8253,6 +8444,15 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
             ? storedFpsLimit
             : ds.FpsLimit;
         s.FpsLimitLastEnabled = ( s.FpsLimit > 0 ) ? std::clamp( s.FpsLimit, 10, 300 ) : 60;
+        s.PausedFpsLimit = std::clamp(
+            GetPrivateProfileIntStrictA( "Display", "PausedFpsLimit", ds.PausedFpsLimit, ini ),
+            GothicRendererSettings::PausedFpsLimitMin,
+            GothicRendererSettings::PausedFpsLimitMax );
+        s.EnablePortalCulling = GetPrivateProfileBoolA( "Display", "EnablePortalCulling", ds.EnablePortalCulling, ini );
+        s.PortalCullingNearRadius = std::clamp(
+            GetPrivateProfileFloatA( "Display", "PortalCullingNearRadius", ds.PortalCullingNearRadius, ini ), 0.0f, 5000.0f );
+        s.EnablePortalShadowSkip = GetPrivateProfileBoolA( "Shadows", "EnablePortalShadowSkip", ds.EnablePortalShadowSkip, ini );
+        s.ThreadedShadowCulling = GetPrivateProfileBoolA( "Shadows", "ThreadedShadowCulling", ds.ThreadedShadowCulling, ini );
         s.GammaValue = GetPrivateProfileFloatA( "Display", "Contrast", ds.GammaValue, ini );
         s.BrightnessValue = GetPrivateProfileFloatA( "Display", "Brightness", ds.BrightnessValue, ini );
 
@@ -8558,9 +8758,24 @@ void GothicAPI::AddStagingTexture( UINT mip, ID3D11Texture2D* stagingTexture, ID
 
 /** Adds a mip map generation deferred command */
 void GothicAPI::AddMipMapGeneration( D3D11Texture* texture ) {
-    Engine::GAPI->EnterResourceCriticalSection();
+    if ( !texture ) {
+        return;
+    }
+
+    EnterResourceCriticalSection();
     FrameMipMapGenerations.push_back( texture );
-    Engine::GAPI->LeaveResourceCriticalSection();
+    LeaveResourceCriticalSection();
+}
+
+/** Removes any pending deferred commands referencing a destroyed texture */
+void GothicAPI::RemovePendingTextureCommands( D3D11Texture* texture ) {
+    if ( !texture ) {
+        return;
+    }
+
+    EnterResourceCriticalSection();
+    FrameMipMapGenerations.remove( texture );
+    LeaveResourceCriticalSection();
 }
 
 /** Adds a texture to the list of the loaded textures for this frame */
@@ -9178,7 +9393,10 @@ static void CollectLeafVobs(
 
     if ( ctx.drawFlags.DrawVOBs ) {
         if ( collectIndoorVobs && leafDistSq < vobIndoorDistSq ) {
-            CVVH_AddNotDrawnVobToList( listA, vobIndoorDistSq, ctx, clipResult, visitor );
+            if ( !ctx.portalCuller || ctx.portalCuller->IsLeafVisible( *base ) ) {
+                CVVH_AddNotDrawnVobToList( listA, vobIndoorDistSq, ctx, clipResult, visitor,
+                    ctx.portalCuller ? base : nullptr );
+            }
         }
 
         if ( collectSmallVobs && leafDistSq < vobOutdoorSmallDistSq ) {
@@ -9198,9 +9416,13 @@ static void CollectLeafVobs(
     if ( collectLights
             && ctx.drawFlags.EnableDynamicLighting && leafDistSq < visualFXDrawRadiusSq ) {
 
+        const bool leafPortalVisible = !ctx.portalCuller || ctx.portalCuller->IsLeafVisible( *base );
+
         // Add dynamic lights
         for ( int i = 0; i < leaf->LightVobList.NumInArray; i++ ) {
             zCVobLight* vob = leaf->LightVobList.Array[i];
+
+            if ( !leafPortalVisible && vob->IsStatic() ) continue;
 
             const float lightCameraDist = XMVectorGetX( XMVector3Length( cameraPosition - vob->GetPositionWorldXM() ) );
             if ( lightCameraDist + vob->GetLightRange() < visualFXDrawRadius ) {
@@ -9397,6 +9619,7 @@ static void CollectVisibleVobsWithLeafCache(
         // blendv_ps(a, b, mask): MSB=0 -> a, MSB=1 (negative) -> b
         // So blendv(MinX, MaxX, pNX): pNX>=0 (MSB=0) -> MinX (min along positive normal), pNX<0 (MSB=1) -> MaxX.
         __m256 vOutside = vZero;
+        __m256 vNotContained = vZero;
         for ( int p = 0; p < 6; ++p ) {
             const __m256 vPX = _mm256_blendv_ps( vMinX, vMaxX, pNX[p] );
             const __m256 vPY = _mm256_blendv_ps( vMinY, vMaxY, pNY[p] );
@@ -9405,8 +9628,16 @@ static void CollectVisibleVobsWithLeafCache(
             const __m256 vDot = _mm256_fmadd_ps( pNX[p], vPX,
                                 _mm256_fmadd_ps( pNY[p], vPY,
                                 _mm256_fmadd_ps( pNZ[p], vPZ, pD[p] ) ) );
-            // Accumulate "outside" flag: dot > 0 means AABB is fully on the outer side of this plane
             vOutside = _mm256_or_ps( vOutside, _mm256_cmp_ps( vDot, vZero, _CMP_GT_OQ ) );
+
+            // p-vertex (corner with MAXIMUM dot): if dot > 0, at least part is outside -> not CONTAINS
+            const __m256 vQX = _mm256_blendv_ps( vMaxX, vMinX, pNX[p] );
+            const __m256 vQY = _mm256_blendv_ps( vMaxY, vMinY, pNY[p] );
+            const __m256 vQZ = _mm256_blendv_ps( vMaxZ, vMinZ, pNZ[p] );
+            const __m256 vDotMax = _mm256_fmadd_ps( pNX[p], vQX,
+                                   _mm256_fmadd_ps( pNY[p], vQY,
+                                   _mm256_fmadd_ps( pNZ[p], vQZ, pD[p] ) ) );
+            vNotContained = _mm256_or_ps( vNotContained, _mm256_cmp_ps( vDotMax, vZero, _CMP_GT_OQ ) );
         }
 
         // Distance cull: squared AABB-to-point distance
@@ -9424,6 +9655,8 @@ static void CollectVisibleVobsWithLeafCache(
         const int cullMask = _mm256_movemask_ps( vOutside );
         if ( cullMask == 0xFF ) continue; // All 8 culled - skip scalar work
 
+        const int notContainedMask = _mm256_movemask_ps( vNotContained );
+
         if ( cullMask == 0 ) {
             for ( uint32_t lane = 0; lane < 8; ++lane ) {
                 const uint32_t idx = i + lane;
@@ -9437,8 +9670,10 @@ static void CollectVisibleVobsWithLeafCache(
                 const float dz = std::max( 0.0f, std::max( pMinZ[idx] - cpZ, cpZ - pMaxZ[idx] ) );
                 const float leafDistSq = dx * dx + dy * dy + dz * dz;
 
-                // Use INTERSECTS so per-vob frustum checks still run inside CollectLeafVobs.
-                CollectLeafVobs( leaf, leafDistSq, ctx, ContainmentType::INTERSECTS, visitor );
+                const ContainmentType leafContainment = (notContainedMask & (1 << lane))
+                    ? ContainmentType::INTERSECTS
+                    : ContainmentType::CONTAINS;
+                CollectLeafVobs( leaf, leafDistSq, ctx, leafContainment, visitor );
             }
             continue;
         }
@@ -9459,8 +9694,10 @@ static void CollectVisibleVobsWithLeafCache(
             const float dz = std::max( 0.0f, std::max( pMinZ[idx] - cpZ, cpZ - pMaxZ[idx] ) );
             const float leafDistSq = dx * dx + dy * dy + dz * dz;
 
-            // Use INTERSECTS so per-vob frustum checks still run inside CollectLeafVobs
-            CollectLeafVobs( leaf, leafDistSq, ctx, ContainmentType::INTERSECTS, visitor );
+            const ContainmentType leafContainment = (notContainedMask & (1 << lane))
+                ? ContainmentType::INTERSECTS
+                : ContainmentType::CONTAINS;
+            CollectLeafVobs( leaf, leafDistSq, ctx, leafContainment, visitor );
         }
     }
 }

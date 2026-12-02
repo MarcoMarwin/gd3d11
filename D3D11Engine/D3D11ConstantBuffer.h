@@ -18,6 +18,9 @@ public:
     /** Binds the constantbuffer */
     Microsoft::WRL::ComPtr<ID3D11Buffer>& Get() { return Buffer; }
 
+    /** Returns the original byte size of the constant buffer */
+    int GetOriginalSize() const { return OriginalSize; }
+
     /** Returns whether this buffer has been updated since the last bind */
     bool IsDirty();
 

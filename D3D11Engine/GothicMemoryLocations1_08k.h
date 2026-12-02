@@ -24,6 +24,12 @@ struct GothicMemoryLocations {
         static const unsigned int zCParser = 0x008dce08;
     };
 
+    struct CGameManager {
+        static const unsigned int RunLoopSysEventCallSite = 0x00424f50;
+        static const unsigned int ApplySettingsTexMaxSizeCheck = 0x0;
+        static const unsigned int ApplySettingsTexMaxSizeSkip = 0x0;
+    };
+
     struct zCParser {
         static const unsigned int CallFunc = 0x006e9690;
         static const unsigned int GetIndex = 0x006ea0c0;
@@ -284,6 +290,8 @@ struct GothicMemoryLocations {
     };
 
     struct zCBspTree {
+        static const unsigned int Offset_SectorList = 0x40;
+        static const unsigned int Offset_PortalList = 0x4C;
         static const unsigned int AddVob = 0x0051E6F0;
         static const unsigned int LoadBIN = 0x00525330;
         static const unsigned int Offset_NumPolys = 0x24;
@@ -297,6 +305,13 @@ struct GothicMemoryLocations {
         static const unsigned int Render = 0x0051D840;
     };
 
+    /** Layout is identical across G1 1.08k, G1 1.12f and G2 2.6 - plain data, no code addresses. */
+    struct zCBspSector {
+        static const unsigned int Offset_SectorNodes = 0x14;
+        static const unsigned int Offset_SectorIndex = 0x20;
+        static const unsigned int Offset_SectorPortals = 0x24;
+    };
+
     struct zCBspBase {
         static const unsigned int CollectPolysInBBox3D = 0x005200C0;
         static const unsigned int CheckRayAgainstPolys = 0x0051F180;
@@ -307,6 +322,7 @@ struct GothicMemoryLocations {
 
     struct zCPolygon {
         static const unsigned int Offset_VerticesArray = 0x00;
+        static const unsigned int Offset_PolyPlane = 0x08;
         static const unsigned int Offset_FeaturesArray = 0x2C;
         static const unsigned int Offset_NumPolyVertices = 0x30;
         static const unsigned int Offset_PolyFlags = 0x31;
@@ -348,6 +364,8 @@ struct GothicMemoryLocations {
     };
 
     struct zCMaterial {
+        static const unsigned int Offset_BspSectorFront = 0x44;
+        static const unsigned int Offset_BspSectorBack = 0x48;
         static const unsigned int Offset_Color = 0x38;
         static const unsigned int Offset_Texture = 0x34;
         static const unsigned int Offset_AlphaFunc = 0x70;

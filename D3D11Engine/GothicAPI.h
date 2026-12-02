@@ -13,6 +13,8 @@
 #include "RenderQueue.h"
 #include "RenderToTextureBuffer.h"
 #include "ShaderIDs.h"
+#include "BspPortalCuller.h"
+#include "SpatialBVH.h"
 
 static const char* MENU_SETTINGS_FILE = "system\\GD3D11\\UserSettings.ini";
 const float INDOOR_LIGHT_DISTANCE_SCALE_FACTOR = 0.5f;
@@ -40,9 +42,10 @@ struct RndCullContext {
     Frustum frustum;
     XMFLOAT3 cameraPosition;
     RenderStage stage;
-    // Optional shadow-caster size threshold in world units. Zero keeps the
-    // regular/main-view behavior unchanged.
+    /** Optional shadow-caster size threshold in world units. Zero keeps regular main-view behavior. */
     float minVobSize;
+    /** Non-null on the main camera pass when BspPortalCuller is active. */
+    const BspPortalCuller* portalCuller = nullptr;
 
     RenderQueue* queue;
     
@@ -106,6 +109,7 @@ struct BspInfo {
         IndoorLights = std::move( other.IndoorLights );
         Mobs = std::move( other.Mobs );
         NodePolygons = std::move( other.NodePolygons );
+        SectorIds = std::move( other.SectorIds );
         NumStaticLights = other.NumStaticLights;
         OriginalNode = other.OriginalNode;
         Front = other.Front;
@@ -129,6 +133,9 @@ struct BspInfo {
 
     // This is filled in case we have loaded a custom worldmesh
     std::vector<zCPolygon*> NodePolygons;
+
+    /** Sectors (rooms) this leaf holds polys of, as indices into BspPortalCuller's sector array. */
+    std::vector<uint16_t> SectorIds;
 
     int NumStaticLights;
 
@@ -539,6 +546,9 @@ public:
     /** Returns true, if the game was paused */
     bool IsGamePaused();
 
+    /** Returns true while an in-game menu holds the game paused */
+    bool IsIngameMenuPaused();
+
     /** Checks if a game is being saved now */
     bool IsSavingGameNow();
 
@@ -768,6 +778,9 @@ float GetPuddleAccumulation() const
     /** Adds a mip map generation deferred command */
     void AddMipMapGeneration( D3D11Texture* texture );
 
+    /** Removes any pending deferred commands referencing a destroyed texture */
+    void RemovePendingTextureCommands( D3D11Texture* texture );
+
     /** Gets a list of the mip map generation commands for this frame */
     std::list<D3D11Texture*>& GetMipMapGeneration() {return FrameMipMapGenerations;}
 
@@ -827,12 +840,34 @@ float GetPuddleAccumulation() const
         _canClearVobsByVisual = enabled;
     }
 
+    /** Collects visible world mesh cluster ranges sorted/merged per WorldMeshInfo. */
+    bool CollectVisibleMeshRanges( const Frustum& frustum,
+        bool useSectionRadiusFilter,
+        std::vector<MeshDrawRange>& outRanges,
+        bool merge = true );
+
+    BspPortalCuller& GetPortalCuller() { return PortalCuller; }
+    const BspPortalCuller& GetPortalCuller() const { return PortalCuller; }
+    bool AreSunShadowsFullyOccluded() const;
+
     /** Get sky timescale variable */
     float GetSkyTimeScale();
     
     static void ProcessVobAnimation( zCVob* vob, zTAnimationMode aniMode, VobInstanceInfo& vobInstance );
 
 private:
+    struct WorldMeshClusterRef {
+        static constexpr uint32_t WHOLE_MESH_CLUSTER = UINT32_MAX;
+        DirectX::BoundingBox Bounds = {};
+        DirectX::XMFLOAT3 Center = {};
+        WorldMeshInfo* Mesh = nullptr;
+        MeshKey Key{};
+        uint32_t ClusterIndex = WHOLE_MESH_CLUSTER;
+    };
+
+    void BuildWorldMeshClusterBVH();
+    void ClearWorldMeshClusterBVH();
+
     struct WorldSectionBVHNode {
         DirectX::BoundingBox Bounds = {};
         uint32_t LeftChild = 0;
@@ -901,6 +936,8 @@ private:
     std::vector<WorldSectionBVHNode> WorldSectionBVHNodes;
     std::vector<WorldMeshSectionInfo*> WorldSectionBVHSections;
     bool WorldSectionBVHValid = false;
+    SpatialBVH::BuildResult<WorldMeshClusterRef> WorldMeshClusterTree;
+    BspPortalCuller PortalCuller;
     MeshInfo* WrappedWorldMesh;
     std::unique_ptr<ShoreField> ShoreFieldData;
     bool ShoreFieldBaked = false;

@@ -868,9 +868,16 @@ copy "$(OutDir)$(TargetName).pdb" "$(G1_SYSTEM_PATH)\ddraw.pdb"</Command>
     <ClInclude Include="D3D11GraphicsShader.h" />
     <ClInclude Include="D3D11ShadowAtlas.h" />
     <ClInclude Include="CGameManager.h" />
+    <ClInclude Include="ConstantBufferPool.h" />
     <ClInclude Include="D3D11AGS.h" />
     <ClInclude Include="D3D11ConstantBuffer.h" />
     <ClInclude Include="ConstantBufferStructs.h" />
+    <ClInclude Include="D3D11PipelineStateCache.h" />
+    <ClInclude Include="BspPortalCuller.h" />
+    <ClInclude Include="SpatialBVH.h" />
+    <ClInclude Include="AsyncVisualExtractor.h" />
+    <ClInclude Include="MeshOptimizeCache.h" />
+    <ClInclude Include="ShaderCacheHash.h" />
     <ClInclude Include="D3D11CShader.h" />
     <ClInclude Include="D3D11DXVK.h" />
     <ClInclude Include="D3D11Effect.h" />
@@ -1046,6 +1053,9 @@ copy "$(OutDir)$(TargetName).pdb" "$(G1_SYSTEM_PATH)\ddraw.pdb"</Command>
     <ClCompile Include="D3D11FileRelativeInclude.cpp" />
     <ClCompile Include="D3D11GraphicsShader.cpp" />
     <ClCompile Include="D3D11ShadowAtlas.cpp" />
+    <ClCompile Include="ConstantBufferPool.cpp" />
+    <ClCompile Include="BspPortalCuller.cpp" />
+    <ClCompile Include="AsyncVisualExtractor.cpp" />
     <ClCompile Include="D3D11AGS.cpp" />
     <ClCompile Include="D3D11ConstantBuffer.cpp" />
     <ClCompile Include="D3D11CShader.cpp" />

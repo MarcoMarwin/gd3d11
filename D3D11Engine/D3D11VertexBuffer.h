@@ -39,6 +39,7 @@ public:
         M_WRITE = 2,
         M_READ_WRITE = 3,
         M_WRITE_DISCARD = 4,
+        M_WRITE_NO_OVERWRITE = 5,
     };
 
     /** Layed out for D3D11*/
@@ -67,6 +68,9 @@ public:
 
     /** Optimizes the given set of vertices */
     XRESULT OptimizeVertices( VERTEX_INDEX* indices, byte* vertices, unsigned int numIndices, unsigned int numVertices, unsigned int stride, std::vector<VERTEX_INDEX>* outShadowIndices = nullptr );
+
+    /** Derives a position-only shadow index buffer preserving the triangle order of `indices`. */
+    XRESULT GenerateShadowIndices( const VERTEX_INDEX* indices, const byte* vertices, unsigned int numIndices, unsigned int numVertices, unsigned int stride, std::vector<VERTEX_INDEX>& outShadowIndices );
 
     /** Optimizes the given set of vertices */
     XRESULT OptimizeFaces( VERTEX_INDEX* indices, byte* vertices, unsigned int numIndices, unsigned int numVertices, unsigned int stride );

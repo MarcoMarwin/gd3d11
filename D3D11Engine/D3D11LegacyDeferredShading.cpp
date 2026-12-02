@@ -18,7 +18,7 @@ XRESULT D3D11LegacyDeferredShading::DrawPointlightLights(
     RenderToTextureBuffer& color,
     RenderToTextureBuffer& normals,
     RenderToTextureBuffer& specular,
-    RenderToTextureBuffer& depthCopy ) {
+    ID3D11ShaderResourceView* depthSRV ) {
     auto graphicsEngine = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
     auto _ = graphicsEngine->RecordGraphicsEvent( GE_NAME( "LegacyPointlightLights" ) );
     auto& context = graphicsEngine->GetContext();
@@ -56,7 +56,7 @@ XRESULT D3D11LegacyDeferredShading::DrawPointlightLights(
     graphicsEngine->SetupVS_ExMeshDrawCall();
     graphicsEngine->SetupVS_ExConstantBuffer();
 
-    context->OMSetRenderTargets( 1, graphicsEngine->GetHDRBackBuffer().GetRenderTargetView().GetAddressOf(), graphicsEngine->GetDepthBuffer()->GetDepthStencilView().Get() );
+    context->OMSetRenderTargets( 1, graphicsEngine->GetHDRBackBuffer().GetRenderTargetView().GetAddressOf(), graphicsEngine->GetDepthBuffer()->GetReadOnlyDepthStencilView().Get() );
 
     DS_PointLightConstantBuffer plcb = {};
 
@@ -79,7 +79,7 @@ XRESULT D3D11LegacyDeferredShading::DrawPointlightLights(
     color.BindToPixelShader( context.Get(), 0 );
     normals.BindToPixelShader( context.Get(), 1 );
     specular.BindToPixelShader( context.Get(), 7 );
-    depthCopy.BindToPixelShader( context.Get(), 2 );
+    context->PSSetShaderResources( 2, 1, &depthSRV );
 
     ID3D11SamplerState* linearSampler = graphicsEngine->GetDefaultSamplerState();
     context->PSSetSamplers( 0, 1, &linearSampler );
@@ -204,7 +204,7 @@ XRESULT D3D11LegacyDeferredShading::DrawPointlightLights(
 
         auto& activePlBuf = (graphicsEngine->GetActivePS() == psPointLightDynShadow) ? plDynBuf : plBuf;
         activePlBuf.Update( &plcb ).Bind();
-        activePlBuf.GetRawBuffer()->BindToVertexShader( 1 );
+        activePlBuf.BindToVertexShader( 1 );
 
         if ( settings.EnablePointlightShadows > 0 ) {
             if ( light->LightShadowBuffers )

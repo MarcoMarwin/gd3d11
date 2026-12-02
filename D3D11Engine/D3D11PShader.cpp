@@ -9,6 +9,7 @@
 #include "D3D11ConstantBuffer.h"
 #include "D3D11ShaderManager.h"
 #include "D3D11_Helpers.h"
+#include "D3D11PipelineStateCache.h"
 #include "StringID.h"
 
 extern bool FeatureLevel10Compatibility;
@@ -49,7 +50,8 @@ XRESULT D3D11PShader::LoadShader( const ShaderInfo& si, const std::vector<D3D_SH
 
 /** Applies the shader. */
 XRESULT D3D11PShader::Apply() {
-    reinterpret_cast<D3D11GraphicsEngineBase*>(Engine::GraphicsEngine)->GetContext()->PSSetShader( PixelShader.Get(), nullptr, 0 );
+    auto context = reinterpret_cast<D3D11GraphicsEngineBase*>(Engine::GraphicsEngine)->GetContext().Get();
+    D3D11PipelineStateCache::SetPixelShader( context, PixelShader.Get() );
     return XR_SUCCESS;
 }
 
@@ -75,4 +77,11 @@ void D3D11PShader::BindBuffer(StringID name, D3D11ConstantBuffer* buffer) {
 
 void D3D11PShader::BindBuffer(UINT slot, D3D11ConstantBuffer* buffer) {
     buffer->BindToPixelShader(slot);
+}
+
+void D3D11PShader::BindPooledBuffer(UINT slot, const ConstantBufferAllocation& allocation) {
+    if ( !allocation.pBuffer ) return;
+    UINT first = allocation.offsetInBytes / 16;
+    UINT num = allocation.sizeInBytes / 16;
+    reinterpret_cast<D3D11GraphicsEngineBase*>(Engine::GraphicsEngine)->GetContext()->PSSetConstantBuffers1( slot, 1, &allocation.pBuffer, &first, &num );
 }

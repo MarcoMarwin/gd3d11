@@ -839,7 +839,7 @@ struct GothicRendererSettings {
         SmoothShadowCameraUpdate = true;
         SmoothShadowFrequency = 500.0f;
         DisplayFlip = true;
-        LowLatency = false;
+        LowLatency = true;
         HDR_Monitor = false;
         EnableInactiveFpsLock = true;
         MTResoureceManager = false;
@@ -850,6 +850,11 @@ struct GothicRendererSettings {
         RunInSpacerNet = false;
         BinkVideoRunning = false;
         EnableWaterAnimation = true;
+        PausedFpsLimit = 30;
+        EnablePortalCulling = true;
+        PortalCullingNearRadius = 600.0f;
+        EnablePortalShadowSkip = false;
+        ThreadedShadowCulling = true;
 
         GraphicsPreset = E_GraphicsPreset::GRAPHICS_MEDIUM;
         D3D11Language = E_D3D11Language::D3D11_LANGUAGE_ENGLISH;
@@ -1495,6 +1500,17 @@ struct GothicRendererSettings {
     // lower levels keep a uniform share at every distance. Larger connected
     // polygons remain untouched.
     int GrassDetailsLevel;
+    static constexpr int PausedFpsLimitMin = 10;
+    static constexpr int PausedFpsLimitMax = 100;
+    int PausedFpsLimit = 30;
+    /** Skip indoor VOBs/lights in rooms unreachable through active portals (outdoor portal worlds). */
+    bool EnablePortalCulling;
+    /** Rooms within this distance of the camera are never portal-culled. */
+    float PortalCullingNearRadius;
+    /** Skip outdoor sun-shadow cascades while fully enclosed indoors with no visible outdoor portal. */
+    bool EnablePortalShadowSkip;
+    /** Run shadow caster culling in a worker job during the frame. */
+    bool ThreadedShadowCulling;
     bool GetEffectiveWaterAnimation() const {
         return AdvancedWaterAnimation;
     }

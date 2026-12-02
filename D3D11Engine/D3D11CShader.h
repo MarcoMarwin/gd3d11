@@ -24,6 +24,7 @@ public:
     void BindSampler(StringID name, ID3D11SamplerState* sampler) override;
     void BindBuffer( StringID name, D3D11ConstantBuffer* buffer) override;
     void BindBuffer(UINT slot, D3D11ConstantBuffer* buffer) override;
+    void BindPooledBuffer(UINT slot, const ConstantBufferAllocation& allocation) override;
 
 private:
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> ComputeShader;

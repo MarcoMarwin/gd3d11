@@ -23,9 +23,10 @@ HRESULT __stdcall D3D11FileRelativeInclude::Open( D3D_INCLUDE_TYPE includeType, 
     std::filesystem::path fullPath = requested.is_absolute() ? requested : (baseDir / requested);
     fullPath = fullPath.lexically_normal();
 
-    if ( !std::filesystem::exists( fullPath ) && !requested.is_absolute() ) {
+    std::error_code ec;
+    if ( !std::filesystem::exists( fullPath, ec ) && !requested.is_absolute() ) {
         std::filesystem::path fallback = (RootDir / requested).lexically_normal();
-        if ( std::filesystem::exists( fallback ) )
+        if ( std::filesystem::exists( fallback, ec ) )
             fullPath = fallback;
     }
 
@@ -44,6 +45,11 @@ HRESULT __stdcall D3D11FileRelativeInclude::Open( D3D_INCLUDE_TYPE includeType, 
     file.read( reinterpret_cast<char*>(buffer.get()), size );
     if ( !file )
         return HRESULT_FROM_WIN32( ERROR_READ_FAULT );
+
+    const std::wstring normKey = fullPath.lexically_normal().native();
+    if ( SeenDependencies.insert( normKey ).second ) {
+        Dependencies.push_back( Dependency{ fullPath, ShaderCacheHash::HashBytes( buffer.get(), static_cast<size_t>(size) ) } );
+    }
 
     const void* dataPtr = buffer.get();
     *ppData = dataPtr;

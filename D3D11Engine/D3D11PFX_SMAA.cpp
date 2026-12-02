@@ -5,6 +5,7 @@
 #include "RenderToTextureBuffer.h"
 #include "D3D11GraphicsEngine.h"
 #include "D3D11PfxRenderer.h"
+#include "D3D11PipelineStateCache.h"
 #include "GothicAPI.h"
 
 D3D11PFX_SMAA::D3D11PFX_SMAA( D3D11PfxRenderer* rnd ) : D3D11PFX_Effect( rnd ) {
@@ -49,6 +50,7 @@ void D3D11PFX_SMAA::RenderPostFX( const Microsoft::WRL::ComPtr<ID3D11ShaderResou
 
     // Neighborhood blending writes every pixel of TempRTV with blending disabled, so no pre-copy is needed.
     m_Native->Render( renderTargetSRV.Get(), TempRTV->GetRenderTargetView().Get(), FxRenderer->GetTexturePool() );
+    D3D11PipelineStateCache::InvalidateAll();
 
     // Copy result back into target RTV
     const INT2 renderResolution = engine->GetResolution();

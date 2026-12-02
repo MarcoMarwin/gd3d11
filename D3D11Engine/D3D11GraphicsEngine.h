@@ -8,6 +8,8 @@
 #include "D3D11ShadowMap.h"
 #include "D3D11ShaderManager.h"
 #include "D3D11TracyDebug.h"
+#include "ConstantBufferPool.h"
+#include "D3D11PipelineStateCache.h"
 
 struct RenderToDepthStencilBuffer;
 
@@ -43,46 +45,6 @@ const unsigned int MORPHEDMESH_HIGH_BUFFER_SIZE = 20480 * sizeof( ExVertexStruct
 const unsigned int HUD_BUFFER_SIZE = 6 * sizeof( ExVertexStruct );
 const int NUM_MAX_BONES = 96;
 const int unsigned INSTANCING_BUFFER_SIZE = sizeof( VobInstanceInfo ) * 2048;
-
-struct ConstantBufferAllocation {
-    ID3D11Buffer* pBuffer;
-    uint32_t offsetInBytes;
-    uint32_t sizeInBytes;
-
-    bool operator==( const ConstantBufferAllocation& other ) const {
-        return pBuffer == other.pBuffer && offsetInBytes == other.offsetInBytes && sizeInBytes == other.sizeInBytes;
-    }
-};
-
-class ConstantBufferPool {
-private:
-    Microsoft::WRL::ComPtr<ID3D11Buffer> m_poolBuffer;
-    uint32_t m_bufferSize;
-    uint32_t m_currentOffset;
-
-public:
-    void Initialize( ID3D11Device* device, uint32_t totalSizeInBytes = 4 * 1024 * 1024 ) {
-        m_bufferSize = totalSizeInBytes;
-        m_currentOffset = 0;
-
-        D3D11_BUFFER_DESC desc = {};
-        desc.ByteWidth = m_bufferSize;
-        desc.Usage = D3D11_USAGE_DYNAMIC;
-        desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-        desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-
-        device->CreateBuffer( &desc, nullptr, &m_poolBuffer );
-#ifdef DEBUG_D3D11
-        SetDebugName( m_poolBuffer.Get(), std::string( "ConstantBufferPool (size:" ) + std::to_string( totalSizeInBytes )+")");
-#endif
-    }
-
-    void BeginFrame();
-    ConstantBufferAllocation Allocate( ID3D11DeviceContext* context, const void* pData, uint32_t sizeInBytes, bool allowNoOverwrite = true );
-    void EndFrame();
-
-    ID3D11Buffer* GetBuffer() const { return m_poolBuffer.Get(); }
-};
 
 class D3D11PointLight;
 class D3D11VShader;
@@ -122,6 +84,7 @@ public:
 
     /** Reset BackBuffer */
     void OnResetBackBuffer();
+    void EnsureUpscaledHDRBuffer();
 
     /** Get BackBuffer Format */
     DXGI_FORMAT GetBackBufferFormat();
@@ -146,6 +109,13 @@ public:
 
     /** Called when the game ended it's frame */
     XRESULT OnEndFrame() override;
+
+    void WaitForFrameLatencyWaitable() override;
+    int ResolveFrameLimit() const override;
+    void FrameLimiterBeginFrame() override;
+    void FrameLimiterEndFrame() override;
+    void PausedFrameLimiterBeginFrame() override;
+    void PausedFrameLimiterEndFrame() override;
 
     /** Called to set the current viewport */
     XRESULT SetViewport( const ViewportInfo& viewportInfo ) override;
@@ -220,7 +190,7 @@ public:
     XRESULT DrawIndexedVertexArray( ExVertexStruct* vertices, unsigned int numVertices, D3D11VertexBuffer* ib, unsigned int numIndices, unsigned int stride = sizeof( ExVertexStruct ) ) override;
 
     /** Draws a batch of instanced geometry */
-    XRESULT DrawInstanced( D3D11VertexBuffer* vb, D3D11VertexBuffer* ib, unsigned int numIndices, D3D11VertexBuffer* instanceData, unsigned int instanceDataStride, unsigned int numInstances, unsigned int vertexStride = sizeof( ExVertexStruct ), unsigned int startInstanceNum = 0, unsigned int indexOffset = 0 ) override;
+    XRESULT DrawInstanced( D3D11VertexBuffer* vb, D3D11VertexBuffer* ib, unsigned int numIndices, D3D11VertexBuffer* instanceData, unsigned int instanceDataStride, unsigned int numInstances, unsigned int vertexStride = sizeof( ExVertexStruct ), unsigned int startInstanceNum = 0, unsigned int indexOffset = 0, unsigned int instanceBufferOffset = 0 ) override;
 
     /** Called when a vob was removed from the world */
     XRESULT OnVobRemovedFromWorld( zCVob* vob ) override;
@@ -451,32 +421,62 @@ public:
     }
 
 private:
-    struct FrameIndirectBufferPool {
-        std::vector<std::unique_ptr<D3D11IndirectBuffer>> Buffers;
-        size_t NextBuffer = 0;
+    static constexpr uint32_t kTransientPoolFrameCount = 3;
 
-        void ResetFrame() {
-            NextBuffer = 0;
-        }
+    struct FrameIndirectBufferPool {
+        struct Slot {
+            std::unique_ptr<D3D11IndirectBuffer> Buffer;
+            Microsoft::WRL::ComPtr<ID3D11Query> Fence;
+            bool FencePending = false;
+            uint32_t Capacity = 0;
+            uint32_t Offset = 0;
+        };
+
+        std::array<Slot, kTransientPoolFrameCount> Slots;
+        uint32_t FrameIndex = 0;
     };
 
     struct FrameInstancingBufferPool {
-        std::vector<std::unique_ptr<D3D11VertexBuffer>> Buffers;
-        size_t NextBuffer = 0;
+        struct Slot {
+            std::unique_ptr<D3D11VertexBuffer> Buffer;
+            Microsoft::WRL::ComPtr<ID3D11Query> Fence;
+            bool FencePending = false;
+            uint32_t Capacity = 0;
+            uint32_t Offset = 0;
+        };
 
-        void ResetFrame() {
-            NextBuffer = 0;
-        }
+        std::array<Slot, kTransientPoolFrameCount> Slots;
+        uint32_t FrameIndex = 0;
     };
 
-    void ResetFrameTransientBufferPools();
-    D3D11IndirectBuffer* AcquireFrameIndirectBuffer( FrameIndirectBufferPool& pool, const void* initData, unsigned int sizeInBytes, const char* debugName );
-    D3D11VertexBuffer* AcquireFrameInstancingBuffer( FrameInstancingBufferPool& pool, unsigned int sizeInBytes, const char* debugName );
+    struct FrameIndirectAllocation {
+        D3D11IndirectBuffer* Buffer = nullptr;
+        uint32_t OffsetInBytes = 0;
+    };
+
+    struct FrameInstancingAllocation {
+        D3D11VertexBuffer* Buffer = nullptr;
+        uint32_t OffsetInBytes = 0;
+    };
+
+    void BeginFrameTransientBufferPools();
+    void EndFrameTransientBufferPools();
+    void WaitForTransientPoolFence( Microsoft::WRL::ComPtr<ID3D11Query>& fence, bool& fencePending );
+    FrameIndirectAllocation AcquireFrameIndirectAllocation( FrameIndirectBufferPool& pool, const void* initData, unsigned int sizeInBytes, const char* debugName );
+    FrameInstancingAllocation AcquireFrameInstancingAllocation( FrameInstancingBufferPool& pool, unsigned int sizeInBytes, const char* debugName );
+
+    bool ShouldUploadInstanceMotionVectors() const;
+    unsigned int VobInstanceUploadStride() const;
+    unsigned int NodeAttachmentUploadStride() const;
 
 protected:
 
     std::unique_ptr<FpsLimiter> m_FrameLimiter;
+    std::unique_ptr<FpsLimiter> m_PausedFrameLimiter;
+    unsigned int m_LastSeenMainLoopTick = 0;
+    bool m_PacingPausedFrame = false;
     int m_LastFrameLimit;
+    std::unique_ptr<RenderToTextureBuffer> UpscaledHDRBuffer;
 
 
     /** D3D11 Objects */
@@ -540,6 +540,8 @@ protected:
 public:
     bool SupportsTiledDeferredUAVLoad() const { return !FeatureLevel10Compatibility && m_SupportsTiledDeferredUAVLoad; }
     bool CanUsePooledMaterialCB() const { return PerObjectMaterialInfoPooledBuffer && m_SupportsConstantBufferNoOverwrite && m_SupportsConstantBufferOffsetting; }
+    bool CanUseDynamicConstantBufferPool() const { return m_DynamicCBPoolReady && DynamicConstantBufferPool && m_SupportsConstantBufferNoOverwrite && m_SupportsConstantBufferOffsetting; }
+    ConstantBufferPool* GetDynamicConstantBufferPool() const { return CanUseDynamicConstantBufferPool() ? DynamicConstantBufferPool.get() : nullptr; }
 
     /** Lighting */
     GMesh* InverseUnitSphereMesh;
@@ -685,13 +687,30 @@ private:
         bool vobInstancesUploaded = false; ///< CollectVisibleVobs + DynamicInstancingBuffer upload done
         bool vobWindMetadataPrepared = false; ///< Wind metadata prepared for cached vob visuals
         bool skeletalBonesUploaded = false; ///< FL11 packed skeletal bone buffers uploaded for this frame
+        bool nodeAttachmentInstancesUploaded = false; ///< Main/prepass node attachment upload reused between passes
+
+        struct CachedNodeAttachmentBatch {
+            MeshInfo* mesh = nullptr;
+            zCTexture* texture = nullptr;
+            zCMaterial* material = nullptr;
+            float materialClassMarker = 0.0f;
+            unsigned int startInstance = 0;
+            unsigned int instanceCount = 0;
+            bool needAlpha = false;
+        };
 
         std::vector<WorldMeshSectionInfo*> visibleSections;
+        std::vector<MeshDrawRange> visibleMeshRanges;
         std::vector<D3D11_DRAW_INDEXED_INSTANCED_INDIRECT_ARGS> drawIndirectArgs;
         std::vector<CachedWorldMeshDraw> sortedDepthWorldMeshes;
         std::vector<VobInfo*> visibleWindowVobs;
         D3D11IndirectBuffer*           MainWorldIndirectArgsBuffer = nullptr;
         D3D11VertexBuffer*             MainVobInstancingBuffer = nullptr;
+        uint32_t                       MainVobInstancingBufferOffset = 0;
+        std::vector<SkeletalVobInfo*>  nodeAttachmentVisOrder;
+        std::vector<CachedNodeAttachmentBatch> nodeAttachmentBatches;
+        D3D11VertexBuffer*             NodeAttachmentInstancingBuffer = nullptr;
+        uint32_t                       NodeAttachmentInstancingBufferOffset = 0;
         std::vector<VobWindMetadata>   vobWindMetadata;
         std::vector<CachedVobVisual>    vobVisuals;
         std::vector<CachedInstancedMeshDraw> sortedInstancedMeshes;
@@ -716,12 +735,19 @@ private:
             vobInstancesUploaded = false;
             vobWindMetadataPrepared = false;
             skeletalBonesUploaded = false;
+            nodeAttachmentInstancesUploaded = false;
             visibleSections.clear();
+            visibleMeshRanges.clear();
             drawIndirectArgs.clear();
             sortedDepthWorldMeshes.clear();
             visibleWindowVobs.clear();
             MainWorldIndirectArgsBuffer = nullptr;
             MainVobInstancingBuffer = nullptr;
+            MainVobInstancingBufferOffset = 0;
+            nodeAttachmentVisOrder.clear();
+            nodeAttachmentBatches.clear();
+            NodeAttachmentInstancingBuffer = nullptr;
+            NodeAttachmentInstancingBufferOffset = 0;
             vobWindMetadata.clear();
             vobVisuals.clear();
             sortedInstancedMeshes.clear();
@@ -738,6 +764,10 @@ private:
     FrameIndirectBufferPool m_ShadowWorldIndirectPool;
     FrameInstancingBufferPool m_MainVobInstancingPool;
     FrameInstancingBufferPool m_ShadowVobInstancingPool;
+    FrameInstancingBufferPool m_MainNodeAttachmentInstancingPool;
+    FrameInstancingBufferPool m_ShadowNodeAttachmentInstancingPool;
+    FrameInstancingBufferPool m_UIVertexPool;
+    FrameInstancingBufferPool m_DecalInstancingPool;
 
     /** Water surface indirect buffer and prepared per-frame draw batches */
     struct WaterTextureBatch {
@@ -766,6 +796,8 @@ private:
     std::unique_ptr<D3D11ConstantBuffer> OutdoorSmallVobsConstantBuffer;
     std::unique_ptr<D3D11ConstantBuffer> OutdoorVobsConstantBuffer;
     std::unique_ptr<ConstantBufferPool> PerObjectMaterialInfoPooledBuffer;
+    std::unique_ptr<ConstantBufferPool> DynamicConstantBufferPool;
+    bool m_DynamicCBPoolReady = false;
     std::unique_ptr<D3D11ConstantBuffer> m_FallbackMaterialCB;
     void BindPerObjectMaterialCB( UINT slot, const void* data, UINT sizeInBytes );
 

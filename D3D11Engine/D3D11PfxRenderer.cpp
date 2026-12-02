@@ -61,6 +61,9 @@ D3D11PfxRenderer::D3D11PfxRenderer() {
 D3D11PfxRenderer::~D3D11PfxRenderer()
 {
     ReleaseWetGroundDepthHierarchy();
+    m_FogCompositionBlendState.Reset();
+    m_FogCompositionInPlaceBlendState.Reset();
+    m_ExtraMaskBlendState.Reset();
     FX_Blur.reset();
     FX_HeightFog.reset();
     FX_DistanceBlur.reset();
@@ -426,7 +429,7 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
         const FLOAT blendFactor[4] = {};
         context->OMSetBlendState( reactiveBlendState, blendFactor, 0xffffffff );
     }
-    context->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+    D3D11PipelineStateCache::SetPrimitiveTopology( context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
     context->Draw( 3, 0 );
     if ( writeReactiveMask ) {
         context->OMSetBlendState( previousBlendState.Get(), previousBlendFactor, previousSampleMask );
@@ -443,8 +446,8 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
 }
 
 /** Renders the HDR-Effect */
-XRESULT D3D11PfxRenderer::RenderHDR( ID3D11RenderTargetView* output, ID3D11ShaderResourceView* backbuffer ) {
-    return FX_HDR->Render( output, backbuffer );
+XRESULT D3D11PfxRenderer::RenderHDR( ID3D11RenderTargetView* output, ID3D11ShaderResourceView* backbuffer, INT2 targetResolution ) {
+    return FX_HDR->Render( output, backbuffer, targetResolution );
 }
 
 XRESULT D3D11PfxRenderer::CompositeWaterfallOverlay(
@@ -513,7 +516,7 @@ XRESULT D3D11PfxRenderer::DrawFullScreenQuad() {
     D3D11GraphicsEngine* engine = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
     engine->UpdateRenderStates();
 
-    engine->GetContext()->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+    D3D11PipelineStateCache::SetPrimitiveTopology( engine->GetContext().Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
 
     //Draw the mesh
     engine->GetContext()->Draw( 3, 0 );
@@ -573,8 +576,7 @@ XRESULT D3D11PfxRenderer::CopyTextureToRTV( const Microsoft::WRL::ComPtr<ID3D11S
     if ( extraRTV ) {
         engine->GetContext()->OMGetBlendState( oldBlendState.GetAddressOf(), oldBlendFactor, &oldSampleMask );
 
-        static Microsoft::WRL::ComPtr<ID3D11BlendState> s_extraMaskBlendState;
-        if ( !s_extraMaskBlendState ) {
+        if ( !m_ExtraMaskBlendState ) {
             D3D11_BLEND_DESC blendDesc = {};
             blendDesc.IndependentBlendEnable = TRUE;
             blendDesc.RenderTarget[0].BlendEnable = FALSE;
@@ -587,11 +589,11 @@ XRESULT D3D11PfxRenderer::CopyTextureToRTV( const Microsoft::WRL::ComPtr<ID3D11S
             blendDesc.RenderTarget[1].DestBlendAlpha = D3D11_BLEND_ONE;
             blendDesc.RenderTarget[1].BlendOpAlpha = D3D11_BLEND_OP_ADD;
             blendDesc.RenderTarget[1].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED;
-            engine->GetDevice()->CreateBlendState( &blendDesc, s_extraMaskBlendState.GetAddressOf() );
+            engine->GetDevice()->CreateBlendState( &blendDesc, m_ExtraMaskBlendState.GetAddressOf() );
         }
-        if ( s_extraMaskBlendState ) {
+        if ( m_ExtraMaskBlendState ) {
             const FLOAT blendFactor[4] = {};
-            engine->GetContext()->OMSetBlendState( s_extraMaskBlendState.Get(), blendFactor, 0xffffffff );
+            engine->GetContext()->OMSetBlendState( m_ExtraMaskBlendState.Get(), blendFactor, 0xffffffff );
         }
     }
 
@@ -673,10 +675,12 @@ XRESULT D3D11PfxRenderer::RenderPostFXComposition(
     // Update constants used by the height-fog composition permutation.
     auto& settings = Engine::GAPI->GetRendererState().RendererSettings;
     GSky* sky = Engine::GAPI->GetSky();
+    const bool inPlaceBlend = !waterScenePrepass && (backbufferSRV == nullptr);
     CompositionControlConstantBuffer control = {};
     control.CC_HeightFogEnabled = compositionHeightFog ? 1.0f : 0.0f;
     control.CC_GodRaysEnabled = godraysSRV ? 1.0f : 0.0f;
     control.CC_Pad.x = waterScenePrepass ? 1.0f : 0.0f;
+    control.CC_Pad.y = inPlaceBlend ? 1.0f : 0.0f;
     compositionPS->GetBuffer( "CompositionControl" ).Update( &control ).Bind();
     if ( compositionHeightFog ) {
         HeightfogConstantBuffer cb = {};
@@ -768,7 +772,7 @@ compositionPS->GetBuffer( "PFXBuffer" ).Update( &cb ).Bind();
 
     const bool requestedFsr3Masks = transparencyAndCompositionMaskRTV && reactiveMaskRTV;
     ID3D11BlendState* fogMaskBlendState = requestedFsr3Masks
-        ? GetFogCompositionBlendState() : nullptr;
+        ? GetFogCompositionBlendState( inPlaceBlend ) : nullptr;
     const bool writeFsr3Masks = requestedFsr3Masks && fogMaskBlendState;
 
     // Bind the scene output and, for FSR3, preserve/extend both masks. The
@@ -782,13 +786,22 @@ compositionPS->GetBuffer( "PFXBuffer" ).Update( &cb ).Bind();
     context->OMSetRenderTargets( writeFsr3Masks ? 3u : 1u, rtvs, nullptr );
 
     ID3D11ShaderResourceView* srvs[3] = {
-        backbufferSRV, godraysSRV, depthSRV
+        inPlaceBlend ? nullptr : backbufferSRV, godraysSRV, depthSRV
     };
     context->PSSetShaderResources( 0, 3, srvs );
 
-    // No blending - direct overwrite
-    Engine::GAPI->GetRendererState().BlendState.SetDefault();
-    Engine::GAPI->GetRendererState().BlendState.SetDirty();
+    auto& blendState = Engine::GAPI->GetRendererState().BlendState;
+    blendState.SetDefault();
+    if ( inPlaceBlend ) {
+        blendState.BlendEnabled = true;
+        blendState.SrcBlend = GothicBlendStateInfo::BF_ONE;
+        blendState.DestBlend = GothicBlendStateInfo::BF_INV_SRC_ALPHA;
+        blendState.BlendOp = GothicBlendStateInfo::BO_BLEND_OP_ADD;
+        blendState.SrcBlendAlpha = GothicBlendStateInfo::BF_ZERO;
+        blendState.DestBlendAlpha = GothicBlendStateInfo::BF_ONE;
+        blendState.BlendOpAlpha = GothicBlendStateInfo::BO_BLEND_OP_ADD;
+    }
+    blendState.SetDirty();
     Engine::GAPI->GetRendererState().DepthState.DepthBufferCompareFunc =
         GothicDepthBufferStateInfo::CF_COMPARISON_ALWAYS;
     Engine::GAPI->GetRendererState().DepthState.DepthWriteEnabled = false;
@@ -806,7 +819,7 @@ compositionPS->GetBuffer( "PFXBuffer" ).Update( &cb ).Bind();
         const FLOAT blendFactor[4] = {};
         context->OMSetBlendState( fogMaskBlendState, blendFactor, 0xffffffff );
     }
-    context->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+    D3D11PipelineStateCache::SetPrimitiveTopology( context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
     context->Draw( 3, 0 );
     if ( writeFsr3Masks ) {
         context->OMSetBlendState( previousBlendState.Get(), previousBlendFactor, previousSampleMask );
@@ -828,9 +841,12 @@ compositionPS->GetBuffer( "PFXBuffer" ).Update( &cb ).Bind();
     return XR_SUCCESS;
 }
 
-ID3D11BlendState* D3D11PfxRenderer::GetFogCompositionBlendState() {
-    if ( m_FogCompositionBlendState ) {
-        return m_FogCompositionBlendState.Get();
+ID3D11BlendState* D3D11PfxRenderer::GetFogCompositionBlendState( bool inPlaceSceneBlend ) {
+    auto& targetState = inPlaceSceneBlend
+        ? m_FogCompositionInPlaceBlendState
+        : m_FogCompositionBlendState;
+    if ( targetState ) {
+        return targetState.Get();
     }
 
     auto* engine = reinterpret_cast<D3D11GraphicsEngine*>( Engine::GraphicsEngine );
@@ -842,6 +858,15 @@ ID3D11BlendState* D3D11PfxRenderer::GetFogCompositionBlendState() {
     desc.IndependentBlendEnable = TRUE;
 
     auto& sceneTarget = desc.RenderTarget[0];
+    if ( inPlaceSceneBlend ) {
+        sceneTarget.BlendEnable = TRUE;
+        sceneTarget.SrcBlend = D3D11_BLEND_ONE;
+        sceneTarget.DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+        sceneTarget.BlendOp = D3D11_BLEND_OP_ADD;
+        sceneTarget.SrcBlendAlpha = D3D11_BLEND_ZERO;
+        sceneTarget.DestBlendAlpha = D3D11_BLEND_ONE;
+        sceneTarget.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    }
     sceneTarget.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
 
     for ( UINT targetIndex = 1; targetIndex <= 2; ++targetIndex ) {
@@ -857,11 +882,11 @@ ID3D11BlendState* D3D11PfxRenderer::GetFogCompositionBlendState() {
     }
 
     if ( FAILED( engine->GetDevice()->CreateBlendState(
-        &desc, m_FogCompositionBlendState.GetAddressOf() ) ) ) {
+        &desc, targetState.GetAddressOf() ) ) ) {
         LogError() << "Fog: Failed to create FSR3 composition-mask blend state.";
         return nullptr;
     }
-    return m_FogCompositionBlendState.Get();
+    return targetState.Get();
 }
 
 XRESULT D3D11PfxRenderer::RenderLowCloudLayer(

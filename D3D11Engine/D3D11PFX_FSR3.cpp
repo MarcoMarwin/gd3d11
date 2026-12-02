@@ -4,6 +4,7 @@
 
 #include "D3D11PfxRenderer.h"
 #include "D3D11GraphicsEngine.h"
+#include "D3D11PipelineStateCache.h"
 #include "Engine.h"
 #include "RenderToTextureBuffer.h"
 #include "RuntimeDllLoader.h"
@@ -348,6 +349,7 @@ XRESULT D3D11PFX_FSR3::Apply(
     dispatch.cameraFar = cameraFar;
 
     const FfxErrorCode result = GuardedFsr3UpscalerContextDispatch( Context, &dispatch );
+    D3D11PipelineStateCache::InvalidateAll();
 
     UnbindComputeResources( context );
     if ( result != FFX_OK ) {

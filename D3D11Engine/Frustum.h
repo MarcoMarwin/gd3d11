@@ -160,12 +160,26 @@ public:
         isValid = true;
     }
 
+    bool __vectorcall RejectedByCachedPlanes( FXMVECTOR center, FXMVECTOR extents ) const {
+        for ( int i = 0; i < 6; ++i ) {
+            const XMVECTOR plane = XMLoadFloat4( &m_cachedPlanes[i] );
+            const XMVECTOR dist = XMVectorAdd( XMVector3Dot( plane, center ), XMVectorSplatW( plane ) );
+            const XMVECTOR radius = XMVector3Dot( XMVectorAbs( plane ), extents );
+            if ( XMVector3Greater( dist, radius ) )
+                return true;
+        }
+        return false;
+    }
+
     // Schneller AABB-Test
     bool Intersects(const BoundingBox& aabb) const {
         if (m_always_containing) return true;
 
         if (m_useSphere) {
             return m_boundingSphere.Intersects(aabb);
+        }
+        if (m_hasPlanes) {
+            return !RejectedByCachedPlanes( XMLoadFloat3( &aabb.Center ), XMLoadFloat3( &aabb.Extents ) );
         }
         if (m_useBoundingOrientedBox) {
             return m_orientedBox.Intersects(aabb);
@@ -179,6 +193,17 @@ public:
 
         if (m_useSphere) {
             return m_boundingSphere.Intersects(sphere);
+        }
+        if (m_hasPlanes) {
+            const XMVECTOR center = XMLoadFloat3( &sphere.Center );
+            const XMVECTOR radius = XMVectorReplicate( sphere.Radius );
+            for ( int i = 0; i < 6; ++i ) {
+                const XMVECTOR plane = XMLoadFloat4( &m_cachedPlanes[i] );
+                const XMVECTOR dist = XMVectorAdd( XMVector3Dot( plane, center ), XMVectorSplatW( plane ) );
+                if ( XMVector3Greater( dist, radius ) )
+                    return false;
+            }
+            return true;
         }
         if (m_useBoundingOrientedBox) {
             return m_orientedBox.Intersects(sphere);

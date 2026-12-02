@@ -3,6 +3,7 @@
 
 enum class VShaderID : size_t {
     VS_Ex,
+    VS_ExDepth,
     VS_ExNode,
     VS_Decal,
     VS_ExWater,

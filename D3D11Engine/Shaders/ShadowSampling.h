@@ -17,6 +17,10 @@
 #define SHADOW_ATLAS 0
 #endif
 
+#ifndef SHD_GATHER_PCF
+#define SHD_GATHER_PCF 0
+#endif
+
 #ifndef PCSS_BLOCKER_SEARCH_TEXEL_CAP
 #define PCSS_BLOCKER_SEARCH_TEXEL_CAP 24
 #endif
@@ -117,6 +121,11 @@ float SampleShadowMapCmp(float2 cascadeUV, int cascadeIndex, float depth)
     return TX_ShadowmapAtlas.SampleCmpLevelZero(SS_Comp, CascadeToAtlasUV(cascadeUV, cascadeIndex), depth);
 }
 
+float SampleShadowMapCmpTap(float2 cascadeUV, int cascadeIndex, float depth)
+{
+    return SampleShadowMapCmp(cascadeUV, cascadeIndex, depth);
+}
+
 float SampleShadowMapLevel(float2 cascadeUV, int cascadeIndex)
 {
     if (cascadeUV.x < 0.0f || cascadeUV.x > 1.0f || cascadeUV.y < 0.0f || cascadeUV.y > 1.0f)
@@ -128,6 +137,19 @@ float SampleShadowMapCmp(float2 cascadeUV, int cascadeIndex, float depth)
 {
     return TX_ShadowmapArray.SampleCmpLevelZero(SS_Comp, float3(cascadeUV, (float)cascadeIndex), depth);
 }
+
+#if SHD_GATHER_PCF
+float SampleShadowMapCmpTap(float2 cascadeUV, int cascadeIndex, float depth)
+{
+    float4 taps = TX_ShadowmapArray.GatherCmp(SS_Comp, float3(cascadeUV, (float)cascadeIndex), depth);
+    return dot(taps, 0.25f);
+}
+#else
+float SampleShadowMapCmpTap(float2 cascadeUV, int cascadeIndex, float depth)
+{
+    return SampleShadowMapCmp(cascadeUV, cascadeIndex, depth);
+}
+#endif
 
 float SampleShadowMapLevel(float2 cascadeUV, int cascadeIndex)
 {
@@ -427,7 +449,7 @@ float SampleCascadeShadowStablePCF(float4 vShadowSamplingPos, float2 projectedTe
             if (i >= tapCount) break;
             int sampleIdx = (startIdx + i * 5) & 15;
             float2 offset = mul(rotMat, g_PoissonDisk16[sampleIdx]) * filterRadius;
-            sum += SampleShadowMapCmp(projectedTexCoords.xy + offset, cascadeIndex,
+            sum += SampleShadowMapCmpTap(projectedTexCoords.xy + offset, cascadeIndex,
                 vShadowSamplingPos.z - bias);
         }
         return sum * (1.0f / (float)tapCount);
@@ -440,7 +462,7 @@ float SampleCascadeShadowStablePCF(float4 vShadowSamplingPos, float2 projectedTe
         if (i >= tapCount) break;
         int sampleIdx = (startIdx + i * 3) & 7;
         float2 offset = mul(rotMat, g_PoissonDisk8[sampleIdx]) * filterRadius;
-        sum += SampleShadowMapCmp(projectedTexCoords.xy + offset, cascadeIndex,
+        sum += SampleShadowMapCmpTap(projectedTexCoords.xy + offset, cascadeIndex,
             vShadowSamplingPos.z - bias);
     }
     return sum * (1.0f / (float)tapCount);
@@ -500,7 +522,7 @@ float SampleCascadeShadowSoft(float4 vShadowSamplingPos, float2 projectedTexCoor
                 if (i >= tapCount) break;
                 int sampleIdx = (startIdx + i * 9) & 31;
                 float2 offset = mul(rotMat, g_PoissonDisk32[sampleIdx]) * finalRadius;
-                sum += SampleShadowMapCmp(projectedTexCoords.xy + offset, cascadeIndex, zReceiver);
+                sum += SampleShadowMapCmpTap(projectedTexCoords.xy + offset, cascadeIndex, zReceiver);
             }
             shadow = sum * (1.0f / (float)(tapCount + 1));
         }

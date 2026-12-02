@@ -54,7 +54,7 @@ public:
         RenderToTextureBuffer& color,
         RenderToTextureBuffer& normals,
         RenderToTextureBuffer& specular,
-        RenderToTextureBuffer& depthCopy );
+        ID3D11ShaderResourceView* depthSRV );
 
     /** Packs lights and dispatches CS_LightCulling. */
     struct CullResult {
@@ -64,7 +64,7 @@ public:
     };
     CullResult CullLights(
         std::vector<VobLightInfo*>& lights,
-        RenderToTextureBuffer& depthCopy );
+        ID3D11ShaderResourceView* depthSRV );
 
     /** SRVs produced by CullLights. */
     ID3D11ShaderResourceView* GetLightBufferSRV() const { return m_LightBufferSRV.Get(); }

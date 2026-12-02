@@ -4,15 +4,116 @@
 #include <d3dcompiler.h>
 
 #include "D3D11ConstantBuffer.h"
+#include "D3D11GraphicsEngine.h"
+#include "Engine.h"
 #include "D3D11_Helpers.h"
+
+namespace {
+    ConstantBufferPool* GetActiveDynamicCBPool() {
+        auto* engine = reinterpret_cast<D3D11GraphicsEngine*>( Engine::GraphicsEngine );
+        return ( engine && engine->CanUseDynamicConstantBufferPool() )
+            ? engine->GetDynamicConstantBufferPool()
+            : nullptr;
+    }
+}
+
+GraphicsShaderConstantBuffer& GraphicsShaderConstantBuffer::Update( const void* data ) {
+    return Update( data, 0 );
+}
+
+GraphicsShaderConstantBuffer& GraphicsShaderConstantBuffer::Update( const void* data, UINT size ) {
+    pooledAllocation = {};
+    pooledGeneration = 0;
+    if ( !buffer || !data ) {
+        return *this;
+    }
+
+    const UINT effectiveSize = size > 0 ? size : static_cast<UINT>( buffer->GetOriginalSize() );
+    if ( auto* pool = GetActiveDynamicCBPool(); pool && effectiveSize > 0 ) {
+        const ConstantBufferAllocation alloc = pool->Allocate( data, effectiveSize );
+        if ( alloc.pBuffer ) {
+            pooledAllocation = alloc;
+            pooledGeneration = pool->GetGeneration();
+            return *this;
+        }
+    }
+
+    if ( size > 0 ) {
+        buffer->UpdateBuffer( data, size );
+    } else {
+        buffer->UpdateBuffer( data );
+    }
+    return *this;
+}
 
 GraphicsShaderConstantBuffer& GraphicsShaderConstantBuffer::Bind() {
     return Bind(slot);
 }
 
-GraphicsShaderConstantBuffer& GraphicsShaderConstantBuffer::Bind(UINT slot) {
+GraphicsShaderConstantBuffer& GraphicsShaderConstantBuffer::Bind(UINT targetSlot) {
+    if ( !shader ) {
+        return *this;
+    }
+    if ( pooledAllocation.pBuffer ) {
+        if ( auto* pool = GetActiveDynamicCBPool(); pool && pooledGeneration == pool->GetGeneration() ) {
+            shader->BindPooledBuffer( targetSlot, pooledAllocation );
+            return *this;
+        }
+    }
     if ( buffer ) {
-        shader->BindBuffer(slot, buffer);
+        shader->BindBuffer( targetSlot, buffer );
+    }
+    return *this;
+}
+
+GraphicsShaderConstantBuffer& GraphicsShaderConstantBuffer::BindToVertexShader( UINT targetSlot ) {
+    if ( pooledAllocation.pBuffer ) {
+        if ( auto* pool = GetActiveDynamicCBPool(); pool && pooledGeneration == pool->GetGeneration() ) {
+            pool->BindVS( targetSlot, pooledAllocation );
+            return *this;
+        }
+    }
+    if ( buffer ) {
+        buffer->BindToVertexShader( static_cast<int>( targetSlot ) );
+    }
+    return *this;
+}
+
+GraphicsShaderConstantBuffer& GraphicsShaderConstantBuffer::BindToPixelShader( UINT targetSlot ) {
+    if ( pooledAllocation.pBuffer ) {
+        if ( auto* pool = GetActiveDynamicCBPool(); pool && pooledGeneration == pool->GetGeneration() ) {
+            pool->BindPS( targetSlot, pooledAllocation );
+            return *this;
+        }
+    }
+    if ( buffer ) {
+        buffer->BindToPixelShader( static_cast<int>( targetSlot ) );
+    }
+    return *this;
+}
+
+GraphicsShaderConstantBuffer& GraphicsShaderConstantBuffer::BindToGeometryShader( UINT targetSlot ) {
+    if ( pooledAllocation.pBuffer ) {
+        if ( auto* pool = GetActiveDynamicCBPool(); pool && pooledGeneration == pool->GetGeneration() ) {
+            pool->BindGS( targetSlot, pooledAllocation );
+            return *this;
+        }
+    }
+    if ( buffer ) {
+        buffer->BindToGeometryShader( static_cast<int>( targetSlot ) );
+    }
+    return *this;
+}
+
+GraphicsShaderConstantBuffer& GraphicsShaderConstantBuffer::BindToComputeShader( UINT targetSlot ) {
+    if ( pooledAllocation.pBuffer ) {
+        if ( auto* pool = GetActiveDynamicCBPool(); pool && pooledGeneration == pool->GetGeneration() ) {
+            pool->BindCS( targetSlot, pooledAllocation );
+            return *this;
+        }
+    }
+    if ( buffer ) {
+        buffer->BindToComputeShader( static_cast<int>( targetSlot ) );
     }
     return *this;
 }

@@ -2,6 +2,7 @@
 #include "GSky.h"
 #include "D3D11PfxRenderer.h"
 #include "D3D11PFX_FSR3.h"
+#include "D3D11PipelineStateCache.h"
 #include <windowsx.h>
 
 #include "zCParser.h"
@@ -550,6 +551,7 @@ void ImGuiShim::RenderLoop()
 
     ImGui::Render();
     ImGui_ImplDX11_RenderDrawData( ImGui::GetDrawData() );
+    D3D11PipelineStateCache::InvalidateAll();
 
     if ( parser && endFrameFn != -1 ) {
         parser->CallFunc( endFrameFn );

@@ -133,6 +133,7 @@ struct VegetationCardCullInfo {
 struct MeshInfo {
     MeshInfo() {
         MeshVertexBuffer = nullptr;
+        MeshPositionBuffer = nullptr;
         MeshIndexBuffer = nullptr;
         MeshShadowIndexBuffer = nullptr;
         MeshShadowLodIndexBuffer = nullptr;
@@ -152,6 +153,7 @@ struct MeshInfo {
     XRESULT Create( ExVertexStruct* vertices, unsigned int numVertices, VERTEX_INDEX* indices, unsigned int numIndices );
 
     D3D11VertexBuffer* MeshVertexBuffer;
+    D3D11VertexBuffer* MeshPositionBuffer;
     D3D11VertexBuffer* MeshIndexBuffer;
     D3D11VertexBuffer* MeshShadowIndexBuffer;
     D3D11VertexBuffer* MeshShadowLodIndexBuffer;
@@ -170,6 +172,13 @@ struct MeshInfo {
     uint16_t meshId;
 };
 
+/** A spatially-coherent, contiguous triangle range within a WorldMeshInfo's index buffer. */
+struct MeshCluster {
+    zTBBox3D Bounds;
+    uint32_t IndexOffset = 0;
+    uint32_t IndexCount = 0;
+};
+
 /** World mesh with precomputed object-space bounds for fast culling. */
 struct WorldMeshInfo : public MeshInfo {
     WorldMeshInfo() {
@@ -183,6 +192,17 @@ struct WorldMeshInfo : public MeshInfo {
 
     // Offset in wrapped world mesh
     unsigned int BaseShadowIndexLocation;
+
+    /** Spatial partition of this mesh's triangles. Empty means "draw the whole mesh". */
+    std::vector<MeshCluster> Clusters;
+};
+
+/** One contiguous range of a world mesh's index buffer for clustered culling. */
+struct MeshDrawRange {
+    WorldMeshInfo* Mesh = nullptr;
+    MeshKey Key{};
+    uint32_t IndexOffset = 0;
+    uint32_t IndexCount = 0;
 };
 
 struct QuadMarkInfo {
@@ -213,6 +233,7 @@ struct SkeletalMeshInfo {
     ~SkeletalMeshInfo();
 
     D3D11VertexBuffer* MeshVertexBuffer;
+    D3D11VertexBuffer* MeshPositionBuffer;
     D3D11VertexBuffer* MeshIndexBuffer;
     std::vector<ExSkelVertexStruct> Vertices;
     std::vector<VERTEX_INDEX> Indices;
@@ -325,8 +346,8 @@ class zCMeshSoftSkin;
 class zCModel;
 struct SkeletalMeshVisualInfo : public BaseVisualInfo {
     SkeletalMeshVisualInfo() = default;
-    SkeletalMeshVisualInfo(SkeletalMeshVisualInfo&& other) = default;
-    SkeletalMeshVisualInfo& operator=( SkeletalMeshVisualInfo&& ) = default;
+    SkeletalMeshVisualInfo(SkeletalMeshVisualInfo&& other) = delete;
+    SkeletalMeshVisualInfo& operator=( SkeletalMeshVisualInfo&& ) = delete;
     SkeletalMeshVisualInfo(const SkeletalMeshVisualInfo& other) = delete;
     SkeletalMeshVisualInfo& operator=(const SkeletalMeshVisualInfo& other) = delete;
     
@@ -354,6 +375,9 @@ struct SkeletalMeshVisualInfo : public BaseVisualInfo {
 
     /** Submeshes of this visual */
     std::map<zCMaterial*, std::vector<SkeletalMeshInfo*>> SkeletalMeshes;
+
+    /** True once extraction (sync or worker thread) has finished publishing SkeletalMeshes/Meshes */
+    std::atomic<bool> Ready{ true };
 };
 
 struct BaseVobInfo {

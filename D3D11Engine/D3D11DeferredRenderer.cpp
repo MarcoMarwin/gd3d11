@@ -85,7 +85,7 @@ void D3D11DeferredRenderer::AddGeometryPasses( RenderGraph& graph,
             };
 
             constexpr float black[] { 0.f, 0.f, 0.f, 0.f };
-            const UINT rtvCount = 7u;
+            const UINT rtvCount = xeGTAOActive ? 7u : ( fsr3MasksActive ? 6u : 3u );
             for ( UINT i = 1; i < rtvCount; i++ ) {
                 if ( rtvs[i] )
                     context->ClearRenderTargetView( rtvs[i], black );
@@ -134,14 +134,12 @@ void D3D11DeferredRenderer::AddLightingPasses( RenderGraph& graph,
                 ? graph.GetPhysicalTexture( rainExclusionMaskResource )
                 : nullptr;
 
-            engine.CopyDepthStencil(); // always needed due to depth testing!
-
             engine.GetShadowMaps()->DrawLighting( frameLights,
                 *colorTexture,
                 *normalsTexture,
                 *specularTexture,
                 rainExclusionMaskTexture,
-                *engine.GetDepthBufferCopy() );
+                engine.GetDepthBuffer()->GetShaderResView().Get() );
 
             if ( !Engine::GAPI->GetRendererState().RendererSettings.FixViewFrustum ) {
                 frameLights.clear();

@@ -1,4 +1,5 @@
 #include "D3D11GraphicsEngine.h"
+#include "AsyncVisualExtractor.h"
 #include "D3D11DeferredRenderer.h"
 #include "D3D11ShadowMap.h"
 
@@ -775,42 +776,10 @@ namespace
     }
 }
 
-void ConstantBufferPool::BeginFrame() {
-    m_currentOffset = 0;
-}
-
-ConstantBufferAllocation ConstantBufferPool::Allocate( ID3D11DeviceContext* context, const void* pData, uint32_t sizeInBytes, bool allowNoOverwrite ) {
-    uint32_t alignedSize = (sizeInBytes + 255) & ~255;
-
-    if ( !allowNoOverwrite || m_currentOffset + alignedSize > m_bufferSize ) {
-        m_currentOffset = 0; // Reset the offset if out of memory or NO_OVERWRITE unsupported
-    }
-    D3D11_MAPPED_SUBRESOURCE mappedResource;
-    const D3D11_MAP mapType = ( !allowNoOverwrite || m_currentOffset == 0 )
-        ? D3D11_MAP_WRITE_DISCARD
-        : D3D11_MAP_WRITE_NO_OVERWRITE;
-    if ( SUCCEEDED( context->Map( m_poolBuffer.Get(), 0, mapType, 0, &mappedResource ) ) ) {
-        memcpy( static_cast<uint8_t*>(mappedResource.pData) + m_currentOffset, pData, sizeInBytes );
-        context->Unmap( m_poolBuffer.Get(), 0 );
-    }
-
-    ConstantBufferAllocation alloc;
-    alloc.pBuffer = m_poolBuffer.Get();
-    alloc.offsetInBytes = m_currentOffset;
-    alloc.sizeInBytes = alignedSize;
-
-    // 4. Advance the offset for the next allocation
-    m_currentOffset += alignedSize;
-
-    return alloc;
-}
-
 void D3D11GraphicsEngine::BindPerObjectMaterialCB( UINT slot, const void* data, UINT sizeInBytes ) {
     if ( CanUsePooledMaterialCB() ) {
         auto allocation = PerObjectMaterialInfoPooledBuffer->Allocate( GetContext().Get(), data, sizeInBytes, m_SupportsConstantBufferNoOverwrite );
-        UINT firstConstant = allocation.offsetInBytes / 16;
-        UINT numConstants = allocation.sizeInBytes / 16;
-        GetContext()->PSSetConstantBuffers1( slot, 1, &allocation.pBuffer, &firstConstant, &numConstants );
+        PerObjectMaterialInfoPooledBuffer->BindPS( slot, allocation );
         return;
     }
 
@@ -821,9 +790,6 @@ void D3D11GraphicsEngine::BindPerObjectMaterialCB( UINT slot, const void* data, 
         m_FallbackMaterialCB->UpdateBuffer( data, sizeInBytes );
         m_FallbackMaterialCB->BindToPixelShader( static_cast<int>( slot ) );
     }
-}
-
-void ConstantBufferPool::EndFrame( ) {
 }
 
 D3D11GraphicsEngine::D3D11GraphicsEngine() :
@@ -852,6 +818,7 @@ D3D11GraphicsEngine::D3D11GraphicsEngine() :
     LineRenderer = std::make_unique<D3D11LineRenderer>();
 
     m_FrameLimiter = std::make_unique<FpsLimiter>();
+    m_PausedFrameLimiter = std::make_unique<FpsLimiter>();
 
     // Initialize previous view-proj matrix to identity for motion vectors
     XMStoreFloat4x4(&m_PrevViewProjMatrix, XMMatrixIdentity());
@@ -864,6 +831,7 @@ D3D11GraphicsEngine::D3D11GraphicsEngine() :
 }
 
 D3D11GraphicsEngine::~D3D11GraphicsEngine() {
+    m_DynamicCBPoolReady = false;
     // Release pointlight handles before their PFX and shadow owners.
     if ( Engine::GAPI ) {
         Engine::GAPI->ReleasePointlightResources();
@@ -884,6 +852,8 @@ D3D11GraphicsEngine::~D3D11GraphicsEngine() {
     GothicBlendStateInfo::DeleteCachedObjects();
     GothicRasterizerStateInfo::DeleteCachedObjects();
     m_DecalReactiveBlendStates.clear();
+    DynamicConstantBufferPool.reset();
+    PerObjectMaterialInfoPooledBuffer.reset();
 
     SAFE_DELETE( InverseUnitSphereMesh );
 
@@ -1888,7 +1858,11 @@ XRESULT D3D11GraphicsEngine::Init() {
     OutdoorVobsConstantBuffer.reset(outdoorVobsConstantBuffer);
 
     PerObjectMaterialInfoPooledBuffer = std::make_unique<ConstantBufferPool>();
-    PerObjectMaterialInfoPooledBuffer->Initialize( GetDevice().Get() );
+    PerObjectMaterialInfoPooledBuffer->Initialize( GetDevice().Get(), 4 * 1024 * 1024, "PerObjectMaterialCB", m_SupportsConstantBufferNoOverwrite );
+
+    DynamicConstantBufferPool = std::make_unique<ConstantBufferPool>();
+    DynamicConstantBufferPool->Initialize( GetDevice().Get(), 4 * 1024 * 1024, "DynamicShaderCB", m_SupportsConstantBufferNoOverwrite );
+    m_DynamicCBPoolReady = true;
 
     // Init inf-buffer now
     static const float4 infiniteRange( FLT_MAX, 0, 0, 0 );
@@ -2058,6 +2032,27 @@ void D3D11GraphicsEngine::OnResetBackBuffer() {
     SetDebugName( HDRBackBuffer->GetRenderTargetView().Get(), "Backbuffer->RenderTargetView" );
 }
 
+void D3D11GraphicsEngine::EnsureUpscaledHDRBuffer() {
+    if ( Engine::IsShuttingDown() || !Device ) {
+        return;
+    }
+    const INT2 targetRes = GetBackbufferResolution();
+    const DXGI_FORMAT fmt = GetBackBufferFormat();
+    if ( UpscaledHDRBuffer
+        && UpscaledHDRBuffer->GetSizeX() == static_cast<UINT>(targetRes.x)
+        && UpscaledHDRBuffer->GetSizeY() == static_cast<UINT>(targetRes.y)
+        && UpscaledHDRBuffer->GetTextureFormat() == fmt ) {
+        return;
+    }
+    const bool allowHDRUav = !FeatureLevel10Compatibility
+        && (fmt == DXGI_FORMAT_R11G11B10_FLOAT ? m_CompressedBackBufferSupported : m_SupportsR16F_UAV);
+    UpscaledHDRBuffer = std::make_unique<RenderToTextureBuffer>(
+        GetDevice().Get(), targetRes.x, targetRes.y, fmt, nullptr, DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN, 1, 1,
+        D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE | (allowHDRUav ? D3D11_BIND_UNORDERED_ACCESS : 0) );
+    SetDebugName( UpscaledHDRBuffer->GetShaderResView().Get(), "UpscaledHDRBuffer->SRV" );
+    SetDebugName( UpscaledHDRBuffer->GetRenderTargetView().Get(), "UpscaledHDRBuffer->RTV" );
+}
+
 /** Get BackBuffer Format */
 DXGI_FORMAT D3D11GraphicsEngine::GetBackBufferFormat() {
     const auto& settings = Engine::GAPI->GetRendererState().RendererSettings;
@@ -2188,6 +2183,15 @@ XRESULT D3D11GraphicsEngine::RecreateBuffers() {
     SetDebugName( VelocityBuffer->GetRenderTargetView().Get(), "VelocityBuffer->RTV" );
 
     OnResetBackBuffer();
+    UpscaledHDRBuffer.reset();
+    {
+        const auto& settings = Engine::GAPI->GetRendererState().RendererSettings;
+        if ( settings.ResolutionScalePercent != 100
+            || settings.Upscaler == GothicRendererSettings::UPSCALER_FSR_3
+            || settings.AntiAliasingMode == GothicRendererSettings::AA_FSR3 ) {
+            EnsureUpscaledHDRBuffer();
+        }
+    }
 
     Backbuffer = std::make_unique<RenderToTextureBuffer>( GetDevice().Get(), Resolution.x, Resolution.y, DXGI_FORMAT_R16G16B16A16_FLOAT, nullptr, DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN, 1, 1,
     D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE | ((!FeatureLevel10Compatibility && m_SupportsR16F_UAV) ? D3D11_BIND_UNORDERED_ACCESS : 0) );
@@ -2344,7 +2348,6 @@ XRESULT D3D11GraphicsEngine::OnResize( INT2 newSize ) {
 
         auto& displaySettings = Engine::GAPI->GetRendererState().RendererSettings;
         displaySettings.DisplayFlip = true;
-        displaySettings.LowLatency = false;
         m_swapchainflip = true;
         if ( m_swapchainflip && Engine::GAPI->GetRendererState().RendererSettings.StretchWindow ) {
             ApplyWindowStyle(OutputWindow, WindowModes::WINDOW_MODE_FULLSCREEN_BORDERLESS);
@@ -2440,6 +2443,7 @@ XRESULT D3D11GraphicsEngine::OnResize( INT2 newSize ) {
     } else {
         LogInfo() << "Resizing swapchain  (Format: DXGI_FORMAT_SWAPCHAIN )";
         GetContext()->ClearState();
+        D3D11PipelineStateCache::InvalidateAll();
         hr = SwapChain->ResizeBuffers( 0, m_swapchainResolution.x, m_swapchainResolution.y, DXGI_FORMAT_ENGINE_SWAPCHAIN, lastSwapchainFlags );
         if ( FAILED( hr ) ) {
             LogError() << "Failed to resize swapchain! HRESULT: " << std::hex << hr;
@@ -2519,101 +2523,277 @@ XRESULT D3D11GraphicsEngine::OnResize( INT2 newSize ) {
     return XR_SUCCESS;
 }
 
-void D3D11GraphicsEngine::ResetFrameTransientBufferPools() {
-    m_MainWorldIndirectPool.ResetFrame();
-    m_ShadowWorldIndirectPool.ResetFrame();
-    m_MainVobInstancingPool.ResetFrame();
-    m_ShadowVobInstancingPool.ResetFrame();
+bool D3D11GraphicsEngine::ShouldUploadInstanceMotionVectors() const {
+    if ( !Engine::GAPI ) {
+        return false;
+    }
+    const auto& rs = Engine::GAPI->GetRendererState().RendererSettings;
+    return rs.AntiAliasingMode == GothicRendererSettings::AA_FSR3
+        && rs.Upscaler == GothicRendererSettings::UPSCALER_FSR_3;
+}
+
+unsigned int D3D11GraphicsEngine::VobInstanceUploadStride() const {
+    return static_cast<unsigned int>(ShouldUploadInstanceMotionVectors() ? sizeof( VobInstanceInfo ) : kVobInstanceStrideNoMotion);
+}
+
+unsigned int D3D11GraphicsEngine::NodeAttachmentUploadStride() const {
+    return static_cast<unsigned int>(ShouldUploadInstanceMotionVectors() ? sizeof( NodeAttachmentInstanceData ) : kNodeAttachmentStrideNoMotion);
+}
+
+void D3D11GraphicsEngine::WaitForTransientPoolFence( Microsoft::WRL::ComPtr<ID3D11Query>& fence, bool& fencePending ) {
+    if ( !fencePending ) {
+        return;
+    }
+
+    BOOL signaled = FALSE;
+    while ( GetContext()->GetData( fence.Get(), &signaled, sizeof( signaled ), 0 ) != S_OK ) {
+        Sleep( 0 );
+    }
+
+    fencePending = false;
+}
+
+void D3D11GraphicsEngine::BeginFrameTransientBufferPools() {
+    for ( FrameIndirectBufferPool* pool : { &m_MainWorldIndirectPool, &m_ShadowWorldIndirectPool } ) {
+        pool->FrameIndex = (pool->FrameIndex + 1) % kTransientPoolFrameCount;
+        auto& slot = pool->Slots[pool->FrameIndex];
+        WaitForTransientPoolFence( slot.Fence, slot.FencePending );
+        slot.Offset = 0;
+    }
+
+    for ( FrameInstancingBufferPool* pool : { &m_MainVobInstancingPool, &m_ShadowVobInstancingPool,
+        &m_MainNodeAttachmentInstancingPool, &m_ShadowNodeAttachmentInstancingPool, &m_UIVertexPool, &m_DecalInstancingPool } ) {
+        pool->FrameIndex = (pool->FrameIndex + 1) % kTransientPoolFrameCount;
+        auto& slot = pool->Slots[pool->FrameIndex];
+        WaitForTransientPoolFence( slot.Fence, slot.FencePending );
+        slot.Offset = 0;
+    }
+
     if ( PerObjectMaterialInfoPooledBuffer ) {
         PerObjectMaterialInfoPooledBuffer->BeginFrame();
     }
+    if ( DynamicConstantBufferPool ) {
+        DynamicConstantBufferPool->BeginFrame();
+    }
 }
 
-D3D11IndirectBuffer* D3D11GraphicsEngine::AcquireFrameIndirectBuffer( FrameIndirectBufferPool& pool,
+void D3D11GraphicsEngine::EndFrameTransientBufferPools() {
+    D3D11_QUERY_DESC queryDesc = {};
+    queryDesc.Query = D3D11_QUERY_EVENT;
+
+    for ( FrameIndirectBufferPool* pool : { &m_MainWorldIndirectPool, &m_ShadowWorldIndirectPool } ) {
+        auto& slot = pool->Slots[pool->FrameIndex];
+        if ( !slot.Buffer ) {
+            continue;
+        }
+        if ( !slot.Fence ) {
+            GetDevice()->CreateQuery( &queryDesc, &slot.Fence );
+        }
+        if ( slot.Fence ) {
+            GetContext()->End( slot.Fence.Get() );
+            slot.FencePending = true;
+        }
+    }
+
+    for ( FrameInstancingBufferPool* pool : { &m_MainVobInstancingPool, &m_ShadowVobInstancingPool,
+        &m_MainNodeAttachmentInstancingPool, &m_ShadowNodeAttachmentInstancingPool, &m_UIVertexPool, &m_DecalInstancingPool } ) {
+        auto& slot = pool->Slots[pool->FrameIndex];
+        if ( !slot.Buffer ) {
+            continue;
+        }
+        if ( !slot.Fence ) {
+            GetDevice()->CreateQuery( &queryDesc, &slot.Fence );
+        }
+        if ( slot.Fence ) {
+            GetContext()->End( slot.Fence.Get() );
+            slot.FencePending = true;
+        }
+    }
+
+    if ( PerObjectMaterialInfoPooledBuffer ) {
+        PerObjectMaterialInfoPooledBuffer->EndFrame();
+    }
+    if ( DynamicConstantBufferPool ) {
+        DynamicConstantBufferPool->EndFrame();
+    }
+}
+
+D3D11GraphicsEngine::FrameIndirectAllocation D3D11GraphicsEngine::AcquireFrameIndirectAllocation( FrameIndirectBufferPool& pool,
     const void* initData,
     unsigned int sizeInBytes,
     const char* debugName ) {
     if ( sizeInBytes == 0 ) {
-        return nullptr;
+        return {};
     }
 
-    if ( pool.NextBuffer >= pool.Buffers.size() ) {
-        pool.Buffers.push_back( std::make_unique<D3D11IndirectBuffer>() );
-    }
-
-    auto& buffer = pool.Buffers[pool.NextBuffer++];
-    if ( !buffer ) {
-        buffer = std::make_unique<D3D11IndirectBuffer>();
-    }
-
-    const UINT currentCapacity = buffer->GetSizeInBytes();
-    const UINT growthStep = std::max( 4096u, currentCapacity / 2u );
-    const UINT grownCapacity = currentCapacity > (std::numeric_limits<UINT>::max)() - growthStep
-        ? sizeInBytes
-        : currentCapacity + growthStep;
-    UINT allocationSize = std::max( sizeInBytes, grownCapacity );
-    // Align allocation size to a multiple of indirect draw indexed arguments (20 bytes) and 4-byte D3D11 boundary
-    const UINT align = sizeof( D3D11_DRAW_INDEXED_INSTANCED_INDIRECT_ARGS );
-    allocationSize = ( ( allocationSize + align - 1u ) / align ) * align;
-    const bool needsRecreate = currentCapacity < sizeInBytes;
-    if ( needsRecreate ) {
-        if ( buffer->Init( nullptr, allocationSize,
+    auto& slot = pool.Slots[pool.FrameIndex];
+    const uint32_t requiredCapacity = slot.Offset + sizeInBytes;
+    if ( !slot.Buffer || slot.Capacity < requiredCapacity ) {
+        const uint32_t newCapacity = std::max<uint32_t>( requiredCapacity + requiredCapacity / 2, 1024u * 1024u );
+        auto newBuffer = std::make_unique<D3D11IndirectBuffer>();
+        if ( newBuffer->Init( nullptr, newCapacity,
             D3D11IndirectBuffer::B_INDEXBUFFER,
-            D3D11IndirectBuffer::U_DEFAULT,
-            D3D11IndirectBuffer::CA_NONE,
-            debugName ? debugName : "" ) != XR_SUCCESS ) {
-            return nullptr;
-        }
-
-        if ( buffer->UpdateBufferSubresource( initData, sizeInBytes ) != XR_SUCCESS ) {
-            return nullptr;
+            D3D11IndirectBuffer::U_DYNAMIC,
+            D3D11IndirectBuffer::CA_WRITE,
+            (debugName ? debugName : std::string()) + std::to_string( pool.FrameIndex ) ) != XR_SUCCESS ) {
+            return {};
         }
 
         if ( Engine::GAPI->GetRendererState().RendererSettings.EnableDebugLog ) {
-            LogInfo() << "(Re-)created new frame indirect buffer: " << (debugName ? debugName : "<unnamed>");
+            LogInfo() << "(Re-)created frame indirect ring buffer: " << (debugName ? debugName : "<unnamed>")
+                << pool.FrameIndex << " (" << newCapacity << " bytes)";
         }
-    } else {
-        if ( buffer->UpdateBufferSubresource( initData, sizeInBytes ) != XR_SUCCESS ) {
-            return nullptr;
-        }
+
+        slot.Buffer = std::move( newBuffer );
+        slot.Capacity = newCapacity;
     }
 
-    return buffer.get();
+    void* mappedData = nullptr;
+    UINT mappedSize = 0;
+    if ( slot.Buffer->Map( D3D11IndirectBuffer::M_WRITE_NO_OVERWRITE, &mappedData, &mappedSize ) != XR_SUCCESS ) {
+        return {};
+    }
+    memcpy( static_cast<uint8_t*>(mappedData) + slot.Offset, initData, sizeInBytes );
+    slot.Buffer->Unmap();
+
+    FrameIndirectAllocation alloc;
+    alloc.Buffer = slot.Buffer.get();
+    alloc.OffsetInBytes = slot.Offset;
+    slot.Offset = (slot.Offset + sizeInBytes + 3u) & ~3u;
+    return alloc;
 }
 
-D3D11VertexBuffer* D3D11GraphicsEngine::AcquireFrameInstancingBuffer( FrameInstancingBufferPool& pool,
+D3D11GraphicsEngine::FrameInstancingAllocation D3D11GraphicsEngine::AcquireFrameInstancingAllocation( FrameInstancingBufferPool& pool,
     unsigned int sizeInBytes,
     const char* debugName ) {
     if ( sizeInBytes == 0 ) {
-        return nullptr;
+        return {};
     }
 
-    if ( pool.NextBuffer >= pool.Buffers.size() ) {
-        pool.Buffers.push_back( std::make_unique<D3D11VertexBuffer>() );
-    }
-
-    auto& buffer = pool.Buffers[pool.NextBuffer++];
-    if ( !buffer ) {
-        buffer = std::make_unique<D3D11VertexBuffer>();
-    }
-
-    if ( buffer->GetSizeInBytes() < sizeInBytes ) {
-        if ( buffer->Init( nullptr, sizeInBytes,
+    auto& slot = pool.Slots[pool.FrameIndex];
+    const uint32_t requiredCapacity = slot.Offset + sizeInBytes;
+    if ( !slot.Buffer || slot.Capacity < requiredCapacity ) {
+        const uint32_t newCapacity = std::max<uint32_t>( requiredCapacity + requiredCapacity / 2, 2u * 1024u * 1024u );
+        auto newBuffer = std::make_unique<D3D11VertexBuffer>();
+        if ( newBuffer->Init( nullptr, newCapacity,
             D3D11VertexBuffer::B_VERTEXBUFFER,
             D3D11VertexBuffer::U_DYNAMIC,
             D3D11VertexBuffer::CA_WRITE,
-            debugName ? debugName : "" ) != XR_SUCCESS ) {
-            return nullptr;
+            (debugName ? debugName : std::string( "FrameInstancingBuffer" )) + std::to_string( pool.FrameIndex ) ) != XR_SUCCESS ) {
+            return {};
         }
+
         if ( Engine::GAPI->GetRendererState().RendererSettings.EnableDebugLog ) {
-            LogInfo() << "(Re-)created new frame instancing buffer: " << (debugName ? debugName : "FrameInstancingBuffer");
+            LogInfo() << "(Re-)created frame instancing ring buffer: " << (debugName ? debugName : "FrameInstancingBuffer")
+                << pool.FrameIndex << " (" << newCapacity << " bytes)";
         }
-        SetDebugName( buffer->GetVertexBuffer().Get(), debugName ? debugName : "FrameInstancingBuffer" );
+        SetDebugName( newBuffer->GetVertexBuffer().Get(), debugName ? debugName : "FrameInstancingBuffer" );
+
+        slot.Buffer = std::move( newBuffer );
+        slot.Capacity = newCapacity;
     }
 
-    return buffer.get();
+    FrameInstancingAllocation alloc;
+    alloc.Buffer = slot.Buffer.get();
+    alloc.OffsetInBytes = slot.Offset;
+    // Preserve 16-byte alignment for subsequent per-slice vertex buffer bindings.
+    slot.Offset = (slot.Offset + sizeInBytes + 15u) & ~15u;
+    return alloc;
 }
 static const char* beginFrameEventName = "Frame";
+
+void D3D11GraphicsEngine::WaitForFrameLatencyWaitable() {
+    if ( !m_lowlatency || !frameLatencyWaitableObject || Engine::IsShuttingDown() ) {
+        return;
+    }
+    ZoneScopedN( "FrameLatencyWaitable" );
+    DWORD waitResult = WAIT_IO_COMPLETION;
+    while ( waitResult == WAIT_IO_COMPLETION ) {
+        waitResult = WaitForSingleObjectEx( frameLatencyWaitableObject, 1000, TRUE );
+    }
+    if ( waitResult == WAIT_FAILED ) {
+        LogError() << "Frame-latency wait failed. GetLastError: " << GetLastError();
+        m_lowlatency = false;
+        if ( Engine::GAPI ) {
+            Engine::GAPI->GetRendererState().RendererSettings.LowLatency = false;
+        }
+    }
+}
+
+int D3D11GraphicsEngine::ResolveFrameLimit() const {
+    if ( !Engine::GAPI ) {
+        return 0;
+    }
+    auto& settings = Engine::GAPI->GetRendererState().RendererSettings;
+    const bool windowInactive = !m_isWindowActive || ( OutputWindow && IsIconic( OutputWindow ) );
+    int limit = ( windowInactive && settings.EnableInactiveFpsLock ) ? 20 : settings.FpsLimit;
+    if ( settings.EnableVSync && !windowInactive ) {
+        // Keep F11 VSync behavior free unless user caps below or pauses; still cap paused menus.
+        limit = 0;
+    }
+    if ( Engine::GAPI->IsIngameMenuPaused()
+        && !settings.BinkVideoRunning && !Engine::GAPI->IsInSavingLoadingState() ) {
+        const int pausedLimit = std::clamp( settings.PausedFpsLimit,
+            GothicRendererSettings::PausedFpsLimitMin, GothicRendererSettings::PausedFpsLimitMax );
+        limit = limit != 0 ? std::min( limit, pausedLimit ) : pausedLimit;
+    }
+    return limit;
+}
+
+void D3D11GraphicsEngine::FrameLimiterBeginFrame() {
+    if ( !m_FrameLimiter ) {
+        return;
+    }
+    if ( const int limit = ResolveFrameLimit(); limit != 0 ) {
+        m_FrameLimiter->SetLimit( limit );
+        m_FrameLimiter->Start();
+    } else {
+        m_FrameLimiter->Reset();
+    }
+}
+
+void D3D11GraphicsEngine::FrameLimiterEndFrame() {
+    if ( !m_FrameLimiter || !Engine::GAPI ) {
+        return;
+    }
+    const auto& settings = Engine::GAPI->GetRendererState().RendererSettings;
+    if ( !settings.BinkVideoRunning && !Engine::GAPI->IsInSavingLoadingState() ) {
+        m_FrameLimiter->Wait();
+    }
+}
+
+void D3D11GraphicsEngine::PausedFrameLimiterBeginFrame() {
+    const bool mainLoopTicked = ( g_MainLoopFrameTick != m_LastSeenMainLoopTick );
+    m_LastSeenMainLoopTick = g_MainLoopFrameTick;
+    m_PacingPausedFrame = false;
+
+    if ( !g_MainLoopFramePacingInstalled || mainLoopTicked || !Engine::GAPI || !m_PausedFrameLimiter ) {
+        return;
+    }
+    const auto& settings = Engine::GAPI->GetRendererState().RendererSettings;
+    if ( settings.BinkVideoRunning || Engine::GAPI->IsInSavingLoadingState() ) {
+        return;
+    }
+    if ( !Engine::GAPI->IsIngameMenuPaused() ) {
+        return;
+    }
+    const int limit = ResolveFrameLimit();
+    if ( limit == 0 ) {
+        return;
+    }
+    m_PacingPausedFrame = true;
+    WaitForFrameLatencyWaitable();
+    m_PausedFrameLimiter->SetLimit( limit );
+    m_PausedFrameLimiter->Start();
+}
+
+void D3D11GraphicsEngine::PausedFrameLimiterEndFrame() {
+    if ( !m_PacingPausedFrame || !m_PausedFrameLimiter ) {
+        return;
+    }
+    m_PacingPausedFrame = false;
+    m_PausedFrameLimiter->Wait();
+}
 
 /** Called when the game wants to render a new frame */
 XRESULT D3D11GraphicsEngine::OnBeginFrame() {
@@ -2623,7 +2803,6 @@ XRESULT D3D11GraphicsEngine::OnBeginFrame() {
         || !m_FrameLimiter ) {
         return XR_FAILED;
     }
-    FrameMarkStart( beginFrameEventName );
 
     auto& rendererState = Engine::GAPI->GetRendererState();
 
@@ -2632,7 +2811,8 @@ XRESULT D3D11GraphicsEngine::OnBeginFrame() {
     }
 
     rendererState.RendererInfo.RenderStage = STAGE_DRAW_UNKNOWN;
-    ResetFrameTransientBufferPools();
+    D3D11PipelineStateCache::InvalidateAll();
+    BeginFrameTransientBufferPools();
 
     if ( NewResolution.x > 0 && NewResolution.y > 0 && NewResolution != Resolution ) {
         if ( OnResize( NewResolution ) == XR_SUCCESS ) {
@@ -2648,16 +2828,12 @@ XRESULT D3D11GraphicsEngine::OnBeginFrame() {
 #ifdef BUILD_SPACER_NET
     rendererState.RendererSettings.EnableInactiveFpsLock = false;
 #endif //  BUILD_SPACERNET
-    bool windowInactive = !m_isWindowActive || ( OutputWindow && IsIconic( OutputWindow ) );
-    if ( windowInactive && rendererState.RendererSettings.EnableInactiveFpsLock ) {
-        m_FrameLimiter->SetLimit( 20 );
-        m_FrameLimiter->Start();
-    } else if ( !rendererState.RendererSettings.EnableVSync && rendererState.RendererSettings.FpsLimit != 0 ) {
-        m_FrameLimiter->SetLimit( rendererState.RendererSettings.FpsLimit );
-        m_FrameLimiter->Start();
-    } else {
-        m_FrameLimiter->Reset();
+    if ( !g_MainLoopFramePacingInstalled ) {
+        WaitForFrameLatencyWaitable();
+        FrameLimiterBeginFrame();
+        FrameMarkStart( beginFrameEventName );
     }
+    PausedFrameLimiterBeginFrame();
 
     SteamOverlay::Update();
 #ifdef BUILD_1_12F
@@ -2696,6 +2872,9 @@ XRESULT D3D11GraphicsEngine::OnBeginFrame() {
     Engine::GAPI->SetFrameProcessedTexturesReady();
     Engine::GAPI->LeaveResourceCriticalSection();
 
+    // Drain completed async skeletal visual extraction tasks and release held Gothic refs on main thread.
+    AsyncVisualExtractor::DrainFinished();
+
     // Notify the shader manager
     ShaderManager->OnFrameStart();
 
@@ -2733,14 +2912,13 @@ XRESULT D3D11GraphicsEngine::OnEndFrame() {
 
     RenderedVobs.clear();
     GetPfxRenderer()->OnEndFrame();
-    ResetFrameTransientBufferPools();
     Engine::GAPI->ResetVobFrameStats();
-    PerObjectMaterialInfoPooledBuffer->EndFrame();
-    FrameMarkEnd( beginFrameEventName );
-
-    if ( !Engine::GAPI->GetRendererState().RendererSettings.BinkVideoRunning && !Engine::GAPI->IsInSavingLoadingState() ) {
-        m_FrameLimiter->Wait();
+    EndFrameTransientBufferPools();
+    if ( !g_MainLoopFramePacingInstalled ) {
+        FrameMarkEnd( beginFrameEventName );
+        FrameLimiterEndFrame();
     }
+    PausedFrameLimiterEndFrame();
     return XR_SUCCESS;
 }
 
@@ -3099,17 +3277,6 @@ XRESULT D3D11GraphicsEngine::Present() {
         PresentPending = false;
         TracyD3D11Collect( s_tracyD3D11Ctx );
         return XR_FAILED;
-    } else if ( frameLatencyWaitableObject ) {
-        ZoneScopedN( "Present::frameLatencyWaitableObject" );
-        DWORD waitResult = WAIT_IO_COMPLETION;
-        while ( waitResult == WAIT_IO_COMPLETION ) {
-            waitResult = WaitForSingleObjectEx( frameLatencyWaitableObject, INFINITE, true );
-        }
-        if ( waitResult == WAIT_FAILED ) {
-            LogError() << "Frame-latency wait failed after Present. GetLastError: " << GetLastError();
-        } else if ( waitResult != WAIT_OBJECT_0 ) {
-            LogWarn() << "Unexpected frame-latency wait result after Present: " << waitResult;
-        }
     }
 
     PresentPending = false;
@@ -3375,7 +3542,7 @@ XRESULT D3D11GraphicsEngine::DrawScreenFade( void* c ) {
         ActivePS->GetBuffer( "AlphaBlendInfo" ).Update( &colorBuffer ).Bind();
 
         UpdateRenderStates();
-        GetContext()->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+        D3D11PipelineStateCache::SetPrimitiveTopology( GetContext().Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
         GetContext()->Draw( 12, 0 );
     }
 
@@ -3471,12 +3638,23 @@ XRESULT D3D11GraphicsEngine::DrawVertexArray( ExVertexStruct* vertices,
 
     SetupVS_ExMeshDrawCall();
 
-    EnsureTempVertexBufferSize( TempHUDVertexBuffer, stride * numVertices );
-    TempHUDVertexBuffer->UpdateBuffer( vertices, stride * numVertices );
+    const unsigned int neededBytes = stride * numVertices;
+    FrameInstancingAllocation uiAlloc = AcquireFrameInstancingAllocation( m_UIVertexPool, neededBytes, "UIVertexRing" );
+    if ( !uiAlloc.Buffer ) {
+        return XR_FAILED;
+    }
 
-    UINT offset = 0;
+    void* mappedData = nullptr;
+    UINT mappedSize = 0;
+    if ( XR_SUCCESS != uiAlloc.Buffer->Map( D3D11VertexBuffer::M_WRITE_NO_OVERWRITE, &mappedData, &mappedSize ) ) {
+        return XR_FAILED;
+    }
+    memcpy( static_cast<byte*>(mappedData) + uiAlloc.OffsetInBytes, vertices, neededBytes );
+    uiAlloc.Buffer->Unmap();
+
+    UINT offset = uiAlloc.OffsetInBytes;
     UINT uStride = stride;
-    GetContext()->IASetVertexBuffers( 0, 1, TempHUDVertexBuffer->GetVertexBuffer().GetAddressOf(), &uStride, &offset );
+    GetContext()->IASetVertexBuffers( 0, 1, uiAlloc.Buffer->GetVertexBuffer().GetAddressOf(), &uStride, &offset );
 
     // Draw the mesh
     GetContext()->Draw( numVertices, startVertex );
@@ -3702,7 +3880,7 @@ XRESULT  D3D11GraphicsEngine::DrawSkeletalVertexNormals( SkeletalVobInfo* vi,
     SetupVS_ExMeshDrawCall();
     SetupVS_ExConstantBuffer();
 
-    GetContext()->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+    D3D11PipelineStateCache::SetPrimitiveTopology( GetContext().Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
 
     VS_ExConstantBuffer_PerInstanceSkeletal cb2;
     cb2.World = world;
@@ -3712,7 +3890,7 @@ XRESULT  D3D11GraphicsEngine::DrawSkeletalVertexNormals( SkeletalVobInfo* vi,
 
     auto perInstanceBuf = ActiveVS->GetBuffer( "Matrices_PerInstances" );
     perInstanceBuf.Update( &cb2 ).Bind();
-    perInstanceBuf.GetRawBuffer()->BindToGeometryShader( 1 );
+    perInstanceBuf.BindToGeometryShader( 1 );
 
     if ( !FeatureLevel10Compatibility ) {
         const std::vector<XMFLOAT4X4> packedCurrent( transforms.begin(), transforms.begin() + std::min<size_t>( transforms.size(), NUM_MAX_BONES ) );
@@ -3777,7 +3955,7 @@ XRESULT D3D11GraphicsEngine::DrawSkeletalMesh( SkeletalVobInfo* vi,
     SetupVS_ExMeshDrawCall();
     SetupVS_ExConstantBuffer();
 
-    Context->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+    D3D11PipelineStateCache::SetPrimitiveTopology( Context.Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
 
     VS_ExConstantBuffer_PerInstanceSkeletal cb2;
     cb2.World = world;
@@ -3859,7 +4037,7 @@ XRESULT D3D11GraphicsEngine::DrawSkeletalMesh( SkeletalVobInfo* vi,
             ActivePS->Apply();
         } else if ( RenderingStage == DES_SHADOWMAP ) {
             // Unbind PixelShader in this case
-            Context->PSSetShader( nullptr, nullptr, 0 );
+            D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
             ActivePS = nullptr;
         } else {
             // Select the G-buffer depth shader.
@@ -3914,7 +4092,7 @@ XRESULT D3D11GraphicsEngine::DrawSkeletalMesh_Layered( SkeletalVobInfo* vi,
     SetupVS_ExMeshDrawCall();
     SetupVS_ExConstantBuffer();
 
-    Context->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+    D3D11PipelineStateCache::SetPrimitiveTopology( Context.Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
 
     VS_ExConstantBuffer_PerInstanceSkeletal cb2;
     cb2.World = world;
@@ -3960,7 +4138,7 @@ XRESULT D3D11GraphicsEngine::DrawSkeletalMesh_Layered( SkeletalVobInfo* vi,
             ActivePS->Apply();
         } else if ( RenderingStage == DES_SHADOWMAP ) {
             // Unbind PixelShader in this case
-            Context->PSSetShader( nullptr, nullptr, 0 );
+            D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
             ActivePS = nullptr;
         } else {
             // Select the G-buffer depth shader.
@@ -4024,9 +4202,10 @@ XRESULT D3D11GraphicsEngine::DrawInstanced(
     D3D11VertexBuffer* vb, D3D11VertexBuffer* ib, unsigned int numIndices,
     D3D11VertexBuffer* instanceData, unsigned int instanceDataStride,
     unsigned int numInstances, unsigned int vertexStride,
-    unsigned int startInstanceNum, unsigned int indexOffset ) {
+    unsigned int startInstanceNum, unsigned int indexOffset,
+    unsigned int instanceBufferOffset ) {
     // Bind shader and pipeline flags
-    UINT offset[] = { 0, 0 };
+    UINT offset[] = { 0, instanceBufferOffset };
     UINT uStride[] = { vertexStride, instanceDataStride };
     ID3D11Buffer* buffers[2] = {
         vb->GetVertexBuffer().Get(),
@@ -4243,7 +4422,7 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
     SetupVS_ExMeshDrawCall();
     SetupVS_ExConstantBuffer();
 
-    Context->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+    D3D11PipelineStateCache::SetPrimitiveTopology( Context.Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
 
     auto perInstanceCb = ActiveVS->GetBuffer("Matrices_PerInstances").Bind();
     auto boneRangeCb = ActiveVS->GetBuffer( "BoneTransformRange" ).Bind();
@@ -4305,7 +4484,7 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
             ActivePS->Apply();
         } else if ( RenderingStage == DES_SHADOWMAP || RenderingStage == DES_SHADOWMAP_CUBE ) {
             if ( ActivePS ) {
-                Context->PSSetShader( nullptr, nullptr, 0 );
+                D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
                 ActivePS = nullptr;
             }
             wantShader = false;
@@ -4315,7 +4494,7 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
     if ( isZPrepass ) {
         // Unbind PS for z-prepass, we need to try to ignore any textures that require alpha(testing)
         // as this otherwise slows down prepass too much.
-        Context->PSSetShader( nullptr, nullptr, 0 );
+        D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
         ActivePS = nullptr;
         wantShader = true;
     }
@@ -4341,7 +4520,7 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
                 if ( lastTex != nullptr ) {
                     Context->PSSetShaderResources( 0, 1, s_nullSRVs );
                     lastTex = nullptr;
-                    Context->PSSetShader( nullptr, nullptr, 0 );
+                    D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
                     ActivePS = nullptr;
                 }
                 return true;
@@ -4375,7 +4554,7 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
             } else if (lastTex != nullptr) {
                 Context->PSSetShaderResources( 0, 1, s_nullSRVs );
                 lastTex = nullptr;
-                Context->PSSetShader( nullptr, nullptr, 0 );
+                D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
                 ActivePS = nullptr;
             }
             return true;
@@ -4469,7 +4648,10 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
             }
 
 
-            if ( !static_cast<SkeletalMeshVisualInfo*>(vi->VisualInfo)->SkeletalMeshes.empty() ) {
+            auto* skeletalVisual = static_cast<SkeletalMeshVisualInfo*>(vi->VisualInfo);
+            if ( !skeletalVisual->Ready.load( std::memory_order_acquire ) ) {
+                // Async skeletal extraction is still in progress on a worker thread.
+            } else if ( !skeletalVisual->SkeletalMeshes.empty() ) {
 #ifdef BUILD_GOTHIC_2_6_fix
                 if ( !model->GetDrawHandVisualsOnly() || *reinterpret_cast<BYTE*>(0x57A694) == 0x90 ) {
 #else
@@ -4486,7 +4668,7 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
                     // Set PrevWorld for motion vectors (use current world if no previous is available)
                     cb2.PrevWorld = vi->HasValidPrevTransforms ? vi->PrevWorldMatrix : world;
 
-                    perInstanceCb.Update( &cb2 );
+                    perInstanceCb.Update( &cb2 ).Bind();
 
                     if ( useStructuredBones ) {
                         VS_ExConstantBuffer_SkeletalBoneRange range = {};
@@ -4500,10 +4682,10 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
                             range.BoneCount = static_cast<unsigned int>(std::min<UINT>( transforms.size(), NUM_MAX_BONES ));
                         }
                         range.UseStructuredBones = 1u;
-                        boneRangeCb.Update( &range );
+                        boneRangeCb.Update( &range ).Bind();
                     } else {
                         // Copy bones
-                        boneTransformsCb.Update( &transforms[0], sizeof( XMFLOAT4X4 ) * std::min<UINT>( transforms.size(), NUM_MAX_BONES ) );
+                        boneTransformsCb.Update( &transforms[0], sizeof( XMFLOAT4X4 ) * std::min<UINT>( transforms.size(), NUM_MAX_BONES ) ).Bind();
 
                         // Copy previous frame bone transforms for motion vectors (only for main scene rendering, not shadow maps)
                         if ( GetRenderingStage() == DES_SHADOWMAP_CUBE ) {
@@ -4513,7 +4695,7 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
                                 ? std::span( vi->PrevBoneTransforms )
                                 : transforms;
 
-                            prevBoneTransformsCb.Update( &prevTransforms[0], sizeof( XMFLOAT4X4 ) * std::min<UINT>( prevTransforms.size(), NUM_MAX_BONES ) );
+                            prevBoneTransformsCb.Update( &prevTransforms[0], sizeof( XMFLOAT4X4 ) * std::min<UINT>( prevTransforms.size(), NUM_MAX_BONES ) ).Bind();
                         }
                     }
 
@@ -4555,9 +4737,8 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
                     }
                 }
             } else {
-                if ( model->GetMeshSoftSkinList()->NumInArray > 0 ) {
-                    // Nothing to draw.
-                    WorldConverter::ExtractSkeletalMeshFromVob( model, static_cast<SkeletalMeshVisualInfo*>(vi->VisualInfo) );
+                if ( model->GetMeshSoftSkinList()->NumInArray > 0 && !AsyncVisualExtractor::IsPending( skeletalVisual ) ) {
+                    AsyncVisualExtractor::ExtractSkeletal( model, skeletalVisual );
                 }
             }
 
@@ -4582,6 +4763,9 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
         const bool isShadowPass = (GetRenderingStage() == DES_SHADOWMAP || GetRenderingStage() == DES_SHADOWMAP_CUBE);
         const bool isMainOrGhost = (GetRenderingStage() == DES_MAIN || GetRenderingStage() == DES_GHOST);
         const bool requiresMorphMeshSameAsMain = (GetRenderingStage() == DES_MAIN || GetRenderingStage() == DES_GHOST || GetRenderingStage() == DES_Z_PRE_PASS);
+        const bool reuseNodeAttachments = !useCubePath && !useLayeredShadowPath && isMainReuseStage
+            && m_FrameGeometryCache.nodeAttachmentInstancesUploaded
+            && m_FrameGeometryCache.nodeAttachmentVisOrder == vis;
 
         // Collect all non-MorphMesh draws and handle MorphMesh/Cube per-draw
 
@@ -4740,7 +4924,7 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
                         instanceInfo.Scaling = fatness * 0.02f + 1.f;
                         instanceInfo.World = finalWorld;
                         instanceInfo.PrevWorld = finalPrevWorld;
-                        perDrawMPI.Update( &instanceInfo );
+                        perDrawMPI.Update( &instanceInfo ).Bind();
 
                         if ( distance < 1000 ) {
                             if ( requiresMorphMeshSameAsMain ) {
@@ -4785,7 +4969,7 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
                         instanceInfo.Scaling = 1.f;
                         instanceInfo.World = finalWorld;
                         instanceInfo.PrevWorld = finalPrevWorld;
-                        perDrawMPI.Update( &instanceInfo );
+                        perDrawMPI.Update( &instanceInfo ).Bind();
 
                         for ( auto const& itm : mvi->Meshes ) {
                             for ( unsigned int m = 0; m < itm.second.size(); m++ ) {
@@ -4796,6 +4980,9 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
                     }
 
                     // Non-MMS, non-cube: collect for instanced drawing
+                    if ( reuseNodeAttachments ) {
+                        continue;
+                    }
                     NodeAttachmentInstanceData instData;
                     instData.World = finalWorld;
                     instData.PrevWorld = finalPrevWorld;
@@ -4833,81 +5020,98 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
             }
         }
 
-        if ( instancedDrawItems.empty() )
-            return;
+        D3D11VertexBuffer* nodeAttachmentBuffer = nullptr;
+        uint32_t nodeAttachmentBufferOffset = 0;
+        static std::vector<FrameGeometryCache::CachedNodeAttachmentBatch> batches;
+        const std::vector<FrameGeometryCache::CachedNodeAttachmentBatch>* drawBatches = nullptr;
 
-        std::sort( instancedDrawItems.begin(), instancedDrawItems.end(),
-            []( const NodeAttachmentDrawItem& a, const NodeAttachmentDrawItem& b ) {
-                    return a.sortKey < b.sortKey;
-            } );
+        if ( reuseNodeAttachments ) {
+            if ( m_FrameGeometryCache.nodeAttachmentBatches.empty() )
+                return;
 
-        // Ensure instance buffer is large enough
-        const size_t neededBytes = instancedDrawItems.size() * sizeof( NodeAttachmentInstanceData );
-        if ( NodeAttachmentInstancingBuffer->GetSizeInBytes() < neededBytes ) {
-            if ( XR_FAILED == NodeAttachmentInstancingBuffer->Init(
-                nullptr, neededBytes,
-                D3D11VertexBuffer::B_VERTEXBUFFER, D3D11VertexBuffer::U_DYNAMIC, D3D11VertexBuffer::CA_WRITE ) ) {
-                LogError() << "Failed to create instance buffer for node attachments!";
+            nodeAttachmentBuffer = m_FrameGeometryCache.NodeAttachmentInstancingBuffer;
+            nodeAttachmentBufferOffset = m_FrameGeometryCache.NodeAttachmentInstancingBufferOffset;
+            drawBatches = &m_FrameGeometryCache.nodeAttachmentBatches;
+        } else {
+            if ( instancedDrawItems.empty() )
+                return;
+
+            std::sort( instancedDrawItems.begin(), instancedDrawItems.end(),
+                []( const NodeAttachmentDrawItem& a, const NodeAttachmentDrawItem& b ) {
+                        return a.sortKey < b.sortKey;
+                } );
+
+            const unsigned int nodeInstStride = NodeAttachmentUploadStride();
+            const unsigned int neededBytes = static_cast<unsigned int>(instancedDrawItems.size() * nodeInstStride);
+            FrameInstancingBufferPool& nodeAttachmentPool = isShadowPass
+                ? m_ShadowNodeAttachmentInstancingPool
+                : m_MainNodeAttachmentInstancingPool;
+            FrameInstancingAllocation nodeAttachmentAlloc = AcquireFrameInstancingAllocation( nodeAttachmentPool, neededBytes,
+                isShadowPass ? "ShadowNodeAttachmentInstancingBuffer" : "MainNodeAttachmentInstancingBuffer" );
+            nodeAttachmentBuffer = nodeAttachmentAlloc.Buffer;
+            if ( !nodeAttachmentBuffer ) {
+                LogError() << "Failed to acquire node attachment instancing buffer!";
                 return;
             }
-            SetDebugName( NodeAttachmentInstancingBuffer->GetVertexBuffer().Get(), "NodeAttachmentInstancingBuffer" );
-        }
+            nodeAttachmentBufferOffset = nodeAttachmentAlloc.OffsetInBytes;
 
-        // Build batch list and upload instance data
-        struct InstanceBatch {
-            MeshInfo* mesh;
-            zCTexture* texture;
-            zCMaterial* material;
-            float materialClassMarker;
-            unsigned int startInstance;
-            unsigned int instanceCount;
-            bool needAlpha;
-        };
+            // Build batch list and upload instance data
+            batches.clear();
 
-        static std::vector<InstanceBatch> batches;
-        batches.clear();
-
-        void* mappedData;
-        UINT mappedSize;
-        if ( XR_SUCCESS != NodeAttachmentInstancingBuffer->Map( D3D11VertexBuffer::M_WRITE_DISCARD,
-            &mappedData, &mappedSize ) ) {
-            LogError() << "Failed to map instance buffer for node attachments!";
-            return;
-        }
-
-        auto* destData = static_cast<NodeAttachmentInstanceData*>(mappedData);
-        unsigned int currentIdx = 0;
-
-        for ( size_t i = 0; i < instancedDrawItems.size(); ) {
-            // Find the end of this batch (same mesh + texture)
-            size_t batchStart = i;
-            auto batchMesh = instancedDrawItems[i].mesh;
-            auto meshId = batchMesh->meshId;
-            zCTexture* batchTex = instancedDrawItems[i].texture;
-            zCMaterial* batchMat = instancedDrawItems[i].material;
-            const float batchMaterialClassMarker = instancedDrawItems[i].materialClassMarker;
-
-            bool needAlpha = false;
-            while ( i < instancedDrawItems.size()
-                    && meshId > 0 // assume meshId 0 means "not batch-able"
-                    && instancedDrawItems[i].mesh->meshId == meshId
-                    && instancedDrawItems[i].texture == batchTex
-                    && instancedDrawItems[i].materialClassMarker == batchMaterialClassMarker ) {
-                // Some of them have needAlpha false, even though they share the same texture!
-                // thus we now just walk all batch items and assume if one needs alpha, all do.
-                needAlpha |= instancedDrawItems[i].needAlpha;
-                destData[currentIdx] = instancedDrawItems[i].instanceData;
-                ++currentIdx;
-                ++i;
+            void* mappedData;
+            UINT mappedSize;
+            if ( XR_SUCCESS != nodeAttachmentBuffer->Map( D3D11VertexBuffer::M_WRITE_NO_OVERWRITE,
+                &mappedData, &mappedSize ) ) {
+                LogError() << "Failed to map instance buffer for node attachments!";
+                return;
             }
 
-            batches.push_back( { batchMesh, batchTex, batchMat, batchMaterialClassMarker,
-                static_cast<unsigned int>(batchStart),
-                static_cast<unsigned int>(i - batchStart),
-                needAlpha } );
+            auto* destData = static_cast<byte*>(mappedData) + nodeAttachmentBufferOffset;
+            unsigned int currentIdx = 0;
+
+            for ( size_t i = 0; i < instancedDrawItems.size(); ) {
+                // Find the end of this batch (same mesh + texture)
+                size_t batchStart = i;
+                auto batchMesh = instancedDrawItems[i].mesh;
+                auto meshId = batchMesh->meshId;
+                zCTexture* batchTex = instancedDrawItems[i].texture;
+                zCMaterial* batchMat = instancedDrawItems[i].material;
+                const float batchMaterialClassMarker = instancedDrawItems[i].materialClassMarker;
+
+                bool needAlpha = false;
+                while ( i < instancedDrawItems.size()
+                        && meshId > 0 // assume meshId 0 means "not batch-able"
+                        && instancedDrawItems[i].mesh->meshId == meshId
+                        && instancedDrawItems[i].texture == batchTex
+                        && instancedDrawItems[i].materialClassMarker == batchMaterialClassMarker ) {
+                    needAlpha |= instancedDrawItems[i].needAlpha;
+                    memcpy( destData + currentIdx * nodeInstStride, &instancedDrawItems[i].instanceData, nodeInstStride );
+                    ++currentIdx;
+                    ++i;
+                }
+
+                batches.push_back( { batchMesh, batchTex, batchMat, batchMaterialClassMarker,
+                    static_cast<unsigned int>(batchStart),
+                    static_cast<unsigned int>(i - batchStart),
+                    needAlpha } );
+            }
+
+            nodeAttachmentBuffer->Unmap();
+            drawBatches = &batches;
+
+            if ( isMainReuseStage ) {
+                m_FrameGeometryCache.nodeAttachmentInstancesUploaded = true;
+                m_FrameGeometryCache.nodeAttachmentVisOrder = vis;
+                m_FrameGeometryCache.nodeAttachmentBatches = batches;
+                m_FrameGeometryCache.NodeAttachmentInstancingBuffer = nodeAttachmentBuffer;
+                m_FrameGeometryCache.NodeAttachmentInstancingBufferOffset = nodeAttachmentBufferOffset;
+            }
         }
 
-        NodeAttachmentInstancingBuffer->Unmap();
+        if ( !nodeAttachmentBuffer ) {
+            LogError() << "Missing node attachment instancing buffer.";
+            return;
+        }
 
         // Draw calls
 
@@ -4921,12 +5125,12 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
             BindActivePixelShader();
         }
 
-        Context->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+        D3D11PipelineStateCache::SetPrimitiveTopology( Context.Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
 
         // Bind instance buffer to slot 1 (persists across batches)
-        UINT instOffset = 0;
-        UINT instStride = sizeof( NodeAttachmentInstanceData );
-        Context->IASetVertexBuffers( 1, 1, NodeAttachmentInstancingBuffer->GetVertexBuffer().GetAddressOf(), &instStride, &instOffset );
+        UINT instOffset = nodeAttachmentBufferOffset;
+        UINT instStride = NodeAttachmentUploadStride();
+        Context->IASetVertexBuffers( 1, 1, nodeAttachmentBuffer->GetVertexBuffer().GetAddressOf(), &instStride, &instOffset );
 
         wantShader = true;
 
@@ -4938,7 +5142,7 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
                 ActivePS = ShaderManager->GetPShader( PShaderID::PS_LinDepth );
                 ActivePS->Apply();
             } else {
-                Context->PSSetShader( nullptr, nullptr, 0 );
+                D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
                 ActivePS = nullptr;
             }
             wantShader = false;
@@ -4957,7 +5161,7 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
         // otherwise shadows of streetlamps are not accurate
         const bool needsAlphaTesting = isShadowPass || isZPrepass;
 
-        for ( const auto& batch : batches ) {
+        for ( const auto& batch : *drawBatches ) {
             MeshInfo* mi = batch.mesh;
 
             MaterialInfo* info = nullptr;
@@ -4992,7 +5196,7 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
                 } else if ( lastPs != nullptr ) {
                     ActivePS = nullptr;
                     lastPs = nullptr;
-                    GetContext()->PSSetShader( nullptr, nullptr, 0 );
+                    D3D11PipelineStateCache::SetPixelShader( GetContext().Get(), nullptr );
                 }
             } else if ( wantShader && batch.texture
                 && (batch.texture != lastBatchTex
@@ -5018,7 +5222,7 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
 
                 if ( lastSwitches != graphicsState.FF_GSwitches ) {
                     lastSwitches = graphicsState.FF_GSwitches;
-                    cbFFPipelineConstantBuffer.Update( &lastSwitches );
+                    cbFFPipelineConstantBuffer.Update( &lastSwitches ).Bind();
                     UpdateRenderStates();
                 }
             }
@@ -6805,11 +7009,8 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
                 TracyD3D11ZoneCGX( "D3D11GraphicsEngine::PostFX Composition" );
 
                 auto backBuffer = graph.GetPhysicalTexture(backBufferHandle);
-                // Copy backbuffer to a temp texture so it can be read as SRV while writing to RTV.
-                auto tempBuffer = PfxRenderer->GetTempBuffer();
-                GetContext()->CopyResource( tempBuffer->GetTexture().Get(), backBuffer->GetTexture().Get() );
 
-                // Gather SRVs for composition
+                // Gather SRVs for composition (main pass blends in-place with zero tempBuffer copy)
                 ID3D11ShaderResourceView* depthSRV = compositionNeedsDepth ? GetDepthBuffer()->GetShaderResView().Get() : nullptr;
                 ID3D11RenderTargetView* transparencyAndCompositionMaskRTV = nullptr;
                 ID3D11RenderTargetView* reactiveMaskRTV = nullptr;
@@ -6823,7 +7024,7 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
 
                 PfxRenderer->RenderPostFXComposition(
                     backBuffer->GetRenderTargetView().Get(),
-                    tempBuffer->GetShaderResView().Get(),
+                    nullptr,
                     compositionGodRaysSRV,
                     depthSRV,
                     compositionHeightFog,
@@ -7024,71 +7225,9 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
         };
     } );
 
-    RGResourceHandle hdrInputHandle = backBufferHandle;
-    if ( useWaterfallOverlay && rendererState.RendererSettings.EnableHDR ) {
-        graph.AddPass( RG_PASS_NAME("Prepare HDR Waterfall Input"), [&]( RGBuilder& builder, RenderPass& pass ) {
-            const auto size = GetResolution();
-            const auto hdrInput = builder.CreateTexture( {
-                static_cast<uint32_t>(size.x),
-                static_cast<uint32_t>(size.y),
-                DXGI_FORMAT_R16G16B16A16_FLOAT,
-                L"PfxWaterfallHDRInput"
-            } );
-            hdrInputHandle = hdrInput;
-            builder.Read( backBufferHandle );
-            builder.Read( waterfallParticleColorHandle );
-
-            pass.m_executeCallback = [this, backBufferHandle, waterfallParticleColorHandle, hdrInput]( const RenderGraph& graph ) {
-                if ( !Engine::GAPI->HasFrameWaterfallParticles() ) {
-                    return;
-                }
-
-                auto* scene = graph.GetPhysicalTexture( backBufferHandle );
-                auto* waterfall = graph.GetPhysicalTexture( waterfallParticleColorHandle );
-                auto* combined = graph.GetPhysicalTexture( hdrInput );
-                if ( !scene || !scene->GetShaderResView() || !waterfall
-                    || !waterfall->GetShaderResView() || !combined
-                    || !combined->GetRenderTargetView() ) {
-                    return;
-                }
-
-                auto& blendState = Engine::GAPI->GetRendererState().BlendState;
-                blendState.SetDefault();
-                blendState.SetDirty();
-                PfxRenderer->CopyTextureToRTV(
-                    scene->GetShaderResView(),
-                    combined->GetRenderTargetView(),
-                    GetResolution() );
-                PfxRenderer->CompositeWaterfallOverlay(
-                    waterfall->GetShaderResView().Get(),
-                    combined->GetRenderTargetView().Get(),
-                    GetResolution() );
-            };
-        } );
-    }
-
-    if ( rendererState.RendererSettings.EnableHDR ) {
-        graph.AddPass( RG_PASS_NAME("Render HDR"), [&]( RGBuilder& builder, RenderPass& pass ) {
-            builder.Read( hdrInputHandle );
-            builder.Write( backBufferHandle );
-
-            pass.m_executeCallback = [this, backBufferHandle, hdrInputHandle](const RenderGraph& graph) {
-                TracyD3D11ZoneCGX( "D3D11GraphicsEngine::Render HDR" );
-                auto output = graph.GetPhysicalTexture( backBufferHandle );
-                auto input = Engine::GAPI->HasFrameWaterfallParticles()
-                    ? graph.GetPhysicalTexture( hdrInputHandle )
-                    : output;
-                if ( !output || !output->GetRenderTargetView() || !input || !input->GetShaderResView() ) {
-                    return;
-                }
-                PfxRenderer->RenderHDR( output->GetRenderTargetView().Get(), input->GetShaderResView().Get() );
-            };
-        } );
-    }
-
     if ( rendererState.RendererSettings.AntiAliasingMode
         == GothicRendererSettings::AA_SMAA ) {
-        // SMAA should be applied before any sharpening
+        // SMAA runs at render resolution on the linear HDR scene before upscaling/tonemapping.
         graph.AddPass( RG_PASS_NAME("Render SMAA"), [&]( RGBuilder& builder, RenderPass& pass ) {
             builder.Read( backBufferHandle );
             builder.Write( backBufferHandle );
@@ -7104,18 +7243,7 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
         } );
     }
 
-
-    graph.AddPass( RG_PASS_NAME("Reset Viewport"), [&]( RGBuilder& builder, RenderPass& pass ) {
-        builder.Write( backBufferHandle );
-
-        pass.m_executeCallback = [this](const RenderGraph&) {
-            GetContext()->PSSetSamplers( 0, 1, DefaultSamplerState.GetAddressOf() );
-
-            PresentPending = true;
-        };
-    } );
-
-    // If we currently are underwater, then draw underwater effects
+    // If we currently are underwater, draw underwater refraction at render resolution before upscaling.
     if ( Engine::GAPI->IsUnderWater() ) {
         graph.AddPass( RG_PASS_NAME("Draw UnderwaterFX"), [&]( RGBuilder& builder, RenderPass& pass ) {
             builder.Write( backBufferHandle );
@@ -7126,6 +7254,41 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
             };
         } );
     }
+
+    // Composite waterfall particles directly onto the pre-tonemap HDR scene so they participate in
+    // upscaling and HDR tonemapping without allocating an extra full-res copy buffer.
+    if ( useWaterfallOverlay ) {
+        graph.AddPass( RG_PASS_NAME("Composite Waterfall HDR Overlay"), [&]( RGBuilder& builder, RenderPass& pass ) {
+            builder.Read( backBufferHandle );
+            builder.Write( backBufferHandle );
+            builder.Read( waterfallParticleColorHandle );
+
+            pass.m_executeCallback = [this, backBufferHandle, waterfallParticleColorHandle]( const RenderGraph& graph ) {
+                if ( !Engine::GAPI->HasFrameWaterfallParticles() ) {
+                    return;
+                }
+                auto* scene = graph.GetPhysicalTexture( backBufferHandle );
+                auto* waterfall = graph.GetPhysicalTexture( waterfallParticleColorHandle );
+                if ( !scene || !scene->GetRenderTargetView() || !waterfall || !waterfall->GetShaderResView() ) {
+                    return;
+                }
+                PfxRenderer->CompositeWaterfallOverlay(
+                    waterfall->GetShaderResView().Get(),
+                    scene->GetRenderTargetView().Get(),
+                    GetResolution() );
+            };
+        } );
+    }
+
+    graph.AddPass( RG_PASS_NAME("Reset Viewport"), [&]( RGBuilder& builder, RenderPass& pass ) {
+        builder.Write( backBufferHandle );
+
+        pass.m_executeCallback = [this](const RenderGraph&) {
+            GetContext()->PSSetSamplers( 0, 1, DefaultSamplerState.GetAddressOf() );
+
+            PresentPending = true;
+        };
+    } );
 
     graph.AddPass( RG_PASS_NAME("Prepare finalize frame"), [&]( RGBuilder& builder, RenderPass& pass ) {
         builder.Write( backBufferHandle );
@@ -7140,54 +7303,74 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
         };
     } );
 
-    const bool isUpscaling = u.AddUpscalingPass( graph,
+    const bool needsUpscaledHDRBuffer = !FeatureLevel10Compatibility
+        && ( rendererState.RendererSettings.ResolutionScalePercent != 100
+            || ( rendererState.RendererSettings.Upscaler == GothicRendererSettings::UPSCALER_FSR_3
+                && rendererState.RendererSettings.AntiAliasingMode == GothicRendererSettings::AA_FSR3 ) );
+    if ( needsUpscaledHDRBuffer ) {
+        EnsureUpscaledHDRBuffer();
+    }
+
+    // Upscaling writes the native-resolution linear HDR scene into UpscaledHDRBuffer BEFORE tonemapping.
+    const bool isUpscaling = UpscaledHDRBuffer && u.AddUpscalingPass( graph,
         *this,
-        Backbuffer->GetRenderTargetView().Get(),
+        UpscaledHDRBuffer->GetRenderTargetView().Get(),
         backBufferHandle,
         DepthStencilBufferCopy->GetShaderResView().Get(),
         velocityBufferHandle,
         reactiveMaskResource,
         transparencyAndCompositionMaskResource );
 
-    // Before returning to gothics UI, set render target to backbuffer
+    // Post-upscale display resolution composition: Scale (if non-FSR scaled) -> HDR Tonemap -> Sharpen.
     {
-        // Copy HDR scene to backbuffer
-        if ( isUpscaling ) {
-            // do don't sharpen, scale or blit. Upscalers do the work themselves.
-        } else if (rendererState.RendererSettings.SharpeningMode
-                && rendererState.RendererSettings.SharpenFactor > 0.0f ) {
+        const bool scaled = rendererState.RendererSettings.ResolutionScalePercent != 100;
+        const bool sceneIsUpscaled = ( isUpscaling || scaled ) && UpscaledHDRBuffer;
+        auto sceneHDRAt = [this, sceneIsUpscaled]() -> RenderToTextureBuffer* {
+            return sceneIsUpscaled ? UpscaledHDRBuffer.get() : HDRBackBuffer.get();
+        };
 
-            graph.AddPass( RG_PASS_NAME("Sharpen"), [&]( RGBuilder& builder, RenderPass& pass ) {
+        if ( !isUpscaling && scaled && UpscaledHDRBuffer ) {
+            graph.AddPass( RG_PASS_NAME("Scale into HDR buffer"), [&]( RGBuilder& builder, RenderPass& pass ) {
                 builder.Read( backBufferHandle );
                 builder.Write( backBufferHandle );
 
-                pass.m_executeCallback = [this, &rendererState, backBufferHandle](const RenderGraph& graph) {
-                    TracyD3D11ZoneCGX( "D3D11GraphicsEngine::Sharpen" );
-                    GetContext()->PSSetSamplers( 0, 1, LinearSamplerState.GetAddressOf() );
-
+                pass.m_executeCallback = [this, backBufferHandle](const RenderGraph& graph) {
+                    TracyD3D11ZoneCGX( "D3D11GraphicsEngine::Scale into HDR buffer" );
                     auto backbufferTex = graph.GetPhysicalTexture( backBufferHandle );
+                    GetContext()->PSSetSamplers( 0, 1, LinearSamplerState.GetAddressOf() );
+                    PfxRenderer->CopyTextureToRTV( backbufferTex->GetShaderResView(), UpscaledHDRBuffer->GetRenderTargetView(), GetBackbufferResolution() );
+                };
+            } );
+        }
 
-                    switch ( rendererState.RendererSettings.SharpeningMode ) {
-                    case GothicRendererSettings::SHARPEN_SIMPLE:
-                        {
-                            // The simple path writes the native backbuffer.
-                            auto _ = RecordGraphicsEvent( GE_NAME( "ApplySimpleSharpen" ) );
-                            PfxRenderer->RenderSimpleSharpen( backbufferTex->GetShaderResView(), GetBackbufferResolution(), Backbuffer.get(), GetBackbufferResolution() );
-                        }
-                        break;
+        bool willSharpen = !isUpscaling
+            && rendererState.RendererSettings.SharpeningMode
+            && rendererState.RendererSettings.SharpenFactor > 0.0f
+            && ( rendererState.RendererSettings.SharpeningMode == GothicRendererSettings::SHARPEN_SIMPLE
+                || ( rendererState.RendererSettings.SharpeningMode == GothicRendererSettings::SHARPEN_CAS
+                    && !FeatureLevel10Compatibility ) );
+        auto sharpenSrc = std::make_shared<TextureHandle>(
+            willSharpen ? GetPfxRenderer()->GetBackbufferTempBuffer() : TextureHandle{} );
+        if ( willSharpen && !*sharpenSrc ) {
+            willSharpen = false;
+        }
+        RenderToTextureBuffer* ldrTarget = willSharpen ? sharpenSrc->get() : Backbuffer.get();
 
-                    case GothicRendererSettings::SHARPEN_CAS:
-                        {
-                            // CAS operates in place; populate it first.
-                            auto _ = RecordGraphicsEvent( GE_NAME( "Copy into native-size backbuffer" ) );
-                            PfxRenderer->CopyTextureToRTV( backbufferTex->GetShaderResView(), Backbuffer->GetRenderTargetView(), GetBackbufferResolution() );
-                        }
-                        if ( !FeatureLevel10Compatibility ) {
-                            auto _ = RecordGraphicsEvent( GE_NAME( "ApplyCAS" ) );
-                            PfxRenderer->RenderCAS( Backbuffer->GetShaderResView(), GetBackbufferResolution(), Backbuffer->GetRenderTargetView(), GetBackbufferResolution(), *GetPfxRenderer()->GetBackbufferTempBuffer());
-                        }
-                        break;
+        if ( rendererState.RendererSettings.EnableHDR ) {
+            graph.AddPass( RG_PASS_NAME("Render HDR"), [&]( RGBuilder& builder, RenderPass& pass ) {
+                builder.Read( backBufferHandle );
+                builder.Write( backBufferHandle );
+
+                pass.m_executeCallback = [this, sceneHDRAt, ldrTarget, sharpenSrc](const RenderGraph&) {
+                    TracyD3D11ZoneCGX( "D3D11GraphicsEngine::Render HDR" );
+                    RenderToTextureBuffer* sceneHDR = sceneHDRAt();
+                    if ( !ldrTarget || !ldrTarget->GetRenderTargetView() || !sceneHDR || !sceneHDR->GetShaderResView() ) {
+                        return;
                     }
+                    PfxRenderer->RenderHDR(
+                        ldrTarget->GetRenderTargetView().Get(),
+                        sceneHDR->GetShaderResView().Get(),
+                        GetBackbufferResolution() );
                 };
             } );
         } else {
@@ -7195,37 +7378,41 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
                 builder.Read( backBufferHandle );
                 builder.Write( backBufferHandle );
 
-                pass.m_executeCallback = [this, backBufferHandle](const RenderGraph& graph) {
-                    auto backbufferTex = graph.GetPhysicalTexture( backBufferHandle );
-                    PfxRenderer->CopyTextureToRTV( backbufferTex->GetShaderResView(), Backbuffer->GetRenderTargetView(), GetBackbufferResolution() );
+                pass.m_executeCallback = [this, sceneHDRAt, ldrTarget, sharpenSrc](const RenderGraph&) {
+                    SetDefaultStates();
+                    RenderToTextureBuffer* sceneHDR = sceneHDRAt();
+                    if ( !ldrTarget || !ldrTarget->GetRenderTargetView() || !sceneHDR || !sceneHDR->GetShaderResView() ) {
+                        return;
+                    }
+                    PfxRenderer->CopyTextureToRTV( sceneHDR->GetShaderResView(), ldrTarget->GetRenderTargetView(), GetBackbufferResolution() );
                 };
             } );
         }
 
-        if ( useWaterfallOverlay && !rendererState.RendererSettings.EnableHDR ) {
-            graph.AddPass( RG_PASS_NAME("Composite Waterfall Particle Overlay"), [&]( RGBuilder& builder, RenderPass& pass ) {
-                // Keep this pass after the final scene/upscaling pass. The
-                // imported back-buffer dependency provides the ordering edge;
-                // the actual destination is the full-precision native output.
+        if ( willSharpen ) {
+            graph.AddPass( RG_PASS_NAME("Sharpen"), [&]( RGBuilder& builder, RenderPass& pass ) {
                 builder.Read( backBufferHandle );
                 builder.Write( backBufferHandle );
-                builder.Read( waterfallParticleColorHandle );
 
-                pass.m_executeCallback = [this, waterfallParticleColorHandle](const RenderGraph& graph) {
-                    if ( !Engine::GAPI->HasFrameWaterfallParticles() ) {
-                        return;
+                pass.m_executeCallback = [this, &rendererState, ldrTarget, sharpenSrc](const RenderGraph&) {
+                    TracyD3D11ZoneCGX( "D3D11GraphicsEngine::Sharpen" );
+                    GetContext()->PSSetSamplers( 0, 1, LinearSamplerState.GetAddressOf() );
+
+                    switch ( rendererState.RendererSettings.SharpeningMode ) {
+                    case GothicRendererSettings::SHARPEN_SIMPLE:
+                        {
+                            auto _ = RecordGraphicsEvent( GE_NAME( "ApplySimpleSharpen" ) );
+                            PfxRenderer->RenderSimpleSharpen( ldrTarget->GetShaderResView(), GetBackbufferResolution(), Backbuffer.get(), GetBackbufferResolution() );
+                        }
+                        break;
+
+                    case GothicRendererSettings::SHARPEN_CAS:
+                        {
+                            auto _ = RecordGraphicsEvent( GE_NAME( "ApplyCAS" ) );
+                            PfxRenderer->RenderCAS( ldrTarget->GetShaderResView(), GetBackbufferResolution(), Backbuffer->GetRenderTargetView(), GetBackbufferResolution(), *GetPfxRenderer()->GetBackbufferTempBuffer());
+                        }
+                        break;
                     }
-
-                    auto* waterfall = graph.GetPhysicalTexture( waterfallParticleColorHandle );
-                    if ( !waterfall || !waterfall->GetShaderResView() || !Backbuffer
-                        || !Backbuffer->GetRenderTargetView() ) {
-                        return;
-                    }
-
-                    PfxRenderer->CompositeWaterfallOverlay(
-                        waterfall->GetShaderResView().Get(),
-                        Backbuffer->GetRenderTargetView().Get(),
-                        GetBackbufferResolution() );
                 };
             } );
         }
@@ -7303,7 +7490,7 @@ void D3D11GraphicsEngine::SetupVS_ExMeshDrawCall() {
         ActivePS->Apply();
     }
 
-    GetContext()->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+    D3D11PipelineStateCache::SetPrimitiveTopology( GetContext().Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
 }
 
 void D3D11GraphicsEngine::SetupVS_ExConstantBuffer() {
@@ -7636,15 +7823,41 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
             .Bind();
     };
     updatePSBuffers();
-    static std::vector<WorldMeshSectionInfo*> renderList;
     if ( !m_FrameGeometryCache.worldMeshBuilt ) {
-        Engine::GAPI->CollectVisibleSections( m_FrameGeometryCache.visibleSections, nullptr, true );
+        Frustum mainFrustum = Frustum::AlwaysContainingFrustum();
+        if ( oCGame* game = oCGame::GetGame() ) {
+            if ( zCCamera* cam = reinterpret_cast<zCCamera*>(game->_zCSession_camera) ) {
+                const auto& camView = cam->trafoView;
+                const auto& camProj = cam->trafoProjection;
+                mainFrustum.BuildPerspective(
+                    XMMatrixTranspose( XMLoadFloat4x4( &camView ) ),
+                    XMLoadFloat4x4( &camProj ) );
+            }
+        }
+
+        if ( !Engine::GAPI->CollectVisibleMeshRanges( mainFrustum, true, m_FrameGeometryCache.visibleMeshRanges, true ) ) {
+            Engine::GAPI->CollectVisibleSections( m_FrameGeometryCache.visibleSections, nullptr, true );
+            for ( WorldMeshSectionInfo* section : m_FrameGeometryCache.visibleSections ) {
+                if ( !section ) continue;
+                for ( const auto& worldMesh : section->WorldMeshes ) {
+                    if ( !worldMesh.second ) continue;
+                    MeshDrawRange r;
+                    r.Mesh = worldMesh.second;
+                    r.Key = worldMesh.first;
+                    r.IndexOffset = 0;
+                    r.IndexCount = static_cast<uint32_t>(worldMesh.second->Indices.size());
+                    m_FrameGeometryCache.visibleMeshRanges.push_back( r );
+                }
+            }
+        }
         m_FrameGeometryCache.worldMeshBuilt = true;
     }
-    renderList = m_FrameGeometryCache.visibleSections; // shallow copy of pointers, O(N_sections), not O(BSP)
+    const auto& visibleMeshRanges = m_FrameGeometryCache.visibleMeshRanges;
 
     MeshInfo* meshInfo = Engine::GAPI->GetWrappedWorldMesh();
-    DrawVertexBufferIndexedUINT( meshInfo->MeshVertexBuffer, meshInfo->MeshIndexBuffer, 0, 0 );
+    if ( meshInfo && meshInfo->MeshIndexBuffer ) {
+        GetContext()->IASetIndexBuffer( meshInfo->MeshIndexBuffer->GetVertexBuffer().Get(), DXGI_FORMAT_R32_UINT, 0 );
+    }
 
     struct WorldMeshKey {
         zCTexture* Texture;
@@ -7660,87 +7873,75 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
         float DistanceSq;
     };
 
-    static std::vector<std::pair<WorldMeshKey, MeshInfo*>> meshList;
+    static std::vector<std::pair<WorldMeshKey, MeshDrawRange>> meshList;
     meshList.clear();
     if ( meshList.capacity() == 0 ) meshList.reserve( 4096 );
 
     std::vector<TransparencyWorldMeshEntry> transparencyMeshes;
     std::vector<TransparencyWorldMeshEntry> portalTransparencyMeshes;
 
-    GetContext()->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+    D3D11PipelineStateCache::SetPrimitiveTopology( GetContext().Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
 
     {
         ZoneScopedN( "DrawWorldMesh::BuildMeshList" );
         auto _scopeBuildMeshList = RecordGraphicsEvent( GE_NAME( "DrawWorldMesh::BuildMeshList" ) );
         const XMVECTOR cameraPosition = Engine::GAPI->GetCameraPositionXM();
 
-        static std::vector<WorldMeshSectionInfo*> alphaBlendedThings;
-        alphaBlendedThings.clear();
-        alphaBlendedThings.reserve( 200 );
+        static std::unordered_set<WorldMeshInfo*> handledWholeMeshes;
+        handledWholeMeshes.clear();
 
-        for ( auto const& renderItem : renderList ) {
-            for ( auto const& worldMesh : renderItem->WorldMeshes ) {
-                if ( worldMesh.first.Material ) {
-                    zCTexture* aniTex = worldMesh.first.Material->GetAniTexture();
+        for ( const MeshDrawRange& range : visibleMeshRanges ) {
+            if ( !range.Key.Material || !range.Mesh ) continue;
 
-                    if ( !aniTex ) {
-                        aniTex = worldMesh.first.Material->GetTexture();
-                    }
-                    if ( !aniTex ) continue;
+            zCTexture* aniTex = range.Key.Material->GetAniTexture();
+            if ( !aniTex ) {
+                aniTex = range.Key.Material->GetTexture();
+            }
+            if ( !aniTex ) continue;
 
-                    const float distanceSq = ComputeWorldMeshDistanceSqFromCamera( renderItem, worldMesh.second, cameraPosition );
-                    const std::pair<MeshKey, MeshInfo*> transparencyMesh = { worldMesh.first, worldMesh.second };
+            const float distanceSq = ComputeWorldMeshDistanceSqFromCamera( nullptr, range.Mesh, cameraPosition );
+            const std::pair<MeshKey, MeshInfo*> transparencyMesh = { range.Key, range.Mesh };
 
-                    // All legacy water, including steep waterfall geometry,
-                    // remains in one batch and is classified in PS_Water.
-
-                    if ( worldMesh.first.Info->MaterialType == MaterialInfo::MT_Water ) {
-                        if ( !isZPrepass ) {
-                            FrameWaterSurfaces[aniTex].push_back( worldMesh.second );
-                        }
-                        continue;
-                    }
-
-                    if ( aniTex->CacheIn( 0.6f ) != zRES_CACHED_IN ) {
-                        continue;
-                    }
-
-                    if ( worldMesh.first.Info->MaterialType == MaterialInfo::MT_Portal ) {
-                        if ( !isZPrepass ) {
-                            portalTransparencyMeshes.push_back( { transparencyMesh, distanceSq } );
-                        }
-                        continue;
-                    }
-                    // Check for alphablending
-                    if ( (worldMesh.first.Material->GetAlphaFunc() > zMAT_ALPHA_FUNC_NONE &&
-                        worldMesh.first.Material->GetAlphaFunc() != zMAT_ALPHA_FUNC_TEST)
-                        // || (worldMesh.first.Material->GetEnvMapEnabled())
-                        ) {
-                        if ( !isZPrepass ) {
-                            transparencyMeshes.push_back( { transparencyMesh, distanceSq } );
-                        }
-                        continue;
-                    } else {
-
-                        int alphaLevel = 0;
-                        if ( worldMesh.first.Texture && worldMesh.first.Texture->HasAlphaChannel() ) {
-                            alphaLevel = 2;
-                        } else if ( worldMesh.first.Material && worldMesh.first.Material->HasAlphaTest() ) {
-                            alphaLevel = 1;
-                        }
-
-                        WorldMeshKey key = {
-                            aniTex,
-                            worldMesh.first.Material,
-                            worldMesh.first.Info,
-                            alphaLevel,
-                            distanceSq,
-                        };
-
-                        // Create a new pair using the animated texture
-                        meshList.emplace_back( key, worldMesh.second );
-                    }
+            if ( range.Key.Info->MaterialType == MaterialInfo::MT_Water ) {
+                if ( !isZPrepass && handledWholeMeshes.insert( range.Mesh ).second ) {
+                    FrameWaterSurfaces[aniTex].push_back( range.Mesh );
                 }
+                continue;
+            }
+
+            if ( aniTex->CacheIn( 0.6f ) != zRES_CACHED_IN ) {
+                continue;
+            }
+
+            if ( range.Key.Info->MaterialType == MaterialInfo::MT_Portal ) {
+                if ( !isZPrepass && handledWholeMeshes.insert( range.Mesh ).second ) {
+                    portalTransparencyMeshes.push_back( { transparencyMesh, distanceSq } );
+                }
+                continue;
+            }
+            if ( (range.Key.Material->GetAlphaFunc() > zMAT_ALPHA_FUNC_NONE &&
+                range.Key.Material->GetAlphaFunc() != zMAT_ALPHA_FUNC_TEST) ) {
+                if ( !isZPrepass && handledWholeMeshes.insert( range.Mesh ).second ) {
+                    transparencyMeshes.push_back( { transparencyMesh, distanceSq } );
+                }
+                continue;
+            } else {
+                int alphaLevel = 0;
+                if ( range.Key.Texture && range.Key.Texture->HasAlphaChannel() ) {
+                    alphaLevel = 2;
+                } else if ( range.Key.Material && range.Key.Material->HasAlphaTest() ) {
+                    alphaLevel = 1;
+                }
+
+                WorldMeshKey key = {
+                    aniTex,
+                    range.Key.Material,
+                    range.Key.Info,
+                    alphaLevel,
+                    distanceSq,
+                };
+
+                meshList.emplace_back( key, range );
             }
         }
 
@@ -7777,80 +7978,177 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
         sortAndAppendTransparencyMeshes( transparencyMeshes, FrameTransparencyMeshes );
         sortAndAppendTransparencyMeshes( portalTransparencyMeshes, FrameTransparencyMeshesPortal );
     }
-    auto CompareMesh = []( std::pair<WorldMeshKey, MeshInfo*>& a, std::pair<WorldMeshKey, MeshInfo*>& b ) -> bool {
+    constexpr float closeDistanceSq = 10000.0f * 10000.0f;
+    auto CompareMesh = [closeDistanceSq]( const std::pair<WorldMeshKey, MeshDrawRange>& a, const std::pair<WorldMeshKey, MeshDrawRange>& b ) -> bool {
         if ( a.first.AlphaLevel != b.first.AlphaLevel )
             return a.first.AlphaLevel < b.first.AlphaLevel;
-        if ( a.first.DistanceSq < b.first.DistanceSq )
-            return true;
-        if ( a.first.DistanceSq > b.first.DistanceSq )
-            return false;
+
+        const bool aIsClose = a.first.DistanceSq <= closeDistanceSq;
+        const bool bIsClose = b.first.DistanceSq <= closeDistanceSq;
+        if ( aIsClose != bIsClose )
+            return aIsClose;
+
+        if ( aIsClose ) {
+            if ( a.first.DistanceSq != b.first.DistanceSq )
+                return a.first.DistanceSq < b.first.DistanceSq;
+        }
+
         if ( a.first.Texture != b.first.Texture )
             return a.first.Texture < b.first.Texture;
-        return a.second->BaseIndexLocation < b.second->BaseIndexLocation;
+
+        if ( a.first.DistanceSq != b.first.DistanceSq )
+            return a.first.DistanceSq < b.first.DistanceSq;
+
+        const unsigned int aStart = a.second.Mesh->BaseIndexLocation + a.second.IndexOffset;
+        const unsigned int bStart = b.second.Mesh->BaseIndexLocation + b.second.IndexOffset;
+        return aStart < bStart;
     };
     std::sort( meshList.begin(), meshList.end(), CompareMesh );
 
     const auto& rendererSettings = Engine::GAPI->GetRendererState().RendererSettings;
     const bool hasWorldDepthPrepass = rendererSettings.GetEffectiveDoZPrepass()
         && rendererSettings.RendererMode == GothicRendererSettings::RM_Deferred;
+    const bool runDepthPrepass = hasWorldDepthPrepass || isZPrepass;
 
-    // Draw depth only
-    if ( (rendererSettings.GetEffectiveDoZPrepass()
-            && rendererSettings.RendererMode == GothicRendererSettings::RM_Deferred )
-        || isZPrepass) {
+    if ( runDepthPrepass ) {
         ZoneScopedN( "DrawWorldMesh::DepthPrepass" );
         auto _scopeDepthPrepass = RecordGraphicsEvent( GE_NAME( "DrawWorldMesh::DepthPrepass" ) );
+
+        auto isAlphaPrepassMesh = []( const std::pair<WorldMeshKey, MeshDrawRange>& mesh ) {
+            zCTexture* texture = mesh.first.Texture;
+            return (texture && texture->HasAlphaChannel())
+                || (mesh.first.Material && mesh.first.Material->HasAlphaTest());
+        };
+        auto isSkippedPrepassMesh = []( const std::pair<WorldMeshKey, MeshDrawRange>& mesh ) {
+            const auto alphaFunc = mesh.first.Material->GetAlphaFunc();
+            const auto isBlend = alphaFunc > zRND_ALPHA_FUNC_NONE && alphaFunc != zRND_ALPHA_FUNC_TEST;
+            return isBlend || zColor( mesh.first.Material->GetColor() ).bgra.alpha < 255
+                || mesh.first.Info->MaterialType == MaterialInfo::MT_Water;
+        };
+
+        const bool usePositionStream = (windowCutoutCount == 0) && meshInfo && meshInfo->MeshPositionBuffer != nullptr;
         if ( windowCutoutCount > 0 ) {
             SetActivePixelShader( PShaderID::PS_WindowCutoutDepth );
             ActivePS->Apply();
             updatePSBuffers();
         } else {
-            GetContext()->PSSetShader( nullptr, nullptr, 0 );
+            D3D11PipelineStateCache::SetPixelShader( GetContext().Get(), nullptr );
+        }
+
+        if ( usePositionStream ) {
+            SetActiveVertexShader( VShaderID::VS_ExDepth );
+            ActiveVS->Apply();
+            UINT vbOffset = 0;
+            UINT posStride = sizeof( float3 );
+            GetContext()->IASetVertexBuffers( 0, 1, meshInfo->MeshPositionBuffer->GetVertexBuffer().GetAddressOf(), &posStride, &vbOffset );
+        } else if ( meshInfo && meshInfo->MeshVertexBuffer ) {
+            UINT vbOffset = 0;
+            UINT vbStride = sizeof( ExVertexStruct );
+            GetContext()->IASetVertexBuffers( 0, 1, meshInfo->MeshVertexBuffer->GetVertexBuffer().GetAddressOf(), &vbStride, &vbOffset );
+        }
+
+        static std::vector<D3D11_DRAW_INDEXED_INSTANCED_INDIRECT_ARGS> opaqueDepthArgs;
+        opaqueDepthArgs.clear();
+        for ( const auto& mesh : meshList ) {
+            if ( !mesh.first.Texture || !mesh.second.Mesh || isSkippedPrepassMesh( mesh ) || isAlphaPrepassMesh( mesh ) )
+                continue;
+
+            D3D11_DRAW_INDEXED_INSTANCED_INDIRECT_ARGS args = {};
+            args.IndexCountPerInstance = static_cast<UINT>( mesh.second.IndexCount );
+            args.InstanceCount = 1;
+            args.StartIndexLocation = mesh.second.Mesh->BaseIndexLocation + mesh.second.IndexOffset;
+            if ( args.IndexCountPerInstance > 0 ) {
+                opaqueDepthArgs.push_back( args );
+                Engine::GAPI->GetRendererState().RendererInfo.FrameDrawnTriangles += args.IndexCountPerInstance / 3;
+            }
+        }
+
+        if ( !opaqueDepthArgs.empty() ) {
+            std::sort( opaqueDepthArgs.begin(), opaqueDepthArgs.end(),
+                []( const D3D11_DRAW_INDEXED_INSTANCED_INDIRECT_ARGS& a, const D3D11_DRAW_INDEXED_INSTANCED_INDIRECT_ARGS& b ) {
+                    return a.StartIndexLocation < b.StartIndexLocation;
+                } );
+            size_t writeIdx = 0;
+            for ( size_t readIdx = 1; readIdx < opaqueDepthArgs.size(); ++readIdx ) {
+                auto& tail = opaqueDepthArgs[writeIdx];
+                const auto& cur = opaqueDepthArgs[readIdx];
+                if ( tail.StartIndexLocation + tail.IndexCountPerInstance == cur.StartIndexLocation ) {
+                    tail.IndexCountPerInstance += cur.IndexCountPerInstance;
+                } else {
+                    opaqueDepthArgs[++writeIdx] = cur;
+                }
+            }
+            opaqueDepthArgs.resize( writeIdx + 1 );
+
+            const bool useMdi = !FeatureLevel10Compatibility
+                && rendererSettings.DebugSettings.FeatureSet.UseMDI
+                && DrawMultiIndexedInstancedIndirect != nullptr
+                && DrawMultiIndexedInstancedIndirect != Stub_DrawMultiIndexedInstancedIndirect;
+            FrameIndirectAllocation depthIndirectAlloc = {};
+            if ( useMdi ) {
+                depthIndirectAlloc = AcquireFrameIndirectAllocation(
+                    m_MainWorldIndirectPool,
+                    opaqueDepthArgs.data(),
+                    static_cast<unsigned int>( opaqueDepthArgs.size() * sizeof( D3D11_DRAW_INDEXED_INSTANCED_INDIRECT_ARGS ) ),
+                    "MainWorldZPrepassIndirect" );
+            }
+            if ( depthIndirectAlloc.Buffer ) {
+                DrawMultiIndexedInstancedIndirect(
+                    Context.Get(),
+                    static_cast<unsigned int>( opaqueDepthArgs.size() ),
+                    depthIndirectAlloc.Buffer->GetIndirectBuffer().Get(),
+                    depthIndirectAlloc.OffsetInBytes,
+                    sizeof( D3D11_DRAW_INDEXED_INSTANCED_INDIRECT_ARGS ) );
+            } else {
+                for ( const auto& args : opaqueDepthArgs ) {
+                    Context->DrawIndexed( args.IndexCountPerInstance, args.StartIndexLocation, 0 );
+                }
+            }
+        }
+
+        if ( usePositionStream ) {
+            SetActiveVertexShader( VShaderID::VS_Ex );
+            ActiveVS->Apply();
+            UINT vbOffset = 0;
+            UINT vbStride = sizeof( ExVertexStruct );
+            GetContext()->IASetVertexBuffers( 0, 1, meshInfo->MeshVertexBuffer->GetVertexBuffer().GetAddressOf(), &vbStride, &vbOffset );
         }
 
         for ( size_t meshIndex = 0; meshIndex < meshList.size(); ++meshIndex ) {
             const auto& mesh = meshList[meshIndex];
-            zCTexture* texture;
-            if ( ( texture = mesh.first.Texture ) == nullptr ) continue;
-            const auto alphaFunc = mesh.first.Material->GetAlphaFunc();
-            const auto isBlend = alphaFunc > zRND_ALPHA_FUNC_NONE && alphaFunc != zRND_ALPHA_FUNC_TEST;
-            if (isBlend || zColor( mesh.first.Material->GetColor() ).bgra.alpha < 255) {
-                // Skip blended meshes in z-prepass, they will be rendered in main pass
+            zCTexture* texture = mesh.first.Texture;
+            if ( !texture || isSkippedPrepassMesh( mesh ) || !isAlphaPrepassMesh( mesh ) )
+                continue;
+
+            if ( texture->CacheIn( 0.6f ) != zRES_CACHED_IN ) {
                 continue;
             }
 
-            if ( texture->HasAlphaChannel() || (mesh.first.Material && mesh.first.Material->HasAlphaTest()) ) {
-                if ( texture->CacheIn( 0.6f ) != zRES_CACHED_IN ) {
-                    continue;
-                }
-
-                MyDirectDrawSurface7* surface = texture->GetSurface();
-                D3D11Texture* engineTex = surface ? surface->GetEngineTexture() : nullptr;
-                if ( !engineTex ) {
-                    continue;
-                }
-
-                engineTex->BindToPixelShader( 0 );
-
-                // Get the right shader for it
-                if ( BindShaderForTexture( mesh.first.Texture, false,
-                    zMAT_ALPHA_FUNC_MAT_DEFAULT ) ) { // default alpha stuff, we defer blend/add
-                    // shader changed? update buffers.
-                    updatePSBuffers();
-                }
+            MyDirectDrawSurface7* surface = texture->GetSurface();
+            D3D11Texture* engineTex = surface ? surface->GetEngineTexture() : nullptr;
+            if ( !engineTex ) {
+                continue;
             }
 
-            if ( mesh.first.Info->MaterialType == MaterialInfo::MT_Water )
-                continue;  // Don't pre-render water
+            engineTex->BindToPixelShader( 0 );
+
+            if ( BindShaderForTexture( mesh.first.Texture, false,
+                zMAT_ALPHA_FUNC_MAT_DEFAULT ) ) {
+                updatePSBuffers();
+            }
 
             DrawVertexBufferIndexedUINT( nullptr, nullptr,
-                mesh.second->Indices.size(), mesh.second->BaseIndexLocation );
+                mesh.second.IndexCount, mesh.second.Mesh->BaseIndexLocation + mesh.second.IndexOffset );
         }
 
         if ( isZPrepass ) {
             UnbindWindowCutouts();
             return XR_SUCCESS;
         }
+    } else if ( meshInfo && meshInfo->MeshVertexBuffer ) {
+        UINT vbOffset = 0;
+        UINT vbStride = sizeof( ExVertexStruct );
+        GetContext()->IASetVertexBuffers( 0, 1, meshInfo->MeshVertexBuffer->GetVertexBuffer().GetAddressOf(), &vbStride, &vbOffset );
     }
 
     SetActivePixelShader( PShaderID::PS_Diffuse );
@@ -7869,7 +8167,6 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
         auto _scopeOpaqueSubmission = RecordGraphicsEvent( GE_NAME( "DrawWorldMesh::OpaqueSubmission" ) );
 
         const size_t numMeshes = meshList.size();
-        std::vector<UINT> materialInfoCbOffsets( numMeshes );
 
         const bool usePooledMaterialCB = CanUsePooledMaterialCB();
         ConstantBufferAllocation lastMatCbAllocation = {};
@@ -7917,11 +8214,8 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
                     auto materialBuffer = GetEffectiveMaterialBuffer( info, surface );
                     if ( usePooledMaterialCB ) {
                         auto materialInfoBufferAllocation = PerObjectMaterialInfoPooledBuffer->Allocate( GetContext().Get(), &materialBuffer, sizeof( materialBuffer ), m_SupportsConstantBufferNoOverwrite );
-                        UINT firstConstant = materialInfoBufferAllocation.offsetInBytes / 16;
-                        UINT numConstants = materialInfoBufferAllocation.sizeInBytes / 16; // aligned size
-
                         if ( lastMatCbAllocation != materialInfoBufferAllocation ) {
-                            GetContext()->PSSetConstantBuffers1( materialInfoBuffer.GetSlot(), 1, &materialInfoBufferAllocation.pBuffer, &firstConstant, &numConstants );
+                            PerObjectMaterialInfoPooledBuffer->BindPS( materialInfoBuffer.GetSlot(), materialInfoBufferAllocation );
                             lastMatCbAllocation = materialInfoBufferAllocation;
                         }
                     } else {
@@ -7934,7 +8228,7 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
 
             if ( Engine::GAPI->GetRendererState().RendererSettings.DrawWorldMesh > 2 ) {
                 DrawVertexBufferIndexedUINT( nullptr, nullptr,
-                    mesh.second->Indices.size(), mesh.second->BaseIndexLocation );
+                    mesh.second.IndexCount, mesh.second.Mesh->BaseIndexLocation + mesh.second.IndexOffset );
             }
         }
     }
@@ -8066,7 +8360,7 @@ void D3D11GraphicsEngine::PrepareWaterZPrepass( ID3D11RenderTargetView* waterCov
     } else {
         GetContext()->OMSetRenderTargets( 0, nullptr,
             DepthStencilBuffer->GetDepthStencilView().Get() );
-        GetContext()->PSSetShader( nullptr, nullptr, 0 );
+        D3D11PipelineStateCache::SetPixelShader( GetContext().Get(), nullptr );
     }
 
     if ( regularWaterDrawCount > 0 && !FeatureLevel10Compatibility && WaterIndirectBuffer && WaterIndirectBuffer->GetIndirectBuffer() ) {
@@ -8399,7 +8693,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
                         {
                             // Unbind PS
                             if ( lastTex != nullptr ) {
-                                Context->PSSetShader( nullptr, nullptr, 0 );
+                                D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
                                 lastTex = nullptr;
                             }
                         } else {
@@ -8465,7 +8759,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
                                 {
                                     // Unbind PS
                                     if ( lastTex != nullptr ) {
-                                        Context->PSSetShader( nullptr, nullptr, 0 );
+                                        D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
                                         lastTex = nullptr;
                                     }
                                 } else {
@@ -8539,7 +8833,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
 
         // At this point either renderedVobs or rndVob is filled with something
         if ( !linearDepth ) {
-            Context->PSSetShader( nullptr, nullptr, 0 );
+            D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
         }
         D3D11Texture* lastBoundTexture = nullptr;
         const bool grassDetailsCulling =
@@ -8551,7 +8845,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
         for ( auto const& vobInfo : rl ) {
             // Bind per-instance buffer
             vobInfo->UpdateVobConstantBuffer(cb);
-            buffer.Update(&cb, sizeof(cb));
+            buffer.Update(&cb, sizeof(cb)).Bind();
             const bool grassDetailsVisual =
                 grassDetailsCulling
                 && IsGrassDetailsCullVisual( vobInfo->VisualInfo->VisualName );
@@ -8581,7 +8875,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
                     } else {
                         if ( !linearDepth ) {
                             if ( lastBoundTexture != nullptr ) {
-                                Context->PSSetShader( nullptr, nullptr, 0 );
+                                D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
                                 lastBoundTexture = nullptr;
                             }
                         } else if ( lastBoundTexture != WhiteTexture.get() ) {
@@ -8590,7 +8884,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
                         }
                     }
                 } else if ( !linearDepth && lastBoundTexture != nullptr ) {
-                    Context->PSSetShader( nullptr, nullptr, 0 );
+                    D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
                     lastBoundTexture = nullptr;
                 }
                 for ( auto const& meshInfo : materialMesh.second ) {
@@ -8645,7 +8939,8 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
 
                 // Assume everything that doesn't have a skeletal-mesh won't move very
                 // much This applies to usable things like chests, chairs, beds, etc
-                if ( !static_cast<SkeletalMeshVisualInfo*>(it->VisualInfo)->SkeletalMeshes.empty() ) {
+                auto* skeletalVisual = static_cast<SkeletalMeshVisualInfo*>(it->VisualInfo);
+                if ( !skeletalVisual->Ready.load( std::memory_order_acquire ) || !skeletalVisual->SkeletalMeshes.empty() ) {
                     continue;
                 }
 
@@ -8825,7 +9120,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
                         {
                             // Unbind PS
                             if ( lastTex != nullptr ) {
-                                Context->PSSetShader( nullptr, nullptr, 0 );
+                                D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
                                 lastTex = nullptr;
                             }
                         } else {
@@ -8892,7 +9187,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
                                 {
                                     // Unbind PS
                                     if ( lastTex != nullptr ) {
-                                        Context->PSSetShader( nullptr, nullptr, 0 );
+                                        D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
                                         lastTex = nullptr;
                                     }
                                 } else {
@@ -8974,7 +9269,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
         auto buffer = GetActiveVS()->GetBuffer(1).Bind();
 
         if ( !linearDepth ) {
-            Context->PSSetShader( nullptr, nullptr, 0 );
+            D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
         }
         D3D11Texture* lastBoundTexture = nullptr;
         const bool grassDetailsCulling =
@@ -8982,7 +9277,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
         for ( auto const& vobInfo : rl ) {
             // Bind per-instance buffer
             vobInfo->UpdateVobConstantBuffer(cb);
-            buffer.Update(&cb, sizeof(cb));
+            buffer.Update(&cb, sizeof(cb)).Bind();
             const bool grassDetailsVisual =
                 grassDetailsCulling
                 && IsGrassDetailsCullVisual( vobInfo->VisualInfo->VisualName );
@@ -9012,7 +9307,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
                     } else {
                         if ( !linearDepth ) {
                             if ( lastBoundTexture != nullptr ) {
-                                Context->PSSetShader( nullptr, nullptr, 0 );
+                                D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
                                 lastBoundTexture = nullptr;
                             }
                         } else if ( lastBoundTexture != WhiteTexture.get() ) {
@@ -9021,7 +9316,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
                         }
                     }
                 } else if ( !linearDepth && lastBoundTexture != nullptr ) {
-                    Context->PSSetShader( nullptr, nullptr, 0 );
+                    D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
                     lastBoundTexture = nullptr;
                 }
                 for ( auto const& meshInfo : materialMesh.second ) {
@@ -9076,7 +9371,8 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
 
                 // Assume everything that doesn't have a skeletal-mesh won't move very
                 // much This applies to usable things like chests, chairs, beds, etc
-                if ( !static_cast<SkeletalMeshVisualInfo*>(it->VisualInfo)->SkeletalMeshes.empty() ) {
+                auto* skeletalVisual = static_cast<SkeletalMeshVisualInfo*>(it->VisualInfo);
+                if ( !skeletalVisual->Ready.load( std::memory_order_acquire ) || !skeletalVisual->SkeletalMeshes.empty() ) {
                     continue;
                 }
 
@@ -9160,7 +9456,7 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh_Indirect(
             SetActivePixelShader( PShaderID::PS_WindowCutoutDepth );
             ActivePS->Apply();
         } else if ( !linearDepth ) {
-            Context->PSSetShader( nullptr, nullptr, 0 );
+            D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
         }
 
         for ( const WorldMeshSectionInfo* section : visibleSections ) {
@@ -9172,11 +9468,19 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh_Indirect(
         return;
     }
 
-    // Collect all meshes first, then batch by alpha requirement.
+    // Collect all meshes/clusters first, then batch by alpha requirement.
+    struct ShadowAlphaRange {
+        zCTexture* Texture;
+        WorldMeshInfo* Mesh;
+        uint32_t IndexOffset;
+        uint32_t IndexCount;
+    };
     static thread_local std::vector<D3D11_DRAW_INDEXED_INSTANCED_INDIRECT_ARGS> opaqueDrawArgs;
-    static thread_local std::vector<std::pair<zCTexture*, MeshInfo*>> alphaMeshes;
+    static thread_local std::vector<ShadowAlphaRange> alphaMeshes;
+    static thread_local std::vector<MeshDrawRange> shadowClusterRanges;
     opaqueDrawArgs.clear();
     alphaMeshes.clear();
+    shadowClusterRanges.clear();
     if ( opaqueDrawArgs.capacity() == 0 ) {
         opaqueDrawArgs.reserve( 4096 );
         alphaMeshes.reserve( 512 );
@@ -9185,18 +9489,18 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh_Indirect(
     {
         TracyD3D11ZoneCGX( "ShadowPass_DrawWorldMesh_Indirect::Classify" );
         auto _scopeClassify = RecordGraphicsEvent( GE_NAME( "ShadowPass_DrawWorldMesh_Indirect::Classify" ) );
-        auto appendCaster = [&]( WorldMeshInfo* mesh, zCTexture* tex, bool alphaTest ) {
-            if ( !mesh )
+        auto appendCaster = [&]( WorldMeshInfo* mesh, zCTexture* tex, bool alphaTest,
+            uint32_t indexOffset, uint32_t indexCount ) {
+            if ( !mesh || indexCount == 0 )
                 return;
 
-            const unsigned int indexCount = GetShadowAwareIndexCount( mesh, alphaTest );
             if ( alphaTest ) {
-                alphaMeshes.emplace_back( tex, mesh );
+                alphaMeshes.push_back( ShadowAlphaRange{ tex, mesh, indexOffset, indexCount } );
             } else {
                 D3D11_DRAW_INDEXED_INSTANCED_INDIRECT_ARGS args;
                 args.IndexCountPerInstance = indexCount;
                 args.InstanceCount = 1;
-                args.StartIndexLocation = mesh->BaseShadowIndexLocation;
+                args.StartIndexLocation = mesh->BaseShadowIndexLocation + indexOffset;
                 args.BaseVertexLocation = 0;
                 args.StartInstanceLocation = 0;
                 opaqueDrawArgs.push_back( args );
@@ -9204,28 +9508,41 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh_Indirect(
             Engine::GAPI->GetRendererState().RendererInfo.FrameDrawnTriangles += indexCount / 3;
         };
 
-        for ( const WorldMeshSectionInfo* section : visibleSections ) {
-            for ( const auto& meshPair : section->WorldMeshes ) {
-                if ( !meshPair.first.Info || meshPair.first.Info->MaterialType != MaterialInfo::MT_None )
-                    continue;
+        auto classifyEntry = [&]( const MeshKey& meshKey, WorldMeshInfo* mesh,
+            uint32_t indexOffset, uint32_t indexCount ) {
+            if ( !meshKey.Info || meshKey.Info->MaterialType != MaterialInfo::MT_None )
+                return;
+            zCMaterial* material = meshKey.Material;
+            if ( !material )
+                return;
+            const int alphaFunc = material->GetAlphaFunc();
+            if ( (alphaFunc > zMAT_ALPHA_FUNC_NONE && alphaFunc != zMAT_ALPHA_FUNC_TEST)
+                || (alphaFunc == zMAT_ALPHA_FUNC_NONE && zColor( material->GetColor() ).bgra.alpha < 255) )
+                return;
 
-                WorldMeshInfo* mesh = meshPair.second;
-                if ( cullingFrustum && !Engine::GAPI->IsWorldMeshVisibleInFrustum( mesh, *cullingFrustum ) )
-                    continue;
+            zCTexture* tex = material->GetTexture();
+            const bool alphaTest = tex && tex->HasAlphaChannel() && alphaRef > 0.0f;
+            if ( alphaTest && tex->CacheIn( 0.6f ) != zRES_CACHED_IN )
+                return;
+            appendCaster( mesh, tex, alphaTest, indexOffset, indexCount );
+        };
 
-                zCMaterial* material = meshPair.first.Material;
-                if ( !material )
-                    continue;
-                const int alphaFunc = material->GetAlphaFunc();
-                if ( (alphaFunc > zMAT_ALPHA_FUNC_NONE && alphaFunc != zMAT_ALPHA_FUNC_TEST)
-                    || (alphaFunc == zMAT_ALPHA_FUNC_NONE && zColor( material->GetColor() ).bgra.alpha < 255) )
-                    continue;
+        if ( cullingFrustum
+            && Engine::GAPI->CollectVisibleMeshRanges( *cullingFrustum, false, shadowClusterRanges, true ) ) {
+            for ( const MeshDrawRange& range : shadowClusterRanges ) {
+                classifyEntry( range.Key, range.Mesh, range.IndexOffset, range.IndexCount );
+            }
+        } else {
+            for ( const WorldMeshSectionInfo* section : visibleSections ) {
+                for ( const auto& meshPair : section->WorldMeshes ) {
+                    WorldMeshInfo* mesh = meshPair.second;
+                    if ( cullingFrustum && !Engine::GAPI->IsWorldMeshVisibleInFrustum( mesh, *cullingFrustum ) )
+                        continue;
 
-                zCTexture* tex = material->GetTexture();
-                const bool alphaTest = tex && tex->HasAlphaChannel() && alphaRef > 0.0f;
-                if ( alphaTest && tex->CacheIn( 0.6f ) != zRES_CACHED_IN )
-                    continue;
-                appendCaster( mesh, tex, alphaTest );
+                    zCTexture* tex = meshPair.first.Material ? meshPair.first.Material->GetTexture() : nullptr;
+                    const bool alphaTest = tex && tex->HasAlphaChannel() && alphaRef > 0.0f;
+                    classifyEntry( meshPair.first, mesh, 0u, GetShadowAwareIndexCount( mesh, alphaTest ) );
+                }
             }
         }
     }
@@ -9237,49 +9554,86 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh_Indirect(
         return;
     }
 
-    UINT offset = 0;
-    UINT uStride = sizeof( ExVertexStruct );
-    Context->IASetVertexBuffers( 0, 1, wrappedWorldMesh->MeshVertexBuffer->GetVertexBuffer().GetAddressOf(), &uStride, &offset );
-
+    const bool useShadowPositionStream = (daylightCutoutCount == 0)
+        && !linearDepth
+        && wrappedWorldMesh->MeshPositionBuffer != nullptr;
     if ( !opaqueDrawArgs.empty() ) {
         TracyD3D11ZoneCGX( "ShadowPass_DrawWorldMesh_Indirect::OpaqueSubmission" );
         auto _scopeOpaqueSubmission = RecordGraphicsEvent( GE_NAME( "ShadowPass_DrawWorldMesh_Indirect::OpaqueSubmission" ) );
+
+        std::sort( opaqueDrawArgs.begin(), opaqueDrawArgs.end(),
+            []( const D3D11_DRAW_INDEXED_INSTANCED_INDIRECT_ARGS& a, const D3D11_DRAW_INDEXED_INSTANCED_INDIRECT_ARGS& b ) {
+                return a.StartIndexLocation < b.StartIndexLocation;
+            } );
+        size_t writeIdx = 0;
+        for ( size_t readIdx = 1; readIdx < opaqueDrawArgs.size(); ++readIdx ) {
+            auto& tail = opaqueDrawArgs[writeIdx];
+            const auto& cur = opaqueDrawArgs[readIdx];
+            if ( tail.StartIndexLocation + tail.IndexCountPerInstance == cur.StartIndexLocation ) {
+                tail.IndexCountPerInstance += cur.IndexCountPerInstance;
+            } else {
+                opaqueDrawArgs[++writeIdx] = cur;
+            }
+        }
+        opaqueDrawArgs.resize( writeIdx + 1 );
+
+        if ( useShadowPositionStream ) {
+            SetActiveVertexShader( VShaderID::VS_ExDepth );
+            ActiveVS->Apply();
+            UINT offset = 0;
+            UINT posStride = sizeof( float3 );
+            Context->IASetVertexBuffers( 0, 1, wrappedWorldMesh->MeshPositionBuffer->GetVertexBuffer().GetAddressOf(), &posStride, &offset );
+        } else {
+            UINT offset = 0;
+            UINT uStride = sizeof( ExVertexStruct );
+            Context->IASetVertexBuffers( 0, 1, wrappedWorldMesh->MeshVertexBuffer->GetVertexBuffer().GetAddressOf(), &uStride, &offset );
+        }
+
         if ( daylightCutoutCount > 0 ) {
             SetActivePixelShader( PShaderID::PS_WindowCutoutDepth );
             ActivePS->Apply();
         } else if ( !linearDepth ) {
-            Context->PSSetShader( nullptr, nullptr, 0 );
+            D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
         }
 
         const size_t requiredSize = opaqueDrawArgs.size() * sizeof( D3D11_DRAW_INDEXED_INSTANCED_INDIRECT_ARGS );
-        D3D11IndirectBuffer* shadowIndirectBuffer = AcquireFrameIndirectBuffer( m_ShadowWorldIndirectPool,
+        FrameIndirectAllocation shadowIndirectAlloc = AcquireFrameIndirectAllocation( m_ShadowWorldIndirectPool,
             opaqueDrawArgs.data(),
             static_cast<unsigned int>( requiredSize ),
             "ShadowWorldMeshIndirectArgs" );
 
-        if ( shadowIndirectBuffer ) {
+        if ( shadowIndirectAlloc.Buffer ) {
             Context->IASetIndexBuffer( wrappedWorldMesh->MeshShadowIndexBuffer->GetVertexBuffer().Get(), DXGI_FORMAT_R32_UINT, 0 );
 
             drawMultiIndexedInstancedIndirect( Context.Get(),
                 static_cast<unsigned int>( opaqueDrawArgs.size() ),
-                shadowIndirectBuffer->GetIndirectBuffer().Get(),
-                0,
+                shadowIndirectAlloc.Buffer->GetIndirectBuffer().Get(),
+                shadowIndirectAlloc.OffsetInBytes,
                 sizeof( D3D11_DRAW_INDEXED_INSTANCED_INDIRECT_ARGS ) );
+        }
+
+        if ( useShadowPositionStream ) {
+            SetActiveVertexShader( VShaderID::VS_Ex );
+            ActiveVS->Apply();
         }
     }
 
     if ( !alphaMeshes.empty() ) {
         TracyD3D11ZoneCGX( "ShadowPass_DrawWorldMesh_Indirect::AlphaSubmission" );
         auto _scopeAlphaSubmission = RecordGraphicsEvent( GE_NAME( "ShadowPass_DrawWorldMesh_Indirect::AlphaSubmission" ) );
+        UINT offset = 0;
+        UINT uStride = sizeof( ExVertexStruct );
+        Context->IASetVertexBuffers( 0, 1, wrappedWorldMesh->MeshVertexBuffer->GetVertexBuffer().GetAddressOf(), &uStride, &offset );
         std::sort( alphaMeshes.begin(), alphaMeshes.end(),
-            []( const auto& a, const auto& b ) { return a.first < b.first; } );
+            []( const ShadowAlphaRange& a, const ShadowAlphaRange& b ) { return a.Texture < b.Texture; } );
         SetActivePixelShader( linearDepth ? PShaderID::PS_LinDepth : PShaderID::PS_DiffuseAlphaTestShadows );
         ActivePS->Apply();
         zCTexture* lastTex = nullptr;
         Context->PSSetShaderResources( 0, 3, s_nullSRVs );
         Context->IASetIndexBuffer( wrappedWorldMesh->MeshIndexBuffer->GetVertexBuffer().Get(), DXGI_FORMAT_R32_UINT, 0 );
 
-        for ( const auto& [tex, mesh] : alphaMeshes ) {
+        for ( const auto& entry : alphaMeshes ) {
+            zCTexture* tex = entry.Texture;
             bool textureReady = tex == lastTex;
             if ( tex != lastTex ) {
                 textureReady = tex && (tex->GetCacheState() == zRES_CACHED_IN
@@ -9299,8 +9653,8 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh_Indirect(
             }
 
             DrawVertexBufferIndexedUINT( nullptr, nullptr,
-                GetShadowAwareIndexCount( mesh, true ),
-                mesh->BaseIndexLocation );
+                entry.IndexCount,
+                entry.Mesh->BaseIndexLocation + entry.IndexOffset );
         }
     }
     UnbindWindowCutouts();
@@ -9383,7 +9737,7 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh(
         } else if ( !linearDepth )  // Only unbind when not rendering linear depth
         {
             // Unbind PS
-            Context->PSSetShader( nullptr, nullptr, 0 );
+            D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
         }
         Context->IASetIndexBuffer( wrappedWorldMesh->MeshShadowIndexBuffer->GetVertexBuffer().Get(), DXGI_FORMAT_R32_UINT, 0 );
 
@@ -9630,13 +9984,16 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
         auto _1 = RecordGraphicsEvent( GE_NAME( "Shadows::DrawVOBs" ) );
 
         const size_t shadowInstanceCount = vobs.empty() ? 1 : vobs.size();
-        const unsigned int shadowInstancingBytes = static_cast<unsigned int>(
-            shadowInstanceCount * sizeof( VobInstanceInfo ) );
-        D3D11VertexBuffer* shadowInstancingBuffer = AcquireFrameInstancingBuffer(
+        const unsigned int vobInstStride = VobInstanceUploadStride();
+        const unsigned int shadowInstancingBytes = static_cast<unsigned int>( shadowInstanceCount * vobInstStride );
+        FrameInstancingAllocation shadowInstancingAlloc = AcquireFrameInstancingAllocation(
             m_ShadowVobInstancingPool, shadowInstancingBytes, "ShadowVobInstancingBuffer" );
+        D3D11VertexBuffer* shadowInstancingBuffer = shadowInstancingAlloc.Buffer;
+        unsigned int shadowInstancingOffset = shadowInstancingAlloc.OffsetInBytes;
         if ( !shadowInstancingBuffer ) {
             LogError() << "Failed to acquire shadow vob instancing buffer.";
             shadowInstancingBuffer = DynamicInstancingBuffer.get();
+            shadowInstancingOffset = 0;
             if ( shadowInstancingBuffer && shadowInstancingBuffer->GetSizeInBytes() < shadowInstancingBytes ) {
                 shadowInstancingBuffer->Init( nullptr, shadowInstancingBytes,
                     D3D11VertexBuffer::B_VERTEXBUFFER,
@@ -9716,14 +10073,17 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
         byte* data = nullptr;
         UINT size = 0;
         bool shadowInstanceUploadSucceeded = false;
-        if ( SUCCEEDED( shadowInstancingBuffer->Map( D3D11VertexBuffer::M_WRITE_DISCARD,
+        const D3D11VertexBuffer::EMapFlags shadowMapMode = (shadowInstancingBuffer == DynamicInstancingBuffer.get())
+            ? D3D11VertexBuffer::M_WRITE_DISCARD
+            : D3D11VertexBuffer::M_WRITE_NO_OVERWRITE;
+        if ( shadowInstancingBuffer && SUCCEEDED( shadowInstancingBuffer->Map( shadowMapMode,
             reinterpret_cast<void**>(&data), &size ) ) ) {
             UINT loc = 0;
             for ( auto& batch : shadowBatches ) {
                 const auto& instances = batch.GetInstances();
                 batch.StartInstanceNum = loc;
-                memcpy( data + loc * sizeof( VobInstanceInfo ), instances.data(),
-                    sizeof( VobInstanceInfo ) * instances.size() );
+                CopyVobInstances( data + shadowInstancingOffset + loc * vobInstStride,
+                    instances.data(), instances.size(), vobInstStride );
                 loc += static_cast<UINT>(instances.size());
             }
             shadowInstancingBuffer->Unmap();
@@ -9735,7 +10095,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
         if ( !linearDepth )  // Only unbind when not rendering linear depth
         {
             // Unbind PS
-            Context->PSSetShader( nullptr, nullptr, 0 );
+            D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
         }
 
         GraphicsShaderConstantBuffer windBuffer = {};
@@ -9748,11 +10108,11 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
         if ( windBuffer.GetRawBuffer() ) {
             g_windBuffer.windMetadataEnabled = useWindMetadata ? 1.0f : 0.0f;
             UpdateCharacterInteractionPositions( g_windBuffer );
-            windBuffer.Update( &g_windBuffer );
+            windBuffer.Update( &g_windBuffer ).Bind();
         }
 
-        UINT dynOffset[] = { 0 };
-        UINT dynuStride[] = { sizeof( VobInstanceInfo ) };
+        UINT dynOffset[] = { shadowInstancingOffset };
+        UINT dynuStride[] = { vobInstStride };
 
         // Draw all vobs the player currently sees
         D3D11PShader* currPs = nullptr;
@@ -9825,7 +10185,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
                 lastWindVisual = staticMeshVisual;
                 g_windBuffer.minHeight = staticMeshVisual->BBox.Min.y;
                 g_windBuffer.maxHeight = staticMeshVisual->BBox.Max.y;
-                windBuffer.Update( &g_windBuffer );
+                windBuffer.Update( &g_windBuffer ).Bind();
             }
 
             zCTexture* tx = meshKey.Material->GetAniTexture();
@@ -9880,7 +10240,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
                 {
                     // Unbind PS
                     if ( currPs != nullptr ) {
-                        Context->PSSetShader( nullptr, nullptr, 0 );
+                        D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
                         currPs = nullptr;
                     }
                 }
@@ -10289,7 +10649,7 @@ XRESULT D3D11GraphicsEngine::DrawVOBsInstanced() {
         }
 
         if ( isZPrepass ) {
-            Context->PSSetShader( nullptr, nullptr, 0 );
+            D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
         }
 
         if ( renderSettings.DrawVOBs ||
@@ -10410,10 +10770,11 @@ XRESULT D3D11GraphicsEngine::DrawVOBsInstanced() {
                     totalInstances += static_cast<unsigned int>(cv.Instances.size());
                 }
 
-                const unsigned int requiredBytes = (totalInstances > 0 ? totalInstances : 1u)
-                    * static_cast<unsigned int>(sizeof( VobInstanceInfo ));
-                instancingBuffer = AcquireFrameInstancingBuffer( m_MainVobInstancingPool,
+                const unsigned int vobInstStride = VobInstanceUploadStride();
+                const unsigned int requiredBytes = (totalInstances > 0 ? totalInstances : 1u) * vobInstStride;
+                FrameInstancingAllocation mainInstancingAlloc = AcquireFrameInstancingAllocation( m_MainVobInstancingPool,
                     requiredBytes, "MainVobInstancingBuffer" );
+                instancingBuffer = mainInstancingAlloc.Buffer;
                 if ( !instancingBuffer ) {
                     LogError() << "Failed to acquire main vob instancing buffer.";
                     return XR_FAILED;
@@ -10422,12 +10783,11 @@ XRESULT D3D11GraphicsEngine::DrawVOBsInstanced() {
                 byte* data;
                 UINT size;
 
-                if ( SUCCEEDED( instancingBuffer->Map( D3D11VertexBuffer::M_WRITE_DISCARD,
+                if ( SUCCEEDED( instancingBuffer->Map( D3D11VertexBuffer::M_WRITE_NO_OVERWRITE,
                     reinterpret_cast<void**>(&data), &size ) ) ) {
                     for ( auto const& cv : cache.vobVisuals ) {
-                        memcpy( data + cv.StartInstanceNum * sizeof( VobInstanceInfo ),
-                            cv.Instances.data(),
-                            sizeof( VobInstanceInfo ) * cv.Instances.size() );
+                        CopyVobInstances( data + mainInstancingAlloc.OffsetInBytes + cv.StartInstanceNum * vobInstStride,
+                            cv.Instances.data(), cv.Instances.size(), vobInstStride );
                     }
                     instancingBuffer->Unmap();
                 } else {
@@ -10435,6 +10795,7 @@ XRESULT D3D11GraphicsEngine::DrawVOBsInstanced() {
                 }
 
                 cache.MainVobInstancingBuffer = instancingBuffer;
+                cache.MainVobInstancingBufferOffset = mainInstancingAlloc.OffsetInBytes;
 
                 size_t numMeshesToDraw = 0;
                 for ( auto const& cv : cache.vobVisuals ) {
@@ -10544,7 +10905,7 @@ XRESULT D3D11GraphicsEngine::DrawVOBsInstanced() {
             if ( windBuffer.GetRawBuffer() ) {
                 g_windBuffer.windMetadataEnabled = useWindMetadata ? 1.0f : 0.0f;
                 UpdateCharacterInteractionPositions( g_windBuffer );
-                windBuffer.Update( &g_windBuffer );
+                windBuffer.Update( &g_windBuffer ).Bind();
             }
 
             float cachedSmallVobRadius = -1.0f;
@@ -10562,7 +10923,7 @@ XRESULT D3D11GraphicsEngine::DrawVOBsInstanced() {
             if ( isZPrepass ) {
                 // force alpha testing for vobs in prepass.
                 SetActivePixelShader( PShaderID::PS_DiffuseAlphaTestShadows );
-                Context->PSSetShader( nullptr, nullptr, 0 );
+                D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
             }
 
             MaterialInfo* lastMatInfo = nullptr;
@@ -10649,7 +11010,7 @@ XRESULT D3D11GraphicsEngine::DrawVOBsInstanced() {
                         lastWindVisual = cachedVisual->Visual;
                         g_windBuffer.minHeight = cachedVisual->Visual->BBox.Min.y;
                         g_windBuffer.maxHeight = cachedVisual->Visual->BBox.Max.y;
-                        windBuffer.Update( &g_windBuffer );
+                        windBuffer.Update( &g_windBuffer ).Bind();
                     }
 
                     const bool oilLampEmissiveTexture = IsCityWindowSceneReady()
@@ -10797,8 +11158,9 @@ XRESULT D3D11GraphicsEngine::DrawVOBsInstanced() {
 
                     DrawInstanced( meshInfo->MeshVertexBuffer, drawIndexBuffer,
                         drawIndexCount, instancingBuffer,
-                        sizeof( VobInstanceInfo ), cachedVisual->Instances.size(),
-                        sizeof( ExVertexStruct ), cachedVisual->StartInstanceNum );
+                        VobInstanceUploadStride(), cachedVisual->Instances.size(),
+                        sizeof( ExVertexStruct ), cachedVisual->StartInstanceNum,
+                        0, cache.MainVobInstancingBufferOffset );
                 }
             }
             if ( !isZPrepass ) {
@@ -10845,7 +11207,7 @@ XRESULT D3D11GraphicsEngine::DrawVOBsInstanced() {
             }
         }
 
-        GetContext()->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+        D3D11PipelineStateCache::SetPrimitiveTopology( GetContext().Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
 
         if ( renderSettings.WireframeVobs ) {
             Engine::GAPI->GetRendererState().RasterizerState.Wireframe = false;
@@ -10986,7 +11348,7 @@ XRESULT D3D11GraphicsEngine::DrawAlphaMeshList(
         windBuffer.Bind();
         g_windBuffer.windMetadataEnabled = useWindMetadata ? 1.0f : 0.0f;
         UpdateCharacterInteractionPositions( g_windBuffer );
-        windBuffer.Update( &g_windBuffer );
+        windBuffer.Update( &g_windBuffer ).Bind();
     }
 
     {
@@ -11125,7 +11487,7 @@ XRESULT D3D11GraphicsEngine::DrawAlphaMeshList(
             g_windBuffer.maxHeight = vi->BBox.Max.y;
 
             if ( !useWindMetadata && windBuffer.GetRawBuffer() ) {
-                windBuffer.Update( &g_windBuffer );
+                windBuffer.Update( &g_windBuffer ).Bind();
             }
 
             // Draw batch
@@ -11140,9 +11502,10 @@ XRESULT D3D11GraphicsEngine::DrawAlphaMeshList(
             }
 
             DrawInstanced( mi->MeshVertexBuffer, drawIndexBuffer, drawIndexCount,
-                instancingBuffer, sizeof( VobInstanceInfo ),
+                instancingBuffer, VobInstanceUploadStride(),
                 instances.size(), sizeof( ExVertexStruct ),
-                alphaMesh.StartInstanceNum );
+                alphaMesh.StartInstanceNum, 0,
+                m_FrameGeometryCache.MainVobInstancingBufferOffset );
 
             // Reset visual
             vi->StartNewFrame();
@@ -11270,7 +11633,7 @@ XRESULT D3D11GraphicsEngine::DrawPolyStrips( bool noTextures ) {
             }
 
             auto materialBuffer = GetEffectiveMaterialBuffer( info, surface );
-            materialInfoBuffer.Update( &materialBuffer, sizeof( materialBuffer ) );
+            materialInfoBuffer.Update( &materialBuffer, sizeof( materialBuffer ) ).Bind();
 
         } else {
             //Don't draw if texture is not yet cached (I have no idea how can I preload it in advance)
@@ -11588,8 +11951,8 @@ void D3D11GraphicsEngine::RenderDynamicSkyCubemap() {
 
     Context->PSSetShaderResources( 0, 4, srvs );
 
-    Context->IASetInputLayout( nullptr );
-    Context->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+    D3D11PipelineStateCache::SetInputLayout( Context.Get(), nullptr );
+    D3D11PipelineStateCache::SetPrimitiveTopology( Context.Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
 
     // Render each of the 6 cubemap faces
     struct SkyCubemapFaceData {
@@ -13033,35 +13396,32 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
         return false;
     } );
 
-    // upload instance data
-    const size_t neededBytes = instances.size() * sizeof( XMFLOAT4X4 );
-    if ( DecalInstancingBuffer->GetSizeInBytes() < neededBytes ) {
-        if ( XR_FAILED == DecalInstancingBuffer->Init( nullptr, neededBytes,
-            D3D11VertexBuffer::B_VERTEXBUFFER, D3D11VertexBuffer::U_DYNAMIC, D3D11VertexBuffer::CA_WRITE ) ) {
-            LogError() << "Failed to (re)create decal instance buffer!";
-            return;
-        }
-        SetDebugName( DecalInstancingBuffer->GetVertexBuffer().Get(), "DecalInstancingBuffer" );
+    // upload instance data into 3-frame fenced ring
+    const unsigned int neededBytes = static_cast<unsigned int>(instances.size() * sizeof( XMFLOAT4X4 ));
+    FrameInstancingAllocation decalAlloc = AcquireFrameInstancingAllocation( m_DecalInstancingPool, neededBytes, "DecalInstancingRing" );
+    if ( !decalAlloc.Buffer ) {
+        LogError() << "Failed to acquire decal instance buffer!";
+        return;
     }
 
     void* mappedData;
     UINT mappedSize;
-    if ( XR_SUCCESS != DecalInstancingBuffer->Map( D3D11VertexBuffer::M_WRITE_DISCARD, &mappedData, &mappedSize ) ) {
+    if ( XR_SUCCESS != decalAlloc.Buffer->Map( D3D11VertexBuffer::M_WRITE_NO_OVERWRITE, &mappedData, &mappedSize ) ) {
         LogError() << "Failed to map decal instance buffer!";
         return;
     }
-    auto* destData = static_cast<XMFLOAT4X4*>(mappedData);
+    auto* destData = static_cast<XMFLOAT4X4*>( static_cast<void*>( static_cast<byte*>(mappedData) + decalAlloc.OffsetInBytes ) );
     for ( size_t i = 0; i < instances.size(); ++i ) {
         destData[i] = instances[i].worldView;
     }
-    DecalInstancingBuffer->Unmap();
+    decalAlloc.Buffer->Unmap();
 
     // draw per consecutive same-material
     UINT strides[2] = { sizeof( ExVertexStruct ), sizeof( XMFLOAT4X4 ) };
-    UINT offsets[2] = { 0, 0 };
+    UINT offsets[2] = { 0, decalAlloc.OffsetInBytes };
     ID3D11Buffer* vbs[2] = {
         QuadVertexBuffer->GetVertexBuffer().Get(),
-        DecalInstancingBuffer->GetVertexBuffer().Get()
+        decalAlloc.Buffer->GetVertexBuffer().Get()
     };
     Context->IASetVertexBuffers( 0, 2, vbs, strides, offsets );
     Context->IASetIndexBuffer( QuadIndexBuffer->GetVertexBuffer().Get(), VERTEX_INDEX_DXGI_FORMAT, 0 );
@@ -13143,7 +13503,7 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
                 needsGacbUpdate = true;
             }
             if ( needsGacbUpdate ) {
-                psBufGAI.Update( &gacb );
+                psBufGAI.Update( &gacb ).Bind();
             }
 
             if ( reactiveMaskRTV ) {
@@ -13203,7 +13563,7 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
             const auto ghostAlpha = (material->GetColor() >> 24) * inv255f;
             if ( lastGhostAlpha != ghostAlpha ) {
                 gacb.GA_Alpha = ghostAlpha;
-                psBufGAI.Update( &gacb );
+                psBufGAI.Update( &gacb ).Bind();
                 lastGhostAlpha = gacb.GA_Alpha;
             }
         }
@@ -13501,7 +13861,7 @@ void D3D11GraphicsEngine::DrawFrameParticleMeshes( std::unordered_map<zCVob*, Me
         VS_ExConstantBuffer_PerInstance cbInstance = {};
         cbInstance.World = *it.first->GetWorldMatrixPtr();
         cbInstance.Color = float4( 1.0f, 1.0f, 1.0f, 1.0f );
-        vsBufMPI.Update( &cbInstance, sizeof( cbInstance ) );
+        vsBufMPI.Update( &cbInstance, sizeof( cbInstance ) ).Bind();
 
         void* lastMeshBuffer = nullptr;
         void* lastIndexBuffer = nullptr;
@@ -13628,7 +13988,7 @@ void D3D11GraphicsEngine::DrawFrameParticles(
     ActiveVS->GetBuffer( "ParticleGSInfo" ).Update( &gcb ).Bind();
 
     // Rendering points only
-    Context->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP );
+    D3D11PipelineStateCache::SetPrimitiveTopology( Context.Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP );
     UpdateRenderStates();
 
     const auto bindParticleTexture = []( zCTexture* texture, const ParticleRenderInfo& renderInfo ) {
@@ -13745,7 +14105,7 @@ void D3D11GraphicsEngine::DrawFrameParticles(
         DrawVertexBufferInstanced( TempParticlesVertexBuffer.get(), 4, instances.size(), sizeof( ParticleInstanceInfo ) );
     }
 
-    Context->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+    D3D11PipelineStateCache::SetPrimitiveTopology( Context.Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
     state.BlendState.SetDefault();
     state.BlendState.SetDirty();
 
@@ -14021,7 +14381,7 @@ void D3D11GraphicsEngine::DrawString( const std::string& str, float x, float y, 
     BindActivePixelShader();
 
     // Set vertex type
-    GetContext()->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+    D3D11PipelineStateCache::SetPrimitiveTopology( GetContext().Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
 
     BindViewportInformation( VShaderID::VS_TransformedEx, 0 );
 

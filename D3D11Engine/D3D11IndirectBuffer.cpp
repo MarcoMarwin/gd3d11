@@ -20,8 +20,10 @@ XRESULT D3D11IndirectBuffer::Init( void* initData, unsigned int sizeInBytes, EBi
         return XR_FAILED;
     }
 
+    const bool validCpuAccess = (cpuAccess == ECPUAccessFlags::CA_NONE)
+        || (usage == EUsageFlags::U_DYNAMIC && cpuAccess == ECPUAccessFlags::CA_WRITE);
     if ( !engine || !engine->GetDevice() || !engine->GetContext()
-        || cpuAccess != ECPUAccessFlags::CA_NONE
+        || !validCpuAccess
         || sizeInBytes % 4u != 0 ) {
         LogError() << "Invalid indirect buffer descriptor for " << fileName
             << " (engine=" << (void*)engine
@@ -53,9 +55,9 @@ XRESULT D3D11IndirectBuffer::Init( void* initData, unsigned int sizeInBytes, EBi
         bufferDesc.MiscFlags |= D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
     }
 
-    // Allocate a minimal buffer when no initial data is provided.
+    // Allocate a minimal buffer when no initial data is provided for non-dynamic buffers.
     char* data = nullptr;
-    if ( !initData ) {
+    if ( !initData && usage != EUsageFlags::U_DYNAMIC ) {
         data = new char[bufferDesc.ByteWidth];
         memset( data, 0, bufferDesc.ByteWidth );
 
@@ -67,7 +69,7 @@ XRESULT D3D11IndirectBuffer::Init( void* initData, unsigned int sizeInBytes, EBi
     InitData.SysMemPitch = 0;
     InitData.SysMemSlicePitch = 0;
 
-    LE( engine->GetDevice()->CreateBuffer( &bufferDesc, &InitData, IndirectBuffer.ReleaseAndGetAddressOf() ) );
+    LE( engine->GetDevice()->CreateBuffer( &bufferDesc, initData ? &InitData : nullptr, IndirectBuffer.ReleaseAndGetAddressOf() ) );
     if ( FAILED( hr ) || !IndirectBuffer.Get() ) {
         LogError() << "[D3D11BufferCreate] type=indirect name=" << fileName
             << " bytes=" << sizeInBytes

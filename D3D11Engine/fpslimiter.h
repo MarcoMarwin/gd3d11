@@ -162,6 +162,10 @@ public:
 		if (framerateLimit < MIN_FPS)
 			framerateLimit = MIN_FPS;
 
+		if (m_enabled && m_fps == framerateLimit && m_waitableTimer) {
+			return;
+		}
+
 		// Clean up if disabling
 		if (m_enabled && framerateLimit <= 0) {
 			Reset();

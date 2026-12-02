@@ -5,10 +5,9 @@
 #define FFX_CPU
 #include "Shaders/FidelityFX/ffx_core.h"
 
-/** Actual instance data for a vob */
+/** Actual instance data for a vob. prevWorld sits last so the motion-free upload is a prefix. */
 struct VobInstanceInfo {
     XMFLOAT4X4 world;
-    XMFLOAT4X4 prevWorld;  // Previous frame's world matrix for motion vectors
     DWORD color;
     float windStrenth;
     float canBeAffectedByPlayer;
@@ -17,9 +16,21 @@ struct VobInstanceInfo {
     DWORD GP_Slot;
     // RGB8 emission color plus an A8 palette code for explicitly emissive VOB materials.
     DWORD emissiveColor;
+    XMFLOAT4X4 prevWorld;  // Previous frame's world matrix for motion vectors
 };
-static_assert( offsetof( VobInstanceInfo, emissiveColor ) == 144 );
+inline constexpr size_t kVobInstanceStrideNoMotion = offsetof( VobInstanceInfo, prevWorld );
+static_assert( kVobInstanceStrideNoMotion == 84, "no-motion vob instance layout mirrors this" );
 static_assert( sizeof( VobInstanceInfo ) == 148 );
+
+inline void CopyVobInstances( uint8_t* dst, const VobInstanceInfo* src, size_t count, size_t stride ) {
+    if ( stride == sizeof( VobInstanceInfo ) ) {
+        memcpy( dst, src, count * stride );
+        return;
+    }
+    for ( size_t i = 0; i < count; ++i ) {
+        memcpy( dst + i * stride, src + i, stride );
+    }
+}
 
 struct VobWindMetadata {
     float MinHeight;
@@ -58,12 +69,15 @@ struct WindowCutoutConstants {
 };
 static_assert( sizeof( WindowCutoutConstants ) == 2736 );
 
-/** Per-instance data for instanced node attachment rendering */
+/** Per-instance data for instanced node attachment rendering. PrevWorld sits last so no-motion upload is a prefix. */
 struct NodeAttachmentInstanceData {
     XMFLOAT4X4 World;
-    XMFLOAT4X4 PrevWorld;
     float4 Color;
+    XMFLOAT4X4 PrevWorld;
 };
+inline constexpr size_t kNodeAttachmentStrideNoMotion = offsetof( NodeAttachmentInstanceData, PrevWorld );
+static_assert( kNodeAttachmentStrideNoMotion == 80, "no-motion node attachment layout mirrors this" );
+static_assert( sizeof( NodeAttachmentInstanceData ) == 144 );
 
 /** Remap-index for the static vobs */
 struct VobInstanceRemapInfo {

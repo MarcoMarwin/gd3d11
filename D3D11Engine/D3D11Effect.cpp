@@ -13,6 +13,7 @@
 #include <DDSTextureLoader.h>
 #include "RenderToTextureBuffer.h"
 #include "D3D11_Helpers.h"
+#include "D3D11PipelineStateCache.h"
 
 // Required by the rain-shadowmap path.
 #include "D3D11GraphicsEngine.h"
@@ -218,7 +219,7 @@ XRESULT D3D11Effect::DrawRain( bool outputResolution, bool useRainExclusionMask 
         return XR_FAILED;
     }
     advRainBuf.Update( &acb ).Bind();
-    advRainBuf.GetRawBuffer()->BindToPixelShader( 1 );
+    advRainBuf.BindToPixelShader( 1 );
 
     if ( firstFrame || (state.RendererSettings.RainMoveParticles && !Engine::GAPI->IsGamePaused()) ) {
         D3D11VertexBuffer* b = nullptr;
@@ -246,12 +247,12 @@ XRESULT D3D11Effect::DrawRain( bool outputResolution, bool useRainExclusionMask 
         e->GetContext()->SOSetTargets( 1, RainBufferStreamTo->GetVertexBuffer().GetAddressOf(), &offset );
 
         // Apply shaders
-        e->GetContext()->PSSetShader( nullptr, nullptr, 0 );
+        D3D11PipelineStateCache::SetPixelShader( e->GetContext().Get(), nullptr );
         particleAdvanceVS->Apply();
         streamOutGS->Apply();
 
         // Rendering points only
-        e->GetContext()->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_POINTLIST );
+        D3D11PipelineStateCache::SetPrimitiveTopology( e->GetContext().Get(), D3D11_PRIMITIVE_TOPOLOGY_POINTLIST );
         e->SetDefaultStates();
         e->UpdateRenderStates();
 
@@ -281,7 +282,7 @@ XRESULT D3D11Effect::DrawRain( bool outputResolution, bool useRainExclusionMask 
     state.RasterizerState.SetDirty();
 
     // Rendering instances only
-    e->GetContext()->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP );
+    D3D11PipelineStateCache::SetPrimitiveTopology( e->GetContext().Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP );
     e->UpdateRenderStates();
 
     Microsoft::WRL::ComPtr<ID3D11BlendState> previousBlendState;
@@ -348,7 +349,7 @@ XRESULT D3D11Effect::DrawRain( bool outputResolution, bool useRainExclusionMask 
     }
 
     // Reset this
-    e->GetContext()->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+    D3D11PipelineStateCache::SetPrimitiveTopology( e->GetContext().Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
     e->GetContext()->GSSetShader( nullptr, 0, 0 );
     e->GetContext()->OMSetBlendState( previousBlendState.Get(), previousBlendFactor, previousSampleMask );
     return XR_SUCCESS;
@@ -433,8 +434,7 @@ XRESULT D3D11Effect::DrawRain_CS( bool outputResolution, bool useRainExclusionMa
         ? static_cast<float>(e->GetResolution().x) / static_cast<float>(e->GetBackbufferResolution().x)
         : 0.0f;
 
-    advanceRainCS->GetBuffer( "AdvanceRainConstantBuffer" ).Update( &acb );
-    advanceRainCS->GetBuffer( "AdvanceRainConstantBuffer" ).GetRawBuffer()->BindToPixelShader( 1 );
+    advanceRainCS->GetBuffer( "AdvanceRainConstantBuffer" ).Update( &acb ).BindToPixelShader( 1 );
     if ( state.RendererSettings.RainMoveParticles && !Engine::GAPI->IsGamePaused() ) {
         advanceRainCS->Apply();
         advanceRainCS->GetBuffer( "AdvanceRainConstantBuffer" ).Bind();
@@ -468,7 +468,7 @@ XRESULT D3D11Effect::DrawRain_CS( bool outputResolution, bool useRainExclusionMa
     state.RasterizerState.SetDirty();
 
     // Rendering instances only
-    e->GetContext()->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP );
+    D3D11PipelineStateCache::SetPrimitiveTopology( e->GetContext().Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP );
     e->UpdateRenderStates();
 
     Microsoft::WRL::ComPtr<ID3D11BlendState> previousBlendState;
@@ -534,7 +534,7 @@ XRESULT D3D11Effect::DrawRain_CS( bool outputResolution, bool useRainExclusionMa
     }
 
     // Reset primitive topology
-    e->GetContext()->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+    D3D11PipelineStateCache::SetPrimitiveTopology( e->GetContext().Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
     e->GetContext()->OMSetBlendState( previousBlendState.Get(), previousBlendFactor, previousSampleMask );
     return XR_SUCCESS;
 }
@@ -713,7 +713,7 @@ XRESULT D3D11Effect::DrawRainShadowmap() {
     Engine::GAPI->GetRendererState().RendererSettings.DrawSkeletalMeshes = oldDrawSkel;
     Engine::GAPI->GetRendererState().GraphicsState.FF_AlphaRef = oldAlphaRef;
     if ( PS_Diffuse ) {
-        PS_Diffuse->GetBuffer( "FFPipelineConstantBuffer" ).Update( &Engine::GAPI->GetRendererState().GraphicsState );
+        PS_Diffuse->GetBuffer( "FFPipelineConstantBuffer" ).Update( &Engine::GAPI->GetRendererState().GraphicsState ).Bind();
     }
 
     e->SetDefaultStates();

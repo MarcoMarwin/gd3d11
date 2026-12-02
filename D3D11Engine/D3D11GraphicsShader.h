@@ -4,6 +4,7 @@
 #include <d3d11shader.h>
 #include <gtl/phmap.hpp>
 #include "D3D11ConstantBuffer.h"
+#include "ConstantBufferPool.h"
 #include "Types.h"
 #include "StringID.h"
 
@@ -34,27 +35,22 @@ public:
     shader(shader)
     {}
 
-    GraphicsShaderConstantBuffer& Update(const void* data) {
-        if ( buffer ) {
-            buffer->UpdateBuffer(data);
-        }
-        return *this;
-    }
-
-    GraphicsShaderConstantBuffer& Update(const void* data, UINT size) {
-        if ( buffer ) {
-            buffer->UpdateBuffer(data, size);
-        }
-        return *this;
-    }
+    GraphicsShaderConstantBuffer& Update(const void* data);
+    GraphicsShaderConstantBuffer& Update(const void* data, UINT size);
     GraphicsShaderConstantBuffer& Bind();
     GraphicsShaderConstantBuffer& Bind(UINT slot);
+    GraphicsShaderConstantBuffer& BindToVertexShader(UINT targetSlot);
+    GraphicsShaderConstantBuffer& BindToPixelShader(UINT targetSlot);
+    GraphicsShaderConstantBuffer& BindToGeometryShader(UINT targetSlot);
+    GraphicsShaderConstantBuffer& BindToComputeShader(UINT targetSlot);
     constexpr D3D11ConstantBuffer* GetRawBuffer() const { return buffer; }
     constexpr UINT GetSlot() const { return slot; }
 private:
     D3D11ConstantBuffer* buffer;
     D3D11GraphicsShader* shader;
     UINT slot;
+    ConstantBufferAllocation pooledAllocation = {};
+    uint32_t pooledGeneration = 0;
 };
 
 class D3D11GraphicsShader
@@ -72,6 +68,7 @@ public:
     virtual void BindSampler(StringID name, ID3D11SamplerState* sampler) = 0;
     virtual void BindBuffer( StringID name, D3D11ConstantBuffer* buffer) = 0;
     virtual void BindBuffer(UINT slot, D3D11ConstantBuffer* buffer) = 0;
+    virtual void BindPooledBuffer(UINT slot, const ConstantBufferAllocation& allocation) = 0;
     virtual GraphicsShaderConstantBuffer GetBuffer(StringID name);
     virtual GraphicsShaderConstantBuffer GetBuffer(UINT slot);
 

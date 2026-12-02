@@ -118,8 +118,16 @@ void D3D11PFX_HDR::ResetAdaptation() {
 }
 
 /** Draws this effect to the given buffer */
-XRESULT D3D11PFX_HDR::Render( ID3D11RenderTargetView* output, ID3D11ShaderResourceView* backbuffer ) {
+XRESULT D3D11PFX_HDR::Render( ID3D11RenderTargetView* output, ID3D11ShaderResourceView* backbuffer, INT2 targetResolution ) {
 	D3D11GraphicsEngine* engine = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
+	if ( !engine || !output || !backbuffer ) {
+		return XR_FAILED;
+	}
+
+	const INT2 resolvedTargetRes = ( targetResolution.x > 0 && targetResolution.y > 0 )
+		? targetResolution
+		: engine->GetResolution();
+
     engine->SetDefaultStates();
 	Engine::GAPI->GetRendererState().BlendState.BlendEnabled = false;
 	Engine::GAPI->GetRendererState().BlendState.SetDirty();
@@ -132,19 +140,36 @@ XRESULT D3D11PFX_HDR::Render( ID3D11RenderTargetView* output, ID3D11ShaderResour
 
 	RenderToTextureBuffer* lum = CalcLuminance( backbuffer );
 
-    auto tempBufferDs4_1 = FxRenderer->GetTempBufferDS4();
-	CreateBloom( lum, tempBufferDs4_1.get(), backbuffer );
+	const INT2 ds4Res( std::max( 1, resolvedTargetRes.x / 4 ), std::max( 1, resolvedTargetRes.y / 4 ) );
+	auto bloomBuffer = FxRenderer->GetTexturePool()->Acquire( TexturePool::Description{
+		ds4Res.x,
+		ds4Res.y,
+		engine->GetBackBufferFormat(),
+		static_cast<DXGI_USAGE>(D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE)
+	} );
+	CreateBloom( lum, bloomBuffer.get(), backbuffer, resolvedTargetRes );
 
-    auto tempBuffer = FxRenderer->GetTempBuffer();
-	// Copy the original image to our temp-buffer
-    FxRenderer->CopyTextureToRTV( backbuffer, tempBuffer->GetRenderTargetView(), engine->GetResolution() );
+	// Skip the full-screen temp-buffer copy whenever input SRV and output RTV back separate resources.
+	Microsoft::WRL::ComPtr<ID3D11Resource> inRes;
+	Microsoft::WRL::ComPtr<ID3D11Resource> outRes;
+	backbuffer->GetResource( inRes.GetAddressOf() );
+	output->GetResource( outRes.GetAddressOf() );
+	TextureHandle tempBuffer;
+	Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> sceneSRV = backbuffer;
+	if ( inRes.Get() == outRes.Get() ) {
+		tempBuffer = FxRenderer->GetTexturePool()->Acquire( TexturePool::Description{
+			resolvedTargetRes.x,
+			resolvedTargetRes.y,
+			engine->GetBackBufferFormat(),
+			static_cast<DXGI_USAGE>(D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE)
+		} );
+		FxRenderer->CopyTextureToRTV( backbuffer, tempBuffer->GetRenderTargetView(), resolvedTargetRes );
+		sceneSRV = tempBuffer->GetShaderResView();
+	}
 
-    // Bind scene and luminance
-    tempBuffer->BindToPixelShader( engine->GetContext().Get(), 0 );
+    // Bind luminance & bloom (slot 0 sceneSRV is bound inside CopyTextureToRTV)
     lum->BindToPixelShader( engine->GetContext().Get(), 1 );
-
-    // Bind bloom
-    tempBufferDs4_1->BindToPixelShader( engine->GetContext().Get(), 2 );
+    bloomBuffer->BindToPixelShader( engine->GetContext().Get(), 2 );
 
     // Draw the HDR-Shader
     auto hps = engine->GetShaderManager().GetPShader( PShaderID::PS_PFX_HDR );
@@ -158,7 +183,7 @@ XRESULT D3D11PFX_HDR::Render( ID3D11RenderTargetView* output, ID3D11ShaderResour
     hps->GetBuffer( "HDR_Settings" ).Update( &hcb ).Bind();
     BindLPMConstants( hps.get() );
 
-    FxRenderer->CopyTextureToRTV( tempBuffer->GetShaderResView(), output, engine->GetResolution(), true );
+    FxRenderer->CopyTextureToRTV( sceneSRV, output, resolvedTargetRes, true );
 
 	// Restore rendertargets and unbind all HDR SRV slots (scene, luminance, bloom).
 	ID3D11ShaderResourceView* nullSrvs[3] = {};
@@ -171,10 +196,13 @@ XRESULT D3D11PFX_HDR::Render( ID3D11RenderTargetView* output, ID3D11ShaderResour
 /** Builds a multi-resolution bloom pyramid and leaves the result in bloomTempBuffer. */
 void D3D11PFX_HDR::CreateBloom( RenderToTextureBuffer* lum,
                                 RenderToTextureBuffer* bloomTempBuffer,
-                                ID3D11ShaderResourceView* backbuffer ) {
+                                ID3D11ShaderResourceView* backbuffer,
+                                INT2 targetResolution ) {
     D3D11GraphicsEngine* engine = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
     auto& context = engine->GetContext();
-    const INT2 fullRes = Engine::GraphicsEngine->GetResolution();
+    const INT2 fullRes = ( targetResolution.x > 0 && targetResolution.y > 0 )
+        ? targetResolution
+        : Engine::GraphicsEngine->GetResolution();
     const DXGI_FORMAT bloomFormat = engine->GetBackBufferFormat();
     const auto bloomBindFlags = static_cast<DXGI_USAGE>(D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
 

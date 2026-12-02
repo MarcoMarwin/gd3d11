@@ -64,3 +64,10 @@ void D3D11CShader::BindBuffer(StringID name, D3D11ConstantBuffer* buffer) {
 void D3D11CShader::BindBuffer(UINT slot, D3D11ConstantBuffer* buffer) {
     buffer->BindToComputeShader(slot);
 }
+
+void D3D11CShader::BindPooledBuffer(UINT slot, const ConstantBufferAllocation& allocation) {
+    if ( !allocation.pBuffer ) return;
+    UINT first = allocation.offsetInBytes / 16;
+    UINT num = allocation.sizeInBytes / 16;
+    reinterpret_cast<D3D11GraphicsEngineBase*>(Engine::GraphicsEngine)->GetContext()->CSSetConstantBuffers1( slot, 1, &allocation.pBuffer, &first, &num );
+}

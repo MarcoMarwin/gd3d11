@@ -10,17 +10,18 @@ public:
 
     /** Draws this effect to the given buffer */
     XRESULT Render( RenderToTextureBuffer* fxbuffer ) override { return XR_FAILED; };
-    XRESULT Render( ID3D11RenderTargetView* output, ID3D11ShaderResourceView* backbuffer );
+    XRESULT Render( ID3D11RenderTargetView* output, ID3D11ShaderResourceView* backbuffer, INT2 targetResolution = INT2( 0, 0 ) );
     void ResetAdaptation();
 
 protected:
     /** Calcualtes the luminance */
     RenderToTextureBuffer* CalcLuminance( ID3D11ShaderResourceView* backbuffer );
 
-    /** Builds the multi-resolution bloom pyramid into TempBufferDS4_1 */
+    /** Builds the multi-resolution bloom pyramid into bloomTempBuffer */
     void CreateBloom( RenderToTextureBuffer* lum,
                       RenderToTextureBuffer* bloomTempBuffer,
-                      ID3D11ShaderResourceView* backbuffer );
+                      ID3D11ShaderResourceView* backbuffer,
+                      INT2 targetResolution );
 
     RenderToTextureBuffer* LumBuffer1;
     RenderToTextureBuffer* LumBuffer2;

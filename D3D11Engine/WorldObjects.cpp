@@ -210,6 +210,7 @@ SectionInstanceCache::~SectionInstanceCache() {
 
 MeshInfo::~MeshInfo() {
     delete MeshVertexBuffer;
+    delete MeshPositionBuffer;
     delete MeshIndexBuffer;
     delete MeshShadowIndexBuffer;
     delete MeshShadowLodIndexBuffer;

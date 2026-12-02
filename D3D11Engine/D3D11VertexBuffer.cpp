@@ -369,6 +369,38 @@ XRESULT D3D11VertexBuffer::OptimizeVertices( VERTEX_INDEX* indices, byte* vertic
     return XR_SUCCESS;
 }
 
+XRESULT D3D11VertexBuffer::GenerateShadowIndices( const VERTEX_INDEX* indices, const byte* vertices, unsigned int numIndices, unsigned int numVertices, unsigned int stride, std::vector<VERTEX_INDEX>& outShadowIndices ) {
+    outShadowIndices.clear();
+    if ( !indices || !vertices || numIndices == 0 || numVertices == 0 || stride < sizeof( float ) * 3 ) {
+        return XR_SUCCESS;
+    }
+
+    std::vector<unsigned int> indexData;
+    ConvertIndicesToUInt32( indices, numIndices, indexData );
+
+    std::vector<unsigned int> shadowIndices( numIndices );
+    meshopt_generateShadowIndexBuffer( shadowIndices.data(),
+        indexData.data(),
+        numIndices,
+        vertices,
+        numVertices,
+        sizeof( float ) * 3,
+        stride );
+
+    if ( shadowIndices == indexData ) {
+        return XR_SUCCESS;
+    }
+
+    outShadowIndices.resize( numIndices );
+    if ( !ConvertIndicesToVertexIndex( shadowIndices, outShadowIndices.data(), outShadowIndices.size() ) ) {
+        LogError() << "GenerateShadowIndices: shadow index exceeds VERTEX_INDEX range";
+        outShadowIndices.clear();
+        return XR_FAILED;
+    }
+
+    return XR_SUCCESS;
+}
+
 /** Optimizes the given set of vertices */
 XRESULT D3D11VertexBuffer::OptimizeFaces( VERTEX_INDEX* indices, byte* vertices, unsigned int numIndices, unsigned int numVertices, unsigned int stride ) {
     if ( !indices || !vertices || numIndices < 3 || numVertices == 0 || (numIndices % 3) != 0 || stride == 0 ) {

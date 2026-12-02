@@ -24,6 +24,8 @@
 #include "zCQuadMark.h"
 #include <meshoptimizer/src/meshoptimizer.h>
 #include "MeshManager.h"
+#include "MeshOptimizeCache.h"
+#include "SpatialBVH.h"
 
 extern MeshManager* s_MeshManager;
 
@@ -32,6 +34,27 @@ WorldConverter::WorldConverter() {}
 WorldConverter::~WorldConverter() {}
 
 namespace {
+    template <typename TMesh>
+    void OptimizeAndCacheMeshBuffers( TMesh* meshInfo, std::vector<VERTEX_INDEX>* outShadowIndices ) {
+        if ( !meshInfo || !meshInfo->MeshVertexBuffer || meshInfo->Indices.empty() || meshInfo->Vertices.empty() ) {
+            return;
+        }
+
+        const std::filesystem::path startDir = Engine::GAPI
+            ? std::filesystem::path( Engine::GAPI->GetStartDirectory() )
+            : std::filesystem::path();
+
+        MeshOptimizeCache::OptimizeCached(
+            meshInfo->MeshVertexBuffer,
+            meshInfo->Indices.data(),
+            meshInfo->Indices.size(),
+            meshInfo->Vertices.data(),
+            meshInfo->Vertices.size(),
+            sizeof( ExVertexStruct ),
+            outShadowIndices,
+            startDir );
+    }
+
     void CreateShadowIndexBuffer( MeshInfo* meshInfo ) {
         if ( !meshInfo || meshInfo->ShadowIndices.empty() ) {
             return;
@@ -66,6 +89,81 @@ namespace {
         meshInfo->BoundingBox.Min = bbMin;
         meshInfo->BoundingBox.Max = bbMax;
         meshInfo->HasBoundingBox = true;
+    }
+
+    constexpr uint32_t WORLD_MESH_CLUSTER_TARGET_TRIANGLES = 128;
+    constexpr uint32_t WORLD_MESH_CLUSTER_MIN_TRIANGLES = WORLD_MESH_CLUSTER_TARGET_TRIANGLES * 2;
+
+    struct TriangleClusterPrimitive {
+        DirectX::BoundingBox Bounds{};
+        DirectX::XMFLOAT3 Center{};
+        VERTEX_INDEX I0 = 0, I1 = 0, I2 = 0;
+    };
+
+    void ClusterWorldMeshTriangles( WorldMeshInfo* mesh ) {
+        if ( !mesh || (mesh->Indices.size() % 3) != 0 ) {
+            return;
+        }
+        const size_t numTris = mesh->Indices.size() / 3;
+        if ( numTris <= WORLD_MESH_CLUSTER_MIN_TRIANGLES ) {
+            return;
+        }
+
+        std::vector<TriangleClusterPrimitive> tris;
+        tris.reserve( numTris );
+        for ( size_t t = 0; t < numTris; ++t ) {
+            TriangleClusterPrimitive p;
+            p.I0 = mesh->Indices[t * 3 + 0];
+            p.I1 = mesh->Indices[t * 3 + 1];
+            p.I2 = mesh->Indices[t * 3 + 2];
+
+            const XMFLOAT3& v0 = *mesh->Vertices[p.I0].Position.toXMFLOAT3();
+            const XMFLOAT3& v1 = *mesh->Vertices[p.I1].Position.toXMFLOAT3();
+            const XMFLOAT3& v2 = *mesh->Vertices[p.I2].Position.toXMFLOAT3();
+
+            const XMFLOAT3 bbMin( std::min( { v0.x, v1.x, v2.x } ), std::min( { v0.y, v1.y, v2.y } ), std::min( { v0.z, v1.z, v2.z } ) );
+            const XMFLOAT3 bbMax( std::max( { v0.x, v1.x, v2.x } ), std::max( { v0.y, v1.y, v2.y } ), std::max( { v0.z, v1.z, v2.z } ) );
+            p.Bounds.Center = XMFLOAT3( (bbMin.x + bbMax.x) * 0.5f, (bbMin.y + bbMax.y) * 0.5f, (bbMin.z + bbMax.z) * 0.5f );
+            p.Bounds.Extents = XMFLOAT3( (bbMax.x - bbMin.x) * 0.5f, (bbMax.y - bbMin.y) * 0.5f, (bbMax.z - bbMin.z) * 0.5f );
+            p.Center = XMFLOAT3( (v0.x + v1.x + v2.x) / 3.0f, (v0.y + v1.y + v2.y) / 3.0f, (v0.z + v1.z + v2.z) / 3.0f );
+            tris.push_back( p );
+        }
+
+        SpatialBVH::BuildResult<TriangleClusterPrimitive> tree =
+            SpatialBVH::Build( std::move( tris ), WORLD_MESH_CLUSTER_TARGET_TRIANGLES );
+        if ( !tree.IsValid() ) {
+            return;
+        }
+
+        std::vector<VERTEX_INDEX> reordered;
+        reordered.reserve( tree.Leaves.size() * 3 );
+        for ( const TriangleClusterPrimitive& p : tree.Leaves ) {
+            reordered.push_back( p.I0 );
+            reordered.push_back( p.I1 );
+            reordered.push_back( p.I2 );
+        }
+        mesh->Indices = std::move( reordered );
+
+        mesh->Clusters.clear();
+        mesh->Clusters.reserve( tree.Nodes.size() );
+        for ( const SpatialBVH::Node& node : tree.Nodes ) {
+            if ( !node.IsLeaf() ) {
+                continue;
+            }
+
+            MeshCluster cluster;
+            cluster.Bounds.Min = XMFLOAT3( node.Bounds.Center.x - node.Bounds.Extents.x,
+                                            node.Bounds.Center.y - node.Bounds.Extents.y,
+                                            node.Bounds.Center.z - node.Bounds.Extents.z );
+            cluster.Bounds.Max = XMFLOAT3( node.Bounds.Center.x + node.Bounds.Extents.x,
+                                            node.Bounds.Center.y + node.Bounds.Extents.y,
+                                            node.Bounds.Center.z + node.Bounds.Extents.z );
+            cluster.IndexOffset = node.LeafStart * 3;
+            cluster.IndexCount = node.LeafCount * 3;
+            mesh->Clusters.push_back( cluster );
+        }
+        std::sort( mesh->Clusters.begin(), mesh->Clusters.end(),
+            []( const MeshCluster& a, const MeshCluster& b ) { return a.IndexOffset < b.IndexOffset; } );
     }
 }
 
@@ -162,17 +260,7 @@ void WorldConverter::WorldMeshCollectPolyRange( const float3& position, float ra
         Engine::GraphicsEngine->CreateVertexBuffer( &it.second->MeshIndexBuffer );
 
         // Optimize index and vertex locality before uploading immutable buffers.
-        it.second->MeshVertexBuffer->OptimizeFaces( it.second->Indices.data(),
-            reinterpret_cast<byte*>( it.second->Vertices.data() ),
-            it.second->Indices.size(),
-            it.second->Vertices.size(),
-            sizeof( ExVertexStruct ) );
-        it.second->MeshVertexBuffer->OptimizeVertices( it.second->Indices.data(),
-            reinterpret_cast<byte*>( it.second->Vertices.data() ),
-            it.second->Indices.size(),
-            it.second->Vertices.size(),
-            sizeof( ExVertexStruct ),
-            &it.second->ShadowIndices );
+        OptimizeAndCacheMeshBuffers( it.second, &it.second->ShadowIndices );
 
         // Init and fill them
         it.second->MeshVertexBuffer->Init( &it.second->Vertices[0], it.second->Vertices.size() * sizeof( ExVertexStruct ), D3D11VertexBuffer::B_VERTEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
@@ -180,6 +268,24 @@ void WorldConverter::WorldMeshCollectPolyRange( const float3& position, float ra
         CreateShadowIndexBuffer( it.second );
         
         ++i;
+    }
+}
+
+static void BuildWrappedPositionBuffer( MeshInfo* wmi, const std::vector<ExVertexStruct>& wrappedVertices ) {
+    if ( !wmi || wrappedVertices.empty() ) {
+        return;
+    }
+    Engine::GraphicsEngine->CreateVertexBuffer( &wmi->MeshPositionBuffer );
+    if ( wmi->MeshPositionBuffer ) {
+        std::vector<float3> wrappedPositions;
+        wrappedPositions.reserve( wrappedVertices.size() );
+        for ( const auto& v : wrappedVertices ) {
+            wrappedPositions.emplace_back( v.Position );
+        }
+        wmi->MeshPositionBuffer->Init( wrappedPositions.data(),
+            static_cast<unsigned int>(wrappedPositions.size() * sizeof( float3 )),
+            D3D11VertexBuffer::B_VERTEXBUFFER,
+            D3D11VertexBuffer::U_IMMUTABLE );
     }
 }
 
@@ -335,20 +441,20 @@ XRESULT WorldConverter::LoadWorldMeshFromFile( const std::string& file, std::map
                 Engine::GraphicsEngine->CreateVertexBuffer( &it.second->MeshVertexBuffer );
                 Engine::GraphicsEngine->CreateVertexBuffer( &it.second->MeshIndexBuffer );
 
-                // Optimize faces
-                it.second->MeshVertexBuffer->OptimizeFaces( &it.second->Indices[0],
-                    reinterpret_cast<byte*>(&it.second->Vertices[0]),
-                    it.second->Indices.size(),
-                    it.second->Vertices.size(),
-                    sizeof( ExVertexStruct ) );
+                // Optimize faces and vertices (cached in memory/disk)
+                OptimizeAndCacheMeshBuffers( it.second, nullptr );
 
-                // Then optimize vertices
-                it.second->MeshVertexBuffer->OptimizeVertices( &it.second->Indices[0],
-                    reinterpret_cast<byte*>(&it.second->Vertices[0]),
-                    it.second->Indices.size(),
-                    it.second->Vertices.size(),
+                // Spatially reorder triangles into contiguous 128-tri clusters BEFORE
+                // generating shadow indices so Indices and ShadowIndices share cluster ranges.
+                ClusterWorldMeshTriangles( it.second );
+
+                it.second->MeshVertexBuffer->GenerateShadowIndices(
+                    it.second->Indices.data(),
+                    reinterpret_cast<const byte*>(it.second->Vertices.data()),
+                    static_cast<unsigned int>(it.second->Indices.size()),
+                    static_cast<unsigned int>(it.second->Vertices.size()),
                     sizeof( ExVertexStruct ),
-                    &it.second->ShadowIndices );
+                    it.second->ShadowIndices );
 
                 // Init and fill them
                 it.second->MeshVertexBuffer->Init( &it.second->Vertices[0], it.second->Vertices.size() * sizeof( ExVertexStruct ), D3D11VertexBuffer::B_VERTEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
@@ -396,7 +502,6 @@ XRESULT WorldConverter::LoadWorldMeshFromFile( const std::string& file, std::map
         }
     }
 
-    // Create the buffers for wrapped mesh
     MeshInfo* wmi = new MeshInfo;
     Engine::GraphicsEngine->CreateVertexBuffer( &wmi->MeshVertexBuffer );
     Engine::GraphicsEngine->CreateVertexBuffer( &wmi->MeshIndexBuffer );
@@ -404,6 +509,7 @@ XRESULT WorldConverter::LoadWorldMeshFromFile( const std::string& file, std::map
 
     // Init and fill them
     wmi->MeshVertexBuffer->Init( &wrappedVertices[0], wrappedVertices.size() * sizeof( ExVertexStruct ), D3D11VertexBuffer::B_VERTEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
+    BuildWrappedPositionBuffer( wmi, wrappedVertices );
     wmi->MeshIndexBuffer->Init( &wrappedIndices[0], wrappedIndices.size() * sizeof( unsigned int ), D3D11VertexBuffer::B_INDEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
     wmi->MeshShadowIndexBuffer->Init( &wrappedShadowIndices[0], wrappedShadowIndices.size() * sizeof( unsigned int ), D3D11VertexBuffer::B_INDEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
 
@@ -651,20 +757,20 @@ HRESULT WorldConverter::ConvertWorldMesh( zCPolygon** polys, unsigned int numPol
                 // Generate normals
                 GenerateVertexNormals( it.second->Vertices, it.second->Indices );
 
-                // Optimize faces
-                it.second->MeshVertexBuffer->OptimizeFaces( &it.second->Indices[0],
-                    reinterpret_cast<byte*>(&it.second->Vertices[0]),
-                    it.second->Indices.size(),
-                    it.second->Vertices.size(),
-                    sizeof( ExVertexStruct ) );
+                // Optimize faces and vertices (cached in memory/disk)
+                OptimizeAndCacheMeshBuffers( it.second, nullptr );
 
-                // Then optimize vertices
-                it.second->MeshVertexBuffer->OptimizeVertices( &it.second->Indices[0],
-                    reinterpret_cast<byte*>(&it.second->Vertices[0]),
-                    it.second->Indices.size(),
-                    it.second->Vertices.size(),
+                // Spatially reorder triangles into contiguous 128-tri clusters BEFORE
+                // generating shadow indices so Indices and ShadowIndices share cluster ranges.
+                ClusterWorldMeshTriangles( it.second );
+
+                it.second->MeshVertexBuffer->GenerateShadowIndices(
+                    it.second->Indices.data(),
+                    reinterpret_cast<const byte*>(it.second->Vertices.data()),
+                    static_cast<unsigned int>(it.second->Indices.size()),
+                    static_cast<unsigned int>(it.second->Vertices.size()),
                     sizeof( ExVertexStruct ),
-                    &it.second->ShadowIndices );
+                    it.second->ShadowIndices );
 
                 // Init and fill them
                 it.second->MeshVertexBuffer->Init( &it.second->Vertices[0], it.second->Vertices.size() * sizeof( ExVertexStruct ), D3D11VertexBuffer::B_VERTEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
@@ -713,6 +819,7 @@ HRESULT WorldConverter::ConvertWorldMesh( zCPolygon** polys, unsigned int numPol
 
     // Init and fill them
     wmi->MeshVertexBuffer->Init( &wrappedVertices[0], wrappedVertices.size() * sizeof( ExVertexStruct ), D3D11VertexBuffer::B_VERTEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
+    BuildWrappedPositionBuffer( wmi, wrappedVertices );
     wmi->MeshIndexBuffer->Init( &wrappedIndices[0], wrappedIndices.size() * sizeof( unsigned int ), D3D11VertexBuffer::B_INDEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
     wmi->MeshShadowIndexBuffer->Init( &wrappedShadowIndices[0], wrappedShadowIndices.size() * sizeof( unsigned int ), D3D11VertexBuffer::B_INDEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
 
@@ -919,17 +1026,7 @@ void WorldConverter::Extract3DSMeshFromVisual( zCProgMeshProto* visual, MeshVisu
         Engine::GraphicsEngine->CreateVertexBuffer( &mi->MeshIndexBuffer );
 
         // Optimize static submesh ordering for better cache and vertex fetch locality.
-        mi->MeshVertexBuffer->OptimizeFaces( mi->Indices.data(),
-            reinterpret_cast<byte*>( mi->Vertices.data() ),
-            mi->Indices.size(),
-            mi->Vertices.size(),
-            sizeof( ExVertexStruct ) );
-        mi->MeshVertexBuffer->OptimizeVertices( mi->Indices.data(),
-            reinterpret_cast<byte*>( mi->Vertices.data() ),
-            mi->Indices.size(),
-            mi->Vertices.size(),
-            sizeof( ExVertexStruct ),
-            &mi->ShadowIndices );
+        OptimizeAndCacheMeshBuffers( mi, &mi->ShadowIndices );
 
         // Init and fill it
         mi->MeshVertexBuffer->Init( &mi->Vertices[0], mi->Vertices.size() * sizeof( ExVertexStruct ) );
@@ -942,13 +1039,39 @@ void WorldConverter::Extract3DSMeshFromVisual( zCProgMeshProto* visual, MeshVisu
     meshInfo->Visual = visual;
 }
 
-/** Extracts a skeletal mesh from a zCMeshSoftSkin */
+/** Extracts a skeletal mesh from a zCMeshSoftSkin list */
 void WorldConverter::ExtractSkeletalMeshFromVob( zCModel* model, SkeletalMeshVisualInfo* skeletalMeshInfo ) {
+    if ( !model || !skeletalMeshInfo ) {
+        return;
+    }
+
+    std::vector<zCMeshSoftSkin*> softSkins;
+    auto* list = model->GetMeshSoftSkinList();
+    if ( list && list->NumInArray > 0 ) {
+        softSkins.reserve( static_cast<size_t>(list->NumInArray) );
+        for ( int i = 0; i < list->NumInArray; ++i ) {
+            if ( list->Array[i] ) {
+                softSkins.push_back( list->Array[i] );
+            }
+        }
+    }
+
+    ExtractSkeletalMeshFromVob( model->GetVisualName(), softSkins, skeletalMeshInfo );
+    skeletalMeshInfo->Ready.store( true, std::memory_order_release );
+}
+
+void WorldConverter::ExtractSkeletalMeshFromVob( const std::string& visualName, const std::vector<zCMeshSoftSkin*>& softSkins, SkeletalMeshVisualInfo* skeletalMeshInfo ) {
     ZoneScoped;
 
+    if ( !skeletalMeshInfo ) {
+        return;
+    }
+
     // This type has multiple skinned meshes inside
-    for ( int i = 0; i < model->GetMeshSoftSkinList()->NumInArray; i++ ) {
-        zCMeshSoftSkin* s = model->GetMeshSoftSkinList()->Array[i];
+    for ( zCMeshSoftSkin* s : softSkins ) {
+        if ( !s ) {
+            continue;
+        }
         std::vector<ExSkelVertexStruct> posList;
 
         // This stream is built as the following:
@@ -1062,15 +1185,19 @@ void WorldConverter::ExtractSkeletalMeshFromVob( zCModel* model, SkeletalMeshVis
             bmi->MeshVertexBuffer->Init( &bmi->Vertices[0], bmi->Vertices.size() * sizeof( ExVertexStruct ), D3D11VertexBuffer::B_VERTEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
             bmi->MeshIndexBuffer->Init( &bmi->Indices[0], bmi->Indices.size() * sizeof( VERTEX_INDEX ), D3D11VertexBuffer::B_INDEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
 
-            Engine::GAPI->GetRendererState().RendererInfo.SkeletalVerticesDataSize += mi->Vertices.size() * sizeof( ExVertexStruct );
-            Engine::GAPI->GetRendererState().RendererInfo.SkeletalVerticesDataSize += mi->Indices.size() * sizeof( VERTEX_INDEX );
+            const LONG addedBytes = static_cast<LONG>(
+                mi->Vertices.size() * sizeof( ExVertexStruct )
+                + mi->Indices.size() * sizeof( VERTEX_INDEX ) );
+            InterlockedExchangeAdd(
+                reinterpret_cast<volatile LONG*>( &Engine::GAPI->GetRendererState().RendererInfo.SkeletalVerticesDataSize ),
+                addedBytes );
 
             skeletalMeshInfo->SkeletalMeshes[mat].emplace_back( mi );
             skeletalMeshInfo->Meshes[mat].emplace_back( bmi );
         }
     }
 
-    skeletalMeshInfo->VisualName = model->GetVisualName();
+    skeletalMeshInfo->VisualName = visualName;
 }
 
 /** Extracts a zCProgMeshProto from a zCModel */
@@ -1163,20 +1290,8 @@ void WorldConverter::ExtractProgMeshProtoFromModel( zCModel* model, MeshVisualIn
             Engine::GraphicsEngine->CreateVertexBuffer( &mi->MeshVertexBuffer );
             Engine::GraphicsEngine->CreateVertexBuffer( &mi->MeshIndexBuffer );
 
-            // Optimize faces
-            mi->MeshVertexBuffer->OptimizeFaces( &mi->Indices[0],
-                reinterpret_cast<byte*>(&mi->Vertices[0]),
-                mi->Indices.size(),
-                mi->Vertices.size(),
-                sizeof( ExVertexStruct ) );
-
-            // Then optimize vertices
-            mi->MeshVertexBuffer->OptimizeVertices( &mi->Indices[0],
-                reinterpret_cast<byte*>(&mi->Vertices[0]),
-                mi->Indices.size(),
-                mi->Vertices.size(),
-                sizeof( ExVertexStruct ),
-                &mi->ShadowIndices );
+            // Optimize faces and vertices (cached in memory/disk)
+            OptimizeAndCacheMeshBuffers( mi, &mi->ShadowIndices );
 
             // Init and fill it
             mi->MeshVertexBuffer->Init( &mi->Vertices[0], mi->Vertices.size() * sizeof( ExVertexStruct ), D3D11VertexBuffer::B_VERTEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
@@ -1298,17 +1413,7 @@ void WorldConverter::ExtractProgMeshProtoFromMesh( zCMesh* mesh, MeshVisualInfo*
     Engine::GraphicsEngine->CreateVertexBuffer( &mi->MeshIndexBuffer );
 
     // Optimize static mesh ordering for better cache and vertex fetch locality.
-    mi->MeshVertexBuffer->OptimizeFaces( mi->Indices.data(),
-        reinterpret_cast<byte*>( mi->Vertices.data() ),
-        mi->Indices.size(),
-        mi->Vertices.size(),
-        sizeof( ExVertexStruct ) );
-    mi->MeshVertexBuffer->OptimizeVertices( mi->Indices.data(),
-        reinterpret_cast<byte*>( mi->Vertices.data() ),
-        mi->Indices.size(),
-        mi->Vertices.size(),
-        sizeof( ExVertexStruct ),
-        &mi->ShadowIndices );
+    OptimizeAndCacheMeshBuffers( mi, &mi->ShadowIndices );
 
     // Init and fill it
     mi->MeshVertexBuffer->Init( &mi->Vertices[0], mi->Vertices.size() * sizeof( ExVertexStruct ) );
@@ -1522,20 +1627,8 @@ void WorldConverter::Extract3DSMeshFromVisual2( zCProgMeshProto* visual, MeshVis
             // Init and fill it
             mi->MeshVertexBuffer->Init( &mi->Vertices[0], mi->Vertices.size() * sizeof( ExVertexStruct ), D3D11VertexBuffer::B_VERTEXBUFFER, D3D11VertexBuffer::U_DYNAMIC, D3D11VertexBuffer::CA_WRITE );
         } else {
-            // Optimize faces
-            mi->MeshVertexBuffer->OptimizeFaces(&mi->Indices[0],
-                reinterpret_cast<byte*>(&mi->Vertices[0]),
-                mi->Indices.size(),
-                mi->Vertices.size(),
-                sizeof( ExVertexStruct ) );
-
-            // Then optimize vertices
-            mi->MeshVertexBuffer->OptimizeVertices( &mi->Indices[0],
-                reinterpret_cast<byte*>(&mi->Vertices[0]),
-                mi->Indices.size(),
-                mi->Vertices.size(),
-                sizeof( ExVertexStruct ),
-                &mi->ShadowIndices );
+            // Optimize faces and vertices (cached in memory/disk)
+            OptimizeAndCacheMeshBuffers( mi, &mi->ShadowIndices );
 
             // Init and fill it
             mi->MeshVertexBuffer->Init( &mi->Vertices[0], mi->Vertices.size() * sizeof( ExVertexStruct ), D3D11VertexBuffer::B_VERTEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );

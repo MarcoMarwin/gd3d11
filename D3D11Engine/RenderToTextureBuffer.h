@@ -38,6 +38,7 @@ struct RenderToTextureBuffer {
 
         this->SizeX = SizeX;
         this->SizeY = SizeY;
+        this->TextureFormat = Format;
 
         if ( Format == 0 ) {
             LogError() << "DXGI_FORMAT_UNKNOWN (0) isn't a valid texture format";
@@ -151,6 +152,7 @@ struct RenderToTextureBuffer {
 
     UINT GetSizeX() { return SizeX; }
     UINT GetSizeY() { return SizeY; }
+    DXGI_FORMAT GetTextureFormat() const { return TextureFormat; }
 private:
 
     /** The Texture object */
@@ -166,6 +168,7 @@ private:
 
     UINT SizeX;
     UINT SizeY;
+    DXGI_FORMAT TextureFormat = DXGI_FORMAT_UNKNOWN;
 
     void ReleaseAll() {
         Texture.Reset();
@@ -247,6 +250,12 @@ struct RenderToDepthStencilBuffer {
 
         LE( device->CreateDepthStencilView( Texture.Get(), &DescDSV, DepthStencilView.GetAddressOf() ) );
 
+        if ( arraySize == 1 ) {
+            D3D11_DEPTH_STENCIL_VIEW_DESC ReadOnlyDescDSV = DescDSV;
+            ReadOnlyDescDSV.Flags = D3D11_DSV_READ_ONLY_DEPTH;
+            LE( device->CreateDepthStencilView( Texture.Get(), &ReadOnlyDescDSV, ReadOnlyDepthStencilView.GetAddressOf() ) );
+        }
+
         if ( arraySize > 1 ) {
             // Create the one-face render target views
             DescDSV.Texture2DArray.ArraySize = 1;
@@ -290,6 +299,7 @@ struct RenderToDepthStencilBuffer {
     const Microsoft::WRL::ComPtr<ID3D11Texture2D>& GetTexture() const { return Texture; }
     const Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& GetShaderResView() const { return ShaderResView; }
     const Microsoft::WRL::ComPtr<ID3D11DepthStencilView>& GetDepthStencilView() const { return DepthStencilView; }
+    const Microsoft::WRL::ComPtr<ID3D11DepthStencilView>& GetReadOnlyDepthStencilView() const { return ReadOnlyDepthStencilView ? ReadOnlyDepthStencilView : DepthStencilView; }
     UINT GetSizeX() const { return SizeX; }
     UINT GetSizeY() const { return SizeY; }
 
@@ -310,6 +320,7 @@ private:
     // Shader and rendertarget resource views
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> ShaderResView;
     Microsoft::WRL::ComPtr<ID3D11DepthStencilView> DepthStencilView;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilView> ReadOnlyDepthStencilView;
 
     // Rendertargets for the cubemap-faces, if this is a cubemap
     Microsoft::WRL::ComPtr<ID3D11DepthStencilView> CubeMapDSVs[6];

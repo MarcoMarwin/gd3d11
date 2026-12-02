@@ -58,6 +58,7 @@ public:
 
     /** Extracts a skeletal mesh from a zCModel */
     static void ExtractSkeletalMeshFromVob( zCModel* model, SkeletalMeshVisualInfo* skeletalMeshInfo );
+    static void ExtractSkeletalMeshFromVob( const std::string& visualName, const std::vector<zCMeshSoftSkin*>& softSkins, SkeletalMeshVisualInfo* skeletalMeshInfo );
 
     /** Extracts a zCProgMeshProto from a zCModel */
     static void ExtractProgMeshProtoFromModel( zCModel* model, MeshVisualInfo* meshInfo );

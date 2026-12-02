@@ -6,6 +6,8 @@
 #include <vector>
 #include <array>
 #include <cstdint>
+#include <future>
+#include <mutex>
 #include <DirectXMath.h>
 #include "RenderToTextureBuffer.h"
 #include "D3D11CascadedShadowMapBuffer.h"
@@ -149,7 +151,7 @@ public:
     XRESULT DrawWorldShadow();
     XRESULT DrawRainShadowmap();
     XRESULT DrawPointlightLights(std::vector<VobLightInfo*>& lights, RenderToTextureBuffer& color, RenderToTextureBuffer& normals, RenderToTextureBuffer
-                                 & specular, RenderToTextureBuffer& depthCopy);
+                                 & specular, ID3D11ShaderResourceView* depthSRV);
 
     /** Renders the shadowmaps for the sun using parameter struct */
     void RenderShadowmaps( const RenderShadowmapsParams& params );
@@ -157,7 +159,7 @@ public:
     XRESULT DrawWorldLights();
     DS_ScreenQuadConstantBuffer FillSunCSMConstantBuffer() const;
     XRESULT DrawLighting(std::vector<VobLightInfo*>& lights, RenderToTextureBuffer& color, RenderToTextureBuffer& normals, RenderToTextureBuffer
-                         & specular, RenderToTextureBuffer* rainExclusionMask, RenderToTextureBuffer& depthCopy);
+                         & specular, RenderToTextureBuffer* rainExclusionMask, ID3D11ShaderResourceView* depthSRV);
 
     D3D11TiledDeferredShading* GetTiledDeferred() const { return m_TiledDeferred.get(); }
 
@@ -189,6 +191,8 @@ private:
     bool ShouldUseAtlas() const;
     void RecreateShadowSampler();
     void EnsureShadowMapBackend( int size );
+    void ClearAtlasCascade( UINT cascadeIndex, float depth );
+    void WaitShadowCullingComplete();
     uint64_t UpdateGrassDetailsShadowGeneration();
 
     Microsoft::WRL::ComPtr<ID3D11Device1> m_device;
@@ -228,5 +232,8 @@ private:
 
     std::unique_ptr<D3D11TiledDeferredShading> m_TiledDeferred;
     D3D11LegacyDeferredShading m_LegacyDeferred;
+
+    std::mutex m_CullingJobsMutex;
+    std::vector<std::future<void>> m_ShadowCullingJobs;
 
 };

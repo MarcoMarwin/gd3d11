@@ -168,9 +168,11 @@ struct PS_OUTPUT
 //--------------------------------------------------------------------------------------
 PS_OUTPUT PSMain( PS_INPUT Input )
 {
-    float4 color = TX_Backbuffer.Sample( SS_Linear, Input.vTexcoord );
+    const bool inPlaceBlend = CC_Pad.y > 0.5f;
+    float4 color = inPlaceBlend ? float4(0.0f, 0.0f, 0.0f, 0.0f) : TX_Backbuffer.Sample( SS_Linear, Input.vTexcoord );
     float fogCompositionMask = 0.0f;
     float fogReactiveMask = 0.0f;
+    float inPlaceFogWeight = 0.0f;
 
     // Composition order: HeightFog, then GodRays.
 
@@ -265,7 +267,15 @@ float rainVeil = max(rainFogOpacity, effectiveRainVeilBase) * activeWeatherFog;
             rainVeilColor,
             globalRainWinnerBlend);
 
-        color.rgb = lerp(color.rgb, finalFogColor, finalFogWeight);
+        if ( inPlaceBlend )
+        {
+            color.rgb = finalFogColor * finalFogWeight;
+            inPlaceFogWeight = finalFogWeight;
+        }
+        else
+        {
+            color.rgb = lerp(color.rgb, finalFogColor, finalFogWeight);
+        }
 
         fogCompositionMask = saturate(finalFogWeight);
         fogReactiveMask = fogCompositionMask * 0.20f;
@@ -304,6 +314,11 @@ float rainVeil = max(rainFogOpacity, effectiveRainVeilBase) * activeWeatherFog;
     }
 #endif
 
+
+    if ( inPlaceBlend )
+    {
+        color.a = inPlaceFogWeight;
+    }
 
     PS_OUTPUT output;
     output.color = color;

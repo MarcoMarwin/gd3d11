@@ -4,6 +4,9 @@
 #include "ShaderCategory.h"
 #include "ShaderIDs.h"
 
+inline bool g_MainLoopFramePacingInstalled = false;
+inline unsigned int g_MainLoopFrameTick = 0;
+
 class BaseLineRenderer;
 class BaseShadowedPointLight;
 class D3D11ConstantBuffer;
@@ -104,6 +107,13 @@ public:
     /** Called when the game ended it's frame */
     virtual XRESULT OnEndFrame() PURE;
 
+    virtual void WaitForFrameLatencyWaitable() {}
+    virtual int ResolveFrameLimit() const { return 0; }
+    virtual void FrameLimiterBeginFrame() {}
+    virtual void FrameLimiterEndFrame() {}
+    virtual void PausedFrameLimiterBeginFrame() {}
+    virtual void PausedFrameLimiterEndFrame() {}
+
     /** Called to set the current viewport */
     virtual XRESULT SetViewport( const ViewportInfo& viewportInfo ) PURE;
 
@@ -162,7 +172,7 @@ public:
     virtual XRESULT DrawIndexedVertexArray( ExVertexStruct* vertices, unsigned int numVertices, D3D11VertexBuffer* ib, unsigned int numIndices, unsigned int stride = sizeof( ExVertexStruct ) ) { return XR_SUCCESS; };
 
     /** Draws a batch of instanced geometry */
-    virtual XRESULT DrawInstanced( D3D11VertexBuffer* vb, D3D11VertexBuffer* ib, unsigned int numIndices, D3D11VertexBuffer* instanceData, unsigned int instanceDataStride, unsigned int numInstances, unsigned int vertexStride = sizeof( ExVertexStruct ), unsigned int startInstanceNum = 0, unsigned int indexOffset = 0 ) { return XR_SUCCESS; };
+    virtual XRESULT DrawInstanced( D3D11VertexBuffer* vb, D3D11VertexBuffer* ib, unsigned int numIndices, D3D11VertexBuffer* instanceData, unsigned int instanceDataStride, unsigned int numInstances, unsigned int vertexStride = sizeof( ExVertexStruct ), unsigned int startInstanceNum = 0, unsigned int indexOffset = 0, unsigned int instanceBufferOffset = 0 ) { return XR_SUCCESS; };
 
     /** Sets the active pixel shader object */
     virtual XRESULT SetActivePixelShader( PShaderID shader ) { return XR_SUCCESS; };

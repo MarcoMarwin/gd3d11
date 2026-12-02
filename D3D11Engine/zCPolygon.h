@@ -1,6 +1,7 @@
 #pragma once
 #include "pch.h"
 #include "HookedFunctions.h"
+#include "zTypes.h"
 
 #pragma pack (push, 1)	
 #ifdef BUILD_GOTHIC_2_6_fix
@@ -109,6 +110,14 @@ public:
 
     PolyFlags* GetPolyFlags() const {
         return reinterpret_cast<PolyFlags*>(THISPTR_OFFSET( GothicMemoryLocations::zCPolygon::Offset_PolyFlags ));
+    }
+
+    const zTPlane& GetPolyPlane() const {
+        return *reinterpret_cast<zTPlane*>(THISPTR_OFFSET( GothicMemoryLocations::zCPolygon::Offset_PolyPlane ));
+    }
+
+    bool IsPortal() const {
+        return GetPolyFlags()->PortalPoly != 0;
     }
 
     zCMaterial* GetMaterial() const {

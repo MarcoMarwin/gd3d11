@@ -13,6 +13,8 @@
 #include "GothicAPI.h"
 #include "GothicGraphicsState.h"
 #include "ConstantBufferStructs.h"
+#include "D3D11PipelineStateCache.h"
+#include "D3D11_Helpers.h"
 #include "GSky.h"
 #include "zCTexture.h"
 #include "zCMaterial.h"
@@ -68,7 +70,7 @@ void D3D11ForwardPlusRenderer::AddGeometryPasses(
                 engine.GetDepthBuffer()->GetDepthStencilView().Get() );
 
             // Disable pixel shader for depth-only rendering
-            context->PSSetShader( nullptr, nullptr, 0 );
+            D3D11PipelineStateCache::SetPixelShader( context, nullptr );
 
             engine.SetRenderingStage( D3D11ENGINE_RENDER_STAGE::DES_Z_PRE_PASS );
 
@@ -87,13 +89,10 @@ void D3D11ForwardPlusRenderer::AddGeometryPasses(
 
         pass.m_executeCallback = [&engine]( const RenderGraph& ) -> void {
             TracyD3D11ZoneCGX( "D3D11ForwardPlusRenderer::Light Culling" );
-            // CopyDepthStencil so depth can be read as SRV
-            engine.CopyDepthStencil();
-
             auto* tiledDeferred = engine.GetShadowMaps()->GetTiledDeferred();
             if ( tiledDeferred ) {
                 tiledDeferred->CullLights(
-                    engine.GetFrameLights(), *engine.GetDepthBufferCopy() );
+                    engine.GetFrameLights(), engine.GetDepthBuffer()->GetShaderResView().Get() );
             }
         };
     } );
@@ -154,9 +153,9 @@ void D3D11ForwardPlusRenderer::AddGeometryPasses(
                 }
                 m_SunCSMConstantBuffer->BindToPixelShader( 0 );
 
-                // Bind depth copy as SRV at t2 (filled by the "FP Light Culling" pass)
-                auto* depthCopy = engine.GetDepthBufferCopy();
-                ID3D11ShaderResourceView* depthSRV = depthCopy ? depthCopy->GetShaderResView().Get() : nullptr;
+                // Bind live depth buffer directly as SRV at t2 (no DSV bound in this fullscreen pass)
+                auto* depthBuf = engine.GetDepthBuffer();
+                ID3D11ShaderResourceView* depthSRV = depthBuf ? depthBuf->GetShaderResView().Get() : nullptr;
                 context->PSSetShaderResources( 2, 1, &depthSRV );
 
                 // Bind CSM depth plus the comparison sampler.
@@ -243,13 +242,13 @@ void D3D11ForwardPlusRenderer::AddGeometryPasses(
             };
 
             constexpr float black[] { 0.f, 0.f, 0.f, 0.f };
-            const UINT rtvCount = 7u;
+            const UINT rtvCount = xeGTAOActive ? 7u : ( fsr3MasksActive ? 6u : 3u );
             for ( UINT i = 1; i < rtvCount; i++ ) {
                 if ( rtvs[i] )
                     context->ClearRenderTargetView( rtvs[i], black );
             }
 
-            context->OMSetRenderTargets( rtvCount, rtvs, engine.GetDepthBuffer()->GetDepthStencilView().Get() );
+            context->OMSetRenderTargets( rtvCount, rtvs, engine.GetDepthBuffer()->GetReadOnlyDepthStencilView().Get() );
 
             // Use LESS_EQUAL depth test to leverage the depth prepass
             auto& depthState = Engine::GAPI->GetRendererState().DepthState;
