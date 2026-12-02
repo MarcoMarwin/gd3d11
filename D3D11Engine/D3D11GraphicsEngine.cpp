@@ -2515,6 +2515,7 @@ XRESULT D3D11GraphicsEngine::OnResize( INT2 newSize ) {
 
     // Set the viewport
     SetViewport( ViewportInfo( 0, 0, m_scaledResolution.x, m_scaledResolution.y ) );
+    SetDefaultStates( true );
 
     // Engine::AntTweakBar->OnResize( newSize );
     if ( Engine::ImGuiHandle ) {
@@ -2800,6 +2801,9 @@ void D3D11GraphicsEngine::PausedFrameLimiterEndFrame() {
 XRESULT D3D11GraphicsEngine::OnBeginFrame() {
     if ( Engine::IsShuttingDown() || !Engine::GAPI || !Device || !Context
         || !ShaderManager || !PfxRenderer || !Backbuffer || !Backbuffer->GetRenderTargetView()
+        || !BackbufferRTV || !DepthStencilBuffer || !DepthStencilBuffer->GetDepthStencilView()
+        || !DepthStencilBufferCopy || !DepthStencilBufferCopy->GetShaderResView()
+        || !HDRBackBuffer || !HDRBackBuffer->GetRenderTargetView()
         || !PerObjectMaterialInfoPooledBuffer
         || !m_FrameLimiter ) {
         return XR_FAILED;
@@ -2816,9 +2820,10 @@ XRESULT D3D11GraphicsEngine::OnBeginFrame() {
     BeginFrameTransientBufferPools();
 
     if ( NewResolution.x > 0 && NewResolution.y > 0 && NewResolution != Resolution ) {
-        if ( OnResize( NewResolution ) == XR_SUCCESS ) {
-            m_previousResolutionScalePercent = rendererState.RendererSettings.ResolutionScalePercent;
+        if ( OnResize( NewResolution ) != XR_SUCCESS ) {
+            return XR_FAILED;
         }
+        m_previousResolutionScalePercent = rendererState.RendererSettings.ResolutionScalePercent;
 
     } else if ( rendererState.RendererSettings.ResolutionScalePercent != m_previousResolutionScalePercent ) {
         if ( RecreateBuffers() == XR_SUCCESS ) {
@@ -6343,7 +6348,7 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
                 auto npcMaskTexture = graph.GetPhysicalTexture( npcMaskResource );
                 auto backBuffer = graph.GetPhysicalTexture( backBufferHandle );
                 PfxRenderer->RenderXeGTAO(
-                    GetDepthBufferCopy()->GetShaderResView().Get(),
+                    GetDepthBuffer()->GetShaderResView().Get(),
                     normalsTexture->GetShaderResView().Get(),
                     npcMaskTexture->GetShaderResView().Get(),
                     backBuffer->GetRenderTargetView().Get() );

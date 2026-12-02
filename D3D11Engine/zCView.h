@@ -14,8 +14,8 @@ public:
         return reinterpret_cast<zCViewDraw&( __fastcall* )( void )>( GothicMemoryLocations::zCViewDraw::GetScreen )();
     }
 
-    void __fastcall SetVirtualSize(POINT& pt) {
-        reinterpret_cast<void( __fastcall* )( zCViewDraw*, POINT& )>( GothicMemoryLocations::zCViewDraw::SetVirtualSize )( this, pt );
+    void SetVirtualSize(POINT& pt) {
+        reinterpret_cast<void( __fastcall* )( zCViewDraw*, int, POINT& )>( GothicMemoryLocations::zCViewDraw::SetVirtualSize )( this, 0, pt );
     }
 };
 
