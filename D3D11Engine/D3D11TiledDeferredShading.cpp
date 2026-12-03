@@ -4,6 +4,7 @@
 #include "D3D11TiledDeferredShading.h"
 
 #include "D3D11GraphicsEngine.h"
+#include "D3D11Effect.h"
 #include "D3D11LegacyDeferredShading.h"
 #include "D3D11PointLight.h"
 #include "Engine.h"

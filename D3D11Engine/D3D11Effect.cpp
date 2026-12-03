@@ -167,7 +167,7 @@ AdvanceRainConstantBuffer D3D11Effect::BuildAdvanceRainConstantBuffer( bool outp
     return acb;
 }
 
-XRESULT D3D11Effect::RenderPrecipitationLayers( D3D11GraphicsEngineBase* e, UINT numParticles, const XMFLOAT3& pad1, float rainWeight, float snowWeight ) {
+XRESULT D3D11Effect::RenderPrecipitationLayers( D3D11GraphicsEngineBase* e, UINT numParticles, const float3& pad1, float rainWeight, float snowWeight ) {
     GothicRendererState& state = Engine::GAPI->GetRendererState();
     auto particleVS = e->GetShaderManager().GetVShader( VShaderID::VS_ParticlePointShaded );
     if ( !particleVS || !particleVS->GetShader().Get() ) {

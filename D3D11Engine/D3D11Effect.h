@@ -5,6 +5,7 @@
 
 /** Wrapper-class for some generic effects */
 
+class D3D11GraphicsEngineBase;
 class D3D11VertexBuffer;
 struct RenderToDepthStencilBuffer;
 class D3D11Effect {
@@ -32,7 +33,7 @@ protected:
     void FillRandomRaindropData( std::vector<RainParticleDynamic>& dynamicData, std::vector<RainParticleStatic>& staticData );
     ID3D11BlendState* GetRainReactiveBlendState();
     AdvanceRainConstantBuffer BuildAdvanceRainConstantBuffer( bool outputResolution, bool useRainExclusionMask, bool snowLandingActive, float snowBlend, int moveOrParticleCount );
-    XRESULT RenderPrecipitationLayers( D3D11GraphicsEngineBase* e, UINT numParticles, const XMFLOAT3& pad1, float rainWeight, float snowWeight );
+    XRESULT RenderPrecipitationLayers( D3D11GraphicsEngineBase* e, UINT numParticles, const float3& pad1, float rainWeight, float snowWeight );
 
     /** Rain */
     D3D11VertexBuffer* RainBufferStatic;
