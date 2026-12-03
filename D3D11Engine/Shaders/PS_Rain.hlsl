@@ -40,6 +40,9 @@ cbuffer AdvanceRainConstantBuffer : register( b1 )
 	
 	int AR_MoveRainParticles;
 	float3 AR_Pad1;
+
+	float AR_SnowLandingActive;
+	float3 AR_Pad2;
 };
 
 //normalization factors for the rain textures, one per texture
@@ -193,6 +196,9 @@ void rainResponse(PS_INPUT input, float3 lightVector, float lightIntensity, floa
         uint type = input.type & 0xFFFF;
         uint2 texIndicesV1 = uint2(verticalLightIndex1*90 + horizontalLightIndex1*10 + type,
                                      verticalLightIndex1*90 + horizontalLightIndex2*10 + type);
+#ifdef SNOW_FEATURE
+        texIndicesV1 %= 256u;
+#endif
         float3 tex1 = float3(textureCoordsH1, input.vTexcoord.y, texIndicesV1.x);
         float3 tex2 = float3(textureCoordsH2, input.vTexcoord.y, texIndicesV1.y);
         if( (verticalLightIndex1<4) && (verticalLightIndex2>=4) ) 
@@ -206,6 +212,9 @@ void rainResponse(PS_INPUT input, float3 lightVector, float lightIntensity, floa
         
         uint2 texIndicesV2 = uint2(verticalLightIndex2*90 + horizontalLightIndex1*10 + type,
                                      verticalLightIndex2*90 + horizontalLightIndex2*10 + type);
+#ifdef SNOW_FEATURE
+        texIndicesV2 %= 256u;
+#endif
         float3 tex3 = float3(textureCoordsH1, input.vTexcoord.y, texIndicesV2.x);        
         float3 tex4 = float3(textureCoordsH2, input.vTexcoord.y, texIndicesV2.y);
 
@@ -223,7 +232,7 @@ void rainResponse(PS_INPUT input, float3 lightVector, float lightIntensity, floa
         opacity = saturate(lerp(hOpacity1, hOpacity2, t));
         opacity = saturate(pow(opacity, 0.72f) * saturate(0.55f + 0.45f * lightIntensity) * 0.82f * fallOff);
 #else
-		const float v2MaxFactor = 0.010f;
+		const float v2MaxFactor = 0.032f;
 		
         // Sample opacity from the textures
         float col1 = TX_RainTextureArray.Sample(SS_Anisotropic, tex1).r * min(g_rainfactors[texIndicesV1.x], v2MaxFactor);
@@ -238,9 +247,7 @@ void rainResponse(PS_INPUT input, float3 lightVector, float lightIntensity, floa
 					
         opacity = lerp(hOpacity1,hOpacity2,t);
         opacity = pow(opacity,0.7); // inverse gamma correction (expand dynamic range)
-        opacity = 4*lightIntensity * opacity * fallOff;
-		
-		opacity = opacity;
+        opacity = 5.5f * lightIntensity * opacity * fallOff;
 #endif
     }
          
@@ -298,20 +305,20 @@ PS_OUTPUT PSMain( PS_INPUT Input )
 #ifdef SNOW_FEATURE
 	float3 dropLightColor = float3(1.0, 1.0, 1.0);
 #else
-	// Overcast ambient tint keeps raindrops naturally diffused instead of stark white streaks.
-	float3 dropLightColor = float3(0.72f, 0.76f, 0.82f);
+	// Overcast ambient tint keeps raindrops naturally visible without stark white streaks.
+	float3 dropLightColor = float3(0.78f, 0.82f, 0.88f);
 #endif
     rainResponse(Input, lightPos, globalLighting * Input.vDiffuse.a, dropLightColor, AR_CameraPosition - Input.vWorldPosition, false, directionalLight);
 
 #ifndef SNOW_FEATURE
 	float sunHeight = normalize(AR_LightPosition - AR_CameraPosition).y;
 	float nightRainBlend = smoothstep(0.0f, 1.0f, saturate(-sunHeight * 4.0f));
-	float horizontalFade = smoothstep(0.0f, 0.30f, Input.vTexcoord.x)
-		* (1.0f - smoothstep(0.70f, 1.0f, Input.vTexcoord.x));
-	float verticalFade = smoothstep(0.0f, 0.28f, Input.vTexcoord.y)
-		* (1.0f - smoothstep(0.72f, 1.0f, Input.vTexcoord.y));
-	directionalLight.rgb *= lerp(1.0f, 0.80f, nightRainBlend);
-	directionalLight.w *= 0.72f * lerp(1.0f, 0.56f, nightRainBlend) * horizontalFade * verticalFade;
+	float horizontalFade = smoothstep(0.0f, 0.18f, Input.vTexcoord.x)
+		* (1.0f - smoothstep(0.82f, 1.0f, Input.vTexcoord.x));
+	float verticalFade = smoothstep(0.0f, 0.16f, Input.vTexcoord.y)
+		* (1.0f - smoothstep(0.84f, 1.0f, Input.vTexcoord.y));
+	directionalLight.rgb *= lerp(1.0f, 0.78f, nightRainBlend);
+	directionalLight.w *= 0.85f * lerp(1.0f, 0.62f, nightRainBlend) * horizontalFade * verticalFade;
 #endif
 	
 	//float tx = TX_RainTextureArray.Sample(SS_Anisotropic, float3(Input.vTexcoord, 0)).r;

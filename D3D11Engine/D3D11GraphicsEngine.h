@@ -404,6 +404,10 @@ public:
 
     D3D11ShadowMap* GetShadowMaps() const { return ShadowMaps.get(); }
 
+    void GetFootprintTrackParams( float3& outOriginAndSize, float& outEnabled ) const override;
+    ID3D11ShaderResourceView* GetFootprintTrackSRV() const;
+    void UpdateFootprintTrackMap();
+
     void SetFrameNeedsJitter() { m_FrameNeedsJitter = true; }
 
     void StoreVobPreviousTransforms();
@@ -828,6 +832,12 @@ private:
     std::unique_ptr<D3D11TemporalState> TemporalState;
     std::unique_ptr<RenderToTextureBuffer> RainExclusionMaskBuffer;
     std::unique_ptr<RenderToTextureBuffer> WaterCoverageBuffer;
+    std::unique_ptr<RenderToTextureBuffer> m_FootprintTrackMaps[2];
+    int m_FootprintTrackIndex = 0;
+    XMFLOAT2 m_FootprintTrackOrigin = XMFLOAT2( 0.0f, 0.0f );
+    bool m_FootprintTrackInitialized = false;
+    bool m_FootprintTrackHasContent = false;
+    Microsoft::WRL::ComPtr<ID3D11BlendState> m_FootprintMaxBlendState;
     std::unordered_map<int, Microsoft::WRL::ComPtr<ID3D11BlendState>> m_DecalReactiveBlendStates;
     XMFLOAT4X4 m_PrevViewProjMatrix;
     

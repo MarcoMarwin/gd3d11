@@ -133,7 +133,8 @@ float4 RenderRainCloudDeck(float3 worldPosition, float rainCloudWeight)
     float3 rainHaze = lerp(nightHaze, dayHaze, dayWeight);
     rainHaze += float3(0.10f, 0.14f, 0.22f) * AC_MoonVisibility * 0.035f;
 
-    float horizonHazeBlend = 1.0f - smoothstep(0.00f, 0.08f, cameraViewDir.y);
+    float horizonHazeBlend = (1.0f - smoothstep(0.00f, 0.08f, cameraViewDir.y))
+        * smoothstep(0.32f, 0.88f, rainCloudWeight);
     cloudColor = lerp(cloudColor, rainHaze, horizonHazeBlend);
 
     float structuredWeight = ComputeStructuredRainCloudWeight(rainCloudWeight, structure);

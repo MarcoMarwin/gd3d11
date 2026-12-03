@@ -229,6 +229,7 @@ struct DS_PointLightConstantBuffer {
     uint32_t PL_ShadowFilterMode;
     uint32_t PL_ShadowFilterPad;
     float2 PL_JitterOffset;
+    XMFLOAT4X4 PL_RainViewProj;
 };
 
 constexpr int MAX_CSM_CASCADES = 4;
@@ -340,6 +341,9 @@ struct AdvanceRainConstantBuffer {
 
     int AR_MoveRainParticles;
     float3 AR_Pad1;
+
+    float AR_SnowLandingActive;
+    float3 AR_Pad2;
 };
 
 struct VS_ExConstantBuffer_PerFrame {
@@ -627,8 +631,9 @@ struct TiledShadingConstantBuffer {
     float ClusterNearZ;
     float ClusterFarZ;
     XMFLOAT4X4 InvView; // For world-space reconstruction (shadow sampling)
+    XMFLOAT4X4 RainViewProj;
 };
-static_assert( sizeof(TiledShadingConstantBuffer) == 112, "TiledShadingConstantBuffer must match CS_TiledShading" );
+static_assert( sizeof(TiledShadingConstantBuffer) == 176, "TiledShadingConstantBuffer must match CS_TiledShading" );
 
 struct ForwardPlusTileConstantBuffer {
     float2 ViewportSize;

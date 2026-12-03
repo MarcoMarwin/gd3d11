@@ -442,6 +442,13 @@ XRESULT D3D11TiledDeferredShading::DrawPointlightLights(
         shadeCB.ClusterNearZ = Engine::GAPI->GetNearPlane();
         shadeCB.ClusterFarZ = std::max( CLUSTER_MIN_FAR_Z, settings.GetEffectiveVisualFXDrawRadius() );
         XMStoreFloat4x4( &shadeCB.InvView, XMMatrixInverse( nullptr, viewRaw ) );
+        if ( graphicsEngine->Effects ) {
+            const auto& rainCam = graphicsEngine->Effects->GetRainShadowmapCameraRepl();
+            XMStoreFloat4x4( &shadeCB.RainViewProj,
+                XMLoadFloat4x4( &rainCam.ProjectionReplacement ) * XMLoadFloat4x4( &rainCam.ViewReplacement ) );
+        } else {
+            XMStoreFloat4x4( &shadeCB.RainViewProj, XMMatrixIdentity() );
+        }
 
         csTiledShading->GetBuffer( "TiledShadingConstantBuffer" ).Update( &shadeCB ).Bind();
         if ( GSky* sky = Engine::GAPI->GetSky() ) {
@@ -453,7 +460,12 @@ XRESULT D3D11TiledDeferredShading::DrawPointlightLights(
         context->CSSetShaderResources( 0, 1, color.GetShaderResView().GetAddressOf() );
         context->CSSetShaderResources( 1, 1, normals.GetShaderResView().GetAddressOf() );
         context->CSSetShaderResources( 2, 1, &depthSRV );
+        ID3D11ShaderResourceView* rainShadowSRV = (graphicsEngine->Effects && graphicsEngine->Effects->GetRainShadowmap())
+            ? graphicsEngine->Effects->GetRainShadowmap()->GetShaderResView().Get() : nullptr;
+        context->CSSetShaderResources( 4, 1, &rainShadowSRV );
         context->CSSetShaderResources( 7, 1, specular.GetShaderResView().GetAddressOf() );
+        ID3D11ShaderResourceView* footprintSRV = graphicsEngine->GetFootprintTrackSRV();
+        context->CSSetShaderResources( 18, 1, &footprintSRV );
         // Bind linear sampler to CS slot 0 (required for GBuffer SampleLevel calls)
         ID3D11SamplerState* linearSampler = graphicsEngine->GetDefaultSamplerState();
         context->CSSetSamplers( 0, 1, &linearSampler );
@@ -487,6 +499,7 @@ XRESULT D3D11TiledDeferredShading::DrawPointlightLights(
         context->CSSetShaderResources( 0, 13, nullSRVs );
         ID3D11ShaderResourceView* nullLowShadow = nullptr;
         context->CSSetShaderResources( 20, 1, &nullLowShadow );
+        context->CSSetShaderResources( 18, 1, &nullLowShadow );
         context->CSSetShader( nullptr, nullptr, 0 );
 
         // Restore HDR as RTV

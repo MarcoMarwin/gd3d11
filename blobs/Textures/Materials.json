@@ -6,14 +6,16 @@
             "Neue oder geaenderte Texturwerte werden direkt hier in materials.json eingetragen.",
             "Materialschluessel ist der Texturname ohne Dateiendung.",
             "Normalmaps liegen unter system/GD3D11/textures/replacements/Normalmaps_&lt;Name&gt;/.",
-            "Displacementmaps fuer POM liegen unter system/GD3D11/textures/replacements/Displacementmaps_&lt;Name&gt;/."
+            "Displacementmaps fuer POM liegen unter system/GD3D11/textures/replacements/Displacementmaps_&lt;Name&gt;/.",
+            "Optionales Feld footprintSurface (\"sand\", \"snow\" oder \"none\") markiert weiche Boeden fuer Fussspuren."
         ],
         "en": [
             "This materials.json is the renderer's material source.",
             "Add or edit texture values directly in this materials.json.",
             "The material key is the texture name without file extension.",
             "Normal maps live in system/GD3D11/textures/replacements/Normalmaps_&lt;Name&gt;/.",
-            "Displacement maps for POM live in system/GD3D11/textures/replacements/Displacementmaps_&lt;Name&gt;/."
+            "Displacement maps for POM live in system/GD3D11/textures/replacements/Displacementmaps_&lt;Name&gt;/.",
+            "Optional field footprintSurface (\"sand\", \"snow\" or \"none\") marks soft ground surfaces for footprints."
         ]
     },
     "materials": {
@@ -1919,7 +1921,8 @@
             "specularPower": 15,
             "normalmapStrength": 1.0,
             "displacementFactor": 0.0,
-            "wetGroundSSRStrength": 0.0
+            "wetGroundSSRStrength": 0.0,
+            "footprintSurface": "sand"
         },
         "GR_NATURE_SMALL_STREAM_01": {
             "specularIntensity": 0.05,
@@ -2101,7 +2104,8 @@
             "specularPower": 10,
             "normalmapStrength": 1.0,
             "displacementFactor": 0.0,
-            "wetGroundSSRStrength": 0.0
+            "wetGroundSSRStrength": 0.0,
+            "footprintSurface": "sand"
         },
         "HA1H_01": {
             "specularIntensity": 0.05,
@@ -5776,7 +5780,8 @@
             "specularPower": 10,
             "normalmapStrength": 1.0,
             "displacementFactor": 0.0,
-            "wetGroundSSRStrength": 0.0
+            "wetGroundSSRStrength": 0.0,
+            "footprintSurface": "sand"
         },
         "NCODFLTRLAKESIDE": {
             "specularIntensity": 0.05,
@@ -8856,14 +8861,16 @@
             "specularPower": 10,
             "normalmapStrength": 1,
             "displacementFactor": 0,
-            "wetGroundSSRStrength": 0.0
+            "wetGroundSSRStrength": 0.0,
+            "footprintSurface": "sand"
         },
         "nw_nature_greatsea_sand_03": {
             "specularIntensity": 0.02,
             "specularPower": 10,
             "normalmapStrength": 1,
             "displacementFactor": 0,
-            "wetGroundSSRStrength": 0.0
+            "wetGroundSSRStrength": 0.0,
+            "footprintSurface": "sand"
         },
         "nw_nature_greatsea_skate_01": {
             "specularIntensity": 0.05,
@@ -9080,14 +9087,16 @@
             "specularPower": 10,
             "normalmapStrength": 1.4,
             "displacementFactor": 0,
-            "wetGroundSSRStrength": 0.0
+            "wetGroundSSRStrength": 0.0,
+            "footprintSurface": "sand"
         },
         "nw_nature_seestrand_01": {
             "specularIntensity": 0.05,
             "specularPower": 15,
             "normalmapStrength": 1.4,
             "displacementFactor": 0,
-            "wetGroundSSRStrength": 0.0
+            "wetGroundSSRStrength": 0.0,
+            "footprintSurface": "sand"
         },
         "nw_nature_seestrand_trans_boden_01": {
             "specularIntensity": 0.05,
@@ -10788,35 +10797,40 @@
             "specularPower": 10,
             "normalmapStrength": 1,
             "displacementFactor": 0,
-            "wetGroundSSRStrength": 0.0
+            "wetGroundSSRStrength": 0.0,
+            "footprintSurface": "sand"
         },
         "nw_seq_nature_whitesand_02": {
             "specularIntensity": 0.02,
             "specularPower": 10,
             "normalmapStrength": 1.4,
             "displacementFactor": 0,
-            "wetGroundSSRStrength": 0.0
+            "wetGroundSSRStrength": 0.0,
+            "footprintSurface": "sand"
         },
         "NW_SEQ_NATURE_WHITESAND_DEEP_01": {
             "specularIntensity": 0.02,
             "specularPower": 10,
             "normalmapStrength": 1.0,
             "displacementFactor": 0.0,
-            "wetGroundSSRStrength": 0.0
+            "wetGroundSSRStrength": 0.0,
+            "footprintSurface": "sand"
         },
         "nw_seq_nature_whitesand_trans_01": {
             "specularIntensity": 0.02,
             "specularPower": 10,
             "normalmapStrength": 0.97,
             "displacementFactor": 0,
-            "wetGroundSSRStrength": 0.0
+            "wetGroundSSRStrength": 0.0,
+            "footprintSurface": "sand"
         },
         "nw_seq_nature_whitesand_trans_02": {
             "specularIntensity": 0.02,
             "specularPower": 10,
             "normalmapStrength": 1,
             "displacementFactor": 0,
-            "wetGroundSSRStrength": 0.0
+            "wetGroundSSRStrength": 0.0,
+            "footprintSurface": "sand"
         },
         "NW_SEQ_NATURE_WOODSGROUND_01_XL": {
             "specularIntensity": 0.05,
@@ -12349,7 +12363,8 @@
             "specularPower": 10,
             "normalmapStrength": 1.0,
             "displacementFactor": 0.0,
-            "wetGroundSSRStrength": 0.0
+            "wetGroundSSRStrength": 0.0,
+            "footprintSurface": "sand"
         },
         "ocodflstonefloormi": {
             "specularIntensity": 0.08,
@@ -14995,21 +15010,24 @@
             "specularPower": 15,
             "normalmapStrength": 1,
             "displacementFactor": 0.0,
-            "wetGroundSSRStrength": 0.0
+            "wetGroundSSRStrength": 0.0,
+            "footprintSurface": "snow"
         },
         "ow_icedragon_snow_02": {
             "specularIntensity": 0.05,
             "specularPower": 15,
             "normalmapStrength": 1.05,
             "displacementFactor": 0.0,
-            "wetGroundSSRStrength": 0.0
+            "wetGroundSSRStrength": 0.0,
+            "footprintSurface": "snow"
         },
         "ow_icedragon_snow_03": {
             "specularIntensity": 0.05,
             "specularPower": 15,
             "normalmapStrength": 0.4,
             "displacementFactor": 0.0,
-            "wetGroundSSRStrength": 0.0
+            "wetGroundSSRStrength": 0.0,
+            "footprintSurface": "snow"
         },
         "ow_icedragon_trans_01": {
             "specularIntensity": 0.05,
@@ -16185,7 +16203,8 @@
             "specularPower": 15,
             "normalmapStrength": 1.0,
             "displacementFactor": 0.0,
-            "wetGroundSSRStrength": 0.0
+            "wetGroundSSRStrength": 0.0,
+            "footprintSurface": "sand"
         },
         "OWODFLTRGRASSDAUNDERWATER01": {
             "specularIntensity": 0.02,
@@ -17333,7 +17352,8 @@
             "specularPower": 15,
             "normalmapStrength": 1.0,
             "displacementFactor": 0.0,
-            "wetGroundSSRStrength": 0.0
+            "wetGroundSSRStrength": 0.0,
+            "footprintSurface": "snow"
         },
         "SNOWOL_BODY_V0": {
             "specularIntensity": 0.02,

@@ -328,6 +328,13 @@ void D3D11ForwardPlusRenderer::AddGeometryPasses(
                 : nullptr;
             context->PSSetShaderResources( 12, 1, &shadowMaskSRV );
 
+            // --- Bind rain/snow occlusion shadowmap at t7 and footprint track map at t18 ---
+            if ( auto* rainShadow = engine.Effects ? engine.Effects->GetRainShadowmap() : nullptr ) {
+                rainShadow->BindToPixelShader( context.Get(), 7 );
+            }
+            ID3D11ShaderResourceView* footprintSRV = engine.GetFootprintTrackSRV();
+            context->PSSetShaderResources( 18, 1, &footprintSRV );
+
             // Draw all world geometry with Forward+ shaders
             Engine::GAPI->DrawWorldMeshNaive();
             engine.SetViewport( ViewportInfo( 0, 0, engine.GetResolution() ) );
@@ -336,10 +343,11 @@ void D3D11ForwardPlusRenderer::AddGeometryPasses(
 
             // --- Unbind light SRVs and shadow mask ---
             context->PSSetShaderResources( 3, 1, s_nullSRVs );
-            context->PSSetShaderResources( 6, 1, s_nullSRVs );
+            context->PSSetShaderResources( 6, 2, s_nullSRVs );
             context->PSSetShaderResources( 8, 4, s_nullSRVs );
             context->PSSetShaderResources( 12, 2, s_nullSRVs );
             context->PSSetShaderResources( 14, MAX_CSM_CASCADES, s_nullSRVs );
+            context->PSSetShaderResources( 18, 1, s_nullSRVs );
             context->PSSetShaderResources( 20, 1, s_nullSRVs );
             context->PSSetShaderResources( 21, 1, s_nullSRVs );
 

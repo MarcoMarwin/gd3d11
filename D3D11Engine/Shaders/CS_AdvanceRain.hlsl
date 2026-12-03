@@ -1,3 +1,4 @@
+#include "Globals_VS_ExConstants.h"
 
 cbuffer AdvanceRainConstantBuffer : register( b0 )
 {
@@ -12,18 +13,22 @@ cbuffer AdvanceRainConstantBuffer : register( b0 )
 	
 	uint AR_MoveRainParticles;
 	float3 AR_Pad1;
+
+	float AR_SnowLandingActive;
+	float3 AR_Pad2;
+};
+
+cbuffer ParticlePointShadingConstantBuffer : register( b1 )
+{
+	matrix AR_RainView;
+	matrix AR_RainProj;
 };
 
 RWByteAddressBuffer mutableBuf : register( u0 );
 
-struct RainParticleStatic
-{
-	float3 seed;
-	float randomBrightness;
-	int drawMode;
-};
-
 StructuredBuffer<RainParticleStatic> staticBuf : register( t0 );
+Texture2D<float> TX_RainShadowmap : register( t1 );
+SamplerState SS_Clamp : register( s1 );
 
 [numthreads(128, 1, 1)]
 void CSMain( uint3 dispatchThreadID : SV_DispatchThreadID )
@@ -34,17 +39,20 @@ void CSMain( uint3 dispatchThreadID : SV_DispatchThreadID )
     uint dynamicOffset = dispatchThreadID.x * 24;
     float3 vertexPosition = asfloat(mutableBuf.Load3(dynamicOffset));
     float3 vertexVelocity = asfloat(mutableBuf.Load3(dynamicOffset + 12));
-	
-    vertexVelocity = vertexVelocity.xyz / max(AR_FPS, 1) + AR_GlobalVelocity.xyz / max(AR_FPS, 1);
-    vertexPosition.xyz += vertexVelocity;
-    if (vertexPosition.y <= AR_CameraPosition.y - AR_Height)
-    {
-        float3 seed = staticBuf[dispatchThreadID.x].seed;
-        float x = seed.x + AR_CameraPosition.x;
-        float z = seed.z + AR_CameraPosition.z;
-        float y = seed.y + AR_CameraPosition.y;
-        vertexPosition = float3(x, y, z);
-    }
+
+    AdvancePrecipitationParticle(
+        vertexPosition,
+        vertexVelocity,
+        staticBuf[dispatchThreadID.x],
+        TX_RainShadowmap,
+        SS_Clamp,
+        mul(AR_RainView, AR_RainProj),
+        AR_CameraPosition,
+        AR_Radius,
+        AR_Height,
+        AR_GlobalVelocity,
+        AR_FPS,
+        AR_SnowLandingActive > 0.5f);
 	
     mutableBuf.Store3(dynamicOffset, asuint(vertexPosition));
     mutableBuf.Store3(dynamicOffset + 12, asuint(vertexVelocity));

@@ -39,67 +39,12 @@ PS_OUTPUT PSMain( PS_INPUT Input )
 {
 	float4 color = TX_Texture0.Sample(SS_Linear, Input.vTexcoord);
 	color *= Input.vDiffuse;
-	bool waterParticle = false;
-	bool waterfallOverlayEnabled = false;
+	const bool waterParticle = Input.vParticleLightingScale >= 2.5f
+		&& Input.vParticleLightingScale < 3.5f;
+	float packedParticleTestFlags = floor(max(AC_Pad3, 0.0f) + 0.5f);
+	const bool waterfallOverlayEnabled = fmod(floor(packedParticleTestFlags / 4.0f), 2.0f) >= 1.0f;
 
-	if (Input.vParticleLightingScale >= 0.0f)
-	{
-		float packedParticleTestFlags = floor(max(AC_Pad3, 0.0f) + 0.5f);
-		bool disableParticleNightDimming = fmod(floor(packedParticleTestFlags / 1.0f), 2.0f) >= 1.0f;
-		bool disableParticleRainAlphaReduction = fmod(floor(packedParticleTestFlags / 2.0f), 2.0f) >= 1.0f;
-		float nightParticle = disableParticleNightDimming ? 0.0f : GetAmbientNightWeight();
-		float rainParticle = disableParticleRainAlphaReduction ? 0.0f : max(saturate(AC_RainFXWeight), saturate(AC_SceneWettness));
-		waterfallOverlayEnabled = fmod(floor(packedParticleTestFlags / 4.0f), 2.0f) >= 1.0f;
-		const bool groundFog = Input.vParticleLightingScale > 1.5f
-			&& Input.vParticleLightingScale < 2.5f;
-		waterParticle = Input.vParticleLightingScale >= 2.5f
-			&& Input.vParticleLightingScale < 3.5f;
-		const bool smokeParticle = Input.vParticleLightingScale >= 4.5f
-			&& Input.vParticleLightingScale < 5.5f;
-		const float enabledStrength = saturate(
-			AC_EnableParticleLighting * AC_ParticleLightingStrength);
-		const float regularStrength = enabledStrength
-			* saturate(Input.vParticleLightingScale);
-		const float nightLightingStrength = waterParticle
-			? enabledStrength : regularStrength;
-		const float nightFloor = (groundFog || waterParticle) ? 0.10f : 0.28f;
-		const float nightTintStrength = waterParticle ? 1.0f : 0.80f;
-		color.rgb = ApplyAmbientNightTint(
-			color.rgb, nightParticle * nightLightingStrength * nightTintStrength);
-		if (waterParticle)
-		{
-			// Match the simple particle path: retain the shared cool atmosphere
-			// and add a restrained steel-blue bias for overlapping water spray.
-			const float waterNightTint = nightParticle * nightLightingStrength;
-			color.rgb *= lerp(float3(1.0f, 1.0f, 1.0f),
-				float3(0.92f, 0.96f, 1.02f), waterNightTint);
-		}
-		float nightDim = lerp(1.0f, nightFloor, nightParticle);
-		color.rgb *= lerp(1.0f, nightDim, nightLightingStrength);
-		const float waterNightAmount = saturate(nightParticle * nightLightingStrength);
-		if (waterParticle && waterNightAmount > 0.0001f)
-		{
-			// Increase water-particle contrast, not overall brightness: keep the
-			// dark midpoint fixed while separating dark spray from highlights.
-			const float waterNightContrast = lerp(1.0f, 1.18f,
-				waterNightAmount);
-			const float waterContrastPivot = 0.06f;
-			color.rgb = saturate((color.rgb - waterContrastPivot)
-				* waterNightContrast + waterContrastPivot);
-		}
-
-		if (groundFog || smokeParticle)
-		{
-			color.a *= 0.35f;
-			float rainAlpha = lerp(1.0f, 0.28f, rainParticle);
-			color.a *= lerp(1.0f, rainAlpha, enabledStrength);
-		}
-		else if (waterParticle)
-		{
-			float rainAlpha = lerp(1.0f, 0.28f, rainParticle);
-			color.a *= lerp(1.0f, rainAlpha, enabledStrength * 0.25f);
-		}
-	}
+	color = ApplySceneParticleLighting(color, Input.vParticleLightingScale);
 
 	const bool alphaTestParticle = Input.vParticleLightingScale >= 3.5f && Input.vParticleLightingScale < 4.5f;
 	if (alphaTestParticle)

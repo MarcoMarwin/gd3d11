@@ -60,17 +60,24 @@ cbuffer Atmosphere : register( b1 )
 	// 1 = normal night fog, 0 = suppress the night-fog blend.
 	float AC_NightFogEnabled;
 
-	float3 AC_Pad5;
-	float AC_Pad6;
-	float3 AC_Pad7;
-	float AC_Pad8;
+	float3 AC_Pad5; // x = cloud overcast / pre-rain transition weight [0..1]
+	float AC_Pad6; // Active smoothed snow precipitation weight [0..1]
+	float3 AC_Pad7; // Footprint track map originXZ & worldSize
+	float AC_Pad8;  // 1 = active footprint track map
 	float3 AC_Pad9;
 	float AC_Pad10;
 	// 1 = dither the sky before writing the compressed R11G11B10 target.
 	float AC_AtmosphereDitherEnabled;
-	float AC_Pad12;
-	float AC_Pad13;
+	float AC_Pad12; // Active smoothed liquid rain weight [0..1]
+	float AC_Pad13; // Progressive winter snow accumulation [0..1]
 	float AC_DayRainAtmosphereStrength;
+
+#define AC_CloudOvercastWeight AC_Pad5.x
+#define AC_SnowWeight AC_Pad6
+#define AC_FootprintTrackOriginAndSize AC_Pad7
+#define AC_FootprintTrackEnabled AC_Pad8
+#define AC_LiquidRainWeight AC_Pad12
+#define AC_SnowAccumulation AC_Pad13
 
 	float3 AC_LowCloudDayColor;
 	float AC_LowCloudDensity;
@@ -173,9 +180,89 @@ float3 ApplyAmbientNightTint(float3 color, float amount)
 	return lerp(color, nightTarget, saturate(amount));
 }
 
+float4 ApplySceneParticleLighting(float4 color, float particleLightingScale)
+{
+	if (particleLightingScale < 0.0f)
+		return color;
+
+	float packedParticleTestFlags = floor(max(AC_Pad3, 0.0f) + 0.5f);
+	bool disableParticleNightDimming = fmod(floor(packedParticleTestFlags / 1.0f), 2.0f) >= 1.0f;
+	bool disableParticleRainAlphaReduction = fmod(floor(packedParticleTestFlags / 2.0f), 2.0f) >= 1.0f;
+
+	float night = disableParticleNightDimming ? 0.0f : GetAmbientNightWeight();
+	float overcastWeather = saturate(AC_RainFXWeight);
+	// Rain alpha softening applies strictly to active liquid rainfall (AC_Pad12),
+	// never to snow or lingering ground puddle wetness (AC_SceneWettness).
+	float liquidRain = disableParticleRainAlphaReduction
+		? 0.0f
+		: min(overcastWeather, saturate(AC_Pad12));
+
+	const bool groundFog = particleLightingScale > 1.5f && particleLightingScale < 2.5f;
+	const bool waterParticle = particleLightingScale >= 2.5f && particleLightingScale < 3.5f;
+	const bool smokeParticle = particleLightingScale >= 4.5f && particleLightingScale < 5.5f;
+
+	const float enabledStrength = saturate(AC_EnableParticleLighting * AC_ParticleLightingStrength);
+	const float regularStrength = enabledStrength * saturate(particleLightingScale);
+	const float lightingStrength = waterParticle ? enabledStrength : regularStrength;
+
+	const float nightFloor = (groundFog || waterParticle) ? 0.10f : 0.25f;
+	const float nightTintStrength = waterParticle ? 1.0f : 0.80f;
+	color.rgb = ApplyAmbientNightTint(color.rgb, night * lightingStrength * nightTintStrength);
+	if (waterParticle)
+	{
+		// Water keeps the shared ground-fog night tint, then receives a small
+		// steel-blue bias so dense overlapping spray does not return to grey.
+		const float waterNightTint = night * lightingStrength;
+		color.rgb *= lerp(float3(1.0f, 1.0f, 1.0f),
+			float3(0.92f, 0.96f, 1.02f), waterNightTint);
+	}
+	float nightDim = lerp(1.0f, nightFloor, night);
+	color.rgb *= lerp(1.0f, nightDim, lightingStrength);
+
+	const float waterNightAmount = saturate(night * lightingStrength);
+	if (waterParticle && waterNightAmount > 0.0001f)
+	{
+		// Increase water-particle contrast, not overall brightness: keep the
+		// dark midpoint fixed while separating dark spray from highlights.
+		const float waterNightContrast = lerp(1.0f, 1.18f, waterNightAmount);
+		const float waterContrastPivot = 0.06f;
+		color.rgb = saturate((color.rgb - waterContrastPivot)
+			* waterNightContrast + waterContrastPivot);
+	}
+
+	// Overcast / rain daylight adaptation: desaturate and match the dimmed rainy sky
+	// instead of leaving smoke/fog full-sun bright or washing their alpha away.
+	const float dayRainFactor = overcastWeather * (1.0f - night * 0.70f) * lightingStrength;
+	if (dayRainFactor > 0.0001f)
+	{
+		float luma = dot(color.rgb, float3(0.2126f, 0.7152f, 0.0722f));
+		float desatAmount = (groundFog || smokeParticle) ? 0.42f : (waterParticle ? 0.20f : 0.30f);
+		color.rgb = lerp(color.rgb, float3(luma, luma, luma), dayRainFactor * desatAmount);
+		color.rgb *= lerp(float3(1.0f, 1.0f, 1.0f), float3(0.91f, 0.94f, 0.99f), dayRainFactor);
+		float rainDimFloor = waterParticle ? 0.74f : ((groundFog || smokeParticle) ? 0.62f : 0.66f);
+		color.rgb *= lerp(1.0f, rainDimFloor, dayRainFactor);
+	}
+
+	if (groundFog || smokeParticle)
+	{
+		color.a *= 0.35f;
+		float rainAlpha = lerp(1.0f, 0.68f, liquidRain);
+		color.a *= lerp(1.0f, rainAlpha, enabledStrength);
+	}
+	else if (waterParticle)
+	{
+		float rainAlpha = lerp(1.0f, 0.72f, liquidRain);
+		color.a *= lerp(1.0f, rainAlpha, enabledStrength * 0.35f);
+	}
+
+	return color;
+}
+
 float GetRainCloudTransitionWeight()
 {
-	return smoothstep(0.02f, 0.55f, saturate(AC_RainFXWeight));
+	float precipClouds = smoothstep(0.02f, 0.55f, saturate(AC_RainFXWeight));
+	float preAndDailyClouds = smoothstep(0.03f, 0.78f, saturate(AC_CloudOvercastWeight));
+	return max(precipClouds, preAndDailyClouds);
 }
 
 float ComputeStructuredRainCloudWeight(float rainCloudWeight, float cloudStructure)
@@ -189,8 +276,8 @@ float ComputeStructuredRainCloudWeight(float rainCloudWeight, float cloudStructu
 float3 ComputeRainCloudSunScattering(float3 skyDirection, float cloudStructure, float dayWeight)
 {
 	float sunElev = saturate(AC_LightPos.y * 4.0f);
-	float rainFade = saturate(AC_RainFXWeight);
-	float onsetWindow = smoothstep(0.01f, 0.14f, rainFade) * (1.0f - smoothstep(0.14f, 0.60f, rainFade));
+	float rainFade = max(saturate(AC_RainFXWeight), saturate(AC_CloudOvercastWeight) * 0.75f);
+	float onsetWindow = smoothstep(0.01f, 0.14f, rainFade) * (1.0f - smoothstep(0.14f, 0.60f, saturate(AC_RainFXWeight)));
 	float3 sunDir = normalize(AC_LightPos);
 	float sunAlign = max(0.0f, dot(skyDirection, sunDir));
 	float broadGlow = pow(sunAlign, 6.0f) * 0.16f + pow(sunAlign, 22.0f) * 0.22f;
@@ -201,7 +288,7 @@ float3 ComputeRainCloudSunScattering(float3 skyDirection, float cloudStructure, 
 
 float4 ResolveLowCloudLayer(float4 rawClouds, float3 sceneColor)
 {
-	float rainWeight = saturate(AC_RainFXWeight);
+	float rainWeight = max(saturate(AC_RainFXWeight), saturate(AC_CloudOvercastWeight - 0.30f) / 0.70f);
 	float nightTimeBlend = smoothstep(0.0f, 1.0f, saturate(-AC_LightPos.y * 4.0f)) * saturate(AC_EnableNightAtmosphere);
 	// Fade out low clouds in lockstep with the rain cloud deck (which reaches full cover by 0.55).
 	float rainCloudVisibility = 1.0f - smoothstep(0.15f, 0.58f, rainWeight);
@@ -510,7 +597,8 @@ float GetNightWeight()
 
 float GetRainSkyVisibility()
 {
-	float rainOcclusion = smoothstep(0.05f, 0.65f, saturate(AC_RainFXWeight));
+	float skyCloudDensity = max(saturate(AC_RainFXWeight), saturate(AC_CloudOvercastWeight - 0.30f) / 0.70f);
+	float rainOcclusion = smoothstep(0.05f, 0.65f, skyCloudDensity);
 	return 1.0f - rainOcclusion;
 }
 

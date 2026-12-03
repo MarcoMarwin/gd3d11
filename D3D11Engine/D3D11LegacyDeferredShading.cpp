@@ -39,6 +39,9 @@ XRESULT D3D11LegacyDeferredShading::DrawPointlightLights(
     if ( GSky* sky = Engine::GAPI->GetSky() ) {
         auto& atmoCB = sky->GetAtmosphereCB();
         psPointLight->GetBuffer( "Atmosphere" ).Update( &atmoCB ).Bind();
+        if ( psPointLightDynShadow ) {
+            psPointLightDynShadow->GetBuffer( "Atmosphere" ).Update( &atmoCB ).Bind();
+        }
     }
 
     Engine::GAPI->GetRendererState().BlendState.SetAdditiveBlending();
@@ -73,6 +76,13 @@ XRESULT D3D11LegacyDeferredShading::DrawPointlightLights(
         plcb.PL_JitterOffset = float2( proj._13 * 0.5f, -proj._23 * 0.5f );
     }
     XMStoreFloat4x4( &plcb.PL_InvView, XMMatrixInverse( nullptr, XMLoadFloat4x4( &Engine::GAPI->GetRendererState().TransformState.TransformView ) ) );
+    if ( graphicsEngine->Effects ) {
+        const auto& rainCam = graphicsEngine->Effects->GetRainShadowmapCameraRepl();
+        XMStoreFloat4x4( &plcb.PL_RainViewProj,
+            XMLoadFloat4x4( &rainCam.ProjectionReplacement ) * XMLoadFloat4x4( &rainCam.ViewReplacement ) );
+    } else {
+        XMStoreFloat4x4( &plcb.PL_RainViewProj, XMMatrixIdentity() );
+    }
 
     plcb.PL_ViewportSize = Engine::GraphicsEngine->GetResolution();
 
@@ -80,6 +90,11 @@ XRESULT D3D11LegacyDeferredShading::DrawPointlightLights(
     normals.BindToPixelShader( context.Get(), 1 );
     specular.BindToPixelShader( context.Get(), 7 );
     context->PSSetShaderResources( 2, 1, &depthSRV );
+    if ( graphicsEngine->Effects && graphicsEngine->Effects->GetRainShadowmap() ) {
+        graphicsEngine->Effects->GetRainShadowmap()->BindToPixelShader( context.Get(), 4 );
+    }
+    ID3D11ShaderResourceView* footprintSRV = graphicsEngine->GetFootprintTrackSRV();
+    context->PSSetShaderResources( 18, 1, &footprintSRV );
 
     ID3D11SamplerState* linearSampler = graphicsEngine->GetDefaultSamplerState();
     context->PSSetSamplers( 0, 1, &linearSampler );
@@ -215,6 +230,10 @@ XRESULT D3D11LegacyDeferredShading::DrawPointlightLights(
 
         Engine::GAPI->GetRendererState().RendererInfo.FrameDrawnLights++;
     }
+
+    ID3D11ShaderResourceView* nullSRV = nullptr;
+    context->PSSetShaderResources( 4, 1, &nullSRV );
+    context->PSSetShaderResources( 18, 1, &nullSRV );
 
     return XR_SUCCESS;
 }

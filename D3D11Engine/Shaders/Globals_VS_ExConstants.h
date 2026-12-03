@@ -66,4 +66,90 @@ inline RainParticleStatic RainSynthesizeStaticData( uint instanceID, float radiu
 }
 #endif
 
+inline void AdvancePrecipitationParticle(
+	inout float3 vertexPosition,
+	inout float3 vertexVelocity,
+	RainParticleStatic staticInfo,
+	Texture2D<float> rainShadowmap,
+	SamplerState clampSampler,
+	matrix rainViewProj,
+	float3 cameraPosition,
+	float radius,
+	float height,
+	float3 globalVelocity,
+	float fps,
+	bool isSnowActive )
+{
+	float safeFps = max( fps, 1.0f );
+	float dt = 1.0f / safeFps;
+	bool isDwelling = ( vertexVelocity.y >= 99.5f );
+
+	if ( isDwelling )
+	{
+		if ( !isSnowActive )
+		{
+			vertexPosition = staticInfo.seed + cameraPosition;
+			vertexVelocity = float3( 0.0f, globalVelocity.y / safeFps, 0.0f );
+			return;
+		}
+
+		float dwellAge = ( vertexVelocity.y - 100.0f ) + dt;
+		float dwellDuration = max( vertexVelocity.z, 0.8f );
+		float2 camDelta = vertexPosition.xz - cameraPosition.xz;
+		if ( dwellAge >= dwellDuration
+			|| dot( camDelta, camDelta ) > ( radius * 0.65f ) * ( radius * 0.65f )
+			|| vertexPosition.y <= cameraPosition.y - height )
+		{
+			vertexPosition = staticInfo.seed + cameraPosition;
+			vertexVelocity = float3( 0.0f, globalVelocity.y / safeFps, 0.0f );
+		}
+		else
+		{
+			vertexVelocity.y = 100.0f + dwellAge;
+		}
+		return;
+	}
+
+	float3 prevPos = vertexPosition;
+	vertexVelocity = vertexVelocity.xyz / safeFps + globalVelocity.xyz / safeFps;
+	vertexPosition.xyz += vertexVelocity;
+	if ( isSnowActive )
+	{
+		// Gentle per-flake horizontal turbulence/flutter so snow drifts naturally rather than falling rigidly.
+		float flakePhase = frac( staticInfo.randomBrightness * 31.73f ) * 6.2831853f + float( uint( staticInfo.drawMode ) & 255u ) * 0.41f;
+		float flutterT = vertexPosition.y * 0.011f + flakePhase;
+		float2 flutterVel = float2(
+			sin( flutterT ) * 28.0f + cos( flutterT * 1.73f + flakePhase ) * 14.0f,
+			cos( flutterT * 0.87f + flakePhase ) * 24.0f );
+		vertexPosition.xz += flutterVel * dt;
+	}
+	if ( vertexPosition.y <= cameraPosition.y - height )
+	{
+		vertexPosition = staticInfo.seed + cameraPosition;
+		return;
+	}
+
+	if ( isSnowActive )
+	{
+		float4 prevClip = mul( float4( prevPos, 1.0f ), rainViewProj );
+		float4 nextClip = mul( float4( vertexPosition, 1.0f ), rainViewProj );
+		prevClip.xyz /= prevClip.w;
+		nextClip.xyz /= nextClip.w;
+		float2 uv = nextClip.xy * float2( 0.5f, -0.5f ) + float2( 0.5f, 0.5f );
+		if ( uv.x > 0.02f && uv.x < 0.98f && uv.y > 0.02f && uv.y < 0.98f
+			&& nextClip.z > 0.0f && nextClip.z < 1.0f )
+		{
+			float surfaceDepth = rainShadowmap.SampleLevel( clampSampler, uv, 0 ).r;
+			if ( surfaceDepth < 0.9999f && prevClip.z <= surfaceDepth + 0.00015f && nextClip.z >= surfaceDepth )
+			{
+				float tHit = saturate( ( surfaceDepth - prevClip.z ) / max( nextClip.z - prevClip.z, 1e-6f ) );
+				vertexPosition = lerp( prevPos, vertexPosition, tHit ) + float3( 0.0f, 3.0f, 0.0f );
+				float landAngle = frac( staticInfo.randomBrightness * 19.37f ) * 6.2831853f;
+				float dwellDuration = lerp( 0.85f, 1.65f, staticInfo.randomBrightness );
+				vertexVelocity = float3( landAngle, 100.0f, dwellDuration );
+			}
+		}
+	}
+}
+
 #endif

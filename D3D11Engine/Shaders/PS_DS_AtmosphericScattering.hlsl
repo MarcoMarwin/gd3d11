@@ -84,8 +84,10 @@ Texture2D TX_ShadowmapAtlas : register(t3);
 #else
 Texture2DArray TX_ShadowmapArray : register(t3);
 #endif
+Texture2D TX_RainShadowmap : register(t4);
 Texture2D TX_SI_SP : register(t7);
 Texture2D TX_ShadowBlueNoise : register(t8);
+Texture2D TX_FootprintTrackMap : register(t18);
 
 #include "ShadowSampling.h"
 #include "include/PointLightShadows.h"
@@ -154,6 +156,7 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
 	// Reconstruct VS World Position from depth
     float3 vsPosition = VSPositionFromDepth(expDepth, uv);
     float3 wsPosition = mul(float4(vsPosition, 1), SQ_InvView).xyz;
+    float3 wsNormal = normalize(mul(float4(normal, 0.0f), SQ_InvView).xyz);
     float3 V = normalize(-vsPosition);
 
 	float shadow = vertLighting;
@@ -161,8 +164,6 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
 	if (UseRuntimeWorldShadows())
 	{
 		// CSM: Use soft cascaded shadow map with configurable softness
-        float3 wsNormal = normalize(mul(float4(normal, 0.0f), SQ_InvView).xyz);
-
         if (AC_SunVisibility > 0.001f || AC_MoonVisibility > 0.001f) // sample the single active sun or moon shadow map
 		{
 			float3 wsLightDirection = normalize(mul(float4(SQ_LightDirectionVS, 0.0f), SQ_InvView).xyz);
@@ -178,6 +179,23 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
 		}
 	}
 #endif
+
+    // Progressive winter snow cover (outdoor surfaces, grass decals and bush crowns, excluded indoors and under roofs)
+    float softSurfaceType = gb3.z < -2.5f ? 2.0f : (gb3.z < -0.5f ? 1.0f : 0.0f);
+    float3 preSnowDiffuse = diffuse.rgb;
+    float snowCover = 0.0f;
+    diffuse.rgb = PLS_ApplyWinterSnowCover(
+        TX_RainShadowmap, SS_Comp, SQ_RainViewProj,
+        wsPosition, wsNormal, preSnowDiffuse, AC_SnowAccumulation,
+        vertLighting, vegetationMask, twoSidedBacklitMaterial, npcMaterial, snowCover );
+    float footprintShadow = 1.0f;
+    diffuse.rgb = PLS_ApplySurfaceFootprints(
+        TX_FootprintTrackMap, SS_Linear,
+        AC_FootprintTrackOriginAndSize, AC_FootprintTrackEnabled,
+        wsPosition, wsNormal, diffuse.rgb, preSnowDiffuse,
+        snowCover, softSurfaceType, npcMaterial, footprintShadow );
+    specIntensity = lerp(specIntensity, 0.22f, snowCover);
+    specPower = lerp(specPower, 28.0f, snowCover);
 
     // Compute specular lighting
 
@@ -201,11 +219,11 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
     float directNoL = PLS_ComputeThinBacklitNdl(mainLightDir, normal, twoSidedBacklitMaterial * AC_EnableSSS);
     float frontDirect = saturate(dot(mainLightDir, normal));
     float backTransmissionDirect = max(directNoL - frontDirect, 0.0f) * saturate(twoSidedBacklitMaterial * AC_EnableSSS);
-    float sun = saturate((frontDirect + backTransmissionDirect) * shadow) * mainLightVisibility;
-    spec = pow(spec, specPower) * specIntensity;
+    float sun = saturate((frontDirect + backTransmissionDirect) * shadow) * mainLightVisibility * lerp(1.0f, footprintShadow, 0.65f);
+    spec = pow(spec, specPower) * specIntensity * lerp(1.0f, footprintShadow, 0.75f);
 
-    float shadowAO = lerp(1.0f, vertLighting, SQ_ShadowAOStrength);
-    float worldAO = lerp(1.0f, vertLighting, SQ_WorldAOStrength);
+    float shadowAO = lerp(1.0f, vertLighting, SQ_ShadowAOStrength) * lerp(1.0f, footprintShadow, 0.45f);
+    float worldAO = lerp(1.0f, vertLighting, SQ_WorldAOStrength) * lerp(1.0f, footprintShadow, 0.45f);
 
     float3 litPixel;
     if (moonLightActive)
@@ -276,15 +294,17 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
 	float fresnel = f8*f2;
     litPixel += lerp(fresnel * litPixel * 0.5f, 0.0f, sun);
 
-	float3 wsNormalRain = normalize(mul(float4(normal, 0.0f), SQ_InvView).xyz);
 	litPixel = PLS_ApplySunlitFoliageSheen(
-		litPixel, diffuse.rgb, normal, V, wsNormalRain, lightColor.rgb,
+		litPixel, diffuse.rgb, normal, V, wsNormal, lightColor.rgb,
 		shadow, vegetationMask, vertLighting,
 		AC_LightPos.y, AC_SunVisibility, GetRainSkyVisibility(),
 		AC_SSSIntensity, moonLightActive);
 	litPixel = PLS_ApplyRainVegetationWetness(
-		litPixel, normal, V, wsNormalRain, vegetationReceiverMask,
+		litPixel, normal, V, wsNormal, vegetationReceiverMask,
 		AC_SceneWettness, AC_LightPos.y, saturate(vertLighting * 1.4f));
+	litPixel = PLS_ApplySnowSparkle(
+		litPixel, wsPosition, length(vsPosition), V, normal, snowCover,
+		sun, moonLightActive ? float3(0.42f, 0.56f, 1.0f) : lightColor.rgb);
 
 	// Atmospheric scattering affects reflected surface lighting, not light
 	// emitted by the lamp itself.

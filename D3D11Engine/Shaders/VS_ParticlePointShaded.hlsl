@@ -83,28 +83,60 @@ VS_OUTPUT VSMain( VS_INPUT Input )
 	RainParticleStatic staticInfo = StaticData[Input.instanceID];
 #endif
 
-	// Check if we even have to render this raindrop
-    float wet = IsWet(Input.vPosition.xyz, TX_RainShadowmap, SS_Comp, mul(AR_RainView, AR_RainProj));
+	bool isLanded = (Input.vVelocity.y >= 99.5f);
+	bool isSnowPass = (PGS_Pad > 0.5f);
+	if (isLanded && !isSnowPass)
+	{
+		VS_OUTPUT discarded = (VS_OUTPUT)0;
+		discarded.vPosition = float4(0.0f, 0.0f, 0.0f, -1.0f);
+		return discarded;
+	}
+
+	// Landed flakes were already verified sky-exposed upon landing; skip negative-bias IsWet check
+	// that sits 20cm above the RainShadowmap surface and would otherwise cull them.
+    float wet = isLanded ? 1.0f : IsWet(Input.vPosition.xyz, TX_RainShadowmap, SS_Comp, mul(AR_RainView, AR_RainProj));
 	
     float3 planeNormal = Input.vPosition - CameraPosition;
     planeNormal = normalize(-planeNormal);
     
     float3 upVector;
     float3 rightVector;
-    
-    // Construct up and right vectors
-    upVector = normalize(Input.vVelocity);
-    rightVector = normalize(cross(planeNormal, upVector));
-     
-    // Construct better up-vector   
-    upVector = normalize(cross(planeNormal, rightVector));
+    float landScale = 1.0f;
+    float landFade = 1.0f;
+
+    if (isLanded)
+    {
+        float dwellAge = Input.vVelocity.y - 100.0f;
+        float dwellDuration = max(Input.vVelocity.z, 0.8f);
+        float dwellProgress = saturate(dwellAge / dwellDuration);
+        landFade = smoothstep(0.0f, 0.12f, dwellProgress) * (1.0f - smoothstep(0.55f, 1.0f, dwellProgress));
+        landScale = lerp(0.85f, 0.52f, dwellProgress);
+
+        float s, c;
+        sincos(Input.vVelocity.x, s, c);
+        float3 refAxis = abs(planeNormal.y) > 0.98f ? float3(0.0f, 0.0f, 1.0f) : float3(0.0f, 1.0f, 0.0f);
+        float3 camRight = normalize(cross(refAxis, planeNormal));
+        float3 camUp = normalize(cross(planeNormal, camRight));
+        rightVector = normalize(lerp(float3(c, 0.0f, s), camRight, 0.22f));
+        upVector = normalize(lerp(float3(-s, 0.0f, c), camUp, 0.22f));
+    }
+    else
+    {
+        // Construct up and right vectors safely even when looking nearly vertical
+        upVector = normalize(Input.vVelocity);
+        float3 rawRight = cross(planeNormal, upVector);
+        rightVector = dot(rawRight, rawRight) > 1e-6f ? normalize(rawRight) : float3(1.0f, 0.0f, 0.0f);
+         
+        // Construct better up-vector   
+        upVector = normalize(cross(planeNormal, rightVector));
+    }
     
 	// Scale vectors
-    rightVector *= PGS_RainScale.x;
-    upVector *= PGS_RainScale.y;
+    rightVector *= PGS_RainScale.x * landScale;
+    upVector *= PGS_RainScale.y * landScale;
     
 	// Scale intensity
-    float brightness = staticInfo.randomBrightness * wet;
+    float brightness = staticInfo.randomBrightness * wet * landFade;
     
     float3 position = Input.vPosition;
     position += rightVector * vr[Input.vertexID];
@@ -119,7 +151,7 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     Output.vWorldPosition = position;
     
     float rand = (staticInfo.drawMode >> 16 & 0xFFFF);
-    if (rand > pow(PGS_RainFxWeight, 3.0f) * 0xFFFF)
+    if (rand > pow(saturate(PGS_RainFxWeight), 1.6f) * 0xFFFF)
         Output.vPosition = float4(0.0f, 0.0f, 0.0f, -1.0f);
     
     return Output;

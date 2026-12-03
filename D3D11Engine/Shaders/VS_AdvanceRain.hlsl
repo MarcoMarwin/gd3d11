@@ -22,7 +22,19 @@ cbuffer AdvanceRainConstantBuffer : register( b1 )
 	
 	int AR_MoveRainParticles;
 	float3 AR_Pad1;
+
+	float AR_SnowLandingActive;
+	float3 AR_Pad2;
 };
+
+cbuffer ParticlePointShadingConstantBuffer : register( b2 )
+{
+	matrix AR_RainView;
+	matrix AR_RainProj;
+};
+
+Texture2D<float> TX_RainShadowmap : register( t0 );
+SamplerState SS_Clamp : register( s1 );
 
 #if !FEATURE_LEVEL_10
 StructuredBuffer<RainParticleStatic> StaticData : register( t1 );
@@ -52,27 +64,28 @@ struct VS_OUTPUT
 //--------------------------------------------------------------------------------------
 VS_OUTPUT VSMain( VS_INPUT Input )
 {
-    //move forward
-	Input.vVelocity = Input.vVelocity.xyz/max(AR_FPS, 1) + AR_GlobalVelocity.xyz / max(AR_FPS, 1);
-	Input.vPosition.xyz += Input.vVelocity;
-		
-    //if the particle is outside the bounds, move it to random position near the eye         
-    if(Input.vPosition.y <= AR_CameraPosition.y - AR_Height )
-    {
 #if FEATURE_LEVEL_10
-		float3 seed = RainSynthesizeStaticData(Input.instanceID, AR_Radius, AR_Height).seed;
+	RainParticleStatic staticInfo = RainSynthesizeStaticData(Input.instanceID, AR_Radius, AR_Height);
 #else
-		float3 seed = StaticData[Input.instanceID].seed;
+	RainParticleStatic staticInfo = StaticData[Input.instanceID];
 #endif
-					
-		float x = seed.x + AR_CameraPosition.x;
-		float z = seed.z + AR_CameraPosition.z;
-		float y = seed.y + AR_CameraPosition.y;
-		Input.vPosition = float3(x,y,z);
-    }
-	
+
+	AdvancePrecipitationParticle(
+		Input.vPosition,
+		Input.vVelocity,
+		staticInfo,
+		TX_RainShadowmap,
+		SS_Clamp,
+		mul(AR_RainView, AR_RainProj),
+		AR_CameraPosition,
+		AR_Radius,
+		AR_Height,
+		AR_GlobalVelocity,
+		AR_FPS,
+		AR_SnowLandingActive > 0.5f);
+
 	VS_OUTPUT Output;
 	Output.vPosition = Input.vPosition;
-    Output.vVelocity = Input.vVelocity;
+	Output.vVelocity = Input.vVelocity;
 	return Output;
 }

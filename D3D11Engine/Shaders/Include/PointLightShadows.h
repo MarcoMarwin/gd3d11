@@ -172,6 +172,291 @@ float3 PLS_ApplyRainVegetationWetness(
     return wetColor;
 }
 
+float PLS_SnowHash21( float2 p )
+{
+    p = frac( p * float2( 123.34f, 456.21f ) );
+    p += dot( p, p + 45.32f );
+    return frac( p.x * p.y );
+}
+
+float PLS_SnowValueNoise( float2 p )
+{
+    float2 i = floor( p );
+    float2 f = frac( p );
+    f = f * f * (3.0f - 2.0f * f);
+    float a = PLS_SnowHash21( i );
+    float b = PLS_SnowHash21( i + float2( 1.0f, 0.0f ) );
+    float c = PLS_SnowHash21( i + float2( 0.0f, 1.0f ) );
+    float d = PLS_SnowHash21( i + float2( 1.0f, 1.0f ) );
+    return lerp( lerp( a, b, f.x ), lerp( c, d, f.x ), f.y );
+}
+
+float PLS_SampleRainSkyExposure(
+    Texture2D rainShadowmap,
+    SamplerComparisonState compSampler,
+    matrix rainViewProj,
+    float3 wsPosition,
+    float vertLighting )
+{
+    float4 rainClip = mul( float4( wsPosition, 1.0f ), rainViewProj );
+    rainClip.xyz /= rainClip.www;
+    float2 rainUV = rainClip.xy * float2( 0.5f, -0.5f ) + float2( 0.5f, 0.5f );
+    float rainEdgeDist = min( min( rainUV.x, 1.0f - rainUV.x ), min( rainUV.y, 1.0f - rainUV.y ) );
+    float inRainMap = smoothstep( 0.015f, 0.085f, rainEdgeDist ) * step( 0.0f, rainClip.z ) * step( rainClip.z, 1.0f );
+    float shadowExposure = rainShadowmap.SampleCmpLevelZero( compSampler, saturate( rainUV ), rainClip.z - 0.0012f );
+    float ambientSkyGate = smoothstep( 0.06f, 0.24f, vertLighting );
+    return lerp( 1.0f, shadowExposure, inRainMap ) * ambientSkyGate;
+}
+
+float3 PLS_ApplyWinterSnowCover(
+    Texture2D rainShadowmap,
+    SamplerComparisonState compSampler,
+    matrix rainViewProj,
+    float3 wsPosition,
+    float3 wsNormal,
+    float3 diffuseColor,
+    float snowAccumulation,
+    float vertLighting,
+    float vegetationMask,
+    float twoSidedBacklitMaterial,
+    float npcMaterial,
+    out float outSnowCover )
+{
+    outSnowCover = 0.0f;
+    float snowWeight = saturate( snowAccumulation );
+    if ( snowWeight <= 0.001f || npcMaterial > 0.5f )
+        return diffuseColor;
+
+    // Exclude roofs, porches, doorways and deep indoor rooms using the rain occlusion depth map + ambient gate.
+    float skyExposure = PLS_SampleRainSkyExposure( rainShadowmap, compSampler, rainViewProj, wsPosition, vertLighting );
+    if ( skyExposure <= 0.001f )
+        return diffuseColor;
+
+    float luma = dot( diffuseColor, float3( 0.2126f, 0.7152f, 0.0722f ) );
+    float grassGreenness = saturate( (diffuseColor.g - diffuseColor.b * 0.92f) * 3.0f )
+                         * saturate( (diffuseColor.g - diffuseColor.r * 0.78f) * 3.2f );
+    float foliageFactor = max( saturate( vegetationMask ), saturate( twoSidedBacklitMaterial ) * 0.85f );
+
+    // Frosted winter cooling on foliage cards and grassy ground decals so bright summer greens blend into winter terrain.
+    float frostWeight = saturate( snowWeight * 1.35f ) * skyExposure;
+    float vegCoolMask = max( foliageFactor, grassGreenness * saturate( wsNormal.y ) * 0.75f ) * frostWeight;
+    float3 frostedColor = lerp( float3( luma, luma, luma ) * float3( 0.88f, 0.93f, 1.00f ),
+                                diffuseColor * float3( 0.86f, 0.92f, 0.96f ), 0.55f );
+    float3 baseDiffuse = lerp( diffuseColor, frostedColor, vegCoolMask * 0.62f );
+
+    // Upward terrain/roofs plus upper clusters and leafy tips of bushes and grass tufts catch snow organically.
+    float slopeUp = smoothstep( 0.16f, 0.78f, wsNormal.y );
+    float tipMask = lerp( 0.36f, 1.0f, smoothstep( 0.06f, 0.40f, luma ) );
+    float leafSnowCatch = foliageFactor * smoothstep( -0.15f, 0.65f, wsNormal.y ) * tipMask;
+    float surfaceUpward = max( slopeUp, leafSnowCatch * 0.92f );
+    if ( surfaceUpward <= 0.001f )
+        return baseDiffuse;
+
+    // 3D world-space wind-drift & micro-grain breakup so stairs, hills and cobbles vary naturally.
+    float2 driftCoord = wsPosition.xz + float2( wsPosition.y * 0.45f, -wsPosition.y * 0.35f );
+    float macroNoise = PLS_SnowValueNoise( driftCoord * 0.0020f );
+    float midNoise   = PLS_SnowValueNoise( driftCoord * 0.0110f + 17.3f );
+    float microGrain = PLS_SnowValueNoise( wsPosition.xz * 0.0520f + 41.7f );
+    float driftPattern = macroNoise * 0.52f + midNoise * 0.32f + microGrain * 0.16f;
+
+    // Preserve cobblestone seams, bark cracks and grass tufts underneath thin/medium snow.
+    float surfaceRelief = saturate( luma * 1.45f );
+    float creviceBias = (1.0f - surfaceRelief) * 0.14f;
+    float vegSettlingBias = max( foliageFactor * 0.09f, grassGreenness * saturate( wsNormal.y ) * 0.11f );
+    float snowOrder = surfaceUpward * 0.56f + driftPattern * 0.33f + creviceBias + vegSettlingBias;
+    float threshold = lerp( 1.02f, 0.13f, snowWeight );
+
+    float rawCover = smoothstep( threshold - 0.17f, threshold + 0.17f, snowOrder )
+                   * smoothstep( 0.0f, 0.10f, snowWeight )
+                   * saturate( surfaceUpward * 1.55f );
+
+    // Let raised cobble caps & grass tips subtly break through until deep blanket builds up.
+    float reliefRetention = lerp( 0.80f, 0.94f, snowWeight ) * lerp( 0.88f, 1.0f, surfaceRelief * (1.0f - snowWeight * 0.65f) );
+    float snowCover = saturate( rawCover * reliefRetention ) * skyExposure;
+
+    // Subtle damp fringe right before snow grains stick solidly on stone and soil.
+    float fringe = saturate( snowCover * (1.0f - snowCover) * 4.0f ) * (1.0f - foliageFactor * 0.5f);
+    baseDiffuse *= (1.0f - fringe * 0.14f);
+
+    // Subtle snow-grain relief shading + cool blue-white powder albedo.
+    float grainShade = lerp( 0.91f, 1.04f, midNoise * 0.45f + microGrain * 0.55f );
+    float reliefTint = lerp( 0.92f, 1.0f, lerp( surfaceRelief, 1.0f, snowCover ) );
+    float3 snowAlbedo = float3( 0.76f, 0.81f, 0.89f ) * grainShade * reliefTint;
+    outSnowCover = snowCover;
+    return lerp( baseDiffuse, snowAlbedo, snowCover );
+}
+
+float3 PLS_ApplySnowSparkle(
+    float3 litPixel,
+    float3 wsPosition,
+    float viewDistance,
+    float3 V,
+    float3 normalVS,
+    float snowCover,
+    float directLightVisibility,
+    float3 lightColor )
+{
+    if ( snowCover <= 0.25f || directLightVisibility <= 0.02f )
+        return litPixel;
+
+    // Fine crystalline glints on nearby sunlit snow grains, fading smoothly with distance to prevent aliasing.
+    float distFade = 1.0f - smoothstep( 450.0f, 1400.0f, viewDistance );
+    float cellHash = PLS_SnowHash21( floor( wsPosition.xz * 0.42f + wsPosition.y * 0.22f ) );
+    float glintThreshold = smoothstep( 0.984f, 0.999f, cellHash );
+    float viewFacing = pow( saturate( dot( normalVS, V ) ), 0.6f );
+    float glint = glintThreshold * smoothstep( 0.25f, 0.75f, snowCover ) * directLightVisibility * viewFacing * distFade;
+    return litPixel + lightColor * (glint * 0.26f);
+}
+
+float3 PLS_ApplySurfaceFootprints(
+    Texture2D footprintTrackMap,
+    SamplerState linearSampler,
+    float3 trackOriginAndSize,
+    float trackEnabled,
+    float3 wsPosition,
+    float3 wsNormal,
+    float3 currentAlbedo,
+    float3 preSnowDiffuse,
+    float snowCover,
+    float softSurfaceType,
+    float npcMaterial,
+    out float outFootprintShadow )
+{
+    outFootprintShadow = 1.0f;
+    if ( trackEnabled < 0.5f || npcMaterial > 0.5f || wsNormal.y < 0.45f )
+        return currentAlbedo;
+
+    float dynamicMask = smoothstep( 0.08f, 0.40f, snowCover );
+    float staticSnowMask = softSurfaceType > 1.5f ? 1.0f : 0.0f;
+    float sandMask = (softSurfaceType > 0.5f && softSurfaceType < 1.5f) ? 1.0f : 0.0f;
+    float anyTrackSurface = max( dynamicMask, max( staticSnowMask, sandMask ) );
+    if ( anyTrackSurface <= 0.001f )
+        return currentAlbedo;
+
+    float2 trackUV = (wsPosition.xz - trackOriginAndSize.xy) / max( trackOriginAndSize.z, 1.0f );
+    float edgeDist = min( min( trackUV.x, 1.0f - trackUV.x ), min( trackUV.y, 1.0f - trackUV.y ) );
+    float edgeFade = smoothstep( 0.01f, 0.05f, edgeDist );
+    if ( edgeFade <= 0.001f )
+        return currentAlbedo;
+
+    float2 trackRG = footprintTrackMap.SampleLevel( linearSampler, saturate( trackUV ), 0 ).rg;
+    int2 trackPixel = clamp( int2( trackUV * 512.0f ), int2( 0, 0 ), int2( 511, 511 ) );
+    float encodedY = footprintTrackMap.Load( int3( trackPixel, 0 ) ).b;
+    if ( encodedY < 50.0f )
+        return currentAlbedo;
+
+    float stampY = (encodedY - 2000.0f) * 100.0f;
+    float heightMatch = 1.0f - smoothstep( 38.0f, 95.0f, abs( wsPosition.y - stampY ) );
+    float slopeMask = smoothstep( 0.45f, 0.78f, wsNormal.y );
+
+    float footprintDepth = saturate( trackRG.r ) * heightMatch * slopeMask * edgeFade * anyTrackSurface;
+    float footprintRim = saturate( trackRG.g ) * heightMatch * slopeMask * edgeFade * anyTrackSurface;
+    if ( footprintDepth <= 0.002f && footprintRim <= 0.002f )
+        return currentAlbedo;
+
+    outFootprintShadow = lerp( 1.0f, 0.58f, footprintDepth );
+
+    // Dynamic snow: expose compressed darker ground + cool shaded snow trough + pushed rim.
+    float3 dynAlbedo = lerp( currentAlbedo, preSnowDiffuse * float3( 0.78f, 0.82f, 0.88f ), footprintDepth * 0.68f );
+    dynAlbedo *= lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.66f, 0.72f, 0.82f ), footprintDepth );
+    dynAlbedo += float3( 0.05f, 0.06f, 0.08f ) * footprintRim * (1.0f - footprintDepth);
+
+    // Static snow texture: cool compressed trough + slight light rim.
+    float3 staticSnowAlbedo = currentAlbedo * lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.56f, 0.62f, 0.74f ), footprintDepth );
+    staticSnowAlbedo += float3( 0.05f, 0.06f, 0.08f ) * footprintRim * (1.0f - footprintDepth);
+
+    // Sand texture: warmer, dampened darker trough + subtle sand ridge.
+    float3 sandAlbedo = currentAlbedo * lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.62f, 0.58f, 0.51f ), footprintDepth * 0.88f );
+    sandAlbedo *= (1.0f + footprintRim * 0.07f * (1.0f - footprintDepth));
+
+    float snowBlend = saturate( max( dynamicMask, staticSnowMask ) );
+    float sandWeight = sandMask * (1.0f - snowBlend);
+    float3 result = currentAlbedo;
+    result = lerp( result, sandAlbedo, sandWeight );
+    result = lerp( result, lerp( staticSnowAlbedo, dynAlbedo, dynamicMask ), snowBlend );
+    return result;
+}
+
+void PLS_ApplyWetPointLightSurface(
+    Texture2D rainShadowmap,
+    SamplerComparisonState compSampler,
+    matrix rainViewProj,
+    float3 wsPosition,
+    float3 wsNormal,
+    float vertLighting,
+    float sceneWetness,
+    float ssrStrength,
+    float snowCover,
+    float twoSidedBacklitMaterial,
+    float npcMaterial,
+    inout float3 diffuseColor,
+    inout float specIntensity,
+    inout float specPower )
+{
+    float wetInput = saturate( sceneWetness ) * saturate( ssrStrength ) * saturate( 1.0f - snowCover );
+    if ( wetInput <= 0.002f || npcMaterial > 0.5f || twoSidedBacklitMaterial > 0.5f || wsNormal.y < 0.25f )
+        return;
+
+    float skyExposure = PLS_SampleRainSkyExposure( rainShadowmap, compSampler, rainViewProj, wsPosition, vertLighting );
+    float upward = smoothstep( 0.25f, 0.85f, wsNormal.y );
+    float wetFactor = wetInput * skyExposure * upward;
+    if ( wetFactor <= 0.002f )
+        return;
+
+    // Porous darkening and sharper wet-film sheen for torches/campfires on rain-soaked ground.
+    diffuseColor *= lerp( 1.0f, 0.62f, wetFactor );
+    specIntensity = lerp( specIntensity, max( specIntensity, 0.42f ), wetFactor );
+    specPower = lerp( specPower, 96.0f, wetFactor );
+}
+
+void PLS_PrepareDeferredPointLightSurface(
+    Texture2D rainShadowmap,
+    SamplerComparisonState compSampler,
+    matrix rainViewProj,
+    Texture2D footprintTrackMap,
+    SamplerState linearSampler,
+    float3 footprintOriginAndSize,
+    float footprintEnabled,
+    float snowAccumulation,
+    float sceneWetness,
+    float3 wsPosition,
+    float3 wsNormal,
+    float vertLighting,
+    float vegetationMask,
+    float twoSidedBacklitMaterial,
+    float npcMaterial,
+    float gb3Z,
+    inout float3 diffuseColor,
+    inout float specIntensity,
+    inout float specPower,
+    out float outFootprintShadow )
+{
+    outFootprintShadow = 1.0f;
+    float softSurfaceType = gb3Z < -2.5f ? 2.0f : (gb3Z < -0.5f ? 1.0f : 0.0f);
+    float ssrStrength = gb3Z < -2.5f ? saturate( -gb3Z - 3.0f )
+        : (gb3Z < -0.5f ? saturate( -gb3Z - 1.0f ) : saturate( gb3Z ));
+
+    float3 preSnowDiffuse = diffuseColor;
+    float snowCover = 0.0f;
+    diffuseColor = PLS_ApplyWinterSnowCover(
+        rainShadowmap, compSampler, rainViewProj,
+        wsPosition, wsNormal, preSnowDiffuse, snowAccumulation,
+        vertLighting, vegetationMask, twoSidedBacklitMaterial, npcMaterial, snowCover );
+    diffuseColor = PLS_ApplySurfaceFootprints(
+        footprintTrackMap, linearSampler,
+        footprintOriginAndSize, footprintEnabled,
+        wsPosition, wsNormal, diffuseColor, preSnowDiffuse,
+        snowCover, softSurfaceType, npcMaterial, outFootprintShadow );
+    specIntensity = lerp( specIntensity, 0.22f, snowCover );
+    specPower = lerp( specPower, 28.0f, snowCover );
+
+    PLS_ApplyWetPointLightSurface(
+        rainShadowmap, compSampler, rainViewProj,
+        wsPosition, wsNormal, vertLighting, sceneWetness,
+        ssrStrength, snowCover, max( twoSidedBacklitMaterial, vegetationMask ), npcMaterial,
+        diffuseColor, specIntensity, specPower );
+}
+
 float PLS_ComputePointLightNdl(
     float3 lightDirVS,
     float3 normalVS,

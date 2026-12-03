@@ -127,4 +127,9 @@ protected:
     /** Atmospheric variables */
     AtmosphereConstantBuffer AtmosphereCB;
     AtmosphereSettings Atmosphere;
+
+    float PrevCloudMasterTime = -1.0f;
+    int CloudDayCounter = 0;
+    float SmoothedCloudOvercast = 0.0f;
+    bool CloudOvercastInitialized = false;
 };

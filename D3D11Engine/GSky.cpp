@@ -296,27 +296,107 @@ XRESULT GSky::RenderSky() {
         liquidRainWeight = 0.0f;
     }
     liquidRainWeight = std::clamp( liquidRainWeight, 0.0f, 1.0f );
+    float snowWeight = rainEnabled ? Engine::GAPI->GetSnowFXWeight() : 0.0f;
+    if ( !std::isfinite( snowWeight ) ) {
+        snowWeight = 0.0f;
+    }
+    snowWeight = std::clamp( snowWeight, 0.0f, 1.0f );
+    const bool isIndoorWorld = Engine::GAPI->GetLoadedWorldInfo()
+        && Engine::GAPI->GetLoadedWorldInfo()->BspTree
+        && Engine::GAPI->GetLoadedWorldInfo()->BspTree->GetBspTreeMode() == zBSP_MODE_INDOOR;
+    float snowAccumulation = (rainEnabled && !isIndoorWorld) ? Engine::GAPI->GetSnowAccumulation() : 0.0f;
+    if ( !std::isfinite( snowAccumulation ) ) {
+        snowAccumulation = 0.0f;
+    }
+    snowAccumulation = std::clamp( snowAccumulation, 0.0f, 1.0f );
 
     XMFLOAT3 LightDir = {};
     XMFLOAT3 MoonDir = {};
     float masterTime = -1.0f;
 
+    oCGame* activeGame = oCGame::GetGame();
+    zCWorld* activeWorld = activeGame ? activeGame->_zCSession_world : nullptr;
+    zCSkyController_Outdoor* activeSkyController = activeWorld ? activeWorld->GetSkyControllerOutdoor() : nullptr;
+
     if ( Engine::GAPI->GetRendererState().RendererSettings.ReplaceSunDirection ) {
         LightDir = Atmosphere.LightDirection;
         XMStoreFloat3( &MoonDir, XMVectorNegate( XMLoadFloat3( &LightDir ) ) );
+    } else if ( activeSkyController ) {
+        masterTime = activeSkyController->GetMasterTime();
+        LightDir = activeSkyController->GetSunWorldPosition( Atmosphere.SkyTimeScale );
+        MoonDir = activeSkyController->GetMoonWorldPosition( Atmosphere.SkyTimeScale );
+        Atmosphere.LightDirection = LightDir;
     } else {
-        oCGame* game = oCGame::GetGame();
-        zCWorld* world = game ? game->_zCSession_world : nullptr;
-        zCSkyController_Outdoor* sc = world ? world->GetSkyControllerOutdoor() : nullptr;
-        if ( sc ) {
-            masterTime = sc->GetMasterTime();
-            LightDir = sc->GetSunWorldPosition( Atmosphere.SkyTimeScale );
-            MoonDir = sc->GetMoonWorldPosition( Atmosphere.SkyTimeScale );
-            Atmosphere.LightDirection = LightDir;
-        } else {
-            LightDir = Atmosphere.LightDirection;
-            XMStoreFloat3( &MoonDir, XMVectorNegate( XMLoadFloat3( &LightDir ) ) );
+        LightDir = Atmosphere.LightDirection;
+        XMStoreFloat3( &MoonDir, XMVectorNegate( XMLoadFloat3( &LightDir ) ) );
+    }
+
+    float cloudOvercastWeight = 0.0f;
+    if ( rainEnabled && !isIndoorWorld && activeSkyController ) {
+        const float skyTime = activeSkyController->GetMasterTime();
+        if ( PrevCloudMasterTime >= 0.0f && (PrevCloudMasterTime - skyTime) > 0.90f ) {
+            ++CloudDayCounter;
         }
+        PrevCloudMasterTime = skyTime;
+
+        auto dayCloudSeed = []( int day ) -> float {
+            uint32_t h = static_cast<uint32_t>(day) * 747796405u + 2891336453u;
+            h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+            h ^= (h >> 22u);
+            const float u = static_cast<float>(h & 0x00ffffffu) / 16777216.0f;
+            if ( u < 0.42f ) {
+                return 0.0f;
+            }
+            const float t = (u - 0.42f) / 0.58f;
+            return t * t * 0.34f;
+        };
+
+        auto smooth01 = []( float edge0, float edge1, float x ) -> float {
+            const float t = std::clamp( (x - edge0) / (edge1 - edge0), 0.0f, 1.0f );
+            return t * t * (3.0f - 2.0f * t);
+        };
+
+        const float dailyAmbientClouds = std::lerp(
+            dayCloudSeed( CloudDayCounter ),
+            dayCloudSeed( CloudDayCounter + 1 ),
+            smooth01( 0.30f, 0.70f, skyTime ) );
+
+        float preRainRamp = 0.0f;
+#if !defined(BUILD_SPACER)
+        const float startRain = activeSkyController->GetTimeStartRain();
+        const float stopRain = activeSkyController->GetTimeStopRain();
+        if ( stopRain > startRain && stopRain <= 1.05f ) {
+            constexpr float leadDays = 0.0625f;   // ~1.5 in-game hours before precipitation
+            constexpr float tailDays = 0.0420f;   // ~1.0 in-game hour after precipitation
+            const float startDist = fmodf( startRain - skyTime + 1.0f, 1.0f );
+            const float stopDist = fmodf( skyTime - stopRain + 1.0f, 1.0f );
+            if ( skyTime >= startRain && skyTime <= stopRain ) {
+                preRainRamp = 0.62f;
+            } else if ( startDist <= leadDays ) {
+                preRainRamp = 0.62f * smooth01( 0.0f, leadDays, leadDays - startDist );
+            } else if ( stopDist <= tailDays ) {
+                preRainRamp = 0.62f * (1.0f - smooth01( 0.0f, tailDays, stopDist ));
+            }
+        }
+#endif
+
+        const float targetOvercast = std::clamp(
+            (std::max)( dailyAmbientClouds, (std::max)( preRainRamp, atmosphericRainWeight ) ),
+            0.0f, 1.0f );
+        if ( !CloudOvercastInitialized ) {
+            SmoothedCloudOvercast = targetOvercast;
+            CloudOvercastInitialized = true;
+        } else {
+            const float dt = Engine::GAPI->IsGamePaused()
+                ? 0.0f
+                : std::clamp( Engine::GAPI->GetDeltaTime(), 0.0f, 0.25f );
+            const float alpha = 1.0f - std::exp( -dt / 2.5f );
+            SmoothedCloudOvercast += (targetOvercast - SmoothedCloudOvercast) * alpha;
+        }
+        cloudOvercastWeight = std::clamp( SmoothedCloudOvercast, 0.0f, 1.0f );
+    } else {
+        SmoothedCloudOvercast = 0.0f;
+        CloudOvercastInitialized = false;
     }
     XMStoreFloat3( &LightDir, XMVector3Normalize( XMLoadFloat3( &LightDir ) ) );
     if ( XMVectorGetX( XMVector3LengthSq( XMLoadFloat3( &MoonDir ) ) ) < 0.001f ) {
@@ -482,10 +562,14 @@ XRESULT GSky::RenderSky() {
     AtmosphereCB.AC_ParticleLightingStrength = rendererSettings.ParticleLightingStrength * 1.5f;
     AtmosphereCB.AC_Pad3 = 0.0f;
     AtmosphereCB.AC_NightFogEnabled = atmosphericNight ? 1.0f : 0.0f;
-    AtmosphereCB.AC_Pad5 = XMFLOAT3( 0.0f, 0.0f, 0.0f );
-    AtmosphereCB.AC_Pad6 = 0.0f;
-    AtmosphereCB.AC_Pad7 = XMFLOAT3( 0.0f, 0.0f, 0.0f );
-    AtmosphereCB.AC_Pad8 = 0.0f;
+    float3 footprintOriginAndSize( 0.0f, 0.0f, 1.0f );
+    float footprintEnabled = 0.0f;
+    Engine::GraphicsEngine->GetFootprintTrackParams( footprintOriginAndSize, footprintEnabled );
+
+    AtmosphereCB.AC_Pad5 = XMFLOAT3( cloudOvercastWeight, 0.0f, 0.0f );
+    AtmosphereCB.AC_Pad6 = snowWeight;
+    AtmosphereCB.AC_Pad7 = footprintOriginAndSize;
+    AtmosphereCB.AC_Pad8 = footprintEnabled;
     AtmosphereCB.AC_Pad9 = XMFLOAT3( 0.0f, 0.0f, 0.0f );
     AtmosphereCB.AC_Pad10 = 0.0f;
     // The sky is written directly into the active scene target. Enable the
@@ -493,7 +577,7 @@ XRESULT GSky::RenderSky() {
     // full-precision rendering stays bit-identical to the non-compressed path.
     AtmosphereCB.AC_AtmosphereDitherEnabled = rendererSettings.CompressBackBuffer ? 1.0f : 0.0f;
     AtmosphereCB.AC_Pad12 = liquidRainWeight;
-    AtmosphereCB.AC_Pad13 = 0.0f;
+    AtmosphereCB.AC_Pad13 = snowAccumulation;
     AtmosphereCB.AC_DayRainAtmosphereStrength = rendererSettings.DayRainAtmosphereStrength;
     AtmosphereCB.AC_LowCloudDayColor = rendererSettings.DynamicCloudDayColor;
     AtmosphereCB.AC_LowCloudDensity = rendererSettings.DynamicCloudDensity;

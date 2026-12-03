@@ -244,6 +244,14 @@ XRESULT D3D11ShaderManager::Init() {
 
 
     Shaders.push_back( ShaderInfo::make<VShaderID::VS_PFX>( "VS_PFX.hlsl" ) );
+    Shaders.push_back( ShaderInfo::make<VShaderID::VS_FootprintScroll>( "PS_PFX_Footprint.hlsl" )
+        .with_entrypoint( "VSMainScroll" ) );
+    Shaders.push_back( ShaderInfo::make<VShaderID::VS_FootprintStamp>( "PS_PFX_Footprint.hlsl" )
+        .with_entrypoint( "VSMainStamp" ) );
+    Shaders.push_back( ShaderInfo::make<PShaderID::PS_FootprintScroll>( "PS_PFX_Footprint.hlsl" )
+        .with_entrypoint( "PSMainScroll" ) );
+    Shaders.push_back( ShaderInfo::make<PShaderID::PS_FootprintStamp>( "PS_PFX_Footprint.hlsl" )
+        .with_entrypoint( "PSMainStamp" ) );
 
     Shaders.push_back( ShaderInfo::make<VShaderID::VS_CinemaScope>( "VS_CinemaScope.hlsl" )  );
 
@@ -333,6 +341,16 @@ XRESULT D3D11ShaderManager::Init() {
         list.push_back( {"PCF_FILTER_TAPS_NEAR",  "16"} );
         list.push_back( {"PCF_FILTER_TAPS_FAR",   "4"} );
     };
+
+    Shaders.push_back( ShaderInfo::make<PShaderID::PS_Simple_Window>( "PS_Simple.hlsl" )
+        .with_macros( shadowMacroBuilder )
+        .with_macros( {
+            { "USE_FFDATA", "1" },
+            { "WINDOW_GLASS", "1" },
+            { "WINDOW_POINT_LIGHTS", !FeatureLevel10Compatibility ? "1" : "0" },
+            { "TILE_SIZE", TO_LITERAL( TILE_SIZE ) },
+        } )
+        .with_category( ShaderCategory::LightsAndShadows ) );
 
     Shaders.push_back( ShaderInfo::make<PShaderID::PS_DS_AtmosphericScattering>( "PS_DS_AtmosphericScattering.hlsl" )
         .with_macros( [](std::vector<D3D_SHADER_MACRO>& list) {

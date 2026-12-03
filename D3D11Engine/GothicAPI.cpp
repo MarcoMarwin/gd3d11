@@ -1,5 +1,7 @@
 #include <Windows.h>
 #include <algorithm>
+#include <cctype>
+#include <initializer_list>
 #include <string>
 #include <sstream>
 #include "pch.h"
@@ -82,6 +84,17 @@ constexpr float PUDDLE_BUILD_DAYS = 0.5f / 24.0f;
 constexpr float PUDDLE_WETNESS_HOLD_DAYS = 1.0f / 24.0f;
 constexpr float PUDDLE_WETNESS_FADE_DAYS = 1.0f / 24.0f;
 constexpr float PUDDLE_ACTIVE_RAIN_THRESHOLD = 0.01f;
+
+// Winter precipitation crossfade and snow cover timing.
+// Snow cover buildup and melt use the same ingame-day clock as rain puddles,
+// staying slightly longer after snowfall ends and melting faster in warm rain.
+constexpr float SNOW_CROSSFADE_SECONDS = 5.0f;
+constexpr float SNOW_PRECIP_RISE_SECONDS = 1.5f;
+constexpr float SNOW_PRECIP_FALL_SECONDS = 3.0f;
+constexpr float SNOW_ACTIVE_THRESHOLD = 0.02f;
+constexpr float SNOW_BUILD_DAYS = 0.40f / 24.0f;
+constexpr float SNOW_HOLD_DAYS = 1.25f / 24.0f;
+constexpr float SNOW_MELT_DAYS = 1.50f / 24.0f;
 
 // Draw ghost from back to front of our camera
 auto CompareGhostDistance = []( const TransparencyVobInfo& a, const TransparencyVobInfo& b ) -> bool { return a.distance < b.distance; };
@@ -787,6 +800,48 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
         return value;
     }
 
+    float DetectSoftSurfaceFromTextureName( std::string name ) {
+        name = ToLowerMaterialName( std::move( name ) );
+        if ( name.empty() ) {
+            return 0.0f;
+        }
+        if ( name.find( "water" ) != std::string::npos
+            || name.find( "wasser" ) != std::string::npos
+            || name.find( "wood" ) != std::string::npos
+            || name.find( "holz" ) != std::string::npos
+            || name.find( "roof" ) != std::string::npos
+            || name.find( "dach" ) != std::string::npos
+            || name.find( "wall" ) != std::string::npos
+            || name.find( "wand" ) != std::string::npos
+            || name.find( "stone" ) != std::string::npos
+            || name.find( "rock" ) != std::string::npos
+            || name.find( "metal" ) != std::string::npos
+            || name.find( "bark" ) != std::string::npos
+            || name.find( "window" ) != std::string::npos
+            || name.find( "body" ) != std::string::npos
+            || name.find( "armor" ) != std::string::npos
+            || name.find( "head" ) != std::string::npos
+            || name.find( "skin" ) != std::string::npos ) {
+            return 0.0f;
+        }
+        if ( name.find( "snow" ) != std::string::npos
+            || name.find( "schnee" ) != std::string::npos
+            || name.find( "glacier" ) != std::string::npos
+            || name.find( "eisfeld" ) != std::string::npos ) {
+            return 2.0f;
+        }
+        if ( name.find( "sand" ) != std::string::npos
+            || name.find( "strand" ) != std::string::npos
+            || name.find( "beach" ) != std::string::npos
+            || name.find( "dune" ) != std::string::npos
+            || name.find( "duene" ) != std::string::npos
+            || name.find( "desert" ) != std::string::npos
+            || name.find( "wueste" ) != std::string::npos ) {
+            return 1.0f;
+        }
+        return 0.0f;
+    }
+
     void ApplyMaterialCompatibility( MaterialInfo::Buffer& buffer ) {
         MaterialInfo defaults;
         buffer.SpecularIntensity = ClampMaterialScalar( buffer.SpecularIntensity, defaults.buffer.SpecularIntensity, 0.0f, 1.0f );
@@ -796,7 +851,11 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
         buffer.WetGroundSSRStrength = ClampMaterialScalar( buffer.WetGroundSSRStrength, defaults.buffer.WetGroundSSRStrength, 0.0f, 1.0f );
         buffer.Padding0 = 0.0f;
         buffer.Padding1 = 0.0f;
-        buffer.Padding2 = 0.0f;
+        if ( !std::isfinite( buffer.Padding2 ) || buffer.Padding2 < -0.5f ) {
+            buffer.Padding2 = (buffer.Padding2 < -0.5f && std::isfinite( buffer.Padding2 )) ? -1.0f : 0.0f;
+        } else {
+            buffer.Padding2 = std::clamp( buffer.Padding2, 0.0f, 2.0f );
+        }
         buffer.Color = float4( 1, 1, 1, 1 );
     }
 
@@ -881,6 +940,33 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
         ReadJsonFloat( value, "displacementFactor", "DisplacementFactor", buffer.DisplacementFactor );
         ReadJsonFloat( value, "wetGroundSSRStrength", "WetGroundSSRStrength", buffer.WetGroundSSRStrength );
 
+        auto readFootprintMember = [&]( const char* keyName ) {
+            if ( !value.HasMember( keyName ) ) {
+                return false;
+            }
+            const auto& member = value[keyName];
+            if ( member.IsNumber() ) {
+                const float v = member.GetFloat();
+                buffer.Padding2 = (v <= 0.0f) ? -1.0f : (v > 1.5f ? 2.0f : 1.0f);
+                return true;
+            }
+            if ( member.IsString() ) {
+                const std::string s = ToLowerMaterialName( std::string( member.GetString(), member.GetStringLength() ) );
+                if ( s == "snow" || s == "schnee" ) {
+                    buffer.Padding2 = 2.0f;
+                } else if ( s == "sand" ) {
+                    buffer.Padding2 = 1.0f;
+                } else if ( s == "none" || s == "hard" || s == "off" ) {
+                    buffer.Padding2 = -1.0f;
+                }
+                return true;
+            }
+            return false;
+        };
+        if ( !readFootprintMember( "footprintSurface" ) ) {
+            readFootprintMember( "FootprintSurface" );
+        }
+
         const rapidjson::Value* colorValue = nullptr;
         if ( value.HasMember( "color" ) ) {
             colorValue = &value["color"];
@@ -954,9 +1040,17 @@ void MaterialInfo::LoadFromFile( const std::string_view name ) {
         auto it = Engine::GAPI->MaterialDatabase.find( ToLowerMaterialName( std::string( name ) ) );
         if ( it != Engine::GAPI->MaterialDatabase.end() ) {
             buffer = it->second;
+            // Respect explicit footprintSurface from materials.json. Only the automatic
+            // texture-name fallback avoids surfaces that can form puddles.
+            if ( buffer.Padding2 == 0.0f && buffer.WetGroundSSRStrength <= 0.001f ) {
+                buffer.Padding2 = DetectSoftSurfaceFromTextureName( std::string( name ) );
+            }
             return;
         }
     }
+    buffer.Padding2 = buffer.WetGroundSSRStrength > 0.001f
+        ? 0.0f
+        : DetectSoftSurfaceFromTextureName( std::string( name ) );
 }
 
 void GothicAPI::LoadMaterialDatabase() {
@@ -1384,6 +1478,7 @@ void GothicAPI::OnWorldUpdate() {
     RendererState.RendererInfo.Reset();
     RendererState.RendererInfo.FPS = GetFramesPerSecond();
     RendererState.GraphicsState.FF_Time = GetTimeSeconds();
+    UpdatePrecipitationState();
 
     if ( zCCamera* camera = zCCamera::GetCamera() ) {
         RendererState.RendererInfo.FarPlane = camera->GetFarPlane();
@@ -1954,6 +2049,19 @@ void GothicAPI::OnWorldLoaded() {
 
 SceneWetness = GetLiquidRainFXWeight();
 PuddleAccumulation = 0.0f;
+PrecipitationStateInitialized = false;
+SmoothedPrecipitationWeight = 0.0f;
+SnowWeatherBlend = 0.0f;
+LiquidRainFXWeight = 0.0f;
+SnowFXWeight = 0.0f;
+SnowAccumulation = 0.0f;
+SnowMeltDelayElapsed = 0.0f;
+SnowThawingActive = false;
+FootprintActors.clear();
+PendingFootprintStamps.clear();
+FootprintUpdateSerial = 0;
+FootprintLastFrame = ~DWORD( 0 );
+FootprintResetPending = true;
 s_puddleClockInitialized = false;
 s_puddleWetnessReleasing = false;
 s_puddleLastMasterTime = 0.0f;
@@ -7382,6 +7490,34 @@ void GothicAPI::ConfigureAllPointlightShadowSources() {
 
 }
 
+namespace {
+    bool IsValidWorldBBox( const zTBBox3D& box ) {
+        return std::isfinite( box.Min.x ) && std::isfinite( box.Min.y ) && std::isfinite( box.Min.z )
+            && std::isfinite( box.Max.x ) && std::isfinite( box.Max.y ) && std::isfinite( box.Max.z )
+            && box.Min.x <= box.Max.x && box.Min.y <= box.Max.y && box.Min.z <= box.Max.z
+            && (box.Max.x - box.Min.x) < 1.0e7f
+            && (box.Max.y - box.Min.y) < 1.0e7f
+            && (box.Max.z - box.Min.z) < 1.0e7f;
+    }
+
+    void ExpandBBoxWith( zTBBox3D& dst, bool& hasBounds, const zTBBox3D& src ) {
+        if ( !IsValidWorldBBox( src ) ) {
+            return;
+        }
+        if ( !hasBounds ) {
+            dst = src;
+            hasBounds = true;
+            return;
+        }
+        dst.Min.x = std::min( dst.Min.x, src.Min.x );
+        dst.Min.y = std::min( dst.Min.y, src.Min.y );
+        dst.Min.z = std::min( dst.Min.z, src.Min.z );
+        dst.Max.x = std::max( dst.Max.x, src.Max.x );
+        dst.Max.y = std::max( dst.Max.y, src.Max.y );
+        dst.Max.z = std::max( dst.Max.z, src.Max.z );
+    }
+}
+
 /** Helper function for going through the bsp-tree */
 void GothicAPI::BuildBspVobMapCacheHelper( zCBspBase* base ) {
     if ( !base )
@@ -7466,6 +7602,39 @@ void GothicAPI::BuildBspVobMapCacheHelper( zCBspBase* base ) {
         }
 
         bvi.NumStaticLights = leaf->LightVobList.NumInArray;
+
+        zTBBox3D expanded = base->BBox3D;
+        bool hasBounds = false;
+        ExpandBBoxWith( expanded, hasBounds, base->BBox3D );
+        auto expandFromVobList = [&]( const std::vector<VobInfo*>& list ) {
+            for ( const VobInfo* v : list ) {
+                if ( v && v->Vob ) {
+                    ExpandBBoxWith( expanded, hasBounds, v->Vob->GetBBox() );
+                }
+            }
+        };
+        expandFromVobList( bvi.IndoorVobs );
+        expandFromVobList( bvi.SmallVobs );
+        expandFromVobList( bvi.Vobs );
+        for ( const SkeletalVobInfo* m : bvi.Mobs ) {
+            if ( m && m->Vob ) {
+                ExpandBBoxWith( expanded, hasBounds, m->Vob->GetBBox() );
+            }
+        }
+        for ( int i = 0; i < leaf->LightVobList.NumInArray; i++ ) {
+            zCVobLight* light = leaf->LightVobList.Array[i];
+            if ( !light )
+                continue;
+            const float range = light->GetLightRange();
+            if ( !std::isfinite( range ) || range <= 0.0f )
+                continue;
+            const XMFLOAT3 pos = light->GetPositionWorld();
+            zTBBox3D lightBox;
+            lightBox.Min = { pos.x - range, pos.y - range, pos.z - range };
+            lightBox.Max = { pos.x + range, pos.y + range, pos.z + range };
+            ExpandBBoxWith( expanded, hasBounds, lightBox );
+        }
+        bvi.ExpandedBBox = hasBounds ? expanded : base->BBox3D;
     } else {
         zCBspNode* node = static_cast<zCBspNode*>(base);
 
@@ -7477,6 +7646,17 @@ void GothicAPI::BuildBspVobMapCacheHelper( zCBspBase* base ) {
         // Save front and back to this
         bvi.Front = &BspLeafVobLists[node->Front];
         bvi.Back = &BspLeafVobLists[node->Back];
+
+        zTBBox3D expanded = base->BBox3D;
+        bool hasBounds = false;
+        ExpandBBoxWith( expanded, hasBounds, base->BBox3D );
+        if ( node->Front && bvi.Front && bvi.Front->OriginalNode ) {
+            ExpandBBoxWith( expanded, hasBounds, bvi.Front->ExpandedBBox );
+        }
+        if ( node->Back && bvi.Back && bvi.Back->OriginalNode ) {
+            ExpandBBoxWith( expanded, hasBounds, bvi.Back->ExpandedBBox );
+        }
+        bvi.ExpandedBBox = hasBounds ? expanded : base->BBox3D;
     }
 }
 
@@ -7494,7 +7674,7 @@ void BspLeafLinearCache::Build( BspInfo* root ) {
             continue;
 
         if ( base->OriginalNode->IsLeaf() ) {
-            const zTBBox3D& bb = base->OriginalNode->BBox3D;
+            const zTBBox3D& bb = base->ExpandedBBox;
             MinX.push_back( bb.Min.x );
             MinY.push_back( bb.Min.y );
             MinZ.push_back( bb.Min.z );
@@ -8166,6 +8346,337 @@ void GothicAPI::UpdateWaterDisplacement() {
         }
     }
 
+}
+
+void GothicAPI::UpdateFootprints() {
+    if ( IsGamePaused() || !LoadedWorldInfo || !LoadedWorldInfo->MainWorld ) {
+        return;
+    }
+
+    const DWORD frame = GetTotalTimeDW();
+    if ( frame == FootprintLastFrame ) {
+        return;
+    }
+    FootprintLastFrame = frame;
+
+    ++FootprintUpdateSerial;
+    const XMFLOAT3 cameraPosition = GetCameraPosition();
+    constexpr float MaxActorDistance = 2600.0f;
+    constexpr float MaxActorDistanceSq = MaxActorDistance * MaxActorDistance;
+    constexpr size_t MaxStampsPerFrame = 96;
+
+    const bool isIndoorWorld = LoadedWorldInfo->BspTree
+        && LoadedWorldInfo->BspTree->GetBspTreeMode() == zBSP_MODE_INDOOR;
+    const bool dynamicSnowReady = RendererState.RendererSettings.GetEffectiveRain()
+        && !isIndoorWorld
+        && SnowAccumulation >= 0.14f;
+
+    oCNPC* player = oCGame::GetPlayer();
+    bool playerProcessed = false;
+
+    auto classifyFootprintActor = []( oCNPC* npc, zCVisual* visual, GothicAPI::FootprintActorState& state ) {
+        std::string combinedUpper;
+        auto appendUpper = [&]( const char* raw ) {
+            if ( !raw || !raw[0] ) {
+                return;
+            }
+            if ( !combinedUpper.empty() ) {
+                combinedUpper.push_back( ' ' );
+            }
+            for ( const unsigned char* p = reinterpret_cast<const unsigned char*>(raw); *p; ++p ) {
+                combinedUpper.push_back( static_cast<char>(std::toupper( *p )) );
+            }
+        };
+
+        float modelScaleXZ = 1.0f;
+        if ( visual ) {
+            appendUpper( visual->GetObjectName() );
+            bool isModelVisual = false;
+            for ( int extIdx = 0; extIdx < 4; ++extIdx ) {
+                const char* ext = visual->GetFileExtension( extIdx );
+                if ( !ext || !ext[0] ) {
+                    break;
+                }
+                if ( _stricmp( ext, ".MDS" ) == 0 || _stricmp( ext, ".ASC" ) == 0 ) {
+                    isModelVisual = true;
+                    break;
+                }
+            }
+            if ( isModelVisual ) {
+                zCModel* model = static_cast<zCModel*>(visual);
+                appendUpper( model->GetVisualName() );
+                zSTRING mdsName = model->GetModelName();
+                appendUpper( mdsName.ToChar() );
+                mdsName.Delete();
+
+                XMFLOAT3 scaleVec;
+                XMStoreFloat3( &scaleVec, model->GetModelScaleXM() );
+                if ( std::isfinite( scaleVec.x ) && std::isfinite( scaleVec.z ) && scaleVec.x > 0.1f && scaleVec.z > 0.1f ) {
+                    modelScaleXZ = std::clamp( (scaleVec.x + scaleVec.z) * 0.5f, 0.45f, 2.25f );
+                }
+            }
+        }
+
+        state.CachedVisual = visual;
+        state.CachedVisualKey = combinedUpper;
+        state.StepAccumulated = 0.0f;
+        state.PrintsEnabled = true;
+        state.ProfileType = 0.0f;
+        state.PrintScale = 1.0f;
+        state.LateralSpread = 11.0f;
+        state.StepWalk = 48.0f;
+        state.StepSneak = 38.0f;
+        state.StepSprint = 62.0f;
+        state.StrengthScale = 1.0f;
+
+        auto hasAny = [&]( std::initializer_list<const char*> tokens ) {
+            for ( const char* token : tokens ) {
+                if ( combinedUpper.find( token ) != std::string::npos ) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        if ( hasAny( {
+                 "BLOODFLY", "BLD_BODY",
+                 "HARPY", "HARPIE", "HRP_BODY",
+                 "DEMON", "DEM_BODY",
+                 "SWAMPDRONE", "DRONE",
+                 "MEATBUG", "MBG_BODY",
+                 "WISP", "IRRLICHT", "FIREFLY",
+                 "BAT", "FLEDERMAUS", "RAVEN", "RABE", "CROW", "BIRD", "VOGEL", "SEAGULL", "MOEWE", "EAGLE", "ADLER", "FALCON", "FALKE", "HAWK", "OWL", "EULE", "BEE", "BIENE", "WASP", "WESPE", "FLYING",
+                 "SNAKE", "SERPENT", "SWAMPSHARK", "SHARK" } ) ) {
+            state.PrintsEnabled = false;
+            return;
+        }
+
+        struct FootprintClassSpec {
+            float Profile;
+            float Scale;
+            float Spread;
+            float StepSneak;
+            float StepWalk;
+            float StepSprint;
+            float StrengthScale;
+        };
+        auto applySpec = [&]( const FootprintClassSpec& spec ) {
+            state.ProfileType = spec.Profile;
+            state.PrintScale = spec.Scale * modelScaleXZ;
+            state.LateralSpread = spec.Spread * modelScaleXZ;
+            state.StepSneak = spec.StepSneak * modelScaleXZ;
+            state.StepWalk = spec.StepWalk * modelScaleXZ;
+            state.StepSprint = spec.StepSprint * modelScaleXZ;
+            state.StrengthScale = spec.StrengthScale;
+        };
+
+        // Check compound names (like DRAGONSNAPPER) before broader base tokens (DRAGON).
+        if ( hasAny( { "DRAGONSNAPPER", "SNAPPER", "RAZOR", "BITER" } ) ) {
+            applySpec( { 3.0f, 1.06f, 15.0f, 42.0f, 56.0f, 74.0f, 0.96f } );
+        } else if ( hasAny( { "DRAGON" } ) ) {
+            applySpec( { 2.0f, 2.35f, 42.0f, 88.0f, 110.0f, 132.0f, 1.0f } );
+        } else if ( hasAny( { "TROLL" } ) ) {
+            applySpec( { 2.0f, 2.15f, 34.0f, 76.0f, 96.0f, 114.0f, 1.0f } );
+        } else if ( hasAny( { "GOLEM" } ) ) {
+            applySpec( { 2.0f, 1.75f, 26.0f, 68.0f, 82.0f, 98.0f, 1.0f } );
+        } else if ( hasAny( { "SHADOWBEAST" } ) ) {
+            applySpec( { 1.0f, 1.55f, 24.0f, 58.0f, 76.0f, 98.0f, 1.0f } );
+        } else if ( hasAny( { "SCAVENGER" } ) ) {
+            applySpec( { 3.0f, 0.88f, 12.0f, 36.0f, 46.0f, 60.0f, 0.88f } );
+        } else if ( hasAny( { "GOBBO", "GOBLIN", "GOB_BODY" } ) ) {
+            applySpec( { 3.0f, 0.72f, 9.5f, 30.0f, 38.0f, 50.0f, 0.85f } );
+        } else if ( hasAny( { "LURKER", "WARAN", "ALLIGATOR" } ) ) {
+            applySpec( { 3.0f, 1.00f, 16.0f, 38.0f, 48.0f, 62.0f, 0.92f } );
+        } else if ( hasAny( { "MINECRAWLER", "CRAWLER" } ) ) {
+            applySpec( { 3.0f, 0.84f, 22.0f, 32.0f, 42.0f, 56.0f, 0.85f } );
+        } else if ( hasAny( { "WOLF", "WARG", "HOUND", "DOG", "PANTHER", "PUMA", "SABRETOOTH", "RIPPER" } ) ) {
+            applySpec( { 1.0f, 0.92f, 13.0f, 40.0f, 52.0f, 68.0f, 0.90f } );
+        } else if ( hasAny( { "BOAR", "KEILER" } ) ) {
+            applySpec( { 1.0f, 0.86f, 12.0f, 34.0f, 44.0f, 58.0f, 0.90f } );
+        } else if ( hasAny( { "MOLERAT", "SHEEP" } ) ) {
+            applySpec( { 1.0f, 0.68f, 9.5f, 28.0f, 36.0f, 46.0f, 0.80f } );
+        } else if ( hasAny( { "ORC" } ) ) {
+            applySpec( { 0.0f, 1.24f, 15.0f, 46.0f, 58.0f, 74.0f, 0.98f } );
+        } else {
+            applySpec( { 0.0f, 1.00f, 11.0f, 38.0f, 48.0f, 62.0f, 1.0f } );
+        }
+    };
+
+    auto processFootprintActor = [&]( oCNPC* npc ) {
+        if ( !npc || !npc->GetShowVisual() ) {
+            return;
+        }
+
+        const XMFLOAT3 position = npc->GetPositionWorld();
+        const float camDX = position.x - cameraPosition.x;
+        const float camDZ = position.z - cameraPosition.z;
+        if ( camDX * camDX + camDZ * camDZ > MaxActorDistanceSq ) {
+            auto it = FootprintActors.find( npc );
+            if ( it != FootprintActors.end() ) {
+                it->second.LastSeenUpdate = FootprintUpdateSerial;
+            }
+            return;
+        }
+
+        auto& state = FootprintActors[npc];
+        state.LastSeenUpdate = FootprintUpdateSerial;
+
+        zCVisual* visual = npc->GetVisual();
+        if ( !state.Initialized || state.CachedVisual != visual ) {
+            classifyFootprintActor( npc, visual, state );
+        }
+        if ( !state.PrintsEnabled ) {
+            state.Position = position;
+            state.Initialized = true;
+            return;
+        }
+
+        if ( !state.Initialized ) {
+            state.Position = position;
+            state.StepAccumulated = 0.0f;
+            state.Initialized = true;
+            return;
+        }
+
+        const float moveDX = position.x - state.Position.x;
+        const float moveDZ = position.z - state.Position.z;
+        const float moveDistance = std::sqrt( moveDX * moveDX + moveDZ * moveDZ );
+        state.Position = position;
+
+        // Ignore teleports/world wraps so they do not smear footprints across the map.
+        if ( moveDistance > 300.0f || moveDistance < 0.05f ) {
+            if ( moveDistance > 300.0f ) {
+                state.StepAccumulated = 0.0f;
+            }
+            return;
+        }
+
+        int bodyState = -1;
+#if !defined(BUILD_SPACER)
+        bodyState = npc->GetBodyState() & NPC_BODY_STATE_MASK;
+#endif
+        const bool walkingOnFoot = (bodyState >= NPC_BODY_WALK && bodyState <= NPC_BODY_SPRINT);
+        if ( !walkingOnFoot ) {
+            return;
+        }
+
+        zCPolygon* groundPoly = npc->GetGroundPoly();
+        if ( !groundPoly ) {
+            return;
+        }
+
+        zCMaterial* groundMat = groundPoly->GetMaterial();
+        const int matGroup = groundMat ? groundMat->GetMatGroup() : 0;
+        if ( matGroup == zMAT_GROUP_WATER ) {
+            return;
+        }
+
+        bool isMaterialSoft = (matGroup == zMAT_GROUP_SNOW);
+        if ( groundMat ) {
+            if ( zCTexture* groundTex = groundMat->GetAniTexture() ) {
+                MaterialInfo* mi = GetMaterialInfoFrom( groundTex );
+                if ( mi ) {
+                    if ( mi->buffer.Padding2 < -0.5f ) {
+                        isMaterialSoft = false;
+                    } else if ( mi->buffer.Padding2 > 0.5f ) {
+                        isMaterialSoft = true;
+                    } else if ( mi->buffer.WetGroundSSRStrength > 0.001f ) {
+                        isMaterialSoft = false;
+                    }
+                }
+            }
+        }
+
+        if ( !isMaterialSoft && !dynamicSnowReady ) {
+            return;
+        }
+
+        const zTPlane& plane = groundPoly->GetPolyPlane();
+        auto computePlaneY = [&]( float x, float z, float fallbackY ) {
+            if ( std::abs( plane.Normal.y ) > 0.30f ) {
+                const float planeY = (plane.Distance - plane.Normal.x * x - plane.Normal.z * z) / plane.Normal.y;
+                if ( std::isfinite( planeY ) && std::abs( planeY - position.y ) < 320.0f ) {
+                    return planeY;
+                }
+            }
+            return fallbackY;
+        };
+
+        const float centerGroundY = computePlaneY( position.x, position.z, position.y - 82.0f );
+#if !defined(BUILD_SPACER)
+        const zTBBox3D actorBox = npc->GetBBox();
+        const float actorBottomY = actorBox.Min.y;
+#else
+        const zTBBox3D actorBox = npc->GetBBoxLocal();
+        const float actorBottomY = position.y + actorBox.Min.y;
+#endif
+        if ( actorBox.Max.y > actorBox.Min.y && std::isfinite( actorBottomY )
+            && (actorBottomY - centerGroundY) > 42.0f ) {
+            // Suppress prints while airborne (flying, hovering, jumping, falling), even for unknown mod flyers.
+            state.StepAccumulated = 0.0f;
+            return;
+        }
+
+        state.StepAccumulated += moveDistance;
+        const float stepLength = (bodyState == NPC_BODY_SPRINT)
+            ? state.StepSprint
+            : (bodyState == NPC_BODY_SNEAK ? state.StepSneak : state.StepWalk);
+        if ( state.StepAccumulated < stepLength ) {
+            return;
+        }
+        state.StepAccumulated = std::fmod( state.StepAccumulated, stepLength );
+
+        if ( PendingFootprintStamps.size() >= MaxStampsPerFrame ) {
+            return;
+        }
+
+        const float invDist = 1.0f / moveDistance;
+        const float dirX = moveDX * invDist;
+        const float dirZ = moveDZ * invDist;
+        const float sideSign = state.NextRightFoot ? 1.0f : -1.0f;
+        state.NextRightFoot = !state.NextRightFoot;
+
+        // Place left/right track alternating perpendicular to travel direction using creature stride width.
+        const float footX = position.x - dirZ * sideSign * state.LateralSpread;
+        const float footZ = position.z + dirX * sideSign * state.LateralSpread;
+        const float footY = computePlaneY( footX, footZ, centerGroundY );
+
+        const float dynStrength = dynamicSnowReady
+            ? std::clamp( (SnowAccumulation - 0.12f) / 0.35f, 0.35f, 1.0f )
+            : 0.0f;
+        const float matStrength = isMaterialSoft ? 0.90f : 0.0f;
+
+        FootprintStamp stamp;
+        stamp.Position = XMFLOAT3( footX, footY, footZ );
+        stamp.HeadingRadians = std::atan2( dirX, dirZ );
+        stamp.Scale = state.PrintScale * ((bodyState == NPC_BODY_SPRINT) ? 1.10f : 1.0f);
+        stamp.Strength = (std::max)( dynStrength, matStrength ) * state.StrengthScale;
+        stamp.IsRightFoot = (sideSign > 0.0f) ? 1.0f : 0.0f;
+        stamp.SurfaceY = footY;
+        stamp.ProfileType = state.ProfileType;
+        PendingFootprintStamps.push_back( stamp );
+    };
+
+    for ( SkeletalVobInfo* vobInfo : SkeletalMeshVobs ) {
+        if ( !vobInfo || !vobInfo->Vob || vobInfo->Vob->GetVobType() != zVOB_TYPE_NSC ) {
+            continue;
+        }
+        oCNPC* npc = static_cast<oCNPC*>( vobInfo->Vob );
+        playerProcessed |= (npc == player);
+        processFootprintActor( npc );
+    }
+
+    if ( player && !playerProcessed ) {
+        processFootprintActor( player );
+    }
+
+    for ( auto it = FootprintActors.begin(); it != FootprintActors.end(); ) {
+        if ( it->second.LastSeenUpdate != FootprintUpdateSerial ) {
+            it = FootprintActors.erase( it );
+        } else {
+            ++it;
+        }
+    }
 }
 
 size_t GothicAPI::CollectNearbyNpcInteractionPositions( const XMFLOAT3& center, float maxDistanceWorld, size_t maxCount, float4* outPositions ) {
@@ -9223,6 +9734,13 @@ zCSkyController_Outdoor* GetActiveOutdoorSkyController() {
     return nullptr;
 }
 
+float MoveTowardWeight( float current, float target, float maxDelta ) {
+    if ( current < target ) {
+        return (std::min)( target, current + maxDelta );
+    }
+    return (std::max)( target, current - maxDelta );
+}
+
 float ComputeRainFXWeight( float rendererRainSceneWetness, bool includeSnow ) {
     auto sanitizeWeight = []( float value ) {
         return std::isfinite( value ) ? std::clamp( value, 0.0f, 1.0f ) : 0.0f;
@@ -9245,25 +9763,115 @@ float ComputeRainFXWeight( float rendererRainSceneWetness, bool includeSnow ) {
 
 /** Returns whether Gothic's outdoor sky controller is currently set to snow weather. */
 bool GothicAPI::IsSnowWeather() const {
+    if ( PrecipitationStateInitialized ) {
+        return SnowFXWeight > SNOW_ACTIVE_THRESHOLD || SnowWeatherBlend > 0.5f;
+    }
     zCSkyController_Outdoor* skyController = GetActiveOutdoorSkyController();
     return skyController && skyController->GetWeatherType() == zTWeather::zTWEATHER_SNOW;
 }
 
-/** Returns the current precipitation weight of the rain-fx (including snow). The bigger value of ours and gothics is returned. */
-float GothicAPI::GetRainFXWeight() {
-    return ComputeRainFXWeight( RendererState.RendererSettings.RainSceneWettness, true );
-}
+/** Advances smooth rain/snow crossfade and progressive snow accumulation for the current frame. */
+void GothicAPI::UpdatePrecipitationState() {
+    auto sanitizeWeight = []( float value ) {
+        return std::isfinite( value ) ? std::clamp( value, 0.0f, 1.0f ) : 0.0f;
+    };
 
-/** Returns only liquid rain intensity, ignoring Gothic's snow weather channel. */
-float GothicAPI::GetLiquidRainFXWeight() {
-    return ComputeRainFXWeight( RendererState.RendererSettings.RainSceneWettness, false );
-}
+    if ( !RendererState.RendererSettings.GetEffectiveRain() ) {
+        SmoothedPrecipitationWeight = 0.0f;
+        SnowWeatherBlend = 0.0f;
+        LiquidRainFXWeight = 0.0f;
+        SnowFXWeight = 0.0f;
+        SnowAccumulation = 0.0f;
+        SnowMeltDelayElapsed = 0.0f;
+        SnowThawingActive = false;
+        SceneWetness = 0.0f;
+        PuddleAccumulation = 0.0f;
+        s_puddleWetnessReleasing = false;
+        s_puddleReleaseElapsedDays = 0.0f;
+        return;
+    }
 
-/** Returns the wetness used only by persistent wet-ground and puddle rendering. */
-float GothicAPI::GetSceneWetness() {
-    const float rain = std::clamp( GetLiquidRainFXWeight(), 0.0f, 1.0f );
+    const float rendererRainWeight = sanitizeWeight( RendererState.RendererSettings.RainSceneWettness );
+    zCSkyController_Outdoor* skyController = GetActiveOutdoorSkyController();
+    const zTWeather weather = skyController ? skyController->GetWeatherType() : zTWeather::zTWEATHER_RAIN;
+    float gothicWeight = 0.0f;
+    if ( skyController && (weather == zTWeather::zTWEATHER_RAIN || weather == zTWeather::zTWEATHER_SNOW) ) {
+        gothicWeight = sanitizeWeight( skyController->GetRainFXWeight() / 0.85f );
+    }
+
+    const float rawPrecipWeight = (std::max)(rendererRainWeight, gothicWeight);
+
+    if ( !PrecipitationStateInitialized ) {
+        if ( skyController || rendererRainWeight > 0.0f ) {
+            SnowWeatherBlend = (rendererRainWeight <= 0.01f && gothicWeight > 0.005f && weather == zTWeather::zTWEATHER_SNOW) ? 1.0f : 0.0f;
+            SmoothedPrecipitationWeight = rawPrecipWeight;
+            LiquidRainFXWeight = SmoothedPrecipitationWeight * (1.0f - SnowWeatherBlend);
+            SnowFXWeight = SmoothedPrecipitationWeight * SnowWeatherBlend;
+            if ( SnowFXWeight > 0.25f ) {
+                SnowAccumulation = std::clamp( SnowFXWeight * 0.35f, 0.0f, 1.0f );
+            }
+            PrecipitationStateInitialized = true;
+        }
+        return;
+    }
+
+    const float dt = IsGamePaused() ? 0.0f : std::clamp( GetDeltaTime(), 0.0f, 0.25f );
     const float deltaDays = GetPuddleIngameDeltaDays();
+    const float effectiveSnowSeconds = std::max( dt, deltaDays * 24.0f * 100.0f );
 
+    if ( effectiveSnowSeconds > 0.0f ) {
+        float targetSnowBlend = SnowWeatherBlend;
+        if ( rendererRainWeight > 0.01f ) {
+            targetSnowBlend = 0.0f;
+        } else if ( gothicWeight > 0.005f ) {
+            targetSnowBlend = (weather == zTWeather::zTWEATHER_SNOW) ? 1.0f : 0.0f;
+        }
+        SnowWeatherBlend = MoveTowardWeight( SnowWeatherBlend, targetSnowBlend, effectiveSnowSeconds / SNOW_CROSSFADE_SECONDS );
+
+        const float precipRate = (rawPrecipWeight > SmoothedPrecipitationWeight)
+            ? effectiveSnowSeconds / (rendererRainWeight > gothicWeight ? 0.35f : SNOW_PRECIP_RISE_SECONDS)
+            : effectiveSnowSeconds / (rendererRainWeight > 0.0f || gothicWeight <= 0.0f ? SNOW_PRECIP_FALL_SECONDS : SNOW_PRECIP_RISE_SECONDS);
+        SmoothedPrecipitationWeight = MoveTowardWeight( SmoothedPrecipitationWeight, rawPrecipWeight, precipRate );
+    }
+
+    LiquidRainFXWeight = SmoothedPrecipitationWeight * (1.0f - SnowWeatherBlend);
+    SnowFXWeight = SmoothedPrecipitationWeight * SnowWeatherBlend;
+
+    // Progressive snow cover accumulation and gradual melting on the same ingame-day clock as puddles.
+    if ( deltaDays > 0.0f ) {
+        if ( SnowFXWeight > SNOW_ACTIVE_THRESHOLD ) {
+            SnowMeltDelayElapsed = 0.0f;
+            SnowThawingActive = false;
+            const float buildWeight = 0.35f + 0.65f * SnowFXWeight;
+            SnowAccumulation = std::clamp( SnowAccumulation + deltaDays * buildWeight / SNOW_BUILD_DAYS, 0.0f, 1.0f );
+        } else if ( SnowAccumulation > 0.0f ) {
+            if ( LiquidRainFXWeight > SNOW_ACTIVE_THRESHOLD ) {
+                SnowMeltDelayElapsed = SNOW_HOLD_DAYS;
+                SnowThawingActive = true;
+                const float rainMeltMultiplier = 1.5f + LiquidRainFXWeight * 2.5f;
+                SnowAccumulation = std::max( 0.0f, SnowAccumulation - deltaDays * rainMeltMultiplier / SNOW_MELT_DAYS );
+            } else {
+                SnowMeltDelayElapsed += deltaDays;
+                if ( SnowMeltDelayElapsed > SNOW_HOLD_DAYS ) {
+                    SnowThawingActive = true;
+                    float sunWarmthFactor = 0.75f;
+                    if ( skyController ) {
+                        // Midday sunshine melts snow faster than freezing night hours.
+                        const XMFLOAT3 sunPos = skyController->GetSunWorldPosition( 1.0f );
+                        const float sunElev = std::clamp( sunPos.y, -0.2f, 1.0f );
+                        sunWarmthFactor = sunElev > 0.0f ? (0.85f + sunElev * 0.55f) : 0.45f;
+                    }
+                    SnowAccumulation = std::max( 0.0f, SnowAccumulation - deltaDays * sunWarmthFactor / SNOW_MELT_DAYS );
+                }
+            }
+        } else {
+            SnowMeltDelayElapsed = 0.0f;
+            SnowThawingActive = false;
+        }
+    }
+
+    // Persistent surface wetness and puddles driven by liquid rain (with gentle thaw runoff and snow freeze).
+    const float rain = std::clamp( LiquidRainFXWeight, 0.0f, 1.0f );
     if ( rain > PUDDLE_ACTIVE_RAIN_THRESHOLD ) {
         s_puddleWetnessReleasing = false;
         s_puddleReleaseElapsedDays = 0.0f;
@@ -9276,44 +9884,90 @@ float GothicAPI::GetSceneWetness() {
             PuddleAccumulation + deltaDays * rainBuildWeight / PUDDLE_BUILD_DAYS,
             0.0f,
             1.0f );
-        return SceneWetness;
-    }
-
-    if ( !s_puddleWetnessReleasing ) {
-        if ( SceneWetness <= 0.0f && PuddleAccumulation <= 0.0f ) {
-            SceneWetness = 0.0f;
-            PuddleAccumulation = 0.0f;
-            return SceneWetness;
+    } else {
+        if ( SnowAccumulation > 0.35f && !SnowThawingActive && deltaDays > 0.0f ) {
+            // Deep cold snow gradually freezes/covers standing puddles until thaw begins.
+            PuddleAccumulation = std::max( 0.0f, PuddleAccumulation - deltaDays / PUDDLE_BUILD_DAYS );
+        } else if ( SnowThawingActive && SnowAccumulation > 0.04f && deltaDays > 0.0f ) {
+            // Active snowmelt produces modest thaw wetness and shallow meltwater puddles.
+            const float thawWetnessCap = (std::min)( 0.42f, SnowAccumulation * 0.55f );
+            SceneWetness = (std::max)( SceneWetness, thawWetnessCap );
+            const float thawPuddleCap = (std::min)( 0.35f, SnowAccumulation * 0.42f );
+            if ( PuddleAccumulation < thawPuddleCap ) {
+                PuddleAccumulation = (std::min)( thawPuddleCap, PuddleAccumulation + deltaDays / SNOW_MELT_DAYS );
+            }
+            s_puddleWetnessReleasing = false;
+            s_puddleReleaseElapsedDays = 0.0f;
         }
 
-        s_puddleWetnessReleasing = true;
-        s_puddleReleaseElapsedDays = 0.0f;
-        s_puddleReleaseStartWetness = std::clamp( SceneWetness, 0.0f, 1.0f );
-        s_puddleReleaseStartAccumulation = std::clamp( PuddleAccumulation, 0.0f, 1.0f );
-    }
+        if ( !(SnowThawingActive && SnowAccumulation > 0.04f) ) {
+            if ( !s_puddleWetnessReleasing ) {
+                if ( SceneWetness <= 0.0f && PuddleAccumulation <= 0.0f ) {
+                    SceneWetness = 0.0f;
+                    PuddleAccumulation = 0.0f;
+                } else {
+                    s_puddleWetnessReleasing = true;
+                    s_puddleReleaseElapsedDays = 0.0f;
+                    s_puddleReleaseStartWetness = std::clamp( SceneWetness, 0.0f, 1.0f );
+                    s_puddleReleaseStartAccumulation = std::clamp( PuddleAccumulation, 0.0f, 1.0f );
+                }
+            }
 
-    s_puddleReleaseElapsedDays += deltaDays;
-    if ( s_puddleReleaseElapsedDays <= PUDDLE_WETNESS_HOLD_DAYS ) {
-        SceneWetness = s_puddleReleaseStartWetness;
-        PuddleAccumulation = s_puddleReleaseStartAccumulation;
+            if ( s_puddleWetnessReleasing ) {
+                s_puddleReleaseElapsedDays += deltaDays;
+                if ( s_puddleReleaseElapsedDays <= PUDDLE_WETNESS_HOLD_DAYS ) {
+                    SceneWetness = s_puddleReleaseStartWetness;
+                    PuddleAccumulation = s_puddleReleaseStartAccumulation;
+                } else {
+                    const float fadeProgress = std::clamp(
+                        (s_puddleReleaseElapsedDays - PUDDLE_WETNESS_HOLD_DAYS) / PUDDLE_WETNESS_FADE_DAYS,
+                        0.0f,
+                        1.0f );
+                    const float smoothFade = fadeProgress * fadeProgress * (3.0f - 2.0f * fadeProgress);
+                    SceneWetness = s_puddleReleaseStartWetness * (1.0f - smoothFade);
+                    PuddleAccumulation = s_puddleReleaseStartAccumulation * (1.0f - smoothFade);
+
+                    if ( fadeProgress >= 1.0f ) {
+                        SceneWetness = 0.0f;
+                        PuddleAccumulation = 0.0f;
+                        s_puddleWetnessReleasing = false;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Returns the current precipitation weight of the rain-fx (including snow). The bigger value of ours and gothics is returned. */
+float GothicAPI::GetRainFXWeight() {
+    if ( PrecipitationStateInitialized ) {
+        return SmoothedPrecipitationWeight;
+    }
+    return ComputeRainFXWeight( RendererState.RendererSettings.RainSceneWettness, true );
+}
+
+/** Returns only liquid rain intensity, smoothly crossfading during rain/snow transitions. */
+float GothicAPI::GetLiquidRainFXWeight() {
+    if ( PrecipitationStateInitialized ) {
+        return LiquidRainFXWeight;
+    }
+    return ComputeRainFXWeight( RendererState.RendererSettings.RainSceneWettness, false );
+}
+
+/** Returns only falling snow intensity, smoothly crossfading during rain/snow transitions. */
+float GothicAPI::GetSnowFXWeight() {
+    if ( PrecipitationStateInitialized ) {
+        return SnowFXWeight;
+    }
+    return IsSnowWeather() ? ComputeRainFXWeight( RendererState.RendererSettings.RainSceneWettness, true ) : 0.0f;
+}
+
+/** Returns the wetness used only by persistent wet-ground and puddle rendering. */
+float GothicAPI::GetSceneWetness() {
+    if ( PrecipitationStateInitialized ) {
         return SceneWetness;
     }
-
-    const float fadeProgress = std::clamp(
-        (s_puddleReleaseElapsedDays - PUDDLE_WETNESS_HOLD_DAYS) / PUDDLE_WETNESS_FADE_DAYS,
-        0.0f,
-        1.0f );
-    const float smoothFade = fadeProgress * fadeProgress * (3.0f - 2.0f * fadeProgress);
-    SceneWetness = s_puddleReleaseStartWetness * (1.0f - smoothFade);
-    PuddleAccumulation = s_puddleReleaseStartAccumulation * (1.0f - smoothFade);
-
-    if ( fadeProgress >= 1.0f ) {
-        SceneWetness = 0.0f;
-        PuddleAccumulation = 0.0f;
-        s_puddleWetnessReleasing = false;
-    }
-
-    return SceneWetness;
+    return GetLiquidRainFXWeight();
 }
 
 /** Reset gothic render states so the engine will set them anew */
@@ -9460,12 +10114,12 @@ static void CollectVisibleVobsHelper( BspInfo* base,
     const FXMVECTOR cameraPosition = XMLoadFloat3( &camPos );
     while ( base->OriginalNode ) {
 
-        zTBBox3D nodeBox = base->OriginalNode->BBox3D;
+        zTBBox3D nodeBox = base->ExpandedBBox;
         float nodeYMax = std::min( yMaxWorld, camPos.y );
-        nodeYMax = std::max( nodeYMax, base->OriginalNode->BBox3D.Max.y );
+        nodeYMax = std::max( nodeYMax, nodeBox.Max.y );
         nodeBox.Max.y = nodeYMax;
 
-        float dist = Toolbox::ComputePointAABBDistance( camPos, base->OriginalNode->BBox3D.Min, base->OriginalNode->BBox3D.Max );
+        float dist = Toolbox::ComputePointAABBDistance( camPos, nodeBox.Min, nodeBox.Max );
         ContainmentType clipResult = inheritedContainment;
         if ( dist < vobOutdoorDist ) {
             if ( clipResult != ContainmentType::CONTAINS ) {
@@ -9703,7 +10357,7 @@ void GothicAPI::CollectVisibleVobs( const RndCullContext& ctx ) {
                 collectCtx,
                 &bspVobVisitor,
                 ContainmentType::INTERSECTS,
-                rootBsp->BBox3D.Max.y
+                root->ExpandedBBox.Max.y
             );
         }
     };

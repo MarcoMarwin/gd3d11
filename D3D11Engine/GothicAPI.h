@@ -99,6 +99,7 @@ struct BspInfo {
         OriginalNode = nullptr;
         Front = nullptr;
         Back = nullptr;
+        ExpandedBBox = {};
     }
 
     BspInfo( BspInfo&& other ) noexcept {
@@ -114,6 +115,7 @@ struct BspInfo {
         OriginalNode = other.OriginalNode;
         Front = other.Front;
         Back = other.Back;
+        ExpandedBBox = other.ExpandedBBox;
     }
 
     BspInfo( const BspInfo& ) = delete;
@@ -143,6 +145,9 @@ struct BspInfo {
     zCBspBase* OriginalNode;
     BspInfo* Front;
     BspInfo* Back;
+    // Union of OriginalNode->BBox3D and contained VOB/light bounds so tall VOBs
+    // (e.g. trees above flat ground leaves) are not culled when looking upward.
+    zTBBox3D ExpandedBBox;
 };
 
 /** Pre-built linear cache of all BSP leaf bounding boxes for SIMD-accelerated frustum culling.
@@ -170,6 +175,16 @@ struct CameraReplacement {
 
 /** Version of this struct */
 const int MATERIALINFO_VERSION = 5;
+struct FootprintStamp {
+    XMFLOAT3 Position = XMFLOAT3( 0.0f, 0.0f, 0.0f );
+    float HeadingRadians = 0.0f;
+    float Scale = 1.0f;
+    float Strength = 1.0f;
+    float IsRightFoot = 0.0f;
+    float SurfaceY = 0.0f;
+    float ProfileType = 0.0f; // 0 = humanoid boot, 1 = quadruped paw, 2 = heavy stomp, 3 = 3-toed claw
+};
+
 struct MaterialInfo {
 	enum EMaterialType {
 		MT_None,
@@ -188,7 +203,7 @@ struct MaterialInfo {
 		buffer.WetGroundSSRStrength = 1.0f;
 		buffer.Padding0 = 0.0f;
 		buffer.Padding1 = 0.0f;
-		buffer.Padding2 = 0.0f;
+		buffer.Padding2 = 0.0f; // Soft footprint surface: 0 = hard/auto, 1 = sand, 2 = static snow, -1 = force none
 		buffer.Color = 0xFFFFFFFF;
 	}
 	~MaterialInfo() = default;
@@ -722,6 +737,18 @@ public:
     /** Returns the wakes prepared for the current frame's water shader. */
     const std::vector<WaterDisplacementWake>& GetWaterDisplacementWakes() const { return WaterDisplacementWakes; }
 
+    /** Tracks player and nearby NPC footsteps on snow and sand surfaces. */
+    void UpdateFootprints();
+
+    /** Moves pending footprint stamps produced this frame out to the renderer. */
+    std::vector<FootprintStamp> ConsumePendingFootprints( bool& outResetTrackMap ) {
+        outResetTrackMap = FootprintResetPending;
+        FootprintResetPending = false;
+        std::vector<FootprintStamp> stamps;
+        stamps.swap( PendingFootprintStamps );
+        return stamps;
+    }
+
     /** Returns the map of static mesh visuals */
     const gtl::flat_hash_map<zCProgMeshProto*, MeshVisualInfo*>& GetStaticMeshVisuals() { return StaticMeshVisuals; }
 
@@ -743,11 +770,23 @@ public:
     /** Returns whether Gothic's outdoor sky controller is currently set to snow weather. */
     bool IsSnowWeather() const;
 
+    /** Advances smooth rain/snow crossfade and progressive snow accumulation for the current frame. */
+    void UpdatePrecipitationState();
+
     /** Returns the current precipitation weight of the rain-fx (including snow). The bigger value of ours and gothics is returned. */
     float GetRainFXWeight();
 
-    /** Returns only liquid rain intensity, ignoring Gothic's snow weather channel. */
+    /** Returns only liquid rain intensity, smoothly crossfading during rain/snow transitions. */
     float GetLiquidRainFXWeight();
+
+    /** Returns only falling snow intensity, smoothly crossfading during rain/snow transitions. */
+    float GetSnowFXWeight();
+
+    /** Returns the smooth precipitation crossfade blend (0 = rain, 1 = snow). */
+    float GetSnowWeatherBlend() const { return SnowWeatherBlend; }
+
+    /** Returns the progressive ground snow cover accumulation [0..1]. */
+    float GetSnowAccumulation() const { return SnowAccumulation; }
 
 /** Returns the wetness of the scene. Lasts longer than RainFXWeight */
 float GetSceneWetness();
@@ -970,6 +1009,30 @@ private:
     uint64_t WaterDisplacementUpdateSerial = 0;
     DWORD WaterDisplacementLastFrame = ~DWORD( 0 );
 
+    struct FootprintActorState {
+        XMFLOAT3 Position = XMFLOAT3( 0.0f, 0.0f, 0.0f );
+        float StepAccumulated = 0.0f;
+        bool Initialized = false;
+        bool NextRightFoot = false;
+        uint64_t LastSeenUpdate = 0;
+        const void* CachedVisual = nullptr;
+        std::string CachedVisualKey;
+        float ProfileType = 0.0f;
+        float PrintScale = 1.0f;
+        float LateralSpread = 11.0f;
+        float StepWalk = 48.0f;
+        float StepSneak = 38.0f;
+        float StepSprint = 62.0f;
+        float StrengthScale = 1.0f;
+        bool PrintsEnabled = true;
+    };
+
+    std::vector<FootprintStamp> PendingFootprintStamps;
+    std::unordered_map<zCVob*, FootprintActorState> FootprintActors;
+    uint64_t FootprintUpdateSerial = 0;
+    DWORD FootprintLastFrame = ~DWORD( 0 );
+    bool FootprintResetPending = false;
+
     /** List of Meshes derived from a zCParticleFX-Visual */
     std::unordered_map<zCVob*, MeshVisualInfo*> ParticleEffectProgMeshes;
 
@@ -1098,6 +1161,16 @@ private:
 
     /** Slowly accumulated wetness used only for procedural puddle formation. */
     float PuddleAccumulation = 0.0f;
+
+    /** Smoothed precipitation intensity and dynamic rain <-> snow crossfade state. */
+    bool PrecipitationStateInitialized = false;
+    float SmoothedPrecipitationWeight = 0.0f;
+    float SnowWeatherBlend = 0.0f;
+    float LiquidRainFXWeight = 0.0f;
+    float SnowFXWeight = 0.0f;
+    float SnowAccumulation = 0.0f;
+    float SnowMeltDelayElapsed = 0.0f;
+    bool SnowThawingActive = false;
 
     bool _canRain;
 

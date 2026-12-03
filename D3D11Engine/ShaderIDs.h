@@ -31,6 +31,8 @@ enum class VShaderID : size_t {
     VS_ExSkeletalCube,
     VS_ExNodeInstanced,
     VS_DecalInstanced,
+    VS_FootprintScroll,
+    VS_FootprintStamp,
     COUNT
 };
 
@@ -39,6 +41,9 @@ enum class PShaderID : size_t {
     PS_Simple,
     PS_Simple_FF,
     PS_Simple_WorldCube,
+    PS_Simple_Window,
+    PS_FootprintScroll,
+    PS_FootprintStamp,
     PS_Rain,
     PS_Rain_Snow,
     PS_Transparency,

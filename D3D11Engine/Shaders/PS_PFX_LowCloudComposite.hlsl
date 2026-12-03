@@ -144,7 +144,8 @@ float4 ComputeRefinedLowClouds( float2 texcoord, float depth )
         saturate( AC_EnableNightAtmosphere ) );
     float3 nightRainVeilColor = float3( 0.12f, 0.18f, 0.27f )
         * nightFogBrightness / 2.5f;
-    float rainVeil = saturate( AC_RainFXWeight )
+    float compositeOvercast = max( saturate( AC_RainFXWeight ), saturate( AC_CloudOvercastWeight - 0.30f ) / 0.70f );
+    float rainVeil = compositeOvercast
         * lerp( 0.045f, 0.30f, nightTimeBlend );
     float veilDistance = SmootherStep01( saturate(
         ( cameraDistance - 3500.0f ) / 52000.0f ) );
@@ -286,7 +287,8 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
     float sunVisibility =
         saturate( AC_SunVisibility )
         * smoothstep( 0.02f, 0.35f, AC_LightPos.y );
-    float drySunPreservationFade = 1.0f - smoothstep( 0.01f, 0.32f, saturate( AC_RainFXWeight ) );
+    float cloudCoronaOcclusion = max( saturate( AC_RainFXWeight ), saturate( AC_CloudOvercastWeight - 0.30f ) / 0.70f );
+    float drySunPreservationFade = 1.0f - smoothstep( 0.01f, 0.32f, cloudCoronaOcclusion );
     float sunCoronaMask =
         smoothstep( 0.94f, 0.996f, dot( rayDir, sunDir ) )
         * sunVisibility

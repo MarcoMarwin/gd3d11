@@ -1466,13 +1466,13 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"Sprawia, \u017Ce pobliskie ro\u015Bliny reaguj\u0105 na ruch postaci.",
                 u8"\u0420\u0430\u0441\u0442\u0435\u043D\u0438\u044F \u0440\u0435\u0430\u0433\u0438\u0440\u0443\u044E\u0442 \u043D\u0430 \u043F\u0440\u043E\u0445\u043E\u0434\u044F\u0449\u0438\u0445 \u043F\u0435\u0440\u0441\u043E\u043D\u0430\u0436\u0435\u0439." ) );
 
-            advancedRow( Tr( "Rain Rendering", u8"Regendarstellung", u8"Rysowanie deszczu", u8"\u041E\u0442\u043E\u0431\u0440\u0430\u0436\u0435\u043D\u0438\u0435 \u0434\u043E\u0436\u0434\u044F" ) );
+            advancedRow( Tr( "Precipitation", u8"Niederschlag", u8"Opady", u8"\u041E\u0441\u0430\u0434\u043A\u0438" ) );
             MenuCheckbox( "##AdvancedRainRendering", &settings.EnableRain );
             SetWrappedItemTooltip( Tr(
-                "Shows rain in the game world.",
-                u8"Zeigt Regen in der Spielwelt an.",
-                u8"W\u0142\u0105cza opady deszczu w \u015Bwiecie gry.",
-                u8"\u041E\u0442\u043E\u0431\u0440\u0430\u0436\u0430\u0435\u0442 \u0434\u043E\u0436\u0434\u044C \u0432 \u0438\u0433\u0440\u043E\u0432\u043E\u043C \u043C\u0438\u0440\u0435." ) );
+                "Shows rain, snow, and dynamic snow cover in the game world.",
+                u8"Zeigt Regen, Schnee und dynamische Schneedecken in der Spielwelt an.",
+                u8"Wy\u015Bwietla deszcz, \u015Bnieg i dynamiczn\u0105 pokryw\u0119 \u015Bnie\u017Cn\u0105 w \u015Bwiecie gry.",
+                u8"\u041E\u0442\u043E\u0431\u0440\u0430\u0436\u0430\u0435\u0442 \u0434\u043E\u0436\u0434\u044C, \u0441\u043D\u0435\u0433 \u0438 \u0434\u0438\u043D\u0430\u043C\u0438\u0447\u0435\u0441\u043A\u0438\u0439 \u0441\u043D\u0435\u0436\u043D\u044B\u0439 \u043F\u043E\u043A\u0440\u043E\u0432 \u0432 \u0438\u0433\u0440\u043E\u0432\u043E\u043C \u043C\u0438\u0440\u0435." ) );
 
             ImGui::EndTable();
             }
@@ -2088,15 +2088,15 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"\u0417\u0430\u0434\u0430\u0451\u0442 \u0434\u0430\u043B\u044C\u043D\u043E\u0441\u0442\u044C \u0432\u0438\u0434\u0438\u043C\u043E\u0441\u0442\u0438 \u043B\u0430\u043D\u0434\u0448\u0430\u0444\u0442\u0430 \u0438 \u0437\u0434\u0430\u043D\u0438\u0439." ) );
 
             int objectDrawDistance = ObjectDrawDistanceMetersToUi( settings.OutdoorSmallVobDrawRadius );
-            ImText( Tr( "Small Objects", u8"Kleine Objekte", u8"Ma\u0142e obiekty", u8"\u041C\u0435\u043B\u043A\u0438\u0435 \u043E\u0431\u044A\u0435\u043A\u0442\u044B" ), buttonWidth ); ImGui::SameLine();
+            ImText( Tr( "Object Draw Distance", u8"Objektsichtweite", u8"Zasi\u0119g obiekt\u00F3w", u8"\u0414\u0430\u043B\u044C\u043D\u043E\u0441\u0442\u044C \u043E\u0431\u044A\u0435\u043A\u0442\u043E\u0432" ), buttonWidth ); ImGui::SameLine();
             if ( ImGui::SliderInt( "##OutdoorSmallVobDrawRadius", &objectDrawDistance, OBJECT_DRAW_DISTANCE_UI_MIN, OBJECT_DRAW_DISTANCE_UI_MAX, "%d", ImGuiSliderFlags_::ImGuiSliderFlags_ClampOnInput ) ) {
                 settings.OutdoorSmallVobDrawRadius = ObjectDrawDistanceUiToMeters( objectDrawDistance );
             }
             SetWrappedItemTooltip( Tr(
-                "Sets how far small objects and vegetation remain visible.",
-                u8"Legt fest, wie weit kleine Objekte und Vegetation sichtbar bleiben.",
-                u8"Okre\u015Bla odleg\u0142o\u015B\u0107 widzenia ma\u0142ych obiekt\u00F3w i ro\u015Blin.",
-                u8"\u0417\u0430\u0434\u0430\u0451\u0442 \u0434\u0430\u043B\u044C\u043D\u043E\u0441\u0442\u044C \u0432\u0438\u0434\u0438\u043C\u043E\u0441\u0442\u0438 \u043C\u0435\u043B\u043A\u0438\u0445 \u043E\u0431\u044A\u0435\u043A\u0442\u043E\u0432 \u0438 \u0440\u0430\u0441\u0442\u0438\u0442\u0435\u043B\u044C\u043D\u043E\u0441\u0442\u0438." ) );
+                "Sets how far objects and vegetation remain visible.",
+                u8"Legt fest, wie weit Objekte und Vegetation sichtbar bleiben.",
+                u8"Okre\u015Bla odleg\u0142o\u015B\u0107 widzenia obiekt\u00F3w i ro\u015Blin.",
+                u8"\u0417\u0430\u0434\u0430\u0451\u0442 \u0434\u0430\u043B\u044C\u043D\u043E\u0441\u0442\u044C \u0432\u0438\u0434\u0438\u043C\u043E\u0441\u0442\u0438 \u043E\u0431\u044A\u0435\u043A\u0442\u043E\u0432 \u0438 \u0440\u0430\u0441\u0442\u0438\u0442\u0435\u043B\u044C\u043D\u043E\u0441\u0442\u0438." ) );
 
             settings.GrassDetailsLevel = std::clamp( settings.GrassDetailsLevel, 0, 4 );
             ImText( Tr( "Grass Details", u8"Grasdetails", u8"Szczeg\u00F3\u0142y trawy", u8"\u0414\u0435\u0442\u0430\u043B\u0438 \u0442\u0440\u0430\u0432\u044B" ), buttonWidth ); ImGui::SameLine();

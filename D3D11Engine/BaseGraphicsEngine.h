@@ -129,6 +129,12 @@ public:
     /** Creates a constantbuffer object (Not registered inside) */
     virtual XRESULT CreateConstantBuffer( D3D11ConstantBuffer** outCB, void* data, int size ) PURE;
 
+    /** Updates track metadata exposed to AtmosphereConstantBuffer (AC_Pad7 / AC_Pad8). */
+    virtual void GetFootprintTrackParams( float3& outOriginAndSize, float& outEnabled ) const {
+        outOriginAndSize = float3( 0.0f, 0.0f, 1.0f );
+        outEnabled = 0.0f;
+    }
+
     /** Creates a bufferobject for a shadowed point light */
     virtual XRESULT CreateShadowedPointLight( BaseShadowedPointLight** outPL, VobLightInfo* lightInfo, bool dynamic = false ) { return XR_SUCCESS; }
 

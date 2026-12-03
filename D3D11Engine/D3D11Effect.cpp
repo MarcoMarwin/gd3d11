@@ -24,7 +24,21 @@ constexpr float snowSpeedFactor = 0.15f;
 
 namespace {
     const float2 snowScale( 3.0f, 3.0f );
-    const float2 rainScale( 30.0f / 10.0f, 30.0f / 8.0f );
+    const float2 rainScale( 3.2f, 4.0f );
+
+    float2 ComputeRainParticleScale( bool isSnow, const float3& pad1, const GothicRendererState& state ) {
+        float2 scale = isSnow ? snowScale : rainScale;
+        if ( !isSnow && state.RendererSettings.AntiAliasingMode == GothicRendererSettings::AA_FSR3
+            && state.RendererSettings.Upscaler == GothicRendererSettings::UPSCALER_FSR_3 ) {
+            if ( pad1.y > 0.5f ) {
+                scale.x *= 1.6f;
+                scale.y *= 1.1f;
+            } else if ( pad1.z > 0.0f ) {
+                scale.x *= 1.25f;
+            }
+        }
+        return scale;
+    }
 }
 
 D3D11Effect::D3D11Effect() {
@@ -124,6 +138,120 @@ void D3D11Effect::FillRandomRaindropData( std::vector<RainParticleDynamic>& dyna
     }
 }
 
+AdvanceRainConstantBuffer D3D11Effect::BuildAdvanceRainConstantBuffer( bool outputResolution, bool useRainExclusionMask, bool snowLandingActive, float snowBlend, int moveOrParticleCount ) {
+    D3D11GraphicsEngineBase* e = reinterpret_cast<D3D11GraphicsEngineBase*>(Engine::GraphicsEngine);
+    GothicRendererState& state = Engine::GAPI->GetRendererState();
+
+    auto velocity = state.RendererSettings.RainGlobalVelocity;
+    const float speedScale = 1.0f + (snowSpeedFactor - 1.0f) * std::clamp( snowBlend, 0.0f, 1.0f );
+    velocity = XMFLOAT3( velocity.x * speedScale, velocity.y * speedScale, velocity.z * speedScale );
+
+    AdvanceRainConstantBuffer acb = {};
+    XMFLOAT3 LightPosition_XMFloat3;
+    XMStoreFloat3( &LightPosition_XMFloat3, XMLoadFloat3( &Engine::GAPI->GetSky()->GetAtmosphereSettings().LightDirection ) * Engine::GAPI->GetSky()->GetAtmosphereSettings().OuterRadius + Engine::GAPI->GetCameraPositionXM() );
+    acb.AR_LightPosition = LightPosition_XMFloat3;
+    acb.AR_FPS = state.RendererInfo.FPS;
+    acb.AR_Radius = state.RendererSettings.RainRadiusRange;
+    acb.AR_Height = state.RendererSettings.RainHeightRange;
+    acb.AR_CameraPosition = Engine::GAPI->GetCameraPosition();
+    acb.AR_GlobalVelocity = velocity;
+    acb.AR_MoveRainParticles = moveOrParticleCount;
+    acb.AR_Pad1.x = useRainExclusionMask ? 1.0f : 0.0f;
+    acb.AR_Pad1.y = !outputResolution
+        && state.RendererSettings.AntiAliasingMode == GothicRendererSettings::AA_FSR3
+        && state.RendererSettings.Upscaler == GothicRendererSettings::UPSCALER_FSR_3 ? 1.0f : 0.0f;
+    acb.AR_Pad1.z = outputResolution
+        ? static_cast<float>(e->GetResolution().x) / static_cast<float>(e->GetBackbufferResolution().x)
+        : 0.0f;
+    acb.AR_SnowLandingActive = snowLandingActive ? 1.0f : 0.0f;
+    return acb;
+}
+
+XRESULT D3D11Effect::RenderPrecipitationLayers( D3D11GraphicsEngineBase* e, UINT numParticles, const XMFLOAT3& pad1, float rainWeight, float snowWeight ) {
+    GothicRendererState& state = Engine::GAPI->GetRendererState();
+    auto particleVS = e->GetShaderManager().GetVShader( VShaderID::VS_ParticlePointShaded );
+    if ( !particleVS || !particleVS->GetShader().Get() ) {
+        return XR_FAILED;
+    }
+
+    auto rainPS = e->GetShaderManager().GetPShader( PShaderID::PS_Rain );
+    auto snowPS = e->GetShaderManager().GetPShader( PShaderID::PS_Rain_Snow );
+
+    const bool drawRainLayer = rainWeight > 0.005f && rainPS && rainPS->GetShader().Get();
+    const bool drawSnowLayer = snowWeight > 0.005f && snowPS && snowPS->GetShader().Get();
+    if ( !drawRainLayer && !drawSnowLayer ) {
+        return XR_SUCCESS;
+    }
+
+    state.BlendState.SetAlphaBlending();
+    state.BlendState.SetDirty();
+    state.DepthState.DepthWriteEnabled = false;
+    state.DepthState.SetDirty();
+    state.RasterizerState.CullMode = GothicRasterizerStateInfo::CM_CULL_NONE;
+    state.RasterizerState.SetDirty();
+
+    D3D11PipelineStateCache::SetPrimitiveTopology( e->GetContext().Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP );
+    e->UpdateRenderStates();
+
+    Microsoft::WRL::ComPtr<ID3D11BlendState> previousBlendState;
+    FLOAT previousBlendFactor[4] = {};
+    UINT previousSampleMask = 0xffffffff;
+    e->GetContext()->OMGetBlendState( previousBlendState.GetAddressOf(), previousBlendFactor, &previousSampleMask );
+    if ( ID3D11BlendState* rainBlendState = GetRainReactiveBlendState() ) {
+        const FLOAT blendFactor[4] = {};
+        e->GetContext()->OMSetBlendState( rainBlendState, blendFactor, 0xffffffff );
+    }
+
+    e->GetContext()->GSSetShader( nullptr, 0, 0 );
+    e->SetActiveVertexShader( VShaderID::VS_ParticlePointShaded );
+    particleVS->Apply();
+
+    ParticlePointShadingConstantBuffer scb = {};
+    scb.View = GetRainShadowmapCameraRepl().ViewReplacement;
+    scb.Projection = GetRainShadowmapCameraRepl().ProjectionReplacement;
+    particleVS->GetBuffer( "ParticlePointShadingConstantBuffer" ).Update( &scb ).Bind();
+
+    RainShadowmap->BindToVertexShader( e->GetContext().Get(), 0 );
+    if ( !FeatureLevel10Compatibility && RainBufferStatic && RainBufferStatic->GetShaderResourceView() ) {
+        e->GetContext()->VSSetShaderResources( 1, 1, RainBufferStatic->GetShaderResourceView().GetAddressOf() );
+    }
+    e->GetContext()->VSSetSamplers( 2, 1, m_RainDropShadowSamplerState.GetAddressOf() );
+    e->SetupVS_ExConstantBuffer();
+
+    UINT stride = sizeof( RainParticleDynamic );
+    UINT offset = 0;
+    e->GetContext()->IASetVertexBuffers( 0, 1, RainBufferDrawFrom->GetVertexBuffer().GetAddressOf(), &stride, &offset );
+
+    auto drawLayer = [&]( bool isSnowLayer, float layerWeight, const std::shared_ptr<D3D11PShader>& ps ) {
+        e->SetActivePixelShader( isSnowLayer ? PShaderID::PS_Rain_Snow : PShaderID::PS_Rain );
+        ps->Apply();
+
+        ParticleGSInfoConstantBuffer gcb = {};
+        gcb.CameraPosition = Engine::GAPI->GetCameraPosition();
+        gcb.PGS_RainFxWeight = layerWeight;
+        gcb.PGS_RainHeight = state.RendererSettings.RainHeightRange;
+        gcb.PGS_Pad = isSnowLayer ? 1.0f : 0.0f;
+        gcb.PGS_RainScale = ComputeRainParticleScale( isSnowLayer, pad1, state );
+        particleVS->GetBuffer( "ParticleGSInfo" ).Update( &gcb ).Bind();
+
+        e->GetContext()->PSSetShaderResources( 0, 1, isSnowLayer
+            ? SnowTextureArraySRV.GetAddressOf()
+            : RainTextureArraySRV.GetAddressOf() );
+        e->GetContext()->DrawInstanced( 4, numParticles, 0, 0 );
+    };
+
+    if ( drawRainLayer ) {
+        drawLayer( false, rainWeight, rainPS );
+    }
+    if ( drawSnowLayer ) {
+        drawLayer( true, snowWeight, snowPS );
+    }
+
+    D3D11PipelineStateCache::SetPrimitiveTopology( e->GetContext().Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+    e->GetContext()->OMSetBlendState( previousBlendState.Get(), previousBlendFactor, previousSampleMask );
+    return XR_SUCCESS;
+}
+
 /** Draws GPU-based rain. */
 XRESULT D3D11Effect::DrawRain( bool outputResolution, bool useRainExclusionMask ) {
     D3D11GraphicsEngineBase* e = reinterpret_cast<D3D11GraphicsEngineBase*>(Engine::GraphicsEngine);
@@ -132,17 +260,15 @@ XRESULT D3D11Effect::DrawRain( bool outputResolution, bool useRainExclusionMask 
     // Get shaders
     auto streamOutGS = e->GetShaderManager().GetGShader( GShaderID::GS_ParticleStreamOut );
     auto particleAdvanceVS = e->GetShaderManager().GetVShader( VShaderID::VS_AdvanceRain );
-    auto particleVS = e->GetShaderManager().GetVShader( VShaderID::VS_ParticlePointShaded );
-
-    const bool isSnow = Engine::GAPI->IsSnowWeather();
-
-    auto rainPS = e->GetShaderManager().GetPShader( isSnow ? PShaderID::PS_Rain_Snow : PShaderID::PS_Rain );
     if ( !streamOutGS || !streamOutGS->GetShader().Get()
-        || !particleAdvanceVS || !particleAdvanceVS->GetShader().Get()
-        || !particleVS || !particleVS->GetShader().Get()
-        || !rainPS || !rainPS->GetShader().Get() ) {
+        || !particleAdvanceVS || !particleAdvanceVS->GetShader().Get() ) {
         return XR_FAILED;
     }
+
+    const float rainWeight = Engine::GAPI->GetLiquidRainFXWeight();
+    const float snowWeight = Engine::GAPI->GetSnowFXWeight();
+    const float snowBlend = Engine::GAPI->GetSnowWeatherBlend();
+    const bool snowLandingActive = (snowWeight > 0.01f) || (snowBlend > 0.25f);
 
     // Particle count setup
     UINT numParticles = state.RendererSettings.RainNumParticles;
@@ -190,190 +316,73 @@ XRESULT D3D11Effect::DrawRain( bool outputResolution, bool useRainExclusionMask 
     lastRadius = state.RendererSettings.RainRadiusRange;
     lastNumParticles = numParticles;
 
-    auto velocity = state.RendererSettings.RainGlobalVelocity;
-    if ( isSnow ) {
-        // make snow a lot slower
-        velocity = XMFLOAT3( velocity.x * snowSpeedFactor, velocity.y * snowSpeedFactor, velocity.z * snowSpeedFactor );
-    }
-
-    // Update constantbuffer for the advance-VS
-    AdvanceRainConstantBuffer acb = {};
-    XMFLOAT3 LightPosition_XMFloat3;
-    XMStoreFloat3( &LightPosition_XMFloat3, XMLoadFloat3( &Engine::GAPI->GetSky()->GetAtmosphereSettings().LightDirection ) * Engine::GAPI->GetSky()->GetAtmosphereSettings().OuterRadius + Engine::GAPI->GetCameraPositionXM() );
-    acb.AR_LightPosition = LightPosition_XMFloat3;
-    acb.AR_FPS = state.RendererInfo.FPS;
-    acb.AR_Radius = state.RendererSettings.RainRadiusRange;
-    acb.AR_Height = state.RendererSettings.RainHeightRange;
-    acb.AR_CameraPosition = Engine::GAPI->GetCameraPosition();
-    acb.AR_GlobalVelocity = velocity;
-    acb.AR_MoveRainParticles = state.RendererSettings.RainMoveParticles ? 1 : 0;
-    acb.AR_Pad1.x = useRainExclusionMask ? 1.0f : 0.0f;
-    acb.AR_Pad1.y = !outputResolution
-        && state.RendererSettings.AntiAliasingMode == GothicRendererSettings::AA_FSR3
-        && state.RendererSettings.Upscaler == GothicRendererSettings::UPSCALER_FSR_3 ? 1.0f : 0.0f;
-    acb.AR_Pad1.z = outputResolution
-        ? static_cast<float>(e->GetResolution().x) / static_cast<float>(e->GetBackbufferResolution().x)
-        : 0.0f;
+    AdvanceRainConstantBuffer acb = BuildAdvanceRainConstantBuffer(
+        outputResolution, useRainExclusionMask, snowLandingActive, snowBlend,
+        state.RendererSettings.RainMoveParticles ? 1 : 0 );
     auto advRainBuf = particleAdvanceVS->GetBuffer( "AdvanceRainConstantBuffer" );
     if ( !advRainBuf.GetRawBuffer() ) {
         return XR_FAILED;
     }
-    advRainBuf.Update( &acb ).Bind();
-    advRainBuf.BindToPixelShader( 1 );
+    advRainBuf.Update( &acb ).BindToPixelShader( 1 );
 
     if ( firstFrame || (state.RendererSettings.RainMoveParticles && !Engine::GAPI->IsGamePaused()) ) {
-        D3D11VertexBuffer* b = nullptr;
-
-        // Use initial-data if we don't have something in the stream-buffers yet
-        if ( firstFrame )
-            b = RainBufferInitial;
-        else
-            b = RainBufferDrawFrom;
-
+        D3D11VertexBuffer* b = firstFrame ? RainBufferInitial : RainBufferDrawFrom;
         firstFrame = false;
 
         UINT stride = sizeof( RainParticleDynamic );
         UINT offset = 0;
 
-        // Bind buffer to draw from last frame
         e->GetContext()->IASetVertexBuffers( 0, 1, b->GetVertexBuffer().GetAddressOf(), &stride, &offset );
-
-        // Bind immutable particle data as StructuredBuffer SRV for the advance VS on FL11+
         if ( !FeatureLevel10Compatibility && RainBufferStatic && RainBufferStatic->GetShaderResourceView() ) {
             e->GetContext()->VSSetShaderResources( 1, 1, RainBufferStatic->GetShaderResourceView().GetAddressOf() );
         }
+        RainShadowmap->BindToVertexShader( e->GetContext().Get(), 0 );
+        e->GetContext()->VSSetSamplers( 1, 1, m_RainSurfaceDepthSamplerState.GetAddressOf() );
 
-        // Set stream target
+        ParticlePointShadingConstantBuffer scb = {};
+        scb.View = GetRainShadowmapCameraRepl().ViewReplacement;
+        scb.Projection = GetRainShadowmapCameraRepl().ProjectionReplacement;
+        auto advShadingBuf = particleAdvanceVS->GetBuffer( "ParticlePointShadingConstantBuffer" );
+        if ( advShadingBuf.GetRawBuffer() ) {
+            advShadingBuf.Update( &scb ).Bind();
+        }
+        advRainBuf.Bind();
+
         e->GetContext()->SOSetTargets( 1, RainBufferStreamTo->GetVertexBuffer().GetAddressOf(), &offset );
 
-        // Apply shaders
         D3D11PipelineStateCache::SetPixelShader( e->GetContext().Get(), nullptr );
         particleAdvanceVS->Apply();
         streamOutGS->Apply();
 
-        // Rendering points only
         D3D11PipelineStateCache::SetPrimitiveTopology( e->GetContext().Get(), D3D11_PRIMITIVE_TOPOLOGY_POINTLIST );
         e->SetDefaultStates();
         e->UpdateRenderStates();
 
-        // Advance particle system in VS and stream out the data
         e->GetContext()->DrawInstanced( 1, numParticles, 0, 0 );
 
-        // Unset streamout target
         Microsoft::WRL::ComPtr<ID3D11Buffer> bobjStream;
         e->GetContext()->SOSetTargets( 1, bobjStream.ReleaseAndGetAddressOf(), 0 );
-
-        // Swap buffers
         std::swap( RainBufferDrawFrom, RainBufferStreamTo );
     }
 
-    // ---- Draw the rain ----
-    // Set alphablending
-
-    state.BlendState.SetAlphaBlending();
-    state.BlendState.SetDirty();
-
-    // Disable depth-write
-    state.DepthState.DepthWriteEnabled = false;
-    state.DepthState.SetDirty();
-
-    // Disable culling
-    state.RasterizerState.CullMode = GothicRasterizerStateInfo::CM_CULL_NONE;
-    state.RasterizerState.SetDirty();
-
-    // Rendering instances only
-    D3D11PipelineStateCache::SetPrimitiveTopology( e->GetContext().Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP );
-    e->UpdateRenderStates();
-
-    Microsoft::WRL::ComPtr<ID3D11BlendState> previousBlendState;
-    FLOAT previousBlendFactor[4] = {};
-    UINT previousSampleMask = 0xffffffff;
-    e->GetContext()->OMGetBlendState( previousBlendState.GetAddressOf(), previousBlendFactor, &previousSampleMask );
-    if ( ID3D11BlendState* rainBlendState = GetRainReactiveBlendState() ) {
-        const FLOAT blendFactor[4] = {};
-        e->GetContext()->OMSetBlendState( rainBlendState, blendFactor, 0xffffffff );
-    }
-
-    // Apply particle shaders
-    e->GetContext()->GSSetShader( nullptr, 0, 0 );
-    particleVS->Apply();
-    rainPS->Apply();
-
-    // Setup constantbuffers
-    ParticleGSInfoConstantBuffer gcb = {};
-    gcb.CameraPosition = Engine::GAPI->GetCameraPosition();
-    gcb.PGS_RainFxWeight = Engine::GAPI->GetRainFXWeight();
-    gcb.PGS_RainHeight = state.RendererSettings.RainHeightRange;
-    gcb.PGS_RainScale = isSnow ? snowScale : rainScale;
-    if ( !isSnow && state.RendererSettings.AntiAliasingMode == GothicRendererSettings::AA_FSR3
-        && state.RendererSettings.Upscaler == GothicRendererSettings::UPSCALER_FSR_3 ) {
-        if ( acb.AR_Pad1.y > 0.5f ) {
-            gcb.PGS_RainScale.x *= 1.6f;
-            gcb.PGS_RainScale.y *= 1.1f;
-        } else if ( acb.AR_Pad1.z > 0.0f ) {
-            gcb.PGS_RainScale.x *= 1.25f;
-        }
-    }
-
-    particleVS->GetBuffer( "ParticleGSInfo" ).Update( &gcb ).Bind();
-
-    ParticlePointShadingConstantBuffer scb = {};
-    scb.View = GetRainShadowmapCameraRepl().ViewReplacement;
-    scb.Projection = GetRainShadowmapCameraRepl().ProjectionReplacement;
-    particleVS->GetBuffer( "ParticlePointShadingConstantBuffer" ).Update( &scb ).Bind();
-
-    RainShadowmap->BindToVertexShader( e->GetContext().Get(), 0 );
-
-    // Bind immutable particle data as StructuredBuffer SRV on FL11+
-    if ( !FeatureLevel10Compatibility && RainBufferStatic && RainBufferStatic->GetShaderResourceView() ) {
-        e->GetContext()->VSSetShaderResources( 1, 1, RainBufferStatic->GetShaderResourceView().GetAddressOf() );
-    }
-
-    // Bind the shadow comparison sampler to the vertex shader at slot 2 (SS_Comp in shader)
-    e->GetContext()->VSSetSamplers( 2, 1, m_RainDropShadowSamplerState.GetAddressOf() );
-
-    // Bind view/proj
-    e->SetupVS_ExConstantBuffer();
-
-    // Bind droplets
-    e->GetContext()->PSSetShaderResources( 0, 1, isSnow
-        ? SnowTextureArraySRV.GetAddressOf()
-        : RainTextureArraySRV.GetAddressOf() );
-
-    // Draw the vertexbuffer
-    {
-        UINT stride = sizeof( RainParticleDynamic );
-        UINT offset = 0;
-        e->GetContext()->IASetVertexBuffers( 0, 1, RainBufferDrawFrom->GetVertexBuffer().GetAddressOf(), &stride, &offset );
-        e->GetContext()->DrawInstanced( 4, numParticles, 0, 0 );
-    }
-
-    // Reset this
-    D3D11PipelineStateCache::SetPrimitiveTopology( e->GetContext().Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
-    e->GetContext()->GSSetShader( nullptr, 0, 0 );
-    e->GetContext()->OMSetBlendState( previousBlendState.Get(), previousBlendFactor, previousSampleMask );
-    return XR_SUCCESS;
+    return RenderPrecipitationLayers( e, numParticles, acb.AR_Pad1, rainWeight, snowWeight );
 }
 
 XRESULT D3D11Effect::DrawRain_CS( bool outputResolution, bool useRainExclusionMask ) {
     D3D11GraphicsEngineBase* e = reinterpret_cast<D3D11GraphicsEngineBase*>(Engine::GraphicsEngine);
     GothicRendererState& state = Engine::GAPI->GetRendererState();
 
-    // Get shaders
+    // Get compute shader
     auto advanceRainCS = e->GetShaderManager().GetCShader( CShaderID::CS_AdvanceRain );
-    auto particleVS = e->GetShaderManager().GetVShader( VShaderID::VS_ParticlePointShaded );
-
-    const bool isSnow = Engine::GAPI->IsSnowWeather();
-
-    auto rainPS = e->GetShaderManager().GetPShader( isSnow ? PShaderID::PS_Rain_Snow : PShaderID::PS_Rain );
-    if ( !advanceRainCS || !advanceRainCS->GetShader().Get()
-        || !particleVS || !particleVS->GetShader().Get()
-        || !rainPS || !rainPS->GetShader().Get() ) {
+    if ( !advanceRainCS || !advanceRainCS->GetShader().Get() ) {
         return XR_FAILED;
     }
 
-    // artificially increase the number of particles for snow, to make it look better.
-    // Snowflakes are bigger and slower than raindrops, so we can get away with less particles for rain, but for snow we need more to make it look good.
+    const float rainWeight = Engine::GAPI->GetLiquidRainFXWeight();
+    const float snowWeight = Engine::GAPI->GetSnowFXWeight();
+    const float snowBlend = Engine::GAPI->GetSnowWeatherBlend();
+    const bool snowLandingActive = (snowWeight > 0.01f) || (snowBlend > 0.25f);
+
     UINT numParticles = state.RendererSettings.RainNumParticles;
 
     static float lastRadius = state.RendererSettings.RainRadiusRange;
@@ -391,15 +400,11 @@ XRESULT D3D11Effect::DrawRain_CS( bool outputResolution, bool useRainExclusionMa
 
         UINT alignedCount = ((numParticles + 127) / 128) * 128;
 
-        // Fill the vectors with random raindrop data
         std::vector<RainParticleDynamic> dynamicParticles( alignedCount );
         std::vector<RainParticleStatic> staticParticles( alignedCount );
         FillRandomRaindropData( dynamicParticles, staticParticles );
 
-        // Create immutable structured buffer (SRV only, for StructuredBuffer<> access in shaders)
         RainBufferStatic->Init( &staticParticles[0], staticParticles.size() * sizeof( RainParticleStatic ), D3D11VertexBuffer::B_SHADER_RESOURCE, D3D11VertexBuffer::U_DEFAULT, D3D11VertexBuffer::CA_NONE, "D3D11Effect::DrawRain_CS::RainBufferStatic", sizeof( RainParticleStatic ) );
-
-        // Create mutable vertexbuffer (position + velocity, with UAV for compute shader access)
         RainBufferDrawFrom->Init( &dynamicParticles[0], dynamicParticles.size() * sizeof( RainParticleDynamic ), (D3D11VertexBuffer::EBindFlags)(D3D11VertexBuffer::B_VERTEXBUFFER | D3D11VertexBuffer::B_UNORDERED_ACCESS), D3D11VertexBuffer::U_DEFAULT, D3D11VertexBuffer::CA_NONE, "D3D11Effect::DrawRain_CS::RainBufferDrawFrom", sizeof( float ) );
 
         LoadRainResources();
@@ -409,134 +414,48 @@ XRESULT D3D11Effect::DrawRain_CS( bool outputResolution, bool useRainExclusionMa
     lastRadius = state.RendererSettings.RainRadiusRange;
     lastNumParticles = numParticles;
 
-    auto velocity = state.RendererSettings.RainGlobalVelocity;
-    if ( isSnow ) {
-        // make snow a lot slower
-        velocity = XMFLOAT3(velocity.x * snowSpeedFactor, velocity.y * snowSpeedFactor, velocity.z * snowSpeedFactor );
+    AdvanceRainConstantBuffer acb = BuildAdvanceRainConstantBuffer(
+        outputResolution, useRainExclusionMask, snowLandingActive, snowBlend,
+        static_cast<int>(numParticles) );
+    auto advRainCB = advanceRainCS->GetBuffer( "AdvanceRainConstantBuffer" );
+    if ( !advRainCB.GetRawBuffer() ) {
+        return XR_FAILED;
     }
+    advRainCB.Update( &acb ).BindToPixelShader( 1 );
 
-    // Update constantbuffer for the advance-CS
-    AdvanceRainConstantBuffer acb = {};
-    XMFLOAT3 LightPosition_XMFloat3;
-    XMStoreFloat3( &LightPosition_XMFloat3, XMLoadFloat3( &Engine::GAPI->GetSky()->GetAtmosphereSettings().LightDirection ) * Engine::GAPI->GetSky()->GetAtmosphereSettings().OuterRadius + Engine::GAPI->GetCameraPositionXM() );
-    acb.AR_LightPosition = LightPosition_XMFloat3;
-    acb.AR_FPS = state.RendererInfo.FPS;
-    acb.AR_Radius = state.RendererSettings.RainRadiusRange;
-    acb.AR_Height = state.RendererSettings.RainHeightRange;
-    acb.AR_CameraPosition = Engine::GAPI->GetCameraPosition();
-    acb.AR_GlobalVelocity = velocity;
-    acb.AR_MoveRainParticles = numParticles;
-    acb.AR_Pad1.x = useRainExclusionMask ? 1.0f : 0.0f;
-    acb.AR_Pad1.y = !outputResolution
-        && state.RendererSettings.AntiAliasingMode == GothicRendererSettings::AA_FSR3
-        && state.RendererSettings.Upscaler == GothicRendererSettings::UPSCALER_FSR_3 ? 1.0f : 0.0f;
-    acb.AR_Pad1.z = outputResolution
-        ? static_cast<float>(e->GetResolution().x) / static_cast<float>(e->GetBackbufferResolution().x)
-        : 0.0f;
-
-    advanceRainCS->GetBuffer( "AdvanceRainConstantBuffer" ).Update( &acb ).BindToPixelShader( 1 );
     if ( state.RendererSettings.RainMoveParticles && !Engine::GAPI->IsGamePaused() ) {
         advanceRainCS->Apply();
-        advanceRainCS->GetBuffer( "AdvanceRainConstantBuffer" ).Bind();
+        advRainCB.Bind();
 
-        e->GetContext()->CSSetShaderResources( 0, 1, RainBufferStatic->GetShaderResourceView().GetAddressOf() );
+        ParticlePointShadingConstantBuffer scb = {};
+        scb.View = GetRainShadowmapCameraRepl().ViewReplacement;
+        scb.Projection = GetRainShadowmapCameraRepl().ProjectionReplacement;
+        auto advShadingCB = advanceRainCS->GetBuffer( "ParticlePointShadingConstantBuffer" );
+        if ( advShadingCB.GetRawBuffer() ) {
+            advShadingCB.Update( &scb ).Bind();
+        }
+
+        ID3D11ShaderResourceView* csSRVs[2] = {
+            RainBufferStatic ? RainBufferStatic->GetShaderResourceView().Get() : nullptr,
+            RainShadowmap ? RainShadowmap->GetShaderResView().Get() : nullptr
+        };
+        e->GetContext()->CSSetShaderResources( 0, 2, csSRVs );
+        e->GetContext()->CSSetSamplers( 1, 1, m_RainSurfaceDepthSamplerState.GetAddressOf() );
         e->GetContext()->CSSetUnorderedAccessViews( 0, 1, RainBufferDrawFrom->GetUnorderedAccessView().GetAddressOf(), nullptr );
         e->GetContext()->Dispatch( (numParticles + 127) / 128, 1, 1 );
 
-        // Unbind compute shader elements
-        Microsoft::WRL::ComPtr<ID3D11Buffer> emptyBuf;
-        Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> emptyUAV;
-        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> emptySRV;
-        e->GetContext()->CSSetConstantBuffers( 0, 1, emptyBuf.GetAddressOf() );
-        e->GetContext()->CSSetShaderResources( 0, 1, emptySRV.GetAddressOf() );
-        e->GetContext()->CSSetUnorderedAccessViews( 0, 1, emptyUAV.GetAddressOf(), nullptr );
+        ID3D11Buffer* emptyBufs[2] = { nullptr, nullptr };
+        ID3D11UnorderedAccessView* emptyUAV = nullptr;
+        ID3D11ShaderResourceView* emptySRVs[2] = { nullptr, nullptr };
+        ID3D11SamplerState* emptySampler = nullptr;
+        e->GetContext()->CSSetConstantBuffers( 0, 2, emptyBufs );
+        e->GetContext()->CSSetShaderResources( 0, 2, emptySRVs );
+        e->GetContext()->CSSetSamplers( 1, 1, &emptySampler );
+        e->GetContext()->CSSetUnorderedAccessViews( 0, 1, &emptyUAV, nullptr );
         e->GetContext()->CSSetShader( nullptr, nullptr, 0 );
     }
 
-    // ---- Draw the rain ----
-    // Set alphablending
-
-    state.BlendState.SetAlphaBlending();
-    state.BlendState.SetDirty();
-
-    // Disable depth-write
-    state.DepthState.DepthWriteEnabled = false;
-    state.DepthState.SetDirty();
-
-    // Disable culling
-    state.RasterizerState.CullMode = GothicRasterizerStateInfo::CM_CULL_NONE;
-    state.RasterizerState.SetDirty();
-
-    // Rendering instances only
-    D3D11PipelineStateCache::SetPrimitiveTopology( e->GetContext().Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP );
-    e->UpdateRenderStates();
-
-    Microsoft::WRL::ComPtr<ID3D11BlendState> previousBlendState;
-    FLOAT previousBlendFactor[4] = {};
-    UINT previousSampleMask = 0xffffffff;
-    e->GetContext()->OMGetBlendState( previousBlendState.GetAddressOf(), previousBlendFactor, &previousSampleMask );
-    if ( ID3D11BlendState* rainBlendState = GetRainReactiveBlendState() ) {
-        const FLOAT blendFactor[4] = {};
-        e->GetContext()->OMSetBlendState( rainBlendState, blendFactor, 0xffffffff );
-    }
-
-    // Apply particle shaders
-    particleVS->Apply();
-    rainPS->Apply();
-
-    // Setup constantbuffers
-    ParticleGSInfoConstantBuffer gcb = {};
-    gcb.CameraPosition = Engine::GAPI->GetCameraPosition();
-    gcb.PGS_RainFxWeight = Engine::GAPI->GetRainFXWeight();
-    gcb.PGS_RainHeight = state.RendererSettings.RainHeightRange;
-    gcb.PGS_RainScale = isSnow ? snowScale : rainScale;
-    if ( !isSnow && state.RendererSettings.AntiAliasingMode == GothicRendererSettings::AA_FSR3
-        && state.RendererSettings.Upscaler == GothicRendererSettings::UPSCALER_FSR_3 ) {
-        if ( acb.AR_Pad1.y > 0.5f ) {
-            gcb.PGS_RainScale.x *= 1.6f;
-            gcb.PGS_RainScale.y *= 1.1f;
-        } else if ( acb.AR_Pad1.z > 0.0f ) {
-            gcb.PGS_RainScale.x *= 1.25f;
-        }
-    }
-
-    particleVS->GetBuffer( "ParticleGSInfo" ).Update( &gcb ).Bind();
-
-    ParticlePointShadingConstantBuffer scb = {};
-    scb.View = GetRainShadowmapCameraRepl().ViewReplacement;
-    scb.Projection = GetRainShadowmapCameraRepl().ProjectionReplacement;
-    particleVS->GetBuffer( "ParticlePointShadingConstantBuffer" ).Update( &scb ).Bind();
-
-    RainShadowmap->BindToVertexShader( e->GetContext().Get(), 0 );
-
-    // Bind immutable particle data as StructuredBuffer SRV on FL11+
-    if ( !FeatureLevel10Compatibility && RainBufferStatic && RainBufferStatic->GetShaderResourceView() ) {
-        e->GetContext()->VSSetShaderResources( 1, 1, RainBufferStatic->GetShaderResourceView().GetAddressOf() );
-    }
-
-    // Bind the shadow comparison sampler to the vertex shader at slot 2 (SS_Comp in shader)
-    e->GetContext()->VSSetSamplers( 2, 1, m_RainDropShadowSamplerState.GetAddressOf() );
-
-    // Bind view/proj
-    e->SetupVS_ExConstantBuffer();
-
-    // Bind droplets
-    e->GetContext()->PSSetShaderResources( 0, 1, isSnow
-        ? SnowTextureArraySRV.GetAddressOf()
-        : RainTextureArraySRV.GetAddressOf() );
-
-    // Draw the vertexbuffer
-    {
-        UINT stride = sizeof( RainParticleDynamic );
-        UINT offset = 0;
-        e->GetContext()->IASetVertexBuffers( 0, 1, RainBufferDrawFrom->GetVertexBuffer().GetAddressOf(), &stride, &offset );
-        e->GetContext()->DrawInstanced( 4, numParticles, 0, 0 );
-    }
-
-    // Reset primitive topology
-    D3D11PipelineStateCache::SetPrimitiveTopology( e->GetContext().Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
-    e->GetContext()->OMSetBlendState( previousBlendState.Get(), previousBlendFactor, previousSampleMask );
-    return XR_SUCCESS;
+    return RenderPrecipitationLayers( e, numParticles, acb.AR_Pad1, rainWeight, snowWeight );
 }
 
 XRESULT D3D11Effect::LoadRainResources()
@@ -596,6 +515,22 @@ XRESULT D3D11Effect::LoadRainResources()
         HRESULT hr;
         LE( e->GetDevice()->CreateSamplerState(&samplerDesc, m_RainDropShadowSamplerState.GetAddressOf()));
         SetDebugName( m_RainDropShadowSamplerState.Get(), "RainDropSamplerState" );
+    }
+
+    if ( !m_RainSurfaceDepthSamplerState ) {
+        D3D11_SAMPLER_DESC depthSamplerDesc = {};
+        depthSamplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+        depthSamplerDesc.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
+        depthSamplerDesc.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
+        depthSamplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+        depthSamplerDesc.MaxAnisotropy = 1;
+        depthSamplerDesc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+        depthSamplerDesc.MinLOD = -FLT_MAX;
+        depthSamplerDesc.MaxLOD = FLT_MAX;
+
+        HRESULT hr;
+        LE( e->GetDevice()->CreateSamplerState( &depthSamplerDesc, m_RainSurfaceDepthSamplerState.GetAddressOf() ) );
+        SetDebugName( m_RainSurfaceDepthSamplerState.Get(), "RainSurfaceDepthSamplerState" );
     }
 
     return XR_SUCCESS;

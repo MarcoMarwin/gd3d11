@@ -1595,12 +1595,13 @@ XRESULT D3D11ShadowMap::DrawRainShadowmap() {
     const bool rainEnabled = Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveRain();
     const float rainWeight = Engine::GAPI->GetRainFXWeight();
     const float puddleAccumulation = Engine::GAPI->GetPuddleAccumulation();
+    const float snowAccumulation = Engine::GAPI->GetSnowAccumulation();
     zCWorld* currentWorld = nullptr;
     if ( oCGame* game = oCGame::GetGame() ) {
         currentWorld = game->_zCSession_world;
     }
     if ( !rainEnabled || !IsLoadedWorldOutdoor()
-        || (rainWeight <= activeThreshold && puddleAccumulation <= activeThreshold) ) {
+        || (rainWeight <= activeThreshold && puddleAccumulation <= activeThreshold && snowAccumulation <= activeThreshold) ) {
         hasLastUpdatePosition = false;
         lastWorld = currentWorld;
         return XR_SUCCESS;
@@ -2132,6 +2133,8 @@ XRESULT D3D11ShadowMap::DrawWorldLights()
     m_context->PSSetShaderResources( TX_ReflectionCube, 1, graphicsEngine->ReflectionCube.GetAddressOf() );
     graphicsEngine->GetDistortionTexture()->BindToPixelShader( TX_Distortion );
     graphicsEngine->GetBlueNoiseTexture()->BindToPixelShader( TX_BlueNoise512 );
+    ID3D11ShaderResourceView* footprintSRV = graphicsEngine->GetFootprintTrackSRV();
+    m_context->PSSetShaderResources( 18, 1, &footprintSRV );
 
     // CSM: Nur 1x rendern!
     graphicsEngine->GetPfxRenderer()->DrawFullScreenQuad();
@@ -2139,6 +2142,8 @@ XRESULT D3D11ShadowMap::DrawWorldLights()
     // Reset state
     static ID3D11ShaderResourceView* nullSrv[] = { nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr };
     m_context->PSSetShaderResources( 3, std::size( nullSrv ), nullSrv );
+    ID3D11ShaderResourceView* nullFootprintSRV = nullptr;
+    m_context->PSSetShaderResources( 18, 1, &nullFootprintSRV );
 
     return XR_SUCCESS;
 }

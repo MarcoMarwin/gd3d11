@@ -28,6 +28,7 @@ cbuffer DS_PointLightConstantBuffer : register( b0 )
 	uint PL_ShadowFilterMode;
 	uint PL_ShadowFilterPad;
 	float2 PL_JitterOffset;
+	matrix PL_RainViewProj;
 };
 
 //--------------------------------------------------------------------------------------
@@ -40,7 +41,9 @@ Texture2D	TX_Diffuse : register( t0 );
 Texture2D	TX_Nrm : register( t1 );
 Texture2D	TX_Depth : register( t2 );
 TextureCube	TX_ShadowCube : register( t3 );
+Texture2D	TX_RainShadowmap : register( t4 );
 Texture2D	TX_SI_SP : register( t7 );
+Texture2D	TX_FootprintTrackMap : register( t18 );
 
 //--------------------------------------------------------------------------------------
 // Input / Output structures
@@ -87,6 +90,15 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	float3 vsPosition = VSPositionFromDepth(expDepth, uv);
 	float3 wsPosition = mul(float4(vsPosition, 1), PL_InvView).xyz;
 	float3 wsNormal = normalize(mul(float4(normal, 0), PL_InvView).xyz);
+
+	float footprintShadow = 1.0f;
+	PLS_PrepareDeferredPointLightSurface(
+		TX_RainShadowmap, SS_Comp, PL_RainViewProj,
+		TX_FootprintTrackMap, SS_Linear,
+		AC_FootprintTrackOriginAndSize, AC_FootprintTrackEnabled,
+		AC_SnowAccumulation, AC_SceneWettness,
+		wsPosition, wsNormal, diffuse.a, vegetationBacklitMask, twoSidedBacklitMaterial, npcMaterial, gb3.z,
+		diffuse.rgb, specIntensity, specPower, footprintShadow);
 	
 	// Get direction and distance from the light to that position
 	float3 lightDir = Pl_PositionView - vsPosition;
@@ -94,7 +106,8 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	lightDir /= distance; // Normalize the direction
 	
 	// Do some simple NdL-Lighting
-	float ndl = PLS_ComputePointLightNdlBacklit(lightDir, normal, Pl_PositionWorld, wsPosition, wsNormal, twoSidedBacklitMaterial, AC_EnableSSS);
+	float ndl = PLS_ComputePointLightNdlBacklit(lightDir, normal, Pl_PositionWorld, wsPosition, wsNormal, twoSidedBacklitMaterial, AC_EnableSSS)
+		* lerp(1.0f, footprintShadow, 0.55f);
 	
 	// Dynamic pointlight shadows are disabled for NPC receivers together with
 	// animated casters. Static/world geometry keeps normal shadow reception.
@@ -110,7 +123,7 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	// Compute specular lighting
 	float3 V = normalize(-vsPosition);
 	float3 H = normalize(lightDir + V);
-	float spec = PLS_CalcBlinnPhongLighting(normal, H);
+	float spec = PLS_CalcBlinnPhongLighting(normal, H) * lerp(1.0f, footprintShadow, 0.65f);
 	float specMod = PLS_ComputeSpecMod(diffuse.rgb);
 	float3 lighting = PLS_ComputePointLightLightingBacklit(
 		diffuse.rgb, PL_Color.rgb, ndl, falloff, spec, specIntensity, specPower, specMod,

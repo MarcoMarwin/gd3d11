@@ -1835,6 +1835,13 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         float2 legacyDiffuseUV = Input.vTexcoord + lerp(ds.xy * DIST_SMALL_AMOUNT * 0.5f, wfFlowDist, waterfallSurfaceMask);
         float3 legacyDiffuse = TX_Diffuse.Sample(SS_Linear, legacyDiffuseUV).rgb;
         legacyDiffuse = ApplyAtmosphericScatteringGround(Input.vWorldPosition, legacyDiffuse);
+        float legacyDiffuseLuma = dot(legacyDiffuse, WATER_LUMA_WEIGHTS);
+        float3 legacyDiffuseRain = lerp(legacyDiffuseLuma.xxx, legacyDiffuse, 0.52f)
+            * float3(0.84f, 0.89f, 0.96f);
+        legacyDiffuse = lerp(
+            legacyDiffuse,
+            legacyDiffuseRain,
+            rainAmount * (1.0f - waterfallSurfaceMask) * (1.0f - nightAmount * 0.65f));
         float3 legacyWavesFres = normalize(
             float3(
                 db.x + waterRainNormalDistortion.x,
@@ -1851,9 +1858,16 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         float legacyGeometricDepth = clamp(max(legacyDepthRefracted - surfaceViewZ, 0.0f) * viewRayScale, 0.0f, 6000.0f);
         float legacyVolumeInfluence = SmootherStep01(saturate((legacyGeometricDepth - 18.0f) / 180.0f)) * legacyVolumeValid;
         float legacyOpticalDepth = min(1400.0f, 1400.0f * (1.0f - exp(-legacyGeometricDepth / 1400.0f)));
-        float3 legacyAbsorption = float3(0.0020f, 0.00115f, 0.00165f);
+        float3 legacyAbsorption = lerp(
+            float3(0.0020f, 0.00115f, 0.00165f),
+            float3(0.0022f, 0.00165f, 0.00150f),
+            rainAmount * 0.65f);
         float3 legacyTransmittance = exp(-legacyAbsorption * legacyOpticalDepth);
-        float3 legacyScatter = ApplyAtmosphericScatteringGround(Input.vWorldPosition, float3(0.050f, 0.080f, 0.060f));
+        float3 legacyScatterBase = lerp(
+            float3(0.050f, 0.080f, 0.060f),
+            float3(0.032f, 0.044f, 0.048f),
+            rainAmount);
+        float3 legacyScatter = ApplyAtmosphericScatteringGround(Input.vWorldPosition, legacyScatterBase);
         float3 legacyVolume = legacyScene * legacyTransmittance + legacyScatter * (1.0f - legacyTransmittance);
         legacyScene = lerp(legacyScene, legacyVolume, legacyVolumeInfluence);
         float3 legacySceneClean = TX_Scene.Sample(SS_Clamp, lerp(legacyDistUV, screenUV, pow(1.0f - legacyShallowDepth, 20.0f))).rgb;

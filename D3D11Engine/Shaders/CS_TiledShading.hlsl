@@ -35,6 +35,7 @@ cbuffer TiledShadingConstantBuffer : register( b0 ) {
     float ClusterNearZ;
     float ClusterFarZ;
     matrix InvView; // For world-space reconstruction (shadow sampling)
+    matrix RainViewProj;
 };
 
 SamplerState SS_Linear : register( s0 );
@@ -42,7 +43,9 @@ SamplerComparisonState SS_Comp : register( s2 );
 Texture2D TX_Diffuse : register( t0 );
 Texture2D TX_Nrm : register( t1 );
 Texture2D TX_Depth : register( t2 );
+Texture2D TX_RainShadowmap : register( t4 );
 Texture2D TX_SI_SP : register( t7 );
+Texture2D TX_FootprintTrackMap : register( t18 );
 
 StructuredBuffer<TiledPointLight> SB_Lights : register( t8 );
 StructuredBuffer<LightGrid> SB_LightGrid : register( t9 );
@@ -85,6 +88,15 @@ void CSMain( uint3 groupID : SV_GroupID, uint3 threadID : SV_GroupThreadID, uint
     float3 wsPosition = mul( float4( vsPosition, 1 ), InvView ).xyz;
     float3 wsNormal = normalize( mul( float4( normal, 0 ), InvView ).xyz );
 
+    float footprintShadow = 1.0f;
+    PLS_PrepareDeferredPointLightSurface(
+        TX_RainShadowmap, SS_Comp, RainViewProj,
+        TX_FootprintTrackMap, SS_Linear,
+        AC_FootprintTrackOriginAndSize, AC_FootprintTrackEnabled,
+        AC_SnowAccumulation, AC_SceneWettness,
+        wsPosition, wsNormal, diffuse.a, vegetationBacklitMask, twoSidedBacklitMaterial, npcMaterial, gb3.z,
+        diffuse.rgb, specIntensity, specPower, footprintShadow );
+
     // Find the cluster for this pixel.
     float2 unjitteredPixelCoord = float2( pixelCoord ) - JitterOffset * ViewportSize;
     uint tileX = min( (uint)max( 0.0f, unjitteredPixelCoord.x ) / TILE_SIZE, NumTilesX - 1u );
@@ -122,11 +134,12 @@ void CSMain( uint3 groupID : SV_GroupID, uint3 threadID : SV_GroupThreadID, uint
 
             lightDir /= distance;
 
-            float ndl = PLS_ComputePointLightNdlBacklit( lightDir, normal, light.PositionWorld, wsPosition, wsNormal, twoSidedBacklitMaterial, AC_EnableSSS );
+            float ndl = PLS_ComputePointLightNdlBacklit( lightDir, normal, light.PositionWorld, wsPosition, wsNormal, twoSidedBacklitMaterial, AC_EnableSSS )
+                * lerp( 1.0f, footprintShadow, 0.55f );
             float falloff = PLS_ComputeRangeFalloff( distance, light.Range );
 
             float3 H = normalize( lightDir + V );
-            float spec = PLS_CalcBlinnPhongLighting( normal, H );
+            float spec = PLS_CalcBlinnPhongLighting( normal, H ) * lerp( 1.0f, footprintShadow, 0.65f );
             float3 lighting = PLS_ComputePointLightLightingBacklit(
                 diffuse.rgb, light.Color.rgb, ndl, falloff, spec, specIntensity, specPower, specMod,
                 lightDir, normal, V, vegetationBacklitMask, twoSidedBacklitMaterial,
