@@ -163,6 +163,10 @@ void D3D11TiledDeferredShading::EnsureShadowArray( uint32_t shadowCubeSize ) {
     hr = m_device->CreateTexture2D( &lowDesc, nullptr, m_StaticLowShadowCubeArray.ReleaseAndGetAddressOf() );
     if ( FAILED( hr ) || !m_StaticLowShadowCubeArray ) {
         LogError() << "Failed to create static low-resolution shadow cube array. HRESULT: " << std::hex << hr;
+        m_DynamicShadowCubeArraySRV.Reset();
+        m_ShadowCubeArraySRV.Reset();
+        m_DynamicShadowCubeArray.Reset();
+        m_ShadowCubeArray.Reset();
         return;
     }
     SetDebugName( m_StaticLowShadowCubeArray.Get(), "TiledDeferred_StaticLowShadowCubeArray" );
@@ -173,6 +177,11 @@ void D3D11TiledDeferredShading::EnsureShadowArray( uint32_t shadowCubeSize ) {
         m_StaticLowShadowCubeArraySRV.ReleaseAndGetAddressOf() );
     if ( FAILED( hr ) || !m_StaticLowShadowCubeArraySRV ) {
         LogError() << "Failed to create static low-resolution shadow cube SRV. HRESULT: " << std::hex << hr;
+        m_StaticLowShadowCubeArray.Reset();
+        m_DynamicShadowCubeArraySRV.Reset();
+        m_ShadowCubeArraySRV.Reset();
+        m_DynamicShadowCubeArray.Reset();
+        m_ShadowCubeArray.Reset();
         return;
     }
     SetDebugName( m_StaticLowShadowCubeArraySRV.Get(), "TiledDeferred_StaticLowShadowCubeArray_SRV" );
@@ -352,7 +361,13 @@ void D3D11TiledDeferredShading::EnsureBuffers( uint32_t numTilesX, uint32_t numT
     desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
     desc.StructureByteStride = sizeof( LightGrid );
 
-    m_device->CreateBuffer( &desc, nullptr, m_LightGrid.ReleaseAndGetAddressOf() );
+    HRESULT hr = m_device->CreateBuffer( &desc, nullptr, m_LightGrid.ReleaseAndGetAddressOf() );
+    if ( FAILED( hr ) || !m_LightGrid ) {
+        LogError() << "Failed to create tiled deferred light grid buffer. HRESULT: " << std::hex << hr;
+        m_LightGridSRV.Reset();
+        m_LightGridUAV.Reset();
+        return;
+    }
     SetDebugName( m_LightGrid.Get(), "TiledDeferred_LightGrid" );
 
     D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
@@ -360,7 +375,13 @@ void D3D11TiledDeferredShading::EnsureBuffers( uint32_t numTilesX, uint32_t numT
     srvDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
     srvDesc.Buffer.ElementWidth = totalClusters;
 
-    m_device->CreateShaderResourceView( m_LightGrid.Get(), &srvDesc, m_LightGridSRV.ReleaseAndGetAddressOf() );
+    hr = m_device->CreateShaderResourceView( m_LightGrid.Get(), &srvDesc, m_LightGridSRV.ReleaseAndGetAddressOf() );
+    if ( FAILED( hr ) || !m_LightGridSRV ) {
+        LogError() << "Failed to create tiled deferred light grid SRV. HRESULT: " << std::hex << hr;
+        m_LightGridUAV.Reset();
+        m_LightGrid.Reset();
+        return;
+    }
     SetDebugName( m_LightGridSRV.Get(), "TiledDeferred_LightGrid_SRV" );
 
     D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
@@ -368,7 +389,13 @@ void D3D11TiledDeferredShading::EnsureBuffers( uint32_t numTilesX, uint32_t numT
     uavDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
     uavDesc.Buffer.NumElements = totalClusters;
 
-    m_device->CreateUnorderedAccessView( m_LightGrid.Get(), &uavDesc, m_LightGridUAV.ReleaseAndGetAddressOf() );
+    hr = m_device->CreateUnorderedAccessView( m_LightGrid.Get(), &uavDesc, m_LightGridUAV.ReleaseAndGetAddressOf() );
+    if ( FAILED( hr ) || !m_LightGridUAV ) {
+        LogError() << "Failed to create tiled deferred light grid UAV. HRESULT: " << std::hex << hr;
+        m_LightGridSRV.Reset();
+        m_LightGrid.Reset();
+        return;
+    }
     SetDebugName( m_LightGridUAV.Get(), "TiledDeferred_LightGrid_UAV" );
 }
 
@@ -501,7 +528,7 @@ D3D11TiledDeferredShading::CullResult D3D11TiledDeferredShading::CullLights(
     }
 
     EnsureBuffers( numTilesX, numTilesY );
-    if ( m_LightGrid.Get() == nullptr || m_LightGridUAV.Get() == nullptr ) {
+    if ( m_LightGrid.Get() == nullptr || m_LightGridSRV.Get() == nullptr || m_LightGridUAV.Get() == nullptr ) {
         LogError() << "Tiled deferred cluster grid is missing; skipping tiled light culling.";
         return result;
     }

@@ -808,7 +808,6 @@ D3D11GraphicsEngine::D3D11GraphicsEngine() :
     m_swapchainflip(false),
     m_lowlatency(false),
     m_HDR(false),
-    m_previousFpsLimit(0),
     m_isWindowActive(false),
     m_FrameNeedsJitter(false),
     m_previousResolutionScalePercent(-1),
@@ -1747,27 +1746,6 @@ XRESULT D3D11GraphicsEngine::Init() {
     SetDebugName( TempParticlesVertexBuffer->GetShaderResourceView().Get(), "TempVertexBuffer->ShaderResourceView" );
     SetDebugName( TempParticlesVertexBuffer->GetVertexBuffer().Get(), "TempVertexBuffer->VertexBuffer" );
 
-    TempMorphedMeshSmallVertexBuffer = std::make_unique<D3D11VertexBuffer>();
-    TempMorphedMeshSmallVertexBuffer->Init(
-        nullptr, MORPHEDMESH_SMALL_BUFFER_SIZE, D3D11VertexBuffer::B_VERTEXBUFFER,
-        D3D11VertexBuffer::U_DYNAMIC, D3D11VertexBuffer::CA_WRITE );
-    SetDebugName( TempMorphedMeshSmallVertexBuffer->GetShaderResourceView().Get(), "TempVertexBuffer->ShaderResourceView" );
-    SetDebugName( TempMorphedMeshSmallVertexBuffer->GetVertexBuffer().Get(), "TempVertexBuffer->VertexBuffer" );
-
-    TempMorphedMeshBigVertexBuffer = std::make_unique<D3D11VertexBuffer>();
-    TempMorphedMeshBigVertexBuffer->Init(
-        nullptr, MORPHEDMESH_HIGH_BUFFER_SIZE, D3D11VertexBuffer::B_VERTEXBUFFER,
-        D3D11VertexBuffer::U_DYNAMIC, D3D11VertexBuffer::CA_WRITE );
-    SetDebugName( TempMorphedMeshBigVertexBuffer->GetShaderResourceView().Get(), "TempVertexBuffer->ShaderResourceView" );
-    SetDebugName( TempMorphedMeshBigVertexBuffer->GetVertexBuffer().Get(), "TempVertexBuffer->VertexBuffer" );
-
-    TempHUDVertexBuffer = std::make_unique<D3D11VertexBuffer>();
-    TempHUDVertexBuffer->Init(
-        nullptr, HUD_BUFFER_SIZE, D3D11VertexBuffer::B_VERTEXBUFFER,
-        D3D11VertexBuffer::U_DYNAMIC, D3D11VertexBuffer::CA_WRITE );
-    SetDebugName( TempHUDVertexBuffer->GetShaderResourceView().Get(), "TempVertexBuffer->ShaderResourceView" );
-    SetDebugName( TempHUDVertexBuffer->GetVertexBuffer().Get(), "TempVertexBuffer->VertexBuffer" );
-
     DynamicInstancingBuffer = std::make_unique<D3D11VertexBuffer>();
     DynamicInstancingBuffer->Init(
         nullptr, INSTANCING_BUFFER_SIZE, D3D11VertexBuffer::B_VERTEXBUFFER,
@@ -1780,12 +1758,6 @@ XRESULT D3D11GraphicsEngine::Init() {
         nullptr, sizeof( NodeAttachmentInstanceData ) * 1024, D3D11VertexBuffer::B_VERTEXBUFFER,
         D3D11VertexBuffer::U_DYNAMIC, D3D11VertexBuffer::CA_WRITE );
     SetDebugName( NodeAttachmentInstancingBuffer->GetVertexBuffer().Get(), "NodeAttachmentInstancingBuffer" );
-
-    DecalInstancingBuffer = std::make_unique<D3D11VertexBuffer>();
-    DecalInstancingBuffer->Init(
-        nullptr, sizeof( XMFLOAT4X4 ) * 1024, D3D11VertexBuffer::B_VERTEXBUFFER,
-        D3D11VertexBuffer::U_DYNAMIC, D3D11VertexBuffer::CA_WRITE );
-    SetDebugName( DecalInstancingBuffer->GetVertexBuffer().Get(), "DecalInstancingBuffer" );
 
     CreateAndBindDefaultSampler();
 
@@ -1997,7 +1969,7 @@ XRESULT D3D11GraphicsEngine::SetWindow( HWND hWnd ) {
             SetActiveWindow( hWnd );
         }
 
-        const INT2 res = Resolution;
+        INT2 res = Resolution;
 
 #ifdef BUILD_SPACER
         RECT r;
@@ -2084,39 +2056,20 @@ void ApplyWindowStyle(HWND window, WindowModes windowMode) {
     }
 }
 
-/** Get Window Mode */
-int D3D11GraphicsEngine::GetWindowMode() {
-    return Engine::GAPI->GetRendererState().RendererSettings.StretchWindow
-        ? WINDOW_MODE_FULLSCREEN_BORDERLESS
-        : WINDOW_MODE_WINDOWED;
-}
-
-static void LogResizeCheckpoint( const char* step, const INT2& res, bool trace ) {
-    if ( !trace ) {
-        return;
-    }
-    LogInfo() << "ResizeCheckpoint: " << step << " (" << res.x << "x" << res.y << ")";
-    Logging::FlushSync();
-}
-
-void D3D11GraphicsEngine::SyncGothicResolutionState( bool refreshCamera, bool traceSteps ) {
+void D3D11GraphicsEngine::SyncGothicResolutionState( bool refreshCamera ) {
     const INT2 realResolution = GetBackbufferResolution();
     if ( realResolution.x <= 0 || realResolution.y <= 0 ) {
         return;
     }
 
-    LogResizeCheckpoint( "SyncGothic::BeforeSetWindowMode", realResolution, traceSteps );
     zCView::SetWindowMode( realResolution.x, realResolution.y, 32 );
-    LogResizeCheckpoint( "SyncGothic::AfterSetWindowMode", realResolution, traceSteps );
     zCView::SetVirtualMode(
         static_cast<int>(realResolution.x),
         static_cast<int>(realResolution.y),
         32 );
-    LogResizeCheckpoint( "SyncGothic::AfterSetVirtualMode", realResolution, traceSteps );
 
     POINT virtualSize = { 8192, 8192 };
     zCViewDraw::GetScreen().SetVirtualSize( virtualSize );
-    LogResizeCheckpoint( "SyncGothic::AfterSetVirtualSize", realResolution, traceSteps );
 
     if ( refreshCamera ) {
         if ( zCCamera* camera = zCCamera::GetCamera() ) {
@@ -2125,7 +2078,6 @@ void D3D11GraphicsEngine::SyncGothicResolutionState( bool refreshCamera, bool tr
             camera->UpdateViewport( realResolution );
             SetViewport( ViewportInfo( 0, 0, realResolution ) );
         }
-        LogResizeCheckpoint( "SyncGothic::AfterCameraUpdate", realResolution, traceSteps );
     }
 }
 XRESULT D3D11GraphicsEngine::RecreateBuffers() {
@@ -2296,9 +2248,8 @@ XRESULT D3D11GraphicsEngine::OnResize( INT2 newSize ) {
     NewResolution = newSize;
     m_swapchainResolution = requestedSwapchainSize;
     INT2 bbres = GetBackbufferResolution();
-    const bool traceResize = SwapChain.Get() != nullptr;
 
-    SyncGothicResolutionState( true, traceResize );
+    SyncGothicResolutionState( true );
 
 #ifndef BUILD_SPACER
     BOOL isFullscreen = 0;
@@ -2340,7 +2291,6 @@ XRESULT D3D11GraphicsEngine::OnResize( INT2 newSize ) {
         }
     }
 #endif
-    LogResizeCheckpoint( "OnResize::AfterSetWindowPos", newSize, traceResize );
 
     // Release all referenced buffer resources before we can resize the swapchain. Needed!
     BackbufferRTV.Reset();
@@ -2458,7 +2408,6 @@ XRESULT D3D11GraphicsEngine::OnResize( INT2 newSize ) {
         }
     } else {
         LogInfo() << "Resizing swapchain  (Format: DXGI_FORMAT_SWAPCHAIN )";
-        LogResizeCheckpoint( "OnResize::BeforeResizeBuffers", m_swapchainResolution, traceResize );
         GetContext()->ClearState();
         D3D11PipelineStateCache::InvalidateAll();
         hr = SwapChain->ResizeBuffers( 0, m_swapchainResolution.x, m_swapchainResolution.y, DXGI_FORMAT_ENGINE_SWAPCHAIN, lastSwapchainFlags );
@@ -2467,7 +2416,6 @@ XRESULT D3D11GraphicsEngine::OnResize( INT2 newSize ) {
             Logging::FlushSync();
             return XR_FAILED;
         }
-        LogResizeCheckpoint( "OnResize::AfterResizeBuffers", m_swapchainResolution, traceResize );
     }
 
     if ( m_lowlatency ) {
@@ -2522,7 +2470,6 @@ XRESULT D3D11GraphicsEngine::OnResize( INT2 newSize ) {
         Logging::FlushSync();
         return XR_FAILED;
     }
-    LogResizeCheckpoint( "OnResize::AfterRecreateBuffers", newSize, traceResize );
 
     if ( !HDRBackBuffer || !HDRBackBuffer->GetRenderTargetView() || !DepthStencilBuffer || !DepthStencilBuffer->GetDepthStencilView() ) {
         LogError() << "Renderer buffers are incomplete after swapchain resize.";
@@ -2538,11 +2485,9 @@ XRESULT D3D11GraphicsEngine::OnResize( INT2 newSize ) {
     SetViewport( ViewportInfo( 0, 0, m_scaledResolution.x, m_scaledResolution.y ) );
     SetDefaultStates( true );
 
-    // Engine::AntTweakBar->OnResize( newSize );
     if ( Engine::ImGuiHandle ) {
         Engine::ImGuiHandle->OnResize( newSize );
     }
-    LogResizeCheckpoint( "OnResize::Done", newSize, traceResize );
 
     return XR_SUCCESS;
 }
@@ -3481,35 +3426,6 @@ XRESULT D3D11GraphicsEngine::DrawVertexBufferInstancedIndexed(
         Engine::GAPI->GetRendererState().RendererInfo.FrameDrawnTriangles +=
             numIndices / 3;
     }
-    return XR_SUCCESS;
-}
-
-XRESULT D3D11GraphicsEngine::DrawVertexBufferInstancedIndexedUINT(
-    D3D11VertexBuffer* vb, D3D11VertexBuffer* ib, unsigned int numIndices,
-    unsigned int numInstances, unsigned int indexOffset ) {
-#ifdef RECORD_LAST_DRAWCALL
-    g_LastDrawCall.Type = DrawcallInfo::VB_IX_UINT;
-    g_LastDrawCall.NumElements = numIndices;
-    g_LastDrawCall.BaseVertexLocation = 0;
-    g_LastDrawCall.BaseIndexLocation = indexOffset;
-    if ( !g_LastDrawCall.Check() ) return XR_SUCCESS;
-#endif
-
-    if ( vb ) {
-        UINT offset = 0;
-        UINT uStride = sizeof( ExVertexStruct );
-        Context->IASetVertexBuffers( 0, 1, vb->GetVertexBuffer().GetAddressOf(), &uStride, &offset );
-        Context->IASetIndexBuffer( ib->GetVertexBuffer().Get(), DXGI_FORMAT_R32_UINT, 0 );
-    }
-
-    if ( numIndices ) {
-        // Draw the mesh
-        Context->DrawIndexedInstanced( numIndices, numInstances, indexOffset, 0, 0 );
-
-        Engine::GAPI->GetRendererState().RendererInfo.FrameDrawnTriangles +=
-            numIndices / 3;
-    }
-
     return XR_SUCCESS;
 }
 
@@ -4713,7 +4629,9 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
                         boneRangeCb.Update( &range ).Bind();
                     } else {
                         // Copy bones
-                        boneTransformsCb.Update( &transforms[0], sizeof( XMFLOAT4X4 ) * std::min<UINT>( transforms.size(), NUM_MAX_BONES ) ).Bind();
+                        if ( !transforms.empty() ) {
+                            boneTransformsCb.Update( &transforms[0], sizeof( XMFLOAT4X4 ) * std::min<UINT>( transforms.size(), NUM_MAX_BONES ) ).Bind();
+                        }
 
                         // Copy previous frame bone transforms for motion vectors (only for main scene rendering, not shadow maps)
                         if ( GetRenderingStage() == DES_SHADOWMAP_CUBE ) {
@@ -4723,7 +4641,9 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
                                 ? std::span( vi->PrevBoneTransforms )
                                 : transforms;
 
-                            prevBoneTransformsCb.Update( &prevTransforms[0], sizeof( XMFLOAT4X4 ) * std::min<UINT>( prevTransforms.size(), NUM_MAX_BONES ) ).Bind();
+                            if ( !prevTransforms.empty() ) {
+                                prevBoneTransformsCb.Update( &prevTransforms[0], sizeof( XMFLOAT4X4 ) * std::min<UINT>( prevTransforms.size(), NUM_MAX_BONES ) ).Bind();
+                            }
                         }
                     }
 
@@ -4765,7 +4685,8 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
                     }
                 }
             } else {
-                if ( model->GetMeshSoftSkinList()->NumInArray > 0 && !AsyncVisualExtractor::IsPending( skeletalVisual ) ) {
+                auto* softSkins = model->GetMeshSoftSkinList();
+                if ( softSkins && softSkins->NumInArray > 0 && !AsyncVisualExtractor::IsPending( skeletalVisual ) ) {
                     AsyncVisualExtractor::ExtractSkeletal( model, skeletalVisual );
                 }
             }
@@ -5320,12 +5241,6 @@ XRESULT D3D11GraphicsEngine::UpdateRenderStates() {
     auto& blendState = states.BlendState;
     auto& rasterState = states.RasterizerState;
     auto& depthState = states.DepthState;
-
-    /*
-    blendState.HashThis( reinterpret_cast<char*>(&blendState), blendState.StructSize );
-    rasterState.HashThis( reinterpret_cast<char*>(&rasterState), rasterState.StructSize );
-    depthState.HashThis( reinterpret_cast<char*>(&depthState), depthState.StructSize );
-    */
 
     if ( blendState.StateDirty &&
         blendState.Hash != FFBlendStateHash ) {
@@ -7436,8 +7351,12 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
 
                     case GothicRendererSettings::SHARPEN_CAS:
                         {
-                            auto _ = RecordGraphicsEvent( GE_NAME( "ApplyCAS" ) );
-                            PfxRenderer->RenderCAS( ldrTarget->GetShaderResView(), GetBackbufferResolution(), Backbuffer->GetRenderTargetView(), GetBackbufferResolution(), *GetPfxRenderer()->GetBackbufferTempBuffer());
+                            if ( auto* casTemp = GetPfxRenderer()->GetBackbufferTempBuffer() ) {
+                                auto _ = RecordGraphicsEvent( GE_NAME( "ApplyCAS" ) );
+                                PfxRenderer->RenderCAS( ldrTarget->GetShaderResView(), GetBackbufferResolution(), Backbuffer->GetRenderTargetView(), GetBackbufferResolution(), *casTemp );
+                            } else {
+                                PfxRenderer->CopyTextureToRTV( ldrTarget->GetShaderResView(), Backbuffer->GetRenderTargetView() );
+                            }
                         }
                         break;
                     }
@@ -7650,7 +7569,6 @@ XRESULT D3D11GraphicsEngine::DrawMeshInfoListAlphablended( const std::vector<std
     // Draw the list
     void* lastTex = nullptr;
     void* lastMat = nullptr;
-    MaterialInfo* lastInfo = nullptr;
     for ( auto const& [meshKey, meshInfo] : list ) {
             zCTexture* texture = meshKey.Material->GetAniTexture();
             if ( !texture ) {
@@ -7757,14 +7675,6 @@ XRESULT D3D11GraphicsEngine::DrawMeshInfoListAlphablended( const std::vector<std
             ActivePS->GetBuffer( "cbFFData" )
                 .Update( &ffdata )
                 .Bind();
-
-            // TODO: Do we even need/use material-info for transparent meshes?
-            /*MaterialInfo* info = meshKey.Info;
-            if (info != lastInfo) {
-                if (!lastInfo || !lastInfo->IsSame(info)) {
-                    lastInfo = info;
-                }
-            }*/
 
             // Draw the section-part
             DrawVertexBufferIndexedUINT( nullptr, nullptr, meshInfo->Indices.size(),
@@ -12687,10 +12597,6 @@ BaseLineRenderer* D3D11GraphicsEngine::GetLineRenderer() {
     return LineRenderer.get();
 }
 
-ID3D11ShaderResourceView* D3D11GraphicsEngine::GetSceneDepthHierarchySRV() const {
-    return PfxRenderer ? PfxRenderer->GetSceneDepthHierarchySRV() : nullptr;
-}
-
 /** Renders the shadowmaps for a pointlight */
 void XM_CALLCONV D3D11GraphicsEngine::RenderShadowCube(
     FXMVECTOR position, float range,
@@ -13082,7 +12988,7 @@ ID3D11BlendState* D3D11GraphicsEngine::GetDecalReactiveBlendState( int alphaFunc
     }
 
     D3D11_BLEND_DESC desc = {};
-    desc.IndependentBlendEnable = TRUE;
+    desc.IndependentBlendEnable = (GetDevice()->GetFeatureLevel() >= D3D_FEATURE_LEVEL_10_1) ? TRUE : FALSE;
 
     // RenderTarget[0]: Scene HDRBackBuffer (matches Gothic alphaFunc blending)
     auto& rt0 = desc.RenderTarget[0];
@@ -14204,7 +14110,7 @@ void D3D11GraphicsEngine::SaveScreenshot() {
     texDesc.MiscFlags = 0;
     texDesc.SampleDesc.Count = 1;
     texDesc.SampleDesc.Quality = 0;
-    texDesc.Usage = D3D11_USAGE_IMMUTABLE;
+    texDesc.Usage = D3D11_USAGE_DEFAULT;
 
     wrl::ComPtr<ID3D11Texture2D> texture;
     LE( GetDevice()->CreateTexture2D( &texDesc, 0, texture.GetAddressOf() ) );
@@ -14259,26 +14165,29 @@ namespace UI::zFont {
         if ( camera ) farZ = camera->GetNearPlane() + 1.0f;
         else                       farZ = 1.0f;
 
-        vertices.resize( strLen * 6 );
+        vertices.clear();
+        vertices.reserve( strLen * 6 );
         for ( size_t i = 0; i < strLen; ++i ) {
             const unsigned char& c = str[i];
 
-            auto topLeft = font->fontuv1[c];
-            auto botRight = font->fontuv2[c];
-            auto widthPx = static_cast<float>( font->width[c] ) * scale;
-
-            ExVertexStruct* vertex = &vertices[i * 6];
-
-            const float widthf = static_cast<float>( widthPx );
+            const float widthPx = static_cast<float>( font->width[c] ) * scale;
             const float heightf = static_cast<float>( font->height ) * scale;
-
-            const float minx = static_cast<float>( xpos );
-            const float miny = static_cast<float>( ypos );
+            const float minx = xpos;
+            const float miny = ypos;
 
             // prepare for next glyph
-            if ( c == '\n' ) { ypos += heightf; xpos = x; } else if ( c == ' ' ) { xpos += widthPx; continue; } else { xpos += widthPx + SpaceBetweenChars; }
+            if ( c == '\n' ) { ypos += heightf; xpos = x; continue; }
+            if ( c == ' ' ) { xpos += widthPx; continue; }
+            xpos += widthPx + SpaceBetweenChars;
 
-            const float maxx = (minx + widthf);
+            auto topLeft = font->fontuv1[c];
+            auto botRight = font->fontuv2[c];
+
+            const size_t baseIdx = vertices.size();
+            vertices.resize( baseIdx + 6 );
+            ExVertexStruct* vertex = &vertices[baseIdx];
+
+            const float maxx = (minx + widthPx);
             const float maxy = (miny + heightf);
 
             const float minu = topLeft.pos.x;
@@ -14368,11 +14277,13 @@ void D3D11GraphicsEngine::DrawString( const std::string& str, float x, float y, 
     //
     // Set alpha blending
     //
+#ifndef BUILD_SPACER
     DWORD zrenderer = *reinterpret_cast<DWORD*>(GothicMemoryLocations::GlobalObjects::zRenderer);
     reinterpret_cast<void( __thiscall* )(DWORD, int, int)>(GothicMemoryLocations::zCRndD3D::XD3D_SetRenderState)(zrenderer, 27, 1);
     reinterpret_cast<void( __thiscall* )(DWORD, int, int)>(GothicMemoryLocations::zCRndD3D::XD3D_SetRenderState)(zrenderer, 15, 0);
     reinterpret_cast<void( __thiscall* )(DWORD, int, int)>(GothicMemoryLocations::zCRndD3D::XD3D_SetRenderState)(zrenderer, 19, 5);
     reinterpret_cast<void( __thiscall* )(DWORD, int, int)>(GothicMemoryLocations::zCRndD3D::XD3D_SetRenderState)(zrenderer, 20, 6);
+#endif
 
     //
     // Backup old renderstates, BlendState can be ignored here.
@@ -14422,19 +14333,21 @@ void D3D11GraphicsEngine::DrawString( const std::string& str, float x, float y, 
 
     UI::zFont::AppendGlyphs( vertices, str, maxLen, x, y, font, fontColor, UIScale, zCCamera::GetCamera() );
 
-    // Bind the texture.
-    tx->Bind( 0 );
+    if ( !vertices.empty() ) {
+        // Bind the texture.
+        tx->Bind( 0 );
 
-    //
-    // Populate TempVertexBuffer
-    //
-    EnsureTempVertexBufferSize( TempVertexBuffer, sizeof( ExVertexStruct ) * vertices.size() );
-    TempVertexBuffer->UpdateBuffer( &vertices[0], sizeof( ExVertexStruct ) * vertices.size() );
+        //
+        // Populate TempVertexBuffer
+        //
+        EnsureTempVertexBufferSize( TempVertexBuffer, sizeof( ExVertexStruct ) * vertices.size() );
+        TempVertexBuffer->UpdateBuffer( &vertices[0], sizeof( ExVertexStruct ) * vertices.size() );
 
-    //
-    // Draw the verticies
-    //
-    DrawVertexBuffer( TempVertexBuffer.get(), vertices.size(), sizeof( ExVertexStruct ) );
+        //
+        // Draw the verticies
+        //
+        DrawVertexBuffer( TempVertexBuffer.get(), vertices.size(), sizeof( ExVertexStruct ) );
+    }
 
     oldDepthState.ApplyTo( Engine::GAPI->GetRendererState().DepthState );
     Engine::GAPI->GetRendererState().DepthState.SetDirty();

@@ -91,9 +91,6 @@
     <ClInclude Include="Logging.h">
       <Filter>Tools</Filter>
     </ClInclude>
-    <ClInclude Include="ZenGinTypes.h">
-      <Filter>ZenGin</Filter>
-    </ClInclude>
     <ClInclude Include="GothicMemoryLocations.h">
       <Filter>ZenGin</Filter>
     </ClInclude>
@@ -292,9 +289,6 @@
     <ClInclude Include="zCInput.h">
       <Filter>ZenGin\Classes</Filter>
     </ClInclude>
-    <ClInclude Include="GSpriteCloud.h">
-      <Filter>Engine\GAPI\Objects</Filter>
-    </ClInclude>
     <ClInclude Include="zCLightmap.h">
       <Filter>ZenGin\Classes</Filter>
     </ClInclude>
@@ -305,9 +299,6 @@
       <Filter>Engine</Filter>
     </ClInclude>
     <ClInclude Include="D3D11PFX_HeightFog.h">
-      <Filter>Engine\D3D11\PFX\Effects</Filter>
-    </ClInclude>
-    <ClInclude Include="D3D11PFX_DistanceBlur.h">
       <Filter>Engine\D3D11\PFX\Effects</Filter>
     </ClInclude>
     <ClInclude Include="D3D11PFX_HDR.h">
@@ -334,9 +325,6 @@
     <ClInclude Include="CGameManager.h">
       <Filter>ZenGin\Classes</Filter>
     </ClInclude>
-    <ClInclude Include="MemoryTracker.h">
-      <Filter>Librarys</Filter>
-    </ClInclude>
     <ClInclude Include="StackWalker.h">
       <Filter>Librarys\StackWalker</Filter>
     </ClInclude>
@@ -349,14 +337,8 @@
     <ClInclude Include="zCObject.h">
       <Filter>ZenGin\Classes</Filter>
     </ClInclude>
-    <ClInclude Include="MeshModifier.h">
-      <Filter>Engine\GAPI</Filter>
-    </ClInclude>
     <ClInclude Include="win32ClipboardWrapper.h">
       <Filter>Librarys</Filter>
-    </ClInclude>
-    <ClInclude Include="BasicTimer.h">
-      <Filter>Engine\GAPI</Filter>
     </ClInclude>
     <ClInclude Include="oCSpawnManager.h">
       <Filter>ZenGin\Classes</Filter>
@@ -396,9 +378,6 @@
       <Filter>Engine\D3D11\PFX\Effects</Filter>
     </ClInclude>
     <ClInclude Include="D3D11GraphicsEngineBase.h" />
-    <ClInclude Include="D3D11GodRayEffect.h">
-      <Filter>Engine\D3D11</Filter>
-    </ClInclude>
     <ClInclude Include="D3D11GShader.h">
       <Filter>Engine\D3D11</Filter>
     </ClInclude>
@@ -684,9 +663,6 @@
     <ClCompile Include="GInventory.cpp">
       <Filter>Engine\GAPI\Objects</Filter>
     </ClCompile>
-    <ClCompile Include="GSpriteCloud.cpp">
-      <Filter>Engine\GAPI\Objects</Filter>
-    </ClCompile>
     <ClCompile Include="D3D11LineRenderer.cpp">
       <Filter>Engine\D3D11</Filter>
     </ClCompile>
@@ -696,17 +672,11 @@
     <ClCompile Include="D3D11PFX_HeightFog.cpp">
       <Filter>Engine\D3D11\PFX\Effects</Filter>
     </ClCompile>
-    <ClCompile Include="D3D11PFX_DistanceBlur.cpp">
-      <Filter>Engine\D3D11\PFX\Effects</Filter>
-    </ClCompile>
     <ClCompile Include="D3D11PFX_HDR.cpp">
       <Filter>Engine\D3D11\PFX\Effects</Filter>
     </ClCompile>
     <ClCompile Include="StackWalker.cpp">
       <Filter>Librarys\StackWalker</Filter>
-    </ClCompile>
-    <ClCompile Include="MeshModifier.cpp">
-      <Filter>Engine\GAPI</Filter>
     </ClCompile>
     <ClCompile Include="win32ClipboardWrapper.cpp">
       <Filter>Librarys</Filter>
@@ -727,9 +697,6 @@
       <Filter>Engine\D3D11\PFX\Effects</Filter>
     </ClCompile>
     <ClCompile Include="D3D11GraphicsEngineBase.cpp" />
-    <ClCompile Include="D3D11GodRayEffect.cpp">
-      <Filter>Engine\D3D11</Filter>
-    </ClCompile>
     <ClCompile Include="D3D11GShader.cpp">
       <Filter>Engine\D3D11</Filter>
     </ClCompile>

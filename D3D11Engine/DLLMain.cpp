@@ -36,7 +36,7 @@ bool userHaveAMDGPU = false;
 typedef void (WINAPI* DirectDrawSimple)();
 typedef HRESULT( WINAPI* DirectDrawCreateEx_type )(GUID FAR*, LPVOID*, REFIID, IUnknown FAR*);
 
-#if defined(BUILD_GOTHIC_2_6_fix)
+#if defined(BUILD_GOTHIC_2_6_fix) && !defined(BUILD_SPACER)
 using WinMainFunc = decltype(&WinMain);
 WinMainFunc originalWinMain = reinterpret_cast<WinMainFunc>(GothicMemoryLocations::Functions::WinMain);
 #endif
@@ -423,7 +423,7 @@ void CheckPlatformSupport() {
     }
 }
 
-#if defined(BUILD_GOTHIC_2_6_fix)
+#if defined(BUILD_GOTHIC_2_6_fix) && !defined(BUILD_SPACER)
 int WINAPI hooked_WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nShowCmd ) {
     if ( GetModuleHandleA( "gmp.dll" ) ) {
         GMPModeActive = true;
@@ -493,7 +493,7 @@ BOOL WINAPI DllMain( HINSTANCE hInst, DWORD reason, LPVOID lpvReserved ) {
 
         Engine::PassThrough = false;
 
-#if defined(BUILD_GOTHIC_2_6_fix)
+#if defined(BUILD_GOTHIC_2_6_fix) && !defined(BUILD_SPACER)
         DetourAttachTyped( &originalWinMain, hooked_WinMain  );
 #endif
 

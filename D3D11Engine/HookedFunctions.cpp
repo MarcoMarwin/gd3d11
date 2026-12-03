@@ -67,8 +67,6 @@ void HookedFunctionInfo::InitHooks() {
     oCSpawnManager::Hook();
     zCVob::Hook();
     zCTexture::Hook();
-    //zCThread::Hook();
-    //zCResourceManager::Hook();
     zCQuadMark::Hook();
     zCFlash::Hook();
     oCNPC::Hook();

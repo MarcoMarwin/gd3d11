@@ -158,8 +158,9 @@ namespace Logging {
         /** Producer-side fallback so Log.txt still grows when the worker isn't flushing. Never blocks:
             if someone else is writing the file, the queue is being drained anyway. */
         void FlushIfStale( State& state ) {
-            uint64_t now = GetTickCount64();
-            if ( now - state.LastFlushTick.load( std::memory_order_relaxed ) < StaleFlushMs ) return;
+            const uint64_t lastFlush = state.LastFlushTick.load( std::memory_order_relaxed );
+            const uint64_t now = GetTickCount64();
+            if ( now < lastFlush || (now - lastFlush) < StaleFlushMs ) return;
 
             std::unique_lock fileLock( state.FileMutex, std::try_to_lock );
             if ( !fileLock.owns_lock() ) return;

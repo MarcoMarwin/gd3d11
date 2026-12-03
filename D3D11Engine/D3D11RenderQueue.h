@@ -13,35 +13,6 @@ struct SkeletalVobInfo;
 struct VobLightInfo;
 struct VobInfo;
 
-struct RenderItem
-{
-    union
-    {
-        uint64_t value;
-
-        struct
-        {
-            unsigned int layer : 4;
-            unsigned int shaderId : 12;
-            unsigned int meshId : 16;
-            unsigned int transformId : 32;
-        } opaque;
-
-        struct
-        {
-        private:
-            unsigned int _padding;
-        public:
-            float depth;
-        } shadowmap;
-    } sortKey;
-
-    uint32_t meshIndex;
-    uint32_t materialIndex;
-    uint32_t transformIndex;
-    uint32_t instanceId;
-};
-
 class D3D11RenderQueue: public RenderQueue {
 public:
     D3D11RenderQueue( ID3D11Device* device, ID3D11DeviceContext* context ):

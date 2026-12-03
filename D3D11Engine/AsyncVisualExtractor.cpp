@@ -56,7 +56,6 @@ void ExtractSkeletal( zCModel* model, SkeletalMeshVisualInfo* info ) {
     }
 
     std::string visualName = model->GetVisualName();
-    info->VisualName = visualName;
 
     std::lock_guard<std::mutex> lock( g_Mutex );
     if ( g_PendingJobs.find( info ) != g_PendingJobs.end() ) {
@@ -67,6 +66,7 @@ void ExtractSkeletal( zCModel* model, SkeletalMeshVisualInfo* info ) {
         return;
     }
 
+    info->VisualName = visualName;
     info->Ready.store( false, std::memory_order_release );
 
     PendingJob job;

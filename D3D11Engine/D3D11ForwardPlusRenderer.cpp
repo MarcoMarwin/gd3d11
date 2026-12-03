@@ -227,12 +227,16 @@ void D3D11ForwardPlusRenderer::AddGeometryPasses(
             auto reactiveMask = fsr3MasksActive ? graph.GetPhysicalTexture( reactiveMaskResource ) : nullptr;
             auto transparencyAndCompositionMask = fsr3MasksActive ? graph.GetPhysicalTexture( transparencyAndCompositionMaskResource ) : nullptr;
             auto velocityBuffer = fsr3MasksActive ? graph.GetPhysicalTexture( velocityBufferHandle ) : nullptr;
+            auto* colorTexture = graph.GetPhysicalTexture( colorResource );
+            if ( !colorTexture || !engine.GetDepthBuffer() || !engine.GetDepthBuffer()->GetReadOnlyDepthStencilView() ) {
+                return;
+            }
             auto* shadowMask = ( useScreenSpaceShadowMask && shadowMaskResource != RG_INVALID_HANDLE )
                 ? graph.GetPhysicalTexture( shadowMaskResource )
                 : nullptr;
 
             ID3D11RenderTargetView* rtvs[] = {
-                graph.GetPhysicalTexture( colorResource )->GetRenderTargetView().Get(),
+                colorTexture->GetRenderTargetView().Get(),
                 normals ? normals->GetRenderTargetView().Get() : nullptr,
                 specular ? specular->GetRenderTargetView().Get() : nullptr,
                 velocityBuffer ? velocityBuffer->GetRenderTargetView().Get() : nullptr,
@@ -290,15 +294,15 @@ void D3D11ForwardPlusRenderer::AddGeometryPasses(
             engine.GetBlueNoiseTexture()->BindToPixelShader( 6 );
 
             // --- Bind atmosphere cbuffer at b1 ---
-            GSky* sky = Engine::GAPI->GetSky();
-            auto atmoCB = sky->GetAtmosphereCB();
-            static std::unique_ptr<D3D11ConstantBuffer> s_atmoCB;
-            if ( !s_atmoCB ) {
-                s_atmoCB = std::make_unique<D3D11ConstantBuffer>( sizeof( atmoCB ), &atmoCB );
-            } else {
-                s_atmoCB->UpdateBuffer( &atmoCB );
+            if ( GSky* sky = Engine::GAPI->GetSky() ) {
+                auto atmoCB = sky->GetAtmosphereCB();
+                if ( !m_AtmosphereConstantBuffer ) {
+                    m_AtmosphereConstantBuffer = std::make_unique<D3D11ConstantBuffer>( sizeof( atmoCB ), &atmoCB );
+                } else {
+                    m_AtmosphereConstantBuffer->UpdateBuffer( &atmoCB );
+                }
+                m_AtmosphereConstantBuffer->BindToPixelShader( 1 );
             }
-            s_atmoCB->BindToPixelShader( 1 );
 
             // --- Bind light SRVs (t8-t11) from tiled deferred ---
             auto* tiledDeferred = shadowMaps->GetTiledDeferred();
@@ -403,7 +407,7 @@ bool D3D11ForwardPlusRenderer::BindShaderForTexture(
     const bool useNormalmapShader = hasNormalmap;
     const bool hasFxMap = hasNormalmap && surface && surface->GetFxMap();
 
-    if ( texture->HasAlphaChannel() || forceAlphaTest ) {
+    if ( (texture && texture->HasAlphaChannel()) || forceAlphaTest ) {
         if ( hasFxMap ) {
             newShader = shaderManager.GetPShader( PShaderID::PS_FP_DiffuseNormalmappedAlphaTestFxMap );
         } else if ( useNormalmapShader ) {
@@ -421,18 +425,11 @@ bool D3D11ForwardPlusRenderer::BindShaderForTexture(
         }
     }
 
-    // When normalmaps are disabled, fall back to non-normalmap variants
-    if ( !Engine::GAPI->GetRendererState().RendererSettings.AllowNormalmaps ) {
-        if ( texture->HasAlphaChannel() || forceAlphaTest ) {
-            newShader = shaderManager.GetPShader( PShaderID::PS_FP_DiffuseAlphaTest );
-        } else {
-            newShader = shaderManager.GetPShader( PShaderID::PS_FP_Diffuse );
-        }
-    }
-
     if ( active != newShader ) {
         activePS = newShader;
-        activePS->Apply();
+        if ( activePS ) {
+            activePS->Apply();
+        }
         return true;
     }
     return false;

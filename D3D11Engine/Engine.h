@@ -6,7 +6,6 @@
 class BaseGraphicsEngine;
 class GothicAPI;
 class ImGuiShim;
-class GGame;
 class ThreadPool;
 
 __declspec(selectany) const char* ENGINE_BASE_DIR = "system\\GD3D11\\";

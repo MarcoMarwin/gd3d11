@@ -166,8 +166,10 @@ public:
 
     /** Returns the name of the first Mesh inside this */
     const char* GetVisualName() {
-        if ( GetMeshSoftSkinList()->NumInArray > 0 )
-            return GetMeshSoftSkinList()->Array[0]->GetObjectName();
+        if ( auto* softSkins = GetMeshSoftSkinList() ) {
+            if ( softSkins->NumInArray > 0 && softSkins->Array[0] )
+                return softSkins->Array[0]->GetObjectName();
+        }
 
         return "";
     }

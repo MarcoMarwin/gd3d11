@@ -5,29 +5,6 @@
 #include "Engine.h"
 #include "GothicAPI.h"
 
-/*template <class T>
-class zCArray {
-public:
-    ~zCArray()
-    {
-        delete[] Array;
-    }
-
-
-    T* Array;
-    int	NumAlloc;
-    int	NumInArray;
-
-    void AllocAbs(int num)
-    {
-        Array = new T[num];
-        NumAlloc = num;
-        NumInArray = num;
-    }
-};*/
-
-
-
 /*////////////////////////////////////////////////////////////////////////////
 
 This file is part of the G2Ext SDK headers.
@@ -36,7 +13,7 @@ This file is part of the G2Ext SDK headers.
 
 The G2Ext SDK headers
 
-Copyright © 2009, 2010 by Paindevs and Patrick Vogel
+Copyright Â© 2009, 2010 by Paindevs and Patrick Vogel
 
 All Rights reserved.
 

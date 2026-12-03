@@ -13,7 +13,6 @@
 #include "D3D11VShader.h"
 #include "D3D11PFX_Blur.h"
 #include "D3D11PFX_HeightFog.h"
-#include "D3D11PFX_DistanceBlur.h"
 #include "D3D11PFX_HDR.h"
 #include "D3D11PFX_SMAA.h"
 #include "D3D11PFX_GodRays.h"
@@ -61,13 +60,11 @@ D3D11PfxRenderer::D3D11PfxRenderer() {
 
 D3D11PfxRenderer::~D3D11PfxRenderer()
 {
-    ReleaseWetGroundDepthHierarchy();
     m_FogCompositionBlendState.Reset();
     m_FogCompositionInPlaceBlendState.Reset();
     m_ExtraMaskBlendState.Reset();
     FX_Blur.reset();
     FX_HeightFog.reset();
-    FX_DistanceBlur.reset();
     FX_HDR.reset();
     FX_GodRays.reset();
     FX_DepthOfField.reset();
@@ -82,12 +79,6 @@ LastNightFogRainFadeTime = 0.0f;
 NightFogRainFadeInitialized = false;
 m_texturePool.reset();
 m_depthStencilPool.reset();
-}
-
-/** Renders the distance blur effect */
-XRESULT D3D11PfxRenderer::RenderDistanceBlur(ID3D11ShaderResourceView* diffuse ) {
-    FX_DistanceBlur->Render( diffuse );
-    return XR_SUCCESS;
 }
 
 /** Blurs the given texture */
@@ -309,29 +300,11 @@ XRESULT D3D11PfxRenderer::RenderMotionBlur(
     return XR_SUCCESS;
 }
 
-
-void D3D11PfxRenderer::ReleaseSceneDepthHierarchy() {
-    m_WetDepthMipRTVs.clear();
-    m_WetDepthMipSRVs.clear();
-    m_WetDepthHierarchySRV.Reset();
-    m_WetDepthHierarchy.Reset();
-    m_WetDepthWidth = m_WetDepthHeight = 0;
-    m_DepthHierarchyBuiltThisFrame = false;
-}
-
-bool D3D11PfxRenderer::BuildSceneDepthHierarchy(ID3D11ShaderResourceView* depthSRV) {
-    // Hi-Z depth hierarchy retired - puddles use unified linear SSR on native depth
-    return false;
-}
-
 XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV, ID3D11ShaderResourceView* sceneSRV, ID3D11ShaderResourceView* depthSRV, ID3D11ShaderResourceView* normalsSRV, ID3D11ShaderResourceView* waterMaskSRV, ID3D11ShaderResourceView* materialSRV, ID3D11ShaderResourceView* lowCloudLayerSRV, ID3D11RenderTargetView* reactiveMaskRTV ) {
     auto* engine = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
     auto& context = engine->GetContext();
     auto* rainShadow = engine->Effects ? engine->Effects->GetRainShadowmap() : nullptr;
     auto* shadowMaps = engine->GetShadowMaps();
-    // Hi-Z depth hierarchy is retired for puddles in favor of pure linear SSR on native depth:
-    const bool depthHierarchyNeeded = false;
-    const bool depthHierarchyReady = false;
     auto ps = engine->GetShaderManager().GetPShader( PShaderID::PS_PFX_WetGroundSSR );
     auto vs = engine->GetShaderManager().GetVShader( VShaderID::VS_PFX );
     ps->Apply();
@@ -383,8 +356,8 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
     Microsoft::WRL::ComPtr<ID3D11SamplerState> previousSampler0;
     Microsoft::WRL::ComPtr<ID3D11SamplerState> previousSampler1;
     Microsoft::WRL::ComPtr<ID3D11SamplerState> previousSampler2;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> previousHierarchyResource;
-    context->PSGetShaderResources(9, 1, previousHierarchyResource.GetAddressOf());
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> previousSkyCubeResource;
+    context->PSGetShaderResources(9, 1, previousSkyCubeResource.GetAddressOf());
     context->OMGetRenderTargets( 1, previousRTV.GetAddressOf(), previousDSV.GetAddressOf() );
     context->PSGetSamplers( 0, 1, previousSampler0.GetAddressOf() );
     context->PSGetSamplers( 1, 1, previousSampler1.GetAddressOf() );
@@ -396,7 +369,9 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
     ID3D11ShaderResourceView* rainShadowSRV = rainShadow ? rainShadow->GetShaderResView().Get() : nullptr;
     ID3D11ShaderResourceView* resources[4] = { sceneSRV, depthSRV, normalsSRV, rainShadowSRV };
     context->PSSetShaderResources( 0, 4, resources );
-    engine->GetDistortionTexture()->BindToPixelShader( 4 );
+    if ( D3D11Texture* distortionTex = engine->GetDistortionTexture() ) {
+        distortionTex->BindToPixelShader( 4 );
+    }
     context->PSSetShaderResources( 5, 1, &waterMaskSRV );
     context->PSSetShaderResources( 6, 1, &materialSRV );
     context->PSSetShaderResources( 7, 1, &lowCloudLayerSRV );
@@ -410,7 +385,8 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
         ? engine->ReflectionCube.Get()
         : nullptr;
     context->PSSetShaderResources( 9, 1, &skyCubeSRV );
-    ID3D11SamplerState* samplers[3] = { engine->GetClampSamplerState(), shadowMaps->GetShadowmapSampler(), engine->GetCubeSamplerState() };
+    ID3D11SamplerState* shadowSampler = shadowMaps ? shadowMaps->GetShadowmapSampler() : engine->GetClampSamplerState();
+    ID3D11SamplerState* samplers[3] = { engine->GetClampSamplerState(), shadowSampler, engine->GetCubeSamplerState() };
     context->PSSetSamplers( 0, 3, samplers );
     engine->SetDefaultStates();
     Engine::GAPI->GetRendererState().BlendState.SetDefault();
@@ -438,8 +414,8 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
 
     ID3D11ShaderResourceView* nullResources[10] = {};
     context->PSSetShaderResources( 0, 10, nullResources );
-    ID3D11ShaderResourceView* restoredHierarchyResource = previousHierarchyResource.Get();
-    context->PSSetShaderResources(9, 1, &restoredHierarchyResource);
+    ID3D11ShaderResourceView* restoredSkyCubeResource = previousSkyCubeResource.Get();
+    context->PSSetShaderResources(9, 1, &restoredSkyCubeResource);
     ID3D11SamplerState* restoredSamplers[3] = { previousSampler0.Get(), previousSampler1.Get(), previousSampler2.Get() };
     context->PSSetSamplers( 0, 3, restoredSamplers );
     context->OMSetRenderTargets( 1, previousRTV.GetAddressOf(), previousDSV.Get() );
@@ -525,16 +501,6 @@ XRESULT D3D11PfxRenderer::DrawFullScreenQuad() {
     return XR_SUCCESS;
 }
 
-/** Unbinds texturesamplers from the pixel-shader */
-XRESULT D3D11PfxRenderer::UnbindPSResources( int num ) {
-    ID3D11ShaderResourceView** srv = new ID3D11ShaderResourceView*[num];
-    ZeroMemory( srv, sizeof( ID3D11ShaderResourceView* ) * num );
-    reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine)->GetContext()->PSSetShaderResources( 0, num, srv );
-    delete[] srv;
-
-    return XR_SUCCESS;
-}
-
 /** Copies the given texture to the given RTV */
 XRESULT D3D11PfxRenderer::CopyTextureToRTV( const Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& texture, const Microsoft::WRL::ComPtr<ID3D11RenderTargetView>& rtv, INT2 targetResolution, bool useCustomPS, INT2 offset, ID3D11RenderTargetView* extraRTV ) {
     D3D11GraphicsEngine* engine = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
@@ -579,7 +545,7 @@ XRESULT D3D11PfxRenderer::CopyTextureToRTV( const Microsoft::WRL::ComPtr<ID3D11S
 
         if ( !m_ExtraMaskBlendState ) {
             D3D11_BLEND_DESC blendDesc = {};
-            blendDesc.IndependentBlendEnable = TRUE;
+            blendDesc.IndependentBlendEnable = (engine->GetDevice()->GetFeatureLevel() >= D3D_FEATURE_LEVEL_10_1) ? TRUE : FALSE;
             blendDesc.RenderTarget[0].BlendEnable = FALSE;
             blendDesc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
             blendDesc.RenderTarget[1].BlendEnable = TRUE;
@@ -624,7 +590,6 @@ XRESULT D3D11PfxRenderer::CopyTextureToRTV( const Microsoft::WRL::ComPtr<ID3D11S
 XRESULT D3D11PfxRenderer::OnResize( const INT2& newResolution ) {
     ResetMotionBlurHistory();
     if ( PFX_FSR3 ) PFX_FSR3->Destroy();
-    ReleaseWetGroundDepthHierarchy();
     m_texturePool->Clear(); // textures will be created on demand
     if ( !FeatureLevel10Compatibility ) {
         FX_SMAA->OnResize( newResolution );

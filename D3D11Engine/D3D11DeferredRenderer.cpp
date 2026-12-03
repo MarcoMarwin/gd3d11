@@ -68,6 +68,10 @@ void D3D11DeferredRenderer::AddGeometryPasses( RenderGraph& graph,
             context->PSSetShaderResources( 0, 8, s_nullSRVs );
             context->CSSetShaderResources( 0, 8, s_nullSRVs );
 
+            auto* colorTexture = graph.GetPhysicalTexture( colorResource );
+            if ( !colorTexture || !engine.GetDepthBuffer() || !engine.GetDepthBuffer()->GetDepthStencilView() ) {
+                return;
+            }
             auto normals = graph.GetPhysicalTexture( normalsResource );
             auto specular = graph.GetPhysicalTexture( specularResource );
             auto npcMask = xeGTAOActive ? graph.GetPhysicalTexture( npcMaskResource ) : nullptr;
@@ -75,7 +79,7 @@ void D3D11DeferredRenderer::AddGeometryPasses( RenderGraph& graph,
             auto transparencyAndCompositionMask = fsr3MasksActive ? graph.GetPhysicalTexture( transparencyAndCompositionMaskResource ) : nullptr;
             auto velocityBuffer = fsr3MasksActive ? graph.GetPhysicalTexture( velocityBufferHandle ) : nullptr;
             ID3D11RenderTargetView* rtvs[] = {
-                graph.GetPhysicalTexture( colorResource )->GetRenderTargetView().Get(),
+                colorTexture->GetRenderTargetView().Get(),
                 normals ? normals->GetRenderTargetView().Get() : nullptr,
                 specular ? specular->GetRenderTargetView().Get() : nullptr,
                 velocityBuffer ? velocityBuffer->GetRenderTargetView().Get() : nullptr,
@@ -130,6 +134,9 @@ void D3D11DeferredRenderer::AddLightingPasses( RenderGraph& graph,
             auto colorTexture = graph.GetPhysicalTexture( colorResource );
             auto normalsTexture = graph.GetPhysicalTexture( normalsResource );
             auto specularTexture = graph.GetPhysicalTexture( specularResource );
+            if ( !colorTexture || !normalsTexture || !specularTexture ) {
+                return;
+            }
             auto rainExclusionMaskTexture = rainExclusionMaskResource != RG_INVALID_HANDLE
                 ? graph.GetPhysicalTexture( rainExclusionMaskResource )
                 : nullptr;
@@ -182,7 +189,7 @@ bool D3D11DeferredRenderer::BindShaderForTexture( D3D11ShaderManager& shaderMana
     } else if ( blendAdd || blendBlend ) {
         newShader = shaderManager.GetPShader( PShaderID::PS_ParticleSimple_FF );
         bindParticleAtmosphere = true;
-    } else if ( texture->HasAlphaChannel() || forceAlphaTest ) {
+    } else if ( (texture && texture->HasAlphaChannel()) || forceAlphaTest ) {
         if ( hasFxMap ) {
             newShader = shaderManager.GetPShader( resolvedDiffuseNormalmappedAlphatestFxMap );
         } else if ( useNormalmapShader ) {
@@ -203,9 +210,11 @@ bool D3D11DeferredRenderer::BindShaderForTexture( D3D11ShaderManager& shaderMana
     bool changed = active != newShader;
     if ( changed ) {
         activePS = newShader;
-        activePS->Apply();
+        if ( activePS ) {
+            activePS->Apply();
+        }
     }
-    if ( materialType == MaterialInfo::MT_WaterfallFoam || bindParticleAtmosphere ) {
+    if ( activePS && (materialType == MaterialInfo::MT_WaterfallFoam || bindParticleAtmosphere) ) {
         if ( GSky* sky = Engine::GAPI->GetSky() ) {
             activePS->GetBuffer( "Atmosphere" ).Update( &sky->GetAtmosphereCB() ).Bind();
         }

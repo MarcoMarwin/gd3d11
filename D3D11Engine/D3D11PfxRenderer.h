@@ -9,7 +9,6 @@ class D3D11PFX_CAS;
 struct RenderToTextureBuffer;
 class D3D11PFX_Blur;
 class D3D11PFX_HeightFog;
-class D3D11PFX_DistanceBlur;
 class D3D11PFX_HDR;
 class D3D11PFX_SMAA;
 class D3D11PFX_GodRays;
@@ -30,9 +29,6 @@ public:
 
     /** Renders the heightfog */
     XRESULT RenderHeightfog();
-
-    /** Renders the distance blur effect */
-    XRESULT RenderDistanceBlur(ID3D11ShaderResourceView* diffuse );
 
     /** Renders the HDR-Effect */
     XRESULT RenderHDR(ID3D11RenderTargetView* output, ID3D11ShaderResourceView* backbuffer, INT2 targetResolution = INT2( 0, 0 ));
@@ -75,9 +71,6 @@ public:
 
     /** Copies the given texture to the given RTV */
     XRESULT CopyTextureToRTV( const Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& texture, const Microsoft::WRL::ComPtr<ID3D11RenderTargetView>& rtv, INT2 targetResolution = INT2( 0, 0 ), bool useCustomPS = false, INT2 offset = INT2( 0, 0 ), ID3D11RenderTargetView* extraRTV = nullptr );
-
-    /** Unbinds texturesamplers from the pixel-shader */
-    XRESULT UnbindPSResources( int num );
 
     /** Draws a fullscreenquad */
     XRESULT DrawFullScreenQuad();
@@ -137,15 +130,9 @@ public:
     D3D11PFX_CAS* GetCAS() { return PFX_CAS.get(); }
     D3D11PFX_FSR3* GetFSR3() { return PFX_FSR3.get(); }
 
-    bool BuildSceneDepthHierarchy( ID3D11ShaderResourceView* depthSRV );
-    bool BuildWetGroundDepthHierarchy( ID3D11ShaderResourceView* depthSRV ) { return BuildSceneDepthHierarchy( depthSRV ); }
-    ID3D11ShaderResourceView* GetSceneDepthHierarchySRV() const { return nullptr; }
-    void ReleaseSceneDepthHierarchy();
-
     void OnEndFrame() {
         m_texturePool->GiveTick();
         m_depthStencilPool->GiveTick();
-        m_DepthHierarchyBuiltThisFrame = false;
         FreeResources();
     }
 
@@ -155,26 +142,11 @@ public:
     TexturePool* GetTexturePool() { return m_texturePool.get(); }
     DepthStencilPool* GetDepthStencilPool() { return m_depthStencilPool.get(); }
 private:
-    void ReleaseWetGroundDepthHierarchy() { ReleaseSceneDepthHierarchy(); }
-    bool m_DepthHierarchyBuiltThisFrame = false;
-    Microsoft::WRL::ComPtr<ID3D11Texture2D> m_WetDepthHierarchy;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> m_WetDepthHierarchySRV;
-    std::vector<Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>> m_WetDepthMipSRVs;
-    std::vector<Microsoft::WRL::ComPtr<ID3D11RenderTargetView>> m_WetDepthMipRTVs;
-    Microsoft::WRL::ComPtr<ID3D11VertexShader> m_WetDepthVS;
-    Microsoft::WRL::ComPtr<ID3D11PixelShader> m_WetDepthCopyPS;
-    Microsoft::WRL::ComPtr<ID3D11PixelShader> m_WetDepthReducePS;
-    Microsoft::WRL::ComPtr<ID3D11BlendState> m_WetDepthBlendState;
-    Microsoft::WRL::ComPtr<ID3D11DepthStencilState> m_WetDepthDepthState;
-    Microsoft::WRL::ComPtr<ID3D11RasterizerState> m_WetDepthRasterState;
-    UINT m_WetDepthWidth = 0;
-    UINT m_WetDepthHeight = 0;
     ID3D11BlendState* GetFogCompositionBlendState( bool inPlaceSceneBlend = false );
 
     /** Blur effect referenced here because it's often needed by PFX */
     std::unique_ptr<D3D11PFX_Blur> FX_Blur;
     std::unique_ptr<D3D11PFX_HeightFog> FX_HeightFog;
-    std::unique_ptr<D3D11PFX_DistanceBlur> FX_DistanceBlur;
     std::unique_ptr<D3D11PFX_HDR> FX_HDR;
     std::unique_ptr<D3D11PFX_SMAA> FX_SMAA;
     std::unique_ptr<D3D11PFX_GodRays> FX_GodRays;

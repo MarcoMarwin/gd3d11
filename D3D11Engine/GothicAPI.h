@@ -380,12 +380,6 @@ public:
     /** Unlocks the resource CriticalSection */
     void LeaveResourceCriticalSection();
 
-    /** Adds a future to the internal buffer */
-    void AddFuture( std::future<void>& future );
-
-    /** Checks which futures are ready and cleans them */
-    void CleanFutures();
-
     /** Draws a MeshInfo */
     void DrawMeshInfo( zCMaterial* mat, MeshInfo* msh );
     void DrawMeshInfo_Layered( zCMaterial* mat, MeshInfo* msh );
@@ -1104,9 +1098,6 @@ private:
 
     /** Slowly accumulated wetness used only for procedural puddle formation. */
     float PuddleAccumulation = 0.0f;
-
-    /** Internal list of futures, so they can run until they are finished */
-    std::vector<std::future<void>> FutureList;
 
     bool _canRain;
 

@@ -18,7 +18,6 @@
 #include "zCMesh.h"
 #include "zCLightmap.h"
 #include "GMesh.h"
-#include "MeshModifier.h"
 #include "D3D11Texture.h"
 #include "D3D7\MyDirectDrawSurface7.h"
 #include "zCQuadMark.h"
@@ -40,10 +39,6 @@ namespace {
             return;
         }
 
-        const std::filesystem::path startDir = Engine::GAPI
-            ? std::filesystem::path( Engine::GAPI->GetStartDirectory() )
-            : std::filesystem::path();
-
         MeshOptimizeCache::OptimizeCached(
             meshInfo->MeshVertexBuffer,
             meshInfo->Indices.data(),
@@ -51,8 +46,7 @@ namespace {
             meshInfo->Vertices.data(),
             meshInfo->Vertices.size(),
             sizeof( ExVertexStruct ),
-            outShadowIndices,
-            startDir );
+            outShadowIndices );
     }
 
     void CreateShadowIndexBuffer( MeshInfo* meshInfo ) {

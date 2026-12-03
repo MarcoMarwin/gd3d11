@@ -40,9 +40,6 @@ enum ShadowCubeCasterMask : unsigned int {
 const unsigned int DRAWVERTEXARRAY_BUFFER_SIZE = 4096 * sizeof( ExVertexStruct );
 const unsigned int POLYS_BUFFER_SIZE = 1024 * sizeof( ExVertexStruct );
 const unsigned int PARTICLES_BUFFER_SIZE = 3072 * sizeof( ParticleInstanceInfo );
-const unsigned int MORPHEDMESH_SMALL_BUFFER_SIZE = 3072 * sizeof( ExVertexStruct );
-const unsigned int MORPHEDMESH_HIGH_BUFFER_SIZE = 20480 * sizeof( ExVertexStruct );
-const unsigned int HUD_BUFFER_SIZE = 6 * sizeof( ExVertexStruct );
 const int NUM_MAX_BONES = 96;
 const int unsigned INSTANCING_BUFFER_SIZE = sizeof( VobInstanceInfo ) * 2048;
 
@@ -89,11 +86,8 @@ public:
     /** Get BackBuffer Format */
     DXGI_FORMAT GetBackBufferFormat();
 
-    /** Get Window Mode */
-    int GetWindowMode();
-
     /** Syncs Gothic's logical view/camera state to the real game resolution. */
-    void SyncGothicResolutionState( bool refreshCamera, bool traceSteps = false );
+    void SyncGothicResolutionState( bool refreshCamera );
 
     XRESULT RecreateBuffers();
     /** Called on window resize/resolution change */
@@ -149,7 +143,6 @@ public:
     /** Draws a vertexbuffer, instanced */
     XRESULT DrawVertexBufferInstanced( D3D11VertexBuffer* vb, unsigned int numVertices, unsigned int numInstances, unsigned int stride = sizeof( ExVertexStruct ) );
     XRESULT DrawVertexBufferInstancedIndexed( D3D11VertexBuffer* vb, D3D11VertexBuffer* ib, unsigned int numIndices, unsigned int numInstances, unsigned int indexOffset = 0 );
-    XRESULT DrawVertexBufferInstancedIndexedUINT( D3D11VertexBuffer* vb, D3D11VertexBuffer* ib, unsigned int numIndices, unsigned int numInstances, unsigned int indexOffset );
 
     /** Draws a vertexbuffer, non-indexed, binding the FF-Pipe values */
     XRESULT DrawVertexBufferFF( D3D11VertexBuffer* vb, unsigned int numVertices, unsigned int startVertex, unsigned int stride = sizeof( ExVertexStruct ) ) override;
@@ -387,7 +380,6 @@ public:
     std::unique_ptr<D3D11Effect> Effects;
 
     D3D11PfxRenderer* GetPfxRenderer() const { return PfxRenderer.get(); }
-    ID3D11ShaderResourceView* GetSceneDepthHierarchySRV() const;
     D3D11Texture* GetDistortionTexture() const { return DistortionTexture.get(); }
     D3D11Texture* GetBlueNoiseTexture() const { return BlueNoiseTexture.get(); }
     D3D11Texture* GetWhiteTexture() const { return WhiteTexture.get(); }
@@ -504,7 +496,6 @@ protected:
     float2 Temp2Float2[2];
     std::unique_ptr<D3D11VertexBuffer> DynamicInstancingBuffer;
     std::unique_ptr<D3D11VertexBuffer> NodeAttachmentInstancingBuffer;
-    std::unique_ptr<D3D11VertexBuffer> DecalInstancingBuffer;
     std::unique_ptr<D3D11VertexBuffer> DynamicVertexBuffer;
 
     /** Post processing */
@@ -607,9 +598,6 @@ private:
     std::vector<VobInfo*> m_CollectedCameraVobs;
     std::vector<SkeletalVobInfo*> m_CollectedCameraMobs;
     uint64_t m_CollectedVobWorldGeneration = static_cast<uint64_t>(-1);
-    
-    /** World-Mesh indirect buffer */
-    std::unique_ptr<D3D11IndirectBuffer> WorldMeshIndirectBuffer;
 public:
     std::vector<VobLightInfo*>& GetFrameLights() { return m_FrameLights; }
 private:
@@ -809,9 +797,6 @@ private:
     /** Temporary vertex buffers */
     std::unique_ptr<D3D11VertexBuffer> TempPolysVertexBuffer;
     std::unique_ptr<D3D11VertexBuffer> TempParticlesVertexBuffer;
-    std::unique_ptr<D3D11VertexBuffer> TempMorphedMeshSmallVertexBuffer;
-    std::unique_ptr<D3D11VertexBuffer> TempMorphedMeshBigVertexBuffer;
-    std::unique_ptr<D3D11VertexBuffer> TempHUDVertexBuffer;
 
     /** Cached display modes */
     std::vector<DisplayModeInfo> CachedDisplayModes;
@@ -835,7 +820,6 @@ private:
     bool m_SupportsTiledDeferredUAVLoad = false;
     bool m_SupportsConstantBufferNoOverwrite = true;
     bool m_SupportsConstantBufferOffsetting = true;
-    int m_previousFpsLimit;
     bool m_isWindowActive;
     bool m_FrameNeedsJitter;
     float unionCurrentCustomFontMultiplier;

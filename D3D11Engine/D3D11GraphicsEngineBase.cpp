@@ -97,9 +97,6 @@ XRESULT D3D11GraphicsEngineBase::Present() {
     // Draw debug-lines
     LineRenderer->Flush();
 
-    // Draw ant tweak bar
-    // Engine::AntTweakBar->Draw();
-
     bool vsync = Engine::GAPI->GetRendererState().RendererSettings.EnableVSync;
     if ( SwapChain->Present( vsync ? 1 : 0, 0 ) == DXGI_ERROR_DEVICE_REMOVED ) {
         switch ( GetDevice()->GetDeviceRemovedReason() ) {

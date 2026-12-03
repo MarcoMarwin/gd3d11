@@ -1347,16 +1347,6 @@ void GothicAPI::OnGameStart() {
 
 /** Called to update the multi thread resource manager state */
 void GothicAPI::UpdateMTResourceManager() {
-    // Show memory profiller
-/*#ifndef PUBLIC_RELEASE
-    #ifdef BUILD_GOTHIC_1_08k
-    PatchAddr( 0x005B61C0, "\x75" );
-    #endif
-    #ifdef BUILD_GOTHIC_2_6_fix
-    PatchAddr( 0x005DD560, "\x75" );
-    #endif
-#endif*/
-
     // It can lead to dead-lock so it is force-disabled until it is investigated
     if ( zCResourceManager* rsm = zCResourceManager::GetResourceManager() ) {
         rsm->SetThreadingEnabled( false );
@@ -1468,9 +1458,6 @@ void GothicAPI::OnWorldUpdate() {
         srand( time( nullptr ) );
         _canRain = true;
     }
-
-    // Clean futures so we don't have an ever growing array of them
-    CleanFutures();
 }
 
 /** Returns gothics fps-counter */
@@ -2178,8 +2165,12 @@ void GothicAPI::BuildStaticMeshInstancingCache() {
 
 /** Returns if a player is NOT in a dialog with a npc */
 int GothicAPI::DialogFinished() {
+#ifdef BUILD_SPACER
+    return 1;
+#else
     static GetInformationManagerProc GetInformationManager = reinterpret_cast<GetInformationManagerProc>(GothicMemoryLocations::oCInformationManager::GetInformationManager);
     return *reinterpret_cast<int*>(GetInformationManager() + GothicMemoryLocations::oCInformationManager::IsDoneOffset);
+#endif
 }
 
 static bool GetShouldRenderAsMorphMesh(SkeletalVobInfo* vi, zCModel* model) {
@@ -3858,7 +3849,8 @@ void GothicAPI::DrawSkeletalMeshVob( SkeletalVobInfo* vi, float distance, bool u
             Engine::GraphicsEngine->DrawSkeletalMesh( vi, std::span( transforms ), modelColor, world, fatness );
         }
     } else {
-        if ( model->GetMeshSoftSkinList()->NumInArray > 0 && !AsyncVisualExtractor::IsPending( skeletalVisual ) ) {
+        auto* softSkins = model->GetMeshSoftSkinList();
+        if ( softSkins && softSkins->NumInArray > 0 && !AsyncVisualExtractor::IsPending( skeletalVisual ) ) {
             AsyncVisualExtractor::ExtractSkeletal( model, skeletalVisual );
         }
     }
@@ -4103,7 +4095,8 @@ void GothicAPI::DrawSkeletalMeshVob_Layered( SkeletalVobInfo * vi, float distanc
             g->DrawSkeletalMesh_Layered( vi, std::span( transforms ), modelColor, world, fatness );
         }
     } else {
-        if ( model->GetMeshSoftSkinList()->NumInArray > 0 && !AsyncVisualExtractor::IsPending( skeletalVisual ) ) {
+        auto* softSkins = model->GetMeshSoftSkinList();
+        if ( softSkins && softSkins->NumInArray > 0 && !AsyncVisualExtractor::IsPending( skeletalVisual ) ) {
             AsyncVisualExtractor::ExtractSkeletal( model, skeletalVisual );
         }
     }
@@ -9022,17 +9015,6 @@ bool GothicAPI::CheckNormalmapFilesOld() {
     WIN32_FIND_DATAA data;
     HANDLE f = FindFirstFile( "system\\GD3D11\\Textures\\Replacements\\*.dds", &data );
     if ( !FindNextFile( f, &data ) ) {
-        /*
-                // Inform the user that he is missing normalmaps
-                MessageBoxA(nullptr, "You don't seem to have any normalmaps installed. Please make sure you have put all DDS-Files from the package into the right folder:\n"
-                                  "system\\GD3D11\\Textures\\Replacements\n\n"
-                                  "If you don't know where to get the package, you can download them from:\n"
-                                  "http://www.gothic-dx11.de/download/replacements_dds.7z\n\n"
-                                  "The link has been copied to your clipboard.", "Normalmaps missing", MB_OK | MB_ICONINFORMATION);
-
-                // Put the link into the clipboard
-                clipput("http://www.gothic-dx11.de/download/replacements_dds.7z\n\n");*/
-
         return false;
     }
 
@@ -9332,24 +9314,6 @@ float GothicAPI::GetSceneWetness() {
     }
 
     return SceneWetness;
-}
-
-/** Adds a future to the internal buffer */
-void GothicAPI::AddFuture( std::future<void>& future ) {
-    FutureList.push_back( std::move( future ) );
-}
-
-/** Checks which futures are ready and cleans them */
-void GothicAPI::CleanFutures() {
-    for ( auto it = FutureList.begin(); it != FutureList.end();) {
-        if ( it->valid() ) {
-            // If the thread was completed, get its "returnvalue" and delete it.
-            it->get();
-            it = FutureList.erase( it );
-        } else {
-            ++it;
-        }
-    }
 }
 
 /** Reset gothic render states so the engine will set them anew */

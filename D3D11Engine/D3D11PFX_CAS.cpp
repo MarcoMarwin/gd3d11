@@ -46,6 +46,7 @@ XRESULT D3D11PFX_CAS::Apply( const Microsoft::WRL::ComPtr<ID3D11ShaderResourceVi
     // Get shader
     auto casPS = engine->GetShaderManager().GetPShader( PShaderID::PS_PFX_CAS );
     if ( !casPS ) {
+        context->OMSetRenderTargets( 1, oldRTV.GetAddressOf(), oldDSV.Get() );
         return XR_FAILED;
     }
     // Apply shader

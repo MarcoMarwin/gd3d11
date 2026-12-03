@@ -94,7 +94,6 @@ public:
 
     /** Deletes all shaders */
     XRESULT DeleteShaders();
-    void UpdateShaderInfo( ShaderInfo& shader );
 
     /** Return a specific shader */
     std::shared_ptr<D3D11VShader> GetVShader( VShaderID id ) { return VShaders[static_cast<size_t>(id)]; }

@@ -33,7 +33,7 @@ public:
     /** Hooks the functions of this Class */
     static void Hook() {
         DetourAttachTyped( &HookedFunctions::OriginalFunctions.original_oCGameEnterWorld, hooked_EnterWorld  );
-#if defined(BUILD_GOTHIC_2_6_fix) || (defined(BUILD_GOTHIC_1_08k) && !defined(BUILD_1_12F))
+#if (defined(BUILD_GOTHIC_2_6_fix) && !defined(BUILD_SPACER)) || (defined(BUILD_GOTHIC_1_08k) && !defined(BUILD_1_12F))
         DetourAttachTyped( &HookedFunctions::OriginalFunctions.original_oCGameDefineExternals_Ulfi, hooked_DefineExternals_Ulfi  );
 #endif
     }
@@ -46,7 +46,7 @@ public:
         }
     }
 
-#if defined(BUILD_GOTHIC_2_6_fix) || (defined(BUILD_GOTHIC_1_08k) && !defined(BUILD_1_12F))
+#if (defined(BUILD_GOTHIC_2_6_fix) && !defined(BUILD_SPACER)) || (defined(BUILD_GOTHIC_1_08k) && !defined(BUILD_1_12F))
     static void __fastcall hooked_DefineExternals_Ulfi( void* thisptr, void* unknwn, zCParser* parser ) {
         HookedFunctions::OriginalFunctions.original_oCGameDefineExternals_Ulfi( thisptr, parser );
 
