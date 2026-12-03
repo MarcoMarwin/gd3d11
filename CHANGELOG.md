@@ -1,3 +1,6 @@
+## Build 318
+- **Korrekturpush für Build 317 (`Release_G1_12f`) (`D3D11GraphicsEngine.cpp`):** `auto casTemp` statt `auto* casTemp` bei `GetPfxRenderer()->GetBackbufferTempBuffer()` (`TextureHandle`-Rückgabewert) in der `SHARPEN_CAS`-Ausgabe, wodurch der MSVC-Buildfehler `C3535`/`C2440` behoben wird.
+
 ## Build 317
 - **Korrekturpush & Release-Candidate-Bereinigung für Build 317 (`D3D11GraphicsEngine.h/.cpp`, `D3D11PfxRenderer.h/.cpp`, `D3D11ShaderManager.h/.cpp`, `ShaderIDs.h`, `D3D11DeferredRenderer.cpp`, `D3D11ForwardPlusRenderer.h/.cpp`, `D3D11TiledDeferredShading.cpp`, `D3D11PFX_CAS.cpp`, `AsyncVisualExtractor.cpp`, `Logging.h/.cpp`, `Toolbox.h/.cpp`, `zCModel.h`, `GothicAPI.h/.cpp`, `zCView.h`, `D3D11Engine.vcxproj/.filters`):**
   - Auflösungswechsel & AO-Fix: `SetDefaultStates(true)` nach `ClearState()` in `OnResize`, `OnBeginFrame()`-Schutz bei fehlenden Kernpuffern, `zCViewDraw::SetVirtualSize` sauber als `__fastcall`, `Logging::FlushSync()` für Resize-Fehlerpfade (temporäre `ResizeCheckpoint:`-Trace-Logs wieder entfernt) sowie `XeGTAO` auf den aktuellen Tiefenpuffer (`GetDepthBuffer()`) statt `GetDepthBufferCopy()` umgestellt.

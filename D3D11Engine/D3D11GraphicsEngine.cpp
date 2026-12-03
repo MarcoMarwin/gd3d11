@@ -7351,7 +7351,7 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
 
                     case GothicRendererSettings::SHARPEN_CAS:
                         {
-                            if ( auto* casTemp = GetPfxRenderer()->GetBackbufferTempBuffer() ) {
+                            if ( auto casTemp = GetPfxRenderer()->GetBackbufferTempBuffer() ) {
                                 auto _ = RecordGraphicsEvent( GE_NAME( "ApplyCAS" ) );
                                 PfxRenderer->RenderCAS( ldrTarget->GetShaderResView(), GetBackbufferResolution(), Backbuffer->GetRenderTargetView(), GetBackbufferResolution(), *casTemp );
                             } else {
