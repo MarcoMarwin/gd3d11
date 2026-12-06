@@ -510,93 +510,136 @@ float2 CalculateWaterRainNormalDistortion(
 float2 CalculateWaterActorDisplacement(
     float2 worldXZ,
     float horizontalWaterMask,
-    out float wakeMask)
+    out float wakeMask,
+    out float wakeFoam)
 {
     wakeMask = 0.0f;
+    wakeFoam = 0.0f;
     if ( WD_Params.x <= 0.0f )
         return float2( 0.0f, 0.0f );
 
     float2 distortion = float2( 0.0f, 0.0f );
+    float maxRadius = max( WD_Params.z, 320.0f );
+    float maxRadiusSq = maxRadius * maxRadius;
     [loop]
     for ( int i = 0; i < 40; ++i )
     {
         if ( (float)i >= WD_Params.x )
             break;
 
-        float strength = saturate( WD_WakeParams[i].x );
-        float mode = saturate( WD_WakeParams[i].y );
-        float speed = max( WD_WakeParams[i].z, 0.0f );
-        float age = max( WD_WakeParams[i].w, 0.0f );
-        float2 velocity = WD_Wakes[i].zw;
-        float2 direction = velocity / max( speed, 0.001f );
-        direction = lerp( float2( 0.0f, 1.0f ), direction, step( 0.01f, speed ) );
-        float2 sideDirection = float2( -direction.y, direction.x );
         float2 delta = worldXZ - WD_Wakes[i].xy;
-        float longitudinal = dot( delta, direction );
-        float lateral = dot( delta, sideDirection );
-        float behind = -longitudinal;
+        float distSq = dot( delta, delta );
+        if ( distSq > maxRadiusSq )
+            continue;
 
-        // A swimmer leaves a compact disturbance first and then two soft
-        // diverging arms. Keep the fan short; the older ring implementation
-        // produced large, repeated reflective bands across the whole surface.
-        // Swimming motion can arrive with comparatively small world-space
-        // speeds. Start the wake earlier and retain a useful response across
-        // both slow and fast swimming movement.
-        float moving = smoothstep( 0.012f, 0.095f, speed );
-        float speedFactor = saturate( speed / 130.0f );
-        float wakeLength = lerp( 92.0f, 185.0f, speedFactor )
-            * lerp( 0.82f, 1.0f, 1.0f - mode * 0.35f );
-        float behindMask = smoothstep( -10.0f, 10.0f, behind );
-        float lengthFade = 1.0f - smoothstep( wakeLength * 0.52f, wakeLength, behind );
-        float spread = 6.0f + max( behind, 0.0f ) * lerp( 0.13f, 0.095f, mode );
-        float armWidth = lerp( 6.5f, 5.0f, moving )
-            + saturate( max( behind, 0.0f ) / 140.0f ) * 1.5f;
-        float leftOffset = lateral - spread;
-        float rightOffset = lateral + spread;
-        float leftArm = exp2( -(leftOffset / armWidth) * (leftOffset / armWidth) );
-        float rightArm = exp2( -(rightOffset / armWidth) * (rightOffset / armWidth) );
-        float armField = leftArm + rightArm;
-        float centerField = exp2( -(lateral / (armWidth * 1.9f))
-            * (lateral / (armWidth * 1.9f)) ) * 0.24f;
-        float wakeField = armField + centerField;
-
-        float lifetime = lerp( 4.2f, 2.3f, mode );
-        float lifeFade = 1.0f - smoothstep( lifetime * 0.68f, lifetime, age );
-        float distance = length( delta );
-        float maxRadius = max( WD_Params.z, 320.0f );
-        float radiusFade = 1.0f - smoothstep( maxRadius * 0.70f, maxRadius, distance );
-        float envelope = strength * lifeFade * radiusFade * behindMask * lengthFade * moving;
-
-        // A small travelling wave rides along each arm. Its analytical
-        // gradient perturbs the existing water normal instead of adding a
-        // bright decal, so the wake follows the lighting and reflections.
-        float waveFrequency = lerp( 0.115f, 0.090f, mode );
-        float wavePhase = max( behind, 0.0f ) * waveFrequency
-            - age * lerp( 3.8f, 3.0f, mode );
-        float wave = sin( wavePhase );
-        float waveDerivative = cos( wavePhase ) * waveFrequency;
-        float armGradientLateral =
-            leftArm * (-2.0f * leftOffset / max( armWidth * armWidth, 0.001f ))
-            + rightArm * (-2.0f * rightOffset / max( armWidth * armWidth, 0.001f ));
-        float lateralGradient = armGradientLateral * wave;
-        float longitudinalGradient = -wakeField * waveDerivative;
-        float wakeNormalResponse = lerp( 1.70f, 1.35f, mode );
-        distortion += (
-            sideDirection * lateralGradient
-            + direction * longitudinalGradient ) * envelope * wakeNormalResponse;
-
-        // Keep a very small local body disturbance around the swimmer, but do
-        // not turn a stationary actor into a circular painted ripple.
-        float bodyMask = exp2( -dot( delta, delta ) * lerp( 0.020f, 0.030f, mode ) );
-        float bodyFade = 1.0f - smoothstep( 0.0f, 0.24f, age );
+        float strength = saturate( WD_WakeParams[i].x );
+        float rawMode = WD_WakeParams[i].y;
+        float speed = max( WD_WakeParams[i].z, 0.0f );
+        float rawAge = WD_WakeParams[i].w;
+        float distance = sqrt( max( distSq, 1e-6f ) );
+        float radiusFade = 1.0f - smoothstep( maxRadius * 0.68f, maxRadius, distance );
         float2 radialDirection = delta / max( distance, 0.001f );
-        distortion += radialDirection * bodyMask * (1.0f - moving)
-            * strength * bodyFade * 0.12f;
 
-        float localWakeContribution = saturate(
-            wakeField * envelope * 1.20f
-            + bodyMask * (1.0f - moving) * strength * bodyFade * 0.32f );
-        wakeMask = max( wakeMask, localWakeContribution );
+        if ( rawAge < -0.5f )
+        {
+            // Live bow & Kelvin wake anchored directly at the swimming/wading actor.
+            float mode = saturate( rawMode ); // 0 = swim, 1 = wade
+            float2 velocity = WD_Wakes[i].zw;
+            float2 direction = velocity / max( speed, 0.001f );
+            direction = lerp( float2( 0.0f, 1.0f ), direction, step( 0.01f, speed ) );
+            float2 sideDirection = float2( -direction.y, direction.x );
+            float longitudinal = dot( delta, direction );
+            float lateral = dot( delta, sideDirection );
+            float behind = -longitudinal;
+
+            float moving = smoothstep( 0.015f, 0.11f, speed );
+            float speedFactor = saturate( speed / 135.0f );
+            float wakeLength = lerp( 120.0f, 235.0f, speedFactor ) * lerp( 1.0f, 0.65f, mode );
+            float behindMask = smoothstep( -24.0f, 12.0f, behind );
+            float lengthFade = 1.0f - smoothstep( wakeLength * 0.45f, wakeLength, behind );
+
+            // Realistic ~19 degree Kelvin opening angle starting around shoulder width (~11 cm radius).
+            float spread = 11.0f + max( behind, 0.0f ) * lerp( 0.34f, 0.25f, mode );
+            float armWidth = lerp( 8.5f, 6.5f, moving ) + saturate( max( behind, 0.0f ) / 160.0f ) * 4.5f;
+            float leftOffset = lateral - spread;
+            float rightOffset = lateral + spread;
+            float strokeMod = sin( RI_Time * 4.6f - behind * 0.025f ) * 0.18f * (1.0f - mode);
+            float leftArm = exp2( -(leftOffset / armWidth) * (leftOffset / armWidth) ) * (1.0f + strokeMod);
+            float rightArm = exp2( -(rightOffset / armWidth) * (rightOffset / armWidth) ) * (1.0f - strokeMod);
+            float armField = leftArm + rightArm;
+            float centerField = exp2( -(lateral / (armWidth * 1.45f)) * (lateral / (armWidth * 1.45f)) ) * 0.34f;
+            float wakeField = armField + centerField;
+
+            // Diverging echelon cusp waves radiating obliquely along the V arms.
+            float cuspFreq = lerp( 0.145f, 0.115f, mode );
+            float cuspPhase = (max( behind, 0.0f ) * 0.72f + abs( lateral ) * 0.69f) * cuspFreq - RI_Time * 4.4f;
+            float cuspWave = sin( cuspPhase );
+            float cuspDeriv = cos( cuspPhase ) * cuspFreq;
+            float armGradientLateral =
+                leftArm * (-2.0f * leftOffset / max( armWidth * armWidth, 0.001f ))
+                + rightArm * (-2.0f * rightOffset / max( armWidth * armWidth, 0.001f ));
+            float lateralSign = lateral >= 0.0f ? 1.0f : -1.0f;
+            float lateralGradient = armGradientLateral * cuspWave + wakeField * cuspDeriv * 0.69f * lateralSign;
+            float longitudinalGradient = -wakeField * cuspDeriv * 0.72f;
+            float envelope = strength * radiusFade * behindMask * lengthFade * moving;
+            distortion += (sideDirection * lateralGradient + direction * longitudinalGradient)
+                * envelope * lerp( 1.95f, 1.45f, mode );
+
+            // Rounded bow crest pushing ahead of the chest + turbulent center wake foam.
+            float bowMask = exp2( -((distance - 15.0f) / 10.5f) * ((distance - 15.0f) / 10.5f) )
+                * smoothstep( -6.0f, 14.0f, longitudinal ) * moving;
+            distortion += radialDirection * bowMask * strength * radiusFade * 0.85f;
+
+            // Gentle continuous treading-water ripples when hovering/turning in deep water.
+            float treadRipple = exp2( -distance * 0.022f ) * sin( distance * 0.16f - RI_Time * 4.2f );
+            distortion += radialDirection * treadRipple * (1.0f - moving) * (1.0f - mode) * strength * 0.28f;
+
+            float chestChurn = exp2( -distSq / (28.0f * 28.0f) );
+            float trailCenterFoam = exp2( -(lateral / 15.0f) * (lateral / 15.0f) )
+                * smoothstep( -6.0f, 10.0f, behind ) * (1.0f - smoothstep( 25.0f, 88.0f, behind ));
+            float localFoam = saturate(
+                (bowMask * 0.62f + chestChurn * 0.42f * moving + trailCenterFoam * 0.48f * speedFactor)
+                * strength * lerp( 1.0f, 0.35f, mode ) * radiusFade );
+            wakeFoam = max( wakeFoam, localFoam );
+
+            float localMask = saturate(
+                wakeField * envelope * 1.15f
+                + bowMask * strength * radiusFade * 0.80f
+                + exp2( -distance * 0.028f ) * (1.0f - moving) * (1.0f - mode) * strength * 0.35f );
+            wakeMask = max( wakeMask, localMask );
+        }
+        else
+        {
+            // Emitted Huygens ring pulses expanding smoothly along the curved swim/wade path.
+            float age = max( rawAge, 0.0f );
+            float isSplash = smoothstep( 1.2f, 1.8f, rawMode );
+            float isWade = saturate( rawMode ) * (1.0f - isSplash);
+            float lifetime = lerp( lerp( 3.2f, 2.2f, isWade ), 2.6f, isSplash );
+            if ( age >= lifetime )
+                continue;
+
+            float lifeFade = 1.0f - smoothstep( lifetime * 0.45f, lifetime, age );
+            float waveSpeed = lerp( lerp( 44.0f, 32.0f, isWade ), 62.0f, isSplash );
+            float ringRadius = lerp( 12.0f, 18.0f, isSplash ) + age * waveSpeed;
+            float bandWidth = lerp( 15.0f, 23.0f, saturate( age / 2.2f ) ) * lerp( 1.0f, 1.35f, isSplash );
+            float rDiff = distance - ringRadius;
+            float ringEnv = exp2( -(rDiff / bandWidth) * (rDiff / bandWidth) );
+            float kFreq = lerp( 0.135f, 0.165f, isSplash );
+            float rSin, rCos;
+            sincos( rDiff * kFreq, rSin, rCos );
+            float ringGrad = ringEnv * (rCos * kFreq - (2.0f * rDiff / max( bandWidth * bandWidth, 1.0f )) * rSin);
+            float ringAmp = strength * lifeFade * radiusFade * lerp( lerp( 6.5f, 4.2f, isWade ), 10.5f, isSplash );
+            distortion += radialDirection * ringGrad * ringAmp;
+
+            float splashFoam = isSplash * exp2( -(rDiff / 14.0f) * (rDiff / 14.0f) )
+                * (1.0f - smoothstep( 0.0f, 1.15f, age )) * strength * radiusFade * 0.72f;
+            float wakeTrailFoam = (1.0f - isSplash) * (1.0f - isWade * 0.65f)
+                * exp2( -distSq / (22.0f * 22.0f) ) * (1.0f - smoothstep( 0.0f, 1.1f, age )) * strength * 0.28f;
+            wakeFoam = max( wakeFoam, saturate( max( splashFoam, wakeTrailFoam ) ) );
+
+            float localRingMask = saturate( ringEnv * strength * lifeFade * radiusFade * lerp( 0.70f, 1.0f, isSplash ) );
+            wakeMask = max( wakeMask, localRingMask );
+        }
     }
 
     // Do not use the camera-side/top-side mask here. A swimming camera is
@@ -605,9 +648,10 @@ float2 CalculateWaterActorDisplacement(
     // waterfall faces.
     const float visibility = saturate( horizontalWaterMask );
     wakeMask *= visibility;
+    wakeFoam *= visibility;
     // WD_Params.y remains the engine-provided master strength. The local
-    // multiplier compensates for the later normalized water-normal blend.
-    return distortion * visibility * WD_Params.y * 1.55f;
+    // multiplier scales the gradient clearly against oceanNormalVerticalScale.
+    return distortion * visibility * WD_Params.y * 2.25f;
 }
 
 static const float3 WATER_LUMA_WEIGHTS =
@@ -1050,6 +1094,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         horizontalWaterRainMask,
         waterRainTopSide);
     float actorWakeMask = 0.0f;
+    float actorWakeFoam = 0.0f;
     // This shader is already executing for a water-surface pixel. Reusing the
     // rain ring's near-horizontal normal gate here can discard the actor wake
     // on ocean meshes whose geometric normal is intentionally animated or
@@ -1058,7 +1103,8 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float2 actorWakeDistortion = CalculateWaterActorDisplacement(
         Input.vWorldPosition.xz,
         steepWaterSsrFactor,
-        actorWakeMask);
+        actorWakeMask,
+        actorWakeFoam);
     // Preserve the wake in both Cubemap and SSR composition. Night remains
     // restrained, but no longer suppresses the normal disturbance.
     waterRainNormalDistortion += actorWakeDistortion
@@ -1108,8 +1154,8 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float oceanRefractionEdgeFade = smoothstep(0.0f, 0.060f, 1.0f - screenUV.y);
     float refractionEdgeFade = lerp(1.0f, oceanRefractionEdgeFade, step(0.5f, WM_IsOceanWater) * waterTopSide);
     float2 distUV = saturate(screenUV
-        + (ds.xy * smallWaveScale + db.xy * bigWaveScale)
-        * DIST_SMALL_AMOUNT * shoreVisibility * refrFade * refractionEdgeFade);
+        + ((ds.xy * smallWaveScale + db.xy * bigWaveScale) * DIST_SMALL_AMOUNT
+            + actorWakeDistortion * 0.011f) * shoreVisibility * refrFade * refractionEdgeFade);
     float3 diffuse = TX_Diffuse.Sample(
         SS_Linear,
         Input.vTexcoord + ds.xy * DIST_SMALL_AMOUNT * 0.5f * smallWaveScale).rgb;
@@ -1798,7 +1844,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     else
     {
         float legacyShallowDepth = saturate(max(sceneViewZ - surfaceViewZ, 0.0f) * 0.01f);
-        float2 legacyDistUV = saturate(screenUV + ds.xy * DIST_SMALL_AMOUNT + db.xy * DIST_SMALL_AMOUNT);
+        float2 legacyDistUV = saturate(screenUV + ds.xy * DIST_SMALL_AMOUNT + db.xy * DIST_SMALL_AMOUNT + actorWakeDistortion * 0.011f);
         float legacyRawDepthRefracted = LoadWaterSceneDepth(legacyDistUV);
         float legacyDepthRefracted = LinearizeWaterDepth(legacyRawDepthRefracted);
         legacyDistUV = saturate(CleanRefraction(legacyDistUV, screenUV, legacyDepthRefracted));
@@ -2228,13 +2274,38 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         }
     }
 
+    // Subtle bow & splash foam on all water surfaces when an actor swims or jumps in.
+    [branch] if (actorWakeFoam > 0.01f && waterTopSide > 0.5f && waterfallSurfaceMask < 0.5f)
+    {
+        float wakeFoamFade = (1.0f - smoothstep(1800.0f, 3400.0f, waterViewDistance))
+            * smoothstep(0.0f, 10.0f, waterThickness);
+        [branch] if (wakeFoamFade > 0.005f)
+        {
+            WaterFoamSample wFoam = WaterFoamCover(Input.vWorldPosition.xz + ds.xy * 10.0f, actorWakeFoam, RI_Time, waterWorldFootprint, true);
+            float3 wFoamNormal = normalize(float3(-wFoam.slope.x * WATER_FOAM_BUMP, 1.0f, -wFoam.slope.y * WATER_FOAM_BUMP));
+            float3 wSunDir = normalize(AC_LightPos.xyz);
+            float wRelief = lerp(WaterFoamRelief(wFoamNormal, wSunDir), WaterFoamRelief(wFoamNormal, -wSunDir), nightAmount);
+            wRelief = lerp(1.0f, wRelief, lerp(0.9f, 0.35f, rainAmount));
+            float3 wHue = min(finalColor / max(dot(finalColor, WATER_LUMA_WEIGHTS), 0.02f), 2.0f);
+            float3 wBody = lerp(lerp(1.0f, wHue, 0.35f) * 0.82f, lerp(1.0f, wHue, 0.14f), wFoam.thickness);
+            float3 wSunTint = lerp(float3(1.0f, 0.80f, 0.62f), float3(1.0f, 1.0f, 1.0f), max(saturate(AC_LightPos.y * 3.0f), max(rainAmount, GetRainCloudTransitionWeight())));
+            float3 wDayFoam = ApplyAtmosphericScatteringGround(Input.vWorldPosition, WATER_FOAM_ALBEDO * wSunTint * lerp(0.58f, 1.0f, saturate(AC_LightPos.y * 2.0f)));
+            wDayFoam = lerp(wDayFoam, dot(wDayFoam, WATER_LUMA_WEIGHTS).xxx * 0.85f, rainAmount * 0.5f);
+            float3 wNightFoam = WATER_FOAM_ALBEDO * (float3(0.035f, 0.045f, 0.07f) + cube * 0.12f);
+            float3 wFoamColor = lerp(wDayFoam, wNightFoam, nightAmount) * wRelief * wBody;
+            float3 wMilky = lerp(finalColor, wFoamColor, 0.45f);
+            finalColor = lerp(finalColor, wMilky, actorWakeFoam * 0.24f * wakeFoamFade);
+            finalColor = lerp(finalColor, wFoamColor, wFoam.opacity * wakeFoamFade * 0.85f);
+        }
+    }
+
     // Ripples must not emit light. They should only perturb the existing water
     // normal/reflection, especially at night where additive highlights look
     // like a bright painted V on top of the surface.
     // Give the normal-based wake a restrained local contrast cue. This is
     // multiplicative, so the wake follows current water lighting instead of
     // becoming an emissive painted trail.
-    float wakeContrast = actorWakeMask * lerp( 0.085f, 0.040f, nightAmount );
+    float wakeContrast = actorWakeMask * lerp( 0.045f, 0.020f, nightAmount );
     finalColor *= 1.0f + wakeContrast;
     // A foreground actor/VOB must retain its original scene pixel. Do not
     // paint water, reflections or a water mask over its silhouette.

@@ -4,6 +4,12 @@
 - **Wellen-/Relief-Tiefenwirkung für Fußspuren in Schnee & Sand (`D3D11GraphicsEngine.cpp`, `GothicAPI.cpp`, `Shaders/PS_PFX_Footprint.hlsl`, `Shaders/Include/PointLightShadows.h`, `Shaders/PS_DS_AtmosphericScattering.hlsl`, `Shaders/Include/ForwardPlusLighting.hlsl`, `Shaders/CS_TiledShading.hlsl`, `Shaders/PS_DS_PointLight.hlsl`, `Shaders/PS_DS_PointLightDynShadow.hlsl`):**
   - Trackmap von `512 × 512` auf `1024 × 1024` bei `2048 cm` (`2,0 cm/Texel` statt `8,0 cm/Texel`, `MaxActorDistance = 1400 cm`) verfeinert sowie SDF-Sohlen-/Tierprofile in `PS_PFX_Footprint.hlsl` über `SmoothMin` geglättet (ohne aliasende Hochfrequenz-Rillen).
   - 2-Schritt-View-Ray-Parallax-Tiefe (`wsViewDir`), glatter `1.5`-Texel-Bilinear-Gradient (`outNormalPerturbWS`), erhaltener direkter `dot(L, N)`-Relief-Kontrast entlang der Abdruckwände und helle eisblaue Schnee- statt dunkler Bodentönung.
+- **Überarbeitete Wasser-Wakes & Eintauch-Wellen (`GothicAPI.h/.cpp`, `Shaders/PS_Water.hlsl`):**
+  - Live-Bugwelle (`Age < 0`) kombiniert mit bis zu 9 chronologischen Huygens-Ringwellen (`Age >= 0`, `0.34 s` / `0.32 s` Kadenz passend zur Lebensdauer), Einsprung-/Eintauch-Platschern (`Mode = 2.0f`) sowie stationären Wassertrampel-Ringen im Wasser (`TreadEmitTimer`, `WasActiveInWater`).
+  - Kelvin-typischer ~19°-V-Keil mit Bug-/Kammwellen im Shader, Unterwasser-Refraktionsversatz (`distUV`/`legacyDistUV`), dezenter Bug-/Platsch-Schaum über `WaterFoamCover` und frühes `distSq > maxRadiusSq`-Culling pro Wake.
+- **Shader-Kompilierungsfixes (`Shaders/AtmosphericScattering.h`, `Shaders/PS_Simple.hlsl`):**
+  - `GetRainCloudTransitionWeight()` in `AtmosphericScattering.h` vor `ApplyAmbientNightTint()` verschoben (`error X3004`).
+  - Nicht-Fensterglas-Fallback (`#else`) in `PS_Simple.hlsl` auf `cbFFData.padding.y` umgestellt, da dort `AtmosphericScattering.h` nicht eingebunden ist (`error X3004` / `X3013`).
 
 ## Build 320
 - **Korrekturpush für Build 319 (`Release_G1`) (`GothicAPI.h`, `GothicAPI.cpp`, `D3D11Effect.h`):**

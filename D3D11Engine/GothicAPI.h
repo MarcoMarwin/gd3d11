@@ -1011,8 +1011,10 @@ private:
         float WakeStrength = 0.0f;
         float WakeMode = 0.0f;
         float WakeEmitTimer = 0.0f;
+        float TreadEmitTimer = 0.0f;
         bool Initialized = false;
         bool WakeMoving = false;
+        bool WasActiveInWater = false;
         uint64_t LastSeenUpdate = 0;
     };
 

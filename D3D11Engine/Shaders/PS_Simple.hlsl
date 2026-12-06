@@ -285,7 +285,7 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 		// Warm amber glow during dawn / dusk (twilight transition) for non-lit FF callers.
 		// The daylight fraction is recovered from the red channel (0.18 at night -> 0.78 at day).
 		float daylightEst = saturate((glassTint.r - 0.18f) / 0.60f);
-		float twilight = 4.0f * daylightEst * (1.0f - daylightEst) * (1.0f - max(saturate(AC_RainFXWeight), GetRainCloudTransitionWeight()));
+		float twilight = min(4.0f * daylightEst * (1.0f - daylightEst), saturate(cbFFData.padding.y));
 		float currentWarmth = glassTint.r / max(glassTint.b, 0.01f);
 		if (twilight > 0.001f && currentWarmth < 1.35f)
 		{

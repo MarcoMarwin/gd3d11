@@ -164,6 +164,13 @@ float GetAmbientNightWeight()
 	return max(GetLegacyAmbientNightWeight(), GetWorldNightTransitionWeight());
 }
 
+float GetRainCloudTransitionWeight()
+{
+	float precipClouds = smoothstep(0.02f, 0.55f, saturate(AC_RainFXWeight));
+	float preAndDailyClouds = smoothstep(0.03f, 0.78f, saturate(AC_CloudOvercastWeight));
+	return max(precipClouds, preAndDailyClouds);
+}
+
 float3 ApplyAmbientNightTint(float3 color, float amount)
 {
 	const float luminance = dot(color, float3(0.2126f, 0.7152f, 0.0722f));
@@ -256,13 +263,6 @@ float4 ApplySceneParticleLighting(float4 color, float particleLightingScale)
 	}
 
 	return color;
-}
-
-float GetRainCloudTransitionWeight()
-{
-	float precipClouds = smoothstep(0.02f, 0.55f, saturate(AC_RainFXWeight));
-	float preAndDailyClouds = smoothstep(0.03f, 0.78f, saturate(AC_CloudOvercastWeight));
-	return max(precipClouds, preAndDailyClouds);
 }
 
 float ComputeStructuredRainCloudWeight(float rainCloudWeight, float cloudStructure)

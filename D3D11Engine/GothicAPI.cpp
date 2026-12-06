@@ -8208,12 +8208,13 @@ void GothicAPI::AddWaterDisplacementWake(
     }
 
     strength = std::clamp( strength, 0.0f, 1.0f );
-    if ( strength <= 0.0f ) {
+    const bool isLiveBow = (age < 0.0f);
+    if ( !isLiveBow && strength <= 0.0f ) {
         return;
     }
 
-    mode = std::clamp( mode, 0.0f, 1.0f );
-    age = std::clamp( age, 0.0f, 4.0f );
+    mode = std::clamp( mode, 0.0f, 2.0f );
+    age = isLiveBow ? -1.0f : std::clamp( age, 0.0f, 4.0f );
 
     WaterDisplacementWake wake;
     wake.Owner = owner;
@@ -8223,9 +8224,10 @@ void GothicAPI::AddWaterDisplacementWake(
     wake.Mode = mode;
     wake.Age = age;
 
-    constexpr size_t MaxWakesPerActor = 10;
-    size_t actorWakeCount = 0;
-    auto oldestForActor = WaterDisplacementWakes.end();
+    constexpr size_t MaxTrailWakesPerActor = 9;
+    size_t trailWakeCount = 0;
+    auto oldestTrailForActor = WaterDisplacementWakes.end();
+    auto liveBowForActor = WaterDisplacementWakes.end();
     float oldestAge = -1.0f;
     for ( auto it = WaterDisplacementWakes.begin();
         it != WaterDisplacementWakes.end(); ++it ) {
@@ -8233,22 +8235,46 @@ void GothicAPI::AddWaterDisplacementWake(
             continue;
         }
 
-        ++actorWakeCount;
+        if ( it->Age < 0.0f ) {
+            liveBowForActor = it;
+            continue;
+        }
+
+        ++trailWakeCount;
         if ( it->Age > oldestAge ) {
             oldestAge = it->Age;
-            oldestForActor = it;
+            oldestTrailForActor = it;
         }
     }
 
-    if ( actorWakeCount < MaxWakesPerActor ) {
+    if ( isLiveBow ) {
+        if ( strength <= 0.005f ) {
+            if ( liveBowForActor != WaterDisplacementWakes.end() ) {
+                WaterDisplacementWakes.erase( liveBowForActor );
+            }
+            return;
+        }
+        if ( liveBowForActor != WaterDisplacementWakes.end() ) {
+            *liveBowForActor = wake;
+            return;
+        }
+        if ( trailWakeCount + 1 > 10 && oldestTrailForActor != WaterDisplacementWakes.end() ) {
+            *oldestTrailForActor = wake;
+            return;
+        }
         WaterDisplacementWakes.push_back( wake );
         return;
     }
 
-    // Keep a chronological ten-sample trail per NPC. Replacing the oldest
-    // sample avoids strength-based holes and keeps the wake moving smoothly.
-    if ( oldestForActor != WaterDisplacementWakes.end() ) {
-        *oldestForActor = wake;
+    if ( trailWakeCount < MaxTrailWakesPerActor ) {
+        WaterDisplacementWakes.push_back( wake );
+        return;
+    }
+
+    // Keep a chronological trail per NPC matched to wave lifetime so pulses
+    // fade out cleanly instead of snapping away mid-trail.
+    if ( oldestTrailForActor != WaterDisplacementWakes.end() ) {
+        *oldestTrailForActor = wake;
     }
 }
 
@@ -8263,11 +8289,14 @@ void GothicAPI::UpdateWaterDisplacement() {
     constexpr float MaxActorDistance = 3200.0f;
     constexpr float MaxActorDistanceSq = MaxActorDistance * MaxActorDistance;
 
-    // Keep a short chronological source trail alive. The shader turns these
-    // samples into directional wave packets instead of a persistent decal.
+    // Age emitted Huygens ring pulses; live bow entries (Age < 0) are updated per actor below.
     for ( auto it = WaterDisplacementWakes.begin(); it != WaterDisplacementWakes.end(); ) {
+        if ( it->Age < 0.0f ) {
+            ++it;
+            continue;
+        }
         it->Age += deltaTime;
-        const float lifetime = it->Mode < 0.5f ? 4.2f : 2.3f;
+        const float lifetime = it->Mode >= 1.5f ? 2.6f : (it->Mode >= 0.5f ? 2.2f : 3.2f);
         if ( it->Age >= lifetime ) {
             it = WaterDisplacementWakes.erase( it );
         } else {
@@ -8326,7 +8355,9 @@ void GothicAPI::UpdateWaterDisplacement() {
             state.Speed = 0.0f;
             state.WakeStrength = 0.0f;
             state.WakeEmitTimer = 0.0f;
+            state.TreadEmitTimer = 0.0f;
             state.WakeMoving = false;
+            state.WasActiveInWater = false;
             return;
         }
 
@@ -8374,19 +8405,30 @@ void GothicAPI::UpdateWaterDisplacement() {
         const bool active = swimming || wading;
         const bool movementWakeActive = active && state.Speed > MinimumWaterMovementSpeed;
 
+        // Emit an entry splash ring pulse when an actor enters water from dry ground or mid-air.
+        if ( active && !state.WasActiveInWater ) {
+            AddWaterDisplacementWake(
+                npc,
+                position, XMFLOAT3( 0.0f, 0.0f, 0.0f ),
+                swimming ? 0.92f : 0.62f,
+                2.0f, 0.0f );
+            state.TreadEmitTimer = 0.0f;
+        }
+        state.WasActiveInWater = active;
+
         const float nextWakeMode = swimming ? 0.0f : 1.0f;
         const bool wakeModeChanged = movementWakeActive
             && state.WakeMoving
             && std::abs( state.WakeMode - nextWakeMode ) > 0.5f;
         if ( wakeModeChanged ) {
-            // The old swimming events belong to the previous interaction
-            // mode. Remove only nearby events so other NPCs keep their own
-            // wave trains, then let the new mode emit a fresh first impulse.
+            // Remove only nearby opposite-mode trail rings on swim<->wade transition.
             for ( auto wakeIt = WaterDisplacementWakes.begin();
                 wakeIt != WaterDisplacementWakes.end(); ) {
                 const float dx = wakeIt->Position.x - position.x;
                 const float dz = wakeIt->Position.z - position.z;
                 if ( wakeIt->Owner == npc
+                    && wakeIt->Age >= 0.0f
+                    && wakeIt->Mode < 1.5f
                     && wakeIt->Mode != nextWakeMode
                     && dx * dx + dz * dz < 420.0f * 420.0f ) {
                     wakeIt = WaterDisplacementWakes.erase( wakeIt );
@@ -8397,27 +8439,32 @@ void GothicAPI::UpdateWaterDisplacement() {
             state.WakeEmitTimer = 0.0f;
         }
 
-        // Emit a moderate chronological source trail while the actor is
-        // moving. The cadence leaves visible wave spacing without producing
-        // a stack of concentric rings.
-        const float emissionInterval = swimming ? 0.17f : 0.23f;
+        // Cadence matched to trail slot count (9) & ring lifetime (3.2s swim / 2.2s wade)
+        // so rings complete their smooth fadeout before being recycled.
+        const float emissionInterval = swimming ? 0.36f : 0.26f;
         if ( movementWakeActive ) {
             if ( !state.WakeMoving ) {
-                state.WakeEmitTimer = emissionInterval * 0.70f;
+                state.WakeEmitTimer = emissionInterval * 0.75f;
             } else {
                 state.WakeEmitTimer = std::min(
                     state.WakeEmitTimer + deltaTime, emissionInterval * 1.25f );
             }
+            state.TreadEmitTimer = 0.0f;
         } else {
             state.WakeEmitTimer = 0.0f;
+            if ( swimming ) {
+                state.TreadEmitTimer += deltaTime;
+            } else {
+                state.TreadEmitTimer = 0.0f;
+            }
         }
         state.WakeMoving = movementWakeActive;
 
         const float targetStrength = swimming
             ? std::clamp(
-                0.18f + state.Speed * 0.0032f
-                    + (bodyState == NPC_BODY_DIVE ? 0.10f : 0.0f),
-                0.18f, 0.95f )
+                0.24f + state.Speed * 0.0034f
+                    + (bodyState == NPC_BODY_DIVE ? 0.12f : 0.0f),
+                0.24f, 0.96f )
             : (wading
                 ? std::clamp( 0.16f + state.Speed * 0.0030f, 0.16f, 0.70f )
                 : 0.0f);
@@ -8433,14 +8480,27 @@ void GothicAPI::UpdateWaterDisplacement() {
             state.WakeMode = 0.0f;
         }
 
+        // Maintain one live bow/body wake updated every frame at the swimmer's real position.
+        AddWaterDisplacementWake(
+            npc,
+            position, state.Velocity, state.WakeStrength,
+            state.WakeMode, -1.0f );
+
         if ( movementWakeActive && state.WakeStrength > 0.015f ) {
             if ( state.WakeEmitTimer >= emissionInterval ) {
                 state.WakeEmitTimer -= emissionInterval;
                 AddWaterDisplacementWake(
                     npc,
-                    state.Position, state.Velocity, state.WakeStrength,
+                    position, state.Velocity, state.WakeStrength,
                     state.WakeMode, 0.0f );
             }
+        } else if ( swimming && state.TreadEmitTimer >= 0.58f ) {
+            state.TreadEmitTimer -= 0.58f;
+            AddWaterDisplacementWake(
+                npc,
+                position, XMFLOAT3( 0.0f, 0.0f, 0.0f ),
+                std::clamp( state.WakeStrength * 0.65f, 0.20f, 0.42f ),
+                0.0f, 0.0f );
         }
 
         state.Position = position;
