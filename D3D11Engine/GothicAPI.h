@@ -777,8 +777,8 @@ public:
     void UpdatePrecipitationState();
 
     /** Submits async RainShadowmap exposure probes for active NPCs/monsters and updates snow/drying state. */
-    void SubmitActorExposureResults( const zCVob* const* vobs, const float* exposures, size_t count );
-    void CollectActorWeatherProbes( std::vector<const zCVob*>& outVobs, std::vector<DirectX::XMFLOAT4>& outProbes, size_t maxCount ) const;
+    void SubmitActorExposureResults( zCVob* const* vobs, const float* exposures, size_t count );
+    void CollectActorWeatherProbes( std::vector<zCVob*>& outVobs, std::vector<DirectX::XMFLOAT4>& outProbes, size_t maxCount );
     void GetActorWeatherState( const zCVob* vob, float& outSnowCover, float& outWetness ) const;
     bool HasActiveActorWeather() const;
 

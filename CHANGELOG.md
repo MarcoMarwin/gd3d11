@@ -1,3 +1,7 @@
+## Build 320
+- **Korrekturpush für Build 319 (`Release_G1`) (`GothicAPI.h`, `GothicAPI.cpp`, `D3D11Effect.h`):**
+  - `const`-Qualifier-Fehler (`C2662`) in `GothicAPI::CollectActorWeatherProbes` und den Lambda-Hilfsfunktionen (`pushVob`/`updateVob`) behoben (`CollectActorWeatherProbes` nicht-`const`, Vob-Listen `zCVob*` statt `const zCVob*`, da `GetCameraPosition()`, `zCVob::GetVobType()` und `zCVob::IsIndoorVob()` nicht als `const` deklariert sind).
+
 ## Build 319
 - **F11-Advanced-Steuerung für Niederschlag & Fußspuren (`GothicGraphicsState.h`, `GothicAPI.h/.cpp`, `ImGuiShim.cpp`):**
   - **Auswahlbox „Niederschlag“ (`Aus` / `Normal` / `Winter`):** Ersetzt die bisherige Checkbox im F11-Advanced-Menü in DE/EN/PL/RU inkl. Tooltips (`[Advanced] RainRendering` `0/1/2`, abwärtskompatibel zu `true`/`false`). Im Modus **Winter** wird jeder Ingame-Regen (`zTWEATHER_RAIN`, `zstartrain`, natürlicher Regen) ohne Gewitterblitze automatisch zu Schneefall samt progressiver Schneedecke.

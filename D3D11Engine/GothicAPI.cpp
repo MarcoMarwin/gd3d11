@@ -10053,12 +10053,12 @@ void GothicAPI::UpdatePrecipitationState() {
     UpdateActorWeatherStates( dt );
 }
 
-void GothicAPI::SubmitActorExposureResults( const zCVob* const* vobs, const float* exposures, size_t count ) {
+void GothicAPI::SubmitActorExposureResults( zCVob* const* vobs, const float* exposures, size_t count ) {
     if ( !vobs || !exposures || count == 0 ) {
         return;
     }
     for ( size_t i = 0; i < count; ++i ) {
-        const zCVob* vob = vobs[i];
+        zCVob* vob = vobs[i];
         if ( !vob ) {
             continue;
         }
@@ -10068,7 +10068,7 @@ void GothicAPI::SubmitActorExposureResults( const zCVob* const* vobs, const floa
     }
 }
 
-void GothicAPI::CollectActorWeatherProbes( std::vector<const zCVob*>& outVobs, std::vector<DirectX::XMFLOAT4>& outProbes, size_t maxCount ) const {
+void GothicAPI::CollectActorWeatherProbes( std::vector<zCVob*>& outVobs, std::vector<DirectX::XMFLOAT4>& outProbes, size_t maxCount ) {
     outVobs.clear();
     outProbes.clear();
     if ( maxCount == 0 ) {
@@ -10076,7 +10076,7 @@ void GothicAPI::CollectActorWeatherProbes( std::vector<const zCVob*>& outVobs, s
     }
 
     struct Candidate {
-        const zCVob* Vob;
+        zCVob* Vob;
         DirectX::XMFLOAT4 Probe;
         float DistSq;
     };
@@ -10084,7 +10084,7 @@ void GothicAPI::CollectActorWeatherProbes( std::vector<const zCVob*>& outVobs, s
     candidates.reserve( SkeletalMeshVobs.size() + 1 );
 
     const XMFLOAT3 camPos = GetCameraPosition();
-    auto pushVob = [&]( const zCVob* vob ) {
+    auto pushVob = [&]( zCVob* vob ) {
         if ( !vob || vob->GetVobType() != zVOB_TYPE_NSC ) {
             return;
         }
@@ -10174,7 +10174,7 @@ void GothicAPI::UpdateActorWeatherStates( float dt ) {
     const bool isSnowing = snowWeight > 0.02f;
     const bool isRaining = liquidRain > 0.02f;
 
-    auto updateVob = [&]( const zCVob* vob ) {
+    auto updateVob = [&]( zCVob* vob ) {
         if ( !vob || vob->GetVobType() != zVOB_TYPE_NSC ) {
             return;
         }

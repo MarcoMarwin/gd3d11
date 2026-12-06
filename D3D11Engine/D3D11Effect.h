@@ -59,7 +59,7 @@ protected:
     Microsoft::WRL::ComPtr<ID3D11Buffer> m_ActorExposureUAVBuf;
     Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> m_ActorExposureUAV;
     Microsoft::WRL::ComPtr<ID3D11Buffer> m_ActorExposureStaging[2];
-    std::vector<const zCVob*> m_ActorExposureVobs[2];
+    std::vector<zCVob*> m_ActorExposureVobs[2];
     bool m_ActorExposurePending[2] = { false, false };
     UINT m_ActorExposureParity = 0;
 };
