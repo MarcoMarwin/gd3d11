@@ -252,8 +252,9 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
         // downward-facing geometry do not collapse to black.
         const float3 coldNightAmbient = float3(0.34f, 0.40f, 0.52f);
         const float3 warmTwilightAmbient = float3(0.52f, 0.40f, 0.32f);
-        // Twilight afterglow fades as sun dips deeper below horizon (-0.02 to -0.18)
-        const float twilightGlow = smoothstep(-0.18f, -0.02f, AC_LightPos.y) * (1.0f - saturate(AC_RainFXWeight) * 0.75f);
+        // Twilight afterglow fades as sun dips deeper below horizon (-0.02 to -0.18) and disappears under overcast rain/snow clouds
+        const float twilightGlow = smoothstep(-0.18f, -0.02f, AC_LightPos.y)
+            * (1.0f - max(saturate(AC_RainFXWeight), GetRainCloudTransitionWeight()));
         const float3 nightAmbientColor = lerp(coldNightAmbient, warmTwilightAmbient, twilightGlow);
         litPixel += diffuse.rgb * nightAmbientColor * 0.035f * worldAO;
 

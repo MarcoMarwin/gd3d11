@@ -290,41 +290,44 @@ float3 PLS_ApplyWinterSnowCoverWithExposure(
 {
     outSnowCover = 0.0f;
 
-    // NPCs & Monsters: time-integrated RainShadowmap exposure drives snow settling on shoulders,
-    // head/helm and backs, melting gradually indoors or under roofs without instant popping.
+    // NPCs & Monsters: gradual RainShadowmap-driven snow dusting on true upper surfaces
+    // (shoulders, head/hood, back carapace) broken up by fabric/armor relief rather than flat white paint.
     if ( npcMaterial > 0.5f )
     {
         float actorSnow = saturate( npcSnowCover );
-        if ( actorSnow <= 0.004f || wsNormal.y < -0.10f )
+        if ( actorSnow <= 0.004f || wsNormal.y < 0.05f )
             return diffuseColor;
 
-        float2 driftCoord = wsPosition.xz + float2( wsPosition.y * 0.45f, -wsPosition.y * 0.35f );
-        float midNoise   = PLS_SnowValueNoise( driftCoord * 0.0145f + 17.3f );
-        float shoulderSlope = smoothstep( 0.04f, 0.72f, wsNormal.y + (midNoise - 0.5f) * 0.24f );
-        if ( shoulderSlope <= 0.001f )
+        float topCatch = smoothstep( 0.28f, 0.90f, wsNormal.y );
+        if ( topCatch <= 0.001f )
             return diffuseColor;
 
-        float macroNoise = PLS_SnowValueNoise( driftCoord * 0.0042f );
-        float microGrain = PLS_SnowValueNoise( wsPosition.xz * 0.0480f + 41.7f );
-        float2 duneCoord = float2(
-            dot( wsPosition.xz, float2( 0.86f, 0.51f ) ) * 0.015f,
-            dot( wsPosition.xz, float2( -0.51f, 0.86f ) ) * 0.0055f ) + wsPosition.y * 0.008f;
-        float duneWave = PLS_SnowValueNoise( duneCoord + 9.1f );
-        float driftPattern = macroNoise * 0.34f + midNoise * 0.32f + duneWave * 0.16f + microGrain * 0.18f;
         float luma = dot( diffuseColor, float3( 0.2126f, 0.7152f, 0.0722f ) );
-        float grainShade = lerp( 0.89f, 1.05f, duneWave * 0.42f + midNoise * 0.30f + microGrain * 0.28f );
+        // Protect warm bare skin/faces from heavy white buildup while letting cloth, hair, fur & armor dust naturally.
+        float skinChroma = saturate( (diffuseColor.r - diffuseColor.b) * 4.2f ) * smoothstep( 0.14f, 0.36f, luma );
+        float catchMaterial = 1.0f - skinChroma * 0.85f;
 
-        float fabricCrevice = saturate( luma * 1.45f );
-        float npcFrost = saturate( actorSnow * 1.25f ) * shoulderSlope * 0.25f;
-        float3 frostedNpc = lerp( diffuseColor, float3( luma, luma, luma ) * float3( 0.88f, 0.93f, 1.00f ), npcFrost );
+        // Anchor breakup pattern to local normal orientation + fine grain so snow stays locked to garments/fur.
+        float normBreakup = PLS_SnowValueNoise( wsNormal.xz * 9.5f + float2( wsNormal.y * 5.3f, 7.1f ) );
+        float fineCrystal = PLS_SnowValueNoise( wsNormal.xz * 24.0f + wsPosition.xz * 0.12f + wsPosition.y * 0.18f );
+        float grainPattern = normBreakup * 0.55f + fineCrystal * 0.45f;
+        float grainShade = lerp( 0.88f, 1.06f, fineCrystal );
 
-        float snowOrder = shoulderSlope * 0.62f + driftPattern * 0.24f + (1.0f - fabricCrevice) * 0.14f;
-        float threshold = lerp( 0.98f, 0.22f, actorSnow );
-        float npcCover = smoothstep( threshold - 0.18f, threshold + 0.18f, snowOrder )
-                       * smoothstep( 0.0f, 0.12f, actorSnow )
-                       * saturate( shoulderSlope * 1.40f ) * 0.88f;
-        float reliefTint = lerp( 0.92f, 1.0f, lerp( fabricCrevice, 1.0f, npcCover * 0.80f ) );
-        float3 npcSnowAlbedo = float3( 0.75f, 0.80f, 0.88f ) * grainShade * reliefTint;
+        // Snow clings inside cloth folds, fur tufts and dark seams while convex smooth leather/skin stays clearer.
+        float creviceCatch = smoothstep( 0.62f, 0.08f, luma );
+        float npcFrost = saturate( actorSnow * 1.15f ) * topCatch * catchMaterial * (0.14f + 0.10f * fineCrystal);
+        float3 frostedNpc = lerp( diffuseColor, float3( luma, luma, luma ) * float3( 0.87f, 0.92f, 1.00f ), npcFrost );
+
+        float snowOrder = topCatch * 0.48f + grainPattern * 0.34f + creviceCatch * 0.18f;
+        float threshold = lerp( 0.94f, 0.28f, actorSnow );
+        float dustedWeight = smoothstep( threshold - 0.18f, threshold + 0.20f, snowOrder )
+                           * smoothstep( 0.0f, 0.16f, actorSnow )
+                           * saturate( topCatch * 1.25f );
+
+        // Cap opacity so underlying cloth weave, armor scratches & fur texture remain visible.
+        float npcCover = dustedWeight * lerp( 0.44f, 0.62f, creviceCatch ) * catchMaterial;
+        float reliefTint = lerp( 0.86f, 1.0f, saturate( luma * 1.35f ) );
+        float3 npcSnowAlbedo = float3( 0.74f, 0.79f, 0.87f ) * grainShade * reliefTint;
         outSnowCover = npcCover;
         return lerp( frostedNpc, npcSnowAlbedo, npcCover );
     }
@@ -563,10 +566,10 @@ float3 PLS_ApplySurfaceFootprintsWithNormal(
 
     int2 trackPixel = clamp( int2( trackUV * 512.0f ), int2( 0, 0 ), int2( 511, 511 ) );
     float encodedY = footprintTrackMap.Load( int3( trackPixel, 0 ) ).b;
-    if ( encodedY < 50.0f )
+    if ( encodedY < 20.0f )
         return currentAlbedo;
 
-    float stampY = (encodedY - 2000.0f) * 100.0f;
+    float stampY = (encodedY - 400.0f) * 100.0f;
     float heightMatch = 1.0f - smoothstep( 38.0f, 95.0f, abs( wsPosition.y - stampY ) );
     float slopeMask = smoothstep( 0.45f, 0.78f, wsNormal.y );
 

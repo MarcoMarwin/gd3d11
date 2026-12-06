@@ -162,13 +162,16 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 		if (rainFactor > 0.001f || snowWeight > 0.001f)
 		{
 			float4 rainClip = mul(float4(wsPosition, 1.0f), SQ_RainViewProj);
-			rainClip.xyz /= rainClip.www;
-			float2 rainUV = rainClip.xy * float2(0.5f, -0.5f) + float2(0.5f, 0.5f);
-			float inRainBounds = step(0.01f, rainUV.x) * step(rainUV.x, 0.99f)
-				* step(0.01f, rainUV.y) * step(rainUV.y, 0.99f)
-				* step(0.0f, rainClip.z) * step(rainClip.z, 1.0f);
-			float rainSkyVis = TX_RainShadowmap.SampleCmpLevelZero(SS_Comp, saturate(rainUV), rainClip.z - 0.0015f);
-			skyExposure = lerp(0.50f, rainSkyVis, inRainBounds);
+			if (abs(rainClip.w) > 1e-5f)
+			{
+				rainClip.xyz /= rainClip.www;
+				float2 rainUV = rainClip.xy * float2(0.5f, -0.5f) + float2(0.5f, 0.5f);
+				float inRainBounds = step(0.01f, rainUV.x) * step(rainUV.x, 0.99f)
+					* step(0.01f, rainUV.y) * step(rainUV.y, 0.99f)
+					* step(0.0f, rainClip.z) * step(rainClip.z, 1.0f);
+				float rainSkyVis = TX_RainShadowmap.SampleCmpLevelZero(SS_Comp, saturate(rainUV), rainClip.z - 0.0015f);
+				skyExposure = lerp(0.50f, rainSkyVis, inRainBounds);
+			}
 		}
 		float rainExposed = rainFactor * skyExposure;
 		float frostExposed = snowWeight * lerp(0.35f, skyExposure, 0.65f);
@@ -282,7 +285,7 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 		// Warm amber glow during dawn / dusk (twilight transition) for non-lit FF callers.
 		// The daylight fraction is recovered from the red channel (0.18 at night -> 0.78 at day).
 		float daylightEst = saturate((glassTint.r - 0.18f) / 0.60f);
-		float twilight = 4.0f * daylightEst * (1.0f - daylightEst);
+		float twilight = 4.0f * daylightEst * (1.0f - daylightEst) * (1.0f - max(saturate(AC_RainFXWeight), GetRainCloudTransitionWeight()));
 		float currentWarmth = glassTint.r / max(glassTint.b, 0.01f);
 		if (twilight > 0.001f && currentWarmth < 1.35f)
 		{

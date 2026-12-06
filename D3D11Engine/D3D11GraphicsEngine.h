@@ -187,6 +187,7 @@ public:
 
     /** Called when a vob was removed from the world */
     XRESULT OnVobRemovedFromWorld( zCVob* vob ) override;
+    void OnWorldReset() override;
 
     /** Called when a key got pressed */
     XRESULT OnKeyDown( unsigned int key ) override;
@@ -840,6 +841,7 @@ private:
     bool m_FootprintTrackInitialized = false;
     bool m_FootprintTrackHasContent = false;
     float m_FootprintTrackActiveSeconds = 0.0f;
+    float m_FootprintFadeAccumSeconds = 0.0f;
     Microsoft::WRL::ComPtr<ID3D11BlendState> m_FootprintMaxBlendState;
     std::unordered_map<int, Microsoft::WRL::ComPtr<ID3D11BlendState>> m_DecalReactiveBlendStates;
     XMFLOAT4X4 m_PrevViewProjMatrix;

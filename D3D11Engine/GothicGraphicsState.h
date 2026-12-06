@@ -499,7 +499,7 @@ struct XeGTAOConfig {
     float Radius = 200.0f;  // Broad, softly filtered Gothic-scale AO radius.
 };
 
-// Runtime mode; UserSettings.ini persists the public enable/disable switch.
+// Runtime mode; Settings.ini persists the public enable/disable switch.
 enum class AOMode : int {
     AO_NONE = 0,
     AO_XEGTAO = 1,
@@ -521,6 +521,17 @@ struct GothicRendererSettings {
         return (value >= PRECIP_OFF && value <= PRECIP_WINTER)
             ? static_cast<E_PrecipitationMode>(value)
             : PRECIP_NORMAL;
+    }
+    enum E_WeatherSystem : int {
+        WEATHER_OFF = 0,
+        WEATHER_SIMPLE = 1,
+        WEATHER_STANDARD = 2,
+        WEATHER_WINTER = 3,
+    };
+    static constexpr E_WeatherSystem WeatherSystemOrDefault( int value ) {
+        return (value >= WEATHER_OFF && value <= WEATHER_WINTER)
+            ? static_cast<E_WeatherSystem>(value)
+            : WEATHER_STANDARD;
     }
     // Wind is a binary feature. Keep an explicit int-sized enum here because
     // this settings struct is exported to external Gothic consumers.
@@ -551,7 +562,7 @@ struct GothicRendererSettings {
 
     enum E_GraphicsPreset {
         GRAPHICS_CUSTOM = 0,
-        // Value 1 is reserved; these IDs are persisted in UserSettings.ini.
+        // Value 1 is reserved; these IDs are persisted in Settings.ini.
         GRAPHICS_LOW = 2,
         GRAPHICS_MEDIUM = 3,
         GRAPHICS_HIGH = 4,
@@ -565,7 +576,7 @@ struct GothicRendererSettings {
         D3D11_LANGUAGE_RUSSIAN = 3,
     };
 
-    // Runtime state only. UserSettings.ini persists AntiAliasingMode, from
+    // Runtime state only. Settings.ini persists AntiAliasingMode, from
     // which the active upscaler is derived.
     enum E_Upscaler {
         UPSCALER_DEFAULT = 0,
@@ -586,7 +597,7 @@ struct GothicRendererSettings {
         SHADOW_QUALITY_MEDIUM = 3,
         SHADOW_QUALITY_HIGH = 4,
         // Keep Extreme at its existing persisted value; Very High is appended
-        // so older UserSettings.ini files cannot change meaning.
+        // so older Settings.ini files cannot change meaning.
         SHADOW_QUALITY_EXTREME = 5,
         SHADOW_QUALITY_VERY_HIGH = 6,
         _SHADOW_QUALITY_NUM_MODES
@@ -702,7 +713,7 @@ struct GothicRendererSettings {
         ShadowSoftness = 1.0f; // CSM: 1.0 = default softness, higher = softer shadows
         PointlightShadowSoftness = 2.0f;
         // Advanced-menu values are persisted with an Advanced_ prefix in
-        // UserSettings.ini when the Advanced master switch is enabled.
+        // Settings.ini when the Advanced master switch is enabled.
         AdvancedWaterAnimation = true;
         AdvancedNightEnhance = true;
         AdvancedCityWindowTransparency = true;
@@ -810,10 +821,9 @@ struct GothicRendererSettings {
         NightDarkeningRange = 12000.0f;
         NightDarkeningMax = 1.0f;
 
-        EnableRain = true;
-        PrecipitationMode = PRECIP_NORMAL;
+        WeatherSystem = WEATHER_STANDARD;
+        ApplyWeatherSystemSettings();
         EnableFootsteps = true;
-        EnableDynamicClouds = false;
 
         GodRayDecay = 0.97f;
         GodRayWeight = 0.85f;
@@ -1481,7 +1491,7 @@ struct GothicRendererSettings {
     // Appended so every pre-existing renderer-settings field offset remains unchanged.
     float ShadowCasterMinTexels;
     // Master switch for all Advanced-menu overrides and test options. It is
-    // persisted as Shadows/Advanced_Enabled in UserSettings.ini.
+    // persisted as Advanced/Enabled in Settings.ini.
     bool AdvancedPerformanceOptions;
     // Advanced-menu world/visual test switches. They are persisted with the
     // Advanced_ prefix when the master switch is enabled.
@@ -1524,16 +1534,65 @@ struct GothicRendererSettings {
     /** Appended at end to keep existing field offsets stable: precipitation mode (Off/Normal/Winter) & footsteps toggle. */
     E_PrecipitationMode PrecipitationMode = PRECIP_NORMAL;
     bool EnableFootsteps = true;
+    /** Appended at end to keep existing field offsets stable: F11 Weather System (Off/Simple/Standard/Winter). */
+    E_WeatherSystem WeatherSystem = WEATHER_STANDARD;
+
+    void ApplyWeatherSystemSettings() {
+        WeatherSystem = WeatherSystemOrDefault( static_cast<int>(WeatherSystem) );
+        switch ( WeatherSystem ) {
+        case WEATHER_OFF:
+            EnableDynamicClouds = false;
+            RainPuddles = false;
+            EnableRain = false;
+            PrecipitationMode = PRECIP_OFF;
+            break;
+        case WEATHER_SIMPLE:
+            EnableDynamicClouds = false;
+            RainPuddles = false;
+            EnableRain = true;
+            PrecipitationMode = PRECIP_NORMAL;
+            break;
+        case WEATHER_WINTER:
+            EnableDynamicClouds = true;
+            RainPuddles = true;
+            EnableRain = true;
+            PrecipitationMode = PRECIP_WINTER;
+            break;
+        case WEATHER_STANDARD:
+        default:
+            EnableDynamicClouds = true;
+            RainPuddles = true;
+            EnableRain = true;
+            PrecipitationMode = PRECIP_NORMAL;
+            break;
+        }
+    }
+
+    E_WeatherSystem GetEffectiveWeatherSystem() const {
+        return WeatherSystemOrDefault( static_cast<int>(WeatherSystem) );
+    }
+
+    bool GetEffectiveDynamicClouds() const {
+        const auto ws = GetEffectiveWeatherSystem();
+        return ws == WEATHER_STANDARD || ws == WEATHER_WINTER;
+    }
+
     bool GetEffectiveWaterAnimation() const {
         return AdvancedWaterAnimation;
     }
 
     bool GetEffectiveRainPuddles() const {
-        return RainPuddles;
+        const auto ws = GetEffectiveWeatherSystem();
+        return ws == WEATHER_STANDARD || ws == WEATHER_WINTER;
     }
 
     bool GetEffectiveRainEffects() const {
-        return RainPuddles;
+        return GetEffectiveRainPuddles();
+    }
+
+    bool GetEffectiveSnowAccumulation() const {
+        const auto ws = GetEffectiveWeatherSystem();
+        return ws == WEATHER_STANDARD || ws == WEATHER_WINTER;
     }
 
     bool GetEffectiveNightEnhance() const {
@@ -1556,17 +1615,15 @@ struct GothicRendererSettings {
     }
 
     E_PrecipitationMode GetEffectivePrecipitationMode() const {
-        if ( !AdvancedPerformanceOptions ) {
-            return PRECIP_NORMAL;
+        switch ( GetEffectiveWeatherSystem() ) {
+        case WEATHER_OFF:    return PRECIP_OFF;
+        case WEATHER_WINTER: return PRECIP_WINTER;
+        default:             return PRECIP_NORMAL;
         }
-        if ( !EnableRain ) {
-            return PRECIP_OFF;
-        }
-        return PrecipitationModeOrDefault( static_cast<int>(PrecipitationMode) );
     }
 
     bool GetEffectiveWinterPrecipitation() const {
-        return GetEffectivePrecipitationMode() == PRECIP_WINTER;
+        return GetEffectiveWeatherSystem() == WEATHER_WINTER;
     }
 
     bool GetEffectiveFootsteps() const {
@@ -1574,10 +1631,7 @@ struct GothicRendererSettings {
     }
 
     bool GetEffectiveRain() const {
-        // The Advanced selector directly controls precipitation rendering.
-        // Advanced off keeps the normal/default presentation (enabled);
-        // only an active Advanced override can turn it off or force Winter.
-        return GetEffectivePrecipitationMode() != PRECIP_OFF;
+        return GetEffectiveWeatherSystem() != WEATHER_OFF;
     }
 
     bool GetEffectiveLazyCascadeUpdate() const {

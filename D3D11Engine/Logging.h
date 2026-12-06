@@ -85,7 +85,7 @@ namespace Logging {
     /** Final synchronous drain. Safe to call from DllMain: it never waits on the worker thread. */
     void Shutdown();
 
-    /** Full path to system/Log.txt */
+    /** Full path to system/GD3D11/Log.txt */
     const std::string& LogFilePath();
 
     template<class... Args>

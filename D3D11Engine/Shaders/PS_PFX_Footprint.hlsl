@@ -219,8 +219,8 @@ float4 PSMainStamp( PS_STAMP_INPUT input ) : SV_TARGET
     if ( footprintSignal <= 0.01f )
         discard;
 
-    // Encode height in +2000m offset so BlendOp = MAX combines overlapping footprints
-    // without blending valid ground heights toward 0 on outer pixels.
-    float encodedHeight = clamp( input.Params.z + 2000.0f, 100.0f, 60000.0f );
+    // Encode height in +400m offset so BlendOp = MAX combines overlapping footprints
+    // while keeping fp16 quantization well within tolerance across Gothic terrain elevations (-300m..+624m).
+    float encodedHeight = clamp( input.Params.z + 400.0f, 20.0f, 60000.0f );
     return float4( depth * strength, rim * strength, encodedHeight, 1.0f );
 }

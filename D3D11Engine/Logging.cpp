@@ -218,7 +218,9 @@ namespace Logging {
             p.resize( MAX_PATH );
             p.resize( GetModuleFileNameA( nullptr, p.data(), MAX_PATH ) );
             p.erase( p.find_last_of( '\\' ) + 1 );
-            p += "Log.txt";
+            std::string dir = p + "GD3D11";
+            CreateDirectoryA( dir.c_str(), nullptr );
+            p = dir + "\\Log.txt";
             return p;
         }();
         return path;

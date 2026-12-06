@@ -10,7 +10,7 @@
 #include <imgui_impl_dx11.h>
 
 // Reconciles the derived GraphicsPreset value with the actual F11 settings.
-// Loading UserSettings.ini must not leave a stale profile label behind.
+// Loading Settings.ini must not leave a stale profile label behind.
 void SyncGraphicsPresetSelection( GothicRendererSettings& settings );
 void ApplyFeatureLevel10Downgrades( GothicRendererSettings& s );
 

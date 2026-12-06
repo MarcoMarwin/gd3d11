@@ -16,7 +16,7 @@
 #include "BspPortalCuller.h"
 #include "SpatialBVH.h"
 
-static const char* MENU_SETTINGS_FILE = "system\\GD3D11\\UserSettings.ini";
+static const char* MENU_SETTINGS_FILE = "system\\GD3D11\\Settings.ini";
 const float INDOOR_LIGHT_DISTANCE_SCALE_FACTOR = 0.5f;
 
 class zCFlash;
@@ -165,10 +165,10 @@ struct BspLeafLinearCache {
 
 
 struct CameraReplacement {
-    XMFLOAT4X4 ViewReplacement;
-    XMFLOAT4X4 ProjectionReplacement;
-    XMFLOAT3 PositionReplacement;
-    XMFLOAT3 LookAtReplacement;
+    XMFLOAT4X4 ViewReplacement = XMFLOAT4X4( 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 );
+    XMFLOAT4X4 ProjectionReplacement = XMFLOAT4X4( 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 );
+    XMFLOAT3 PositionReplacement = XMFLOAT3( 0, 0, 0 );
+    XMFLOAT3 LookAtReplacement = XMFLOAT3( 0, 0, 0 );
     
     Frustum frustum;
 };
@@ -389,7 +389,7 @@ public:
 
     /** Draws a morphmesh */
     void DrawMorphMesh( zCMorphMesh* msh, std::map<zCMaterial*, std::vector<MeshInfo*>>& meshes,
-        float materialClassMarker = 0.0f );
+        float materialClassMarker = 0.0f, const zCVob* sourceVob = nullptr );
     void DrawMorphMesh_Layered( zCMorphMesh* msh, std::map<zCMaterial*, std::vector<MeshInfo*>>& meshes );
 
     /** Locks the resource CriticalSection */
@@ -1182,7 +1182,13 @@ private:
     bool SnowThawingActive = false;
     bool PendingConsoleRainOverride = false;
     bool ForcedWinterSkyWeather = false;
+    float PendingConsoleWeatherBridgeSeconds = 0.0f;
+    float PendingConsoleWeatherBridgeWeight = 0.0f;
+    float PrevGothicPrecipWeight = 0.0f;
+    uint32_t WeatherTimeJumpSerial = 0;
     std::string ConsoleInputRing;
+
+    uint32_t GetWeatherTimeJumpSerial() const { return WeatherTimeJumpSerial; }
 
     struct ActorWeatherState {
         float GpuExposure = 1.0f;
@@ -1193,7 +1199,7 @@ private:
     };
     std::unordered_map<const zCVob*, ActorWeatherState> ActorWeatherStates;
     uint64_t ActorWeatherUpdateSerial = 0;
-    void UpdateActorWeatherStates( float dt );
+    void UpdateActorWeatherStates( float dt, bool snapToTimeJump = false );
 
     bool _canRain;
 

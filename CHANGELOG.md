@@ -1,6 +1,19 @@
 ## Build 320
 - **Korrekturpush für Build 319 (`Release_G1`) (`GothicAPI.h`, `GothicAPI.cpp`, `D3D11Effect.h`):**
   - `const`-Qualifier-Fehler (`C2662`) in `GothicAPI::CollectActorWeatherProbes` und den Lambda-Hilfsfunktionen (`pushVob`/`updateVob`) behoben (`CollectActorWeatherProbes` nicht-`const`, Vob-Listen `zCVob*` statt `const zCVob*`, da `GetCameraPosition()`, `zCVob::GetVobType()` und `zCVob::IsIndoorVob()` nicht als `const` deklariert sind).
+- **F11-„Wettersystem“-Umbau & Pfade `Settings.ini` / `GD3D11\Log.txt` (`GothicGraphicsState.h`, `GothicAPI.h/.cpp`, `ImGuiShim.h/.cpp`, `Logging.h/.cpp`, `HookExceptionFilter.h`, `D3D11Effect.cpp`):**
+  - **Neuer F11-Schalter „Wettersystem“ (`Aus` / `Einfach` / `Standard` / `Winter`, `[Effects] WeatherSystem`):** Steht oberhalb der Preset-Trennlinie (unverändert durch Grafik-Presets, Standard: `Standard`). `Bewegungsunschärfe` neben `HDR-Tonemapping` verschoben, `Lichtstrahlen` rechts über `Tiefenschärfe` platziert; `Dynamische Wolken`, `Regenpfützen` sowie Advanced-`Niederschlag` entfernt (`Fußspuren` verbleibt in F11-Advanced); DE/EN/PL/RU-Übersetzungen und Tooltips angepasst.
+  - Modus **Einfach** schaltet dynamische Wolken und Regenpfützen ab, behält bei Regen den normalen Regenglanz und blendet bei Schnee nur Wolkenschicht + Schneefall ohne Schneedecke und Actor-Schnee-Probes ein.
+  - Konfigurationsdatei auf `system\GD3D11\Settings.ini` (ohne `UserSettings.ini`-Fallback) und Logdatei auf `system\GD3D11\Log.txt` umgestellt.
+- **Saubere Wetterübergänge, `set time`-Zeitsprünge & Overcast-Sonnenlicht (`GSky.h/.cpp`, `GothicAPI.h/.cpp`, `Shaders/AtmosphericScattering.h`, `Shaders/PS_DS_AtmosphericScattering.hlsl`, `Shaders/PS_Water.hlsl`, `Shaders/PS_Simple.hlsl`):**
+  - Fließende Übergänge bei `zstartrain`/`zstartsnow`-Wechseln ohne kurzes Wegbrechen der Regenwolkendecke (`PendingConsoleWeatherBridgeWeight`, `preRainRamp`); deterministische Wetter-/Schnee-/Wolken-Anpassung bei `set time`-Zeitsprüngen (`WeatherTimeJumpSerial`).
+  - Rötliche/orange Sonnenauf-/-untergangs-Einfärbung auf Weltgeometrie, Nachtdämmerung, Wasserschaum und Fensterglas bei bedecktem Regen-/Schneehimmel unterdrückt.
+- **NPC-Schnee, Pfützen-/Schnee-Ränder, Schneeflocken & Stabilitätsfixes (`BaseGraphicsEngine.h`, `D3D11Effect.h/.cpp`, `D3D11GraphicsEngine.h/.cpp`, `GothicAPI.cpp`, `zCModel.h`, `Shaders/Include/PointLightShadows.h`, `Shaders/Include/ForwardPlusLighting.hlsl`, `Shaders/PS_PFX_WetGroundSSR.hlsl`, `Shaders/PS_PFX_Footprint.hlsl`, `Shaders/PS_Rain.hlsl`):**
+  - Realistischerer NPC-Schnee (Relief-/Faltenvariation statt flächig weißer Oberseiten), langsamerer Schneeaufbau (~95 s), schnelleres Schmelzen durch Körperwärme (~24 s) und synchronisierte Kopf-Wetterdaten über `DrawMorphMesh` (`sourceVob`).
+  - Sanftere Pfützen-/Schneeübergänge gegen harte Blickwinkel-Kanten in `PS_PFX_WetGroundSSR.hlsl`, kräftigere Schneeflocken in `PS_Rain.hlsl`, doppelten `PLS_ApplyNpcWetness`-Aufruf in `ForwardPlusLighting.hlsl` entfernt, `OnWorldReset()`-Bereinigung für `FootprintTrackMap` sowie Schutzprüfungen in `zCModel.h`, `PS_Simple.hlsl`, `PS_PFX_Footprint.hlsl` und `D3D11Effect.cpp`.
+- **SSS-Vegetation & bodenfixierte Gras-Windscherung (`D3D11GraphicsEngine.cpp`, `Shaders/VS_ExInstancedObj.hlsl`):**
+  - `NW_NATURE_PLANT_03` wieder in `IsKorn()` aufgenommen (identisch zu Build 316/317 für SSS, Wind und Schnee).
+  - Gras-Windscherung in `VS_ExInstancedObj.hlsl` auf konstante Instanz-Referenzhöhe, erweiterten Negativ-Clamp (`-2.0f .. 1.5f`), `grassLocalShear`-Fallback ohne `GroundPoly` und konsistente Akteur-Kollision korrigiert, damit tief im Boden steckende Gras-Decals am Bodenübergang fixiert bleiben.
 
 ## Build 319
 - **F11-Advanced-Steuerung für Niederschlag & Fußspuren (`GothicGraphicsState.h`, `GothicAPI.h/.cpp`, `ImGuiShim.cpp`):**

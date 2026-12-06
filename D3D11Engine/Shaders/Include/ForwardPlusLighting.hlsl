@@ -151,10 +151,6 @@ float3 FP_ComputePointLighting(
     // These only need to be calculated once per pixel (and only when at least one light affects this cluster)
     float3 V = normalize( -vsPosition );
     float3 wsNormal = normalize( mul( float4( normal, 0 ), SQ_InvView ).xyz );
-    if ( npcMaterial > 0.5f )
-    {
-        PLS_ApplyNpcWetness( npcWetness, snowCover, diffuseColor.rgb, specIntensity, specPower );
-    }
     PLS_ApplyWetPointLightSurface(
         TX_RainShadowmap, SS_Comp, SQ_RainViewProj,
         wsPosition, wsNormal, diffuseColor.a, AC_SceneWettness,

@@ -132,4 +132,5 @@ protected:
     int CloudDayCounter = 0;
     float SmoothedCloudOvercast = 0.0f;
     bool CloudOvercastInitialized = false;
+    uint32_t LastWeatherTimeJumpSerial = 0;
 };

@@ -319,9 +319,18 @@ namespace
         return false;
     }
 
-    // Wheat fields: backlit by SSS, shears in wind, protected from Grass Details culling.
+    // Wheat / grain crops (farm fields): backlit by SSS, shears in wind, protected from culling.
     bool IsKorn( const std::string& stem ) {
-        return stem.rfind( "NW_KORN", 0 ) == 0;
+        static constexpr const char* kornMarkers[] = {
+            "NW_KORN",
+            "NW_NATURE_PLANT_03"
+        };
+        for ( const char* marker : kornMarkers ) {
+            if ( stem.rfind( marker, 0 ) == 0 ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // Visual-level feature evaluators:
@@ -418,6 +427,7 @@ namespace
     WindowGlassEnvironment GetWindowGlassEnvironment() {
         float daylightFactor = 1.0f;
         float overcastFactor = 0.0f;
+        float cloudOvercastFactor = 0.0f;
         float liquidRainFactor = 0.0f;
         float snowFactor = 0.0f;
         float twilightFactor = 0.0f;
@@ -429,6 +439,7 @@ namespace
                 daylightFactor = linearDaylight * linearDaylight * (3.0f - 2.0f * linearDaylight);
                 twilightFactor = 4.0f * daylightFactor * (1.0f - daylightFactor);
                 overcastFactor = std::clamp( atmosphere.AC_RainFXWeight, 0.0f, 1.0f );
+                cloudOvercastFactor = std::clamp( std::max( atmosphere.AC_RainFXWeight, atmosphere.AC_Pad5.x ), 0.0f, 1.0f );
                 liquidRainFactor = std::clamp( atmosphere.AC_Pad12, 0.0f, overcastFactor );
                 snowFactor = std::clamp( std::max( atmosphere.AC_Pad6, atmosphere.AC_Pad13 ), 0.0f, 1.0f );
             }
@@ -448,7 +459,7 @@ namespace
             std::lerp( clearDayTint.x, weatherTint.x, std::max( overcastFactor, snowFactor * 0.75f ) ),
             std::lerp( clearDayTint.y, weatherTint.y, std::max( overcastFactor, snowFactor * 0.75f ) ),
             std::lerp( clearDayTint.z, weatherTint.z, std::max( overcastFactor, snowFactor * 0.75f ) ) );
-        const float warmGlow = twilightFactor * (1.0f - overcastFactor * 0.72f);
+        const float warmGlow = twilightFactor * (1.0f - cloudOvercastFactor);
         dayTint = XMFLOAT3(
             std::lerp( dayTint.x, sunsetTint.x, warmGlow ),
             std::lerp( dayTint.y, sunsetTint.y, warmGlow ),
@@ -3732,10 +3743,12 @@ bool D3D11GraphicsEngine::BindTextureNRFX( zCTexture* tex, bool bindShader, bool
         if ( materialClassMarker != 0.0f ) {
             materialBuffer.Color.w = materialClassMarker;
         }
-        if ( sourceVob && materialClassMarker < -1.10f && materialClassMarker > -1.45f ) {
+        if ( materialClassMarker < -1.10f && materialClassMarker > -1.45f ) {
             float actorSnow = 0.0f;
             float actorWet = 0.0f;
-            Engine::GAPI->GetActorWeatherState( sourceVob, actorSnow, actorWet );
+            if ( sourceVob ) {
+                Engine::GAPI->GetActorWeatherState( sourceVob, actorSnow, actorWet );
+            }
             materialBuffer.WetGroundSSRStrength = actorSnow;
             materialBuffer.Padding2 = actorWet;
         }
@@ -4924,7 +4937,7 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
                                         mvi->LastAniUpdateFrame = now;
                                     }
                                 }
-                                Engine::GAPI->DrawMorphMesh( mm, mvi->Meshes, materialClassMarker );
+                                Engine::GAPI->DrawMorphMesh( mm, mvi->Meshes, materialClassMarker, vi ? vi->Vob : nullptr );
                                 continue;
                             }
                         }
@@ -6367,7 +6380,7 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
     // The shader fades clouds continuously from fog override 0.08 to 0.55 and liquid rain 0.15 to 0.58.
     // Once fully hidden, omit the raymarch and every dependent cloud pass.
     const bool dynamicCloudsVisibleThroughWorldFog = dynamicCloudWorldFog < 0.55f;
-    bool compositionLowClouds = (!isDragonIsland && rendererState.RendererSettings.EnableDynamicClouds
+    bool compositionLowClouds = (!isDragonIsland && rendererState.RendererSettings.GetEffectiveDynamicClouds()
         && rendererState.RendererSettings.DrawFog && isOutdoor && dynamicCloudRainWeight < 0.60f
         && dynamicCloudsVisibleThroughWorldFog);
     const bool fsr3UpscalingActive = !FeatureLevel10Compatibility
@@ -8156,6 +8169,7 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
             BindPerObjectMaterialCB( materialInfoBuffer.GetSlot(), &defInfo.buffer, sizeof( defInfo.buffer ) );
         }
         MaterialInfo* lastInfo = nullptr;
+        bool lastSnowMatGroup = false;
 
 
         for ( size_t i = 0; i < numMeshes; i++ ) {
@@ -8190,9 +8204,9 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
                 }
 
 
-                if ( info && !info->IsSame( lastInfo ) ) {
-                    const bool isSnowMatGroup = mesh.first.Material
-                        && mesh.first.Material->GetMatGroup() == zMAT_GROUP_SNOW;
+                const bool isSnowMatGroup = mesh.first.Material
+                    && mesh.first.Material->GetMatGroup() == zMAT_GROUP_SNOW;
+                if ( info && (!info->IsSame( lastInfo ) || isSnowMatGroup != lastSnowMatGroup) ) {
                     auto materialBuffer = GetEffectiveMaterialBuffer( info, surface, false, false, isSnowMatGroup );
                     if ( usePooledMaterialCB ) {
                         auto materialInfoBufferAllocation = PerObjectMaterialInfoPooledBuffer->Allocate( GetContext().Get(), &materialBuffer, sizeof( materialBuffer ), m_SupportsConstantBufferNoOverwrite );
@@ -8204,6 +8218,7 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
                         BindPerObjectMaterialCB( materialInfoBuffer.GetSlot(), &materialBuffer, sizeof( materialBuffer ) );
                     }
                 }
+                lastSnowMatGroup = isSnowMatGroup;
                 lastInfo = info;
                 bound = mesh.first.Texture;
             }
@@ -10965,6 +10980,7 @@ XRESULT D3D11GraphicsEngine::DrawVOBsInstanced() {
             }
 
             MaterialInfo* lastMatInfo = nullptr;
+            bool lastSnowMatGroup = false;
             float lastMaterialClassMarker = 999.0f;
             bool lastOilLampEmissiveTexture = false;
             bool lastWindowGlassSplit = false;
@@ -11169,10 +11185,11 @@ XRESULT D3D11GraphicsEngine::DrawVOBsInstanced() {
                                         .Bind();
                                 }
 
-                                if ( materialMarkerChanged || oilLampMarkerChanged || windowGlassMarkerChanged
-                                    || (info && !info->IsSame( lastMatInfo )) ) {
-                                    const bool isSnowMatGroup = meshKey.Material
-                                        && meshKey.Material->GetMatGroup() == zMAT_GROUP_SNOW;
+                                const bool isSnowMatGroup = meshKey.Material
+                                    && meshKey.Material->GetMatGroup() == zMAT_GROUP_SNOW;
+                                if ( info && (materialMarkerChanged || oilLampMarkerChanged || windowGlassMarkerChanged
+                                    || isSnowMatGroup != lastSnowMatGroup
+                                    || !info->IsSame( lastMatInfo )) ) {
                                     auto materialBuffer = GetEffectiveMaterialBuffer(
                                         info, tx->GetSurface(), oilLampEmissiveTexture,
                                         isWindowGlass, isSnowMatGroup );
@@ -11181,6 +11198,7 @@ XRESULT D3D11GraphicsEngine::DrawVOBsInstanced() {
                                     }
                                     BindPerObjectMaterialCB( materialInfoSlot, &materialBuffer, sizeof( materialBuffer ) );
 
+                                    lastSnowMatGroup = isSnowMatGroup;
                                     lastMatInfo = info;
                                 }
                             }
@@ -11407,9 +11425,13 @@ XRESULT D3D11GraphicsEngine::DrawAlphaMeshList(
             && windowSkyGuardEnabled
             && IsCityWindowFeatureReady() && windowSceneDepthSRV
             && Engine::GAPI->GetRendererState().RendererSettings.DrawWorldMesh;
-        const bool useLitWindowShader = windowGlassOnly
-            && ShaderManager
-            && ShaderManager->GetPShader( PShaderID::PS_Simple_Window ) != nullptr;
+        auto windowGlassPS = (windowGlassOnly && ShaderManager)
+            ? ShaderManager->GetPShader( PShaderID::PS_Simple_Window )
+            : nullptr;
+        const bool useLitWindowShader = windowGlassPS && windowGlassPS->GetShader() != nullptr;
+        if ( ID3D11SamplerState* defaultSampler = DefaultSamplerState.Get() ) {
+            GetContext()->PSSetSamplers( 0, 1, &defaultSampler );
+        }
         bool windowSkyGuardBound = false;
         bool windowLightingBound = false;
         bool twoSidedWindowGlass = false;
@@ -11476,6 +11498,9 @@ XRESULT D3D11GraphicsEngine::DrawAlphaMeshList(
                     }
 
                     auto* tiledDeferred = shadowMaps ? shadowMaps->GetTiledDeferred() : nullptr;
+                    const bool windowTiledLightsActive = tiledDeferred
+                        && (ActiveSceneRenderer == &ForwardPlusRenderer
+                            || Engine::GAPI->GetRendererState().RendererSettings.EnableTiledLighting);
                     auto tileBuf = ActivePS->GetBuffer( "FP_TileConstantBuffer" );
                     if ( tileBuf.GetRawBuffer() ) {
                         ForwardPlusTileConstantBuffer tileCB = {};
@@ -11484,7 +11509,7 @@ XRESULT D3D11GraphicsEngine::DrawAlphaMeshList(
                         tileCB.NumTilesX = (static_cast<uint32_t>(res.x) + 15) / 16;
                         tileCB.LimitLightIntensity = Engine::GAPI->GetRendererState().RendererSettings.LimitLightIntesity ? 1u : 0u;
                         tileCB.ClusterNearZ = Engine::GAPI->GetNearPlane();
-                        tileCB.ClusterFarZ = tiledDeferred
+                        tileCB.ClusterFarZ = windowTiledLightsActive
                             ? std::max( CLUSTER_MIN_FAR_Z, Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveVisualFXDrawRadius() )
                             : 0.0f;
                         tileBuf.Update( &tileCB ).Bind();
@@ -11501,7 +11526,7 @@ XRESULT D3D11GraphicsEngine::DrawAlphaMeshList(
                     ID3D11ShaderResourceView* windowEnvSRVs[4] = { worldCubeSRV, skyCubeSRV, blueNoiseSRV, rainShadowSRV };
                     GetContext()->PSSetShaderResources( 4, 4, windowEnvSRVs );
 
-                    if ( tiledDeferred ) {
+                    if ( windowTiledLightsActive ) {
                         ID3D11ShaderResourceView* lightSRVs[4] = {
                             tiledDeferred->GetLightBufferSRV(),
                             tiledDeferred->GetLightGridSRV(),
@@ -12382,7 +12407,8 @@ bool D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky, co
         1.00f * sunDirectIntensity * weatherScale,
         0.98f * sunDirectIntensity * weatherScale );
 
-    const float twilightFactor = 4.0f * daylight * (1.0f - daylight) * (1.0f - rain * 0.75f);
+    const float overcastSuppress = std::clamp( std::max( rain, atmo.AC_Pad5.x ), 0.0f, 1.0f );
+    const float twilightFactor = 4.0f * daylight * (1.0f - daylight) * (1.0f - overcastSuppress);
     const float3 sunsetLighting(
         1.12f * sunDirectIntensity * weatherScale,
         0.75f * sunDirectIntensity * weatherScale,
@@ -14272,7 +14298,18 @@ XRESULT D3D11GraphicsEngine::OnVobRemovedFromWorld( zCVob* vob ) {
 
     DebugPointlight = nullptr;
 
+    if ( Effects ) {
+        Effects->InvalidateActorExposure( vob );
+    }
+
     return XR_SUCCESS;
+}
+
+void D3D11GraphicsEngine::OnWorldReset() {
+    if ( Effects ) {
+        Effects->InvalidateActorExposure( nullptr );
+    }
+    m_FootprintFadeAccumSeconds = 0.0f;
 }
 
 /** Saves a screenshot */
@@ -14644,12 +14681,25 @@ void D3D11GraphicsEngine::UpdateFootprintTrackMap() {
         }
         m_FootprintTrackHasContent = false;
         m_FootprintTrackActiveSeconds = 0.0f;
+        m_FootprintFadeAccumSeconds = 0.0f;
         m_FootprintTrackOrigin = XMFLOAT2( targetOriginX, targetOriginZ );
     }
+
+    auto syncAtmosphereFootprintCB = [&]() {
+        if ( GSky* sky = Engine::GAPI->GetSky() ) {
+            float3 originAndSize( 0.0f, 0.0f, 1.0f );
+            float trackEnabled = 0.0f;
+            GetFootprintTrackParams( originAndSize, trackEnabled );
+            auto& acb = sky->GetAtmosphereCB();
+            acb.AC_Pad7 = XMFLOAT3( originAndSize.x, originAndSize.y, originAndSize.z );
+            acb.AC_Pad8 = trackEnabled;
+        }
+    };
 
     // Defer GPU resource creation & passes until footsteps are enabled and a footprint is active.
     if ( !footstepsEnabled || (pendingStamps.empty() && !m_FootprintTrackHasContent) ) {
         m_FootprintTrackOrigin = XMFLOAT2( targetOriginX, targetOriginZ );
+        syncAtmosphereFootprintCB();
         return;
     }
 
@@ -14676,7 +14726,11 @@ void D3D11GraphicsEngine::UpdateFootprintTrackMap() {
     auto psScroll = ShaderManager->GetPShader( PShaderID::PS_FootprintScroll );
     auto vsStamp = ShaderManager->GetVShader( VShaderID::VS_FootprintStamp );
     auto psStamp = ShaderManager->GetPShader( PShaderID::PS_FootprintStamp );
-    if ( !vsScroll || !psScroll || !vsStamp || !psStamp ) {
+    if ( !vsScroll || !vsScroll->GetShader()
+        || !psScroll || !psScroll->GetShader()
+        || !vsStamp || !vsStamp->GetShader()
+        || !psStamp || !psStamp->GetShader() ) {
+        syncAtmosphereFootprintCB();
         return;
     }
 
@@ -14739,9 +14793,17 @@ void D3D11GraphicsEngine::UpdateFootprintTrackMap() {
         m_FootprintTrackActiveSeconds = std::clamp( m_FootprintTrackActiveSeconds - dt, 0.0f, maxTrackIdleLifetime );
     }
     const bool expiredIdle = (m_FootprintTrackActiveSeconds <= 0.0f) && pendingStamps.empty();
-    const float fadeFactor = dt > 0.0f ? std::exp( -dt / fadeHalfLife ) : 1.0f;
+    if ( dt > 0.0f ) {
+        m_FootprintFadeAccumSeconds += dt;
+    }
+    const bool scrolled = std::abs( shiftX ) >= kTexelWorldSize || std::abs( shiftZ ) >= kTexelWorldSize;
+    // Accumulate delta until (1 - fadeFactor) clearly exceeds fp16 ULP (~0.0005 near 1.0) so stationary tracks never stall at high FPS.
+    const float accumFadeFactor = m_FootprintFadeAccumSeconds > 0.0f
+        ? std::exp( -m_FootprintFadeAccumSeconds / fadeHalfLife )
+        : 1.0f;
+    const bool fadeStepDue = (1.0f - accumFadeFactor) >= 0.002f;
 
-    if ( m_FootprintTrackHasContent && (expiredIdle || largeTeleport || std::abs( shiftX ) >= kTexelWorldSize || std::abs( shiftZ ) >= kTexelWorldSize || fadeFactor < 0.9999f) ) {
+    if ( m_FootprintTrackHasContent && (expiredIdle || largeTeleport || scrolled || fadeStepDue) ) {
         if ( expiredIdle || largeTeleport ) {
             constexpr float clearZero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
             for ( int i = 0; i < 2; ++i ) {
@@ -14751,7 +14813,12 @@ void D3D11GraphicsEngine::UpdateFootprintTrackMap() {
             }
             m_FootprintTrackHasContent = false;
             m_FootprintTrackActiveSeconds = 0.0f;
+            m_FootprintFadeAccumSeconds = 0.0f;
         } else {
+            const float appliedFade = fadeStepDue ? accumFadeFactor : 1.0f;
+            if ( fadeStepDue ) {
+                m_FootprintFadeAccumSeconds = 0.0f;
+            }
             const int nextIndex = 1 - m_FootprintTrackIndex;
             ID3D11RenderTargetView* targetRTV = m_FootprintTrackMaps[nextIndex]->GetRenderTargetView().Get();
             ID3D11ShaderResourceView* prevSRV = m_FootprintTrackMaps[m_FootprintTrackIndex]->GetShaderResView().Get();
@@ -14769,7 +14836,7 @@ void D3D11GraphicsEngine::UpdateFootprintTrackMap() {
                 float ClearAll;
             } scrollCB = {
                 XMFLOAT2( shiftX / kTrackWorldSize, shiftZ / kTrackWorldSize ),
-                fadeFactor,
+                appliedFade,
                 0.0f
             };
             auto scrollBuf = psScroll->GetBuffer( "FootprintScrollCB" );
@@ -14837,12 +14904,5 @@ void D3D11GraphicsEngine::UpdateFootprintTrackMap() {
 
     // Keep AtmosphereCB footprint track params synchronized before deferred/forward lighting
     // passes read TX_FootprintTrackMap (DrawSky/RenderSky may run later in the frame).
-    if ( GSky* sky = Engine::GAPI->GetSky() ) {
-        float3 originAndSize( 0.0f, 0.0f, 1.0f );
-        float trackEnabled = 0.0f;
-        GetFootprintTrackParams( originAndSize, trackEnabled );
-        auto& acb = sky->GetAtmosphereCB();
-        acb.AC_Pad7 = XMFLOAT3( originAndSize.x, originAndSize.y, originAndSize.z );
-        acb.AC_Pad8 = trackEnabled;
-    }
+    syncAtmosphereFootprintCB();
 }

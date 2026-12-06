@@ -103,8 +103,9 @@ public:
     }
 
     const char* GetVisualName() {
-        if ( GetMeshSoftSkinList()->NumInArray > 0 )
-            return GetMeshSoftSkinList()->Array[0]->GetObjectName();
+        zCArray<zCMeshSoftSkin*>* softSkins = GetMeshSoftSkinList();
+        if ( softSkins && softSkins->NumInArray > 0 && softSkins->Array && softSkins->Array[0] )
+            return softSkins->Array[0]->GetObjectName();
 
         return "";
     }
@@ -347,8 +348,9 @@ public:
     }
 
     const char* GetVisualName() {
-        if ( GetMeshSoftSkinList()->NumInArray > 0 )
-            return GetMeshSoftSkinList()->Array[0]->GetObjectName();
+        zCArray<zCMeshSoftSkin*>* softSkins = GetMeshSoftSkinList();
+        if ( softSkins && softSkins->NumInArray > 0 && softSkins->Array && softSkins->Array[0] )
+            return softSkins->Array[0]->GetObjectName();
 
         return "";
     }

@@ -222,6 +222,13 @@ XRESULT D3D11Effect::RenderPrecipitationLayers( D3D11GraphicsEngineBase* e, UINT
     UINT offset = 0;
     e->GetContext()->IASetVertexBuffers( 0, 1, RainBufferDrawFrom->GetVertexBuffer().GetAddressOf(), &stride, &offset );
 
+    if ( !e || !e->GetContext() ) {
+        return XR_FAILED;
+    }
+    if ( ID3D11SamplerState* defaultSampler = e->GetDefaultSamplerState() ) {
+        e->GetContext()->PSSetSamplers( 0, 1, &defaultSampler );
+    }
+
     auto drawLayer = [&]( bool isSnowLayer, float layerWeight, const std::shared_ptr<D3D11PShader>& ps ) {
         e->SetActivePixelShader( isSnowLayer ? PShaderID::PS_Rain_Snow : PShaderID::PS_Rain );
         ps->Apply();
@@ -521,23 +528,50 @@ XRESULT D3D11Effect::LoadRainResources()
         SetDebugName( m_RainDropShadowSamplerState.Get(), "RainDropSamplerState" );
     }
 
-    if ( !m_RainSurfaceDepthSamplerState ) {
-        D3D11_SAMPLER_DESC depthSamplerDesc = {};
-        depthSamplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
-        depthSamplerDesc.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
-        depthSamplerDesc.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
-        depthSamplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-        depthSamplerDesc.MaxAnisotropy = 1;
-        depthSamplerDesc.ComparisonFunc = D3D11_COMPARISON_NEVER;
-        depthSamplerDesc.MinLOD = -FLT_MAX;
-        depthSamplerDesc.MaxLOD = FLT_MAX;
-
-        HRESULT hr;
-        LE( e->GetDevice()->CreateSamplerState( &depthSamplerDesc, m_RainSurfaceDepthSamplerState.GetAddressOf() ) );
-        SetDebugName( m_RainSurfaceDepthSamplerState.Get(), "RainSurfaceDepthSamplerState" );
-    }
+    EnsureRainSurfaceDepthSampler( e->GetDevice().Get() );
 
     return XR_SUCCESS;
+}
+
+bool D3D11Effect::EnsureRainSurfaceDepthSampler( ID3D11Device1* device ) {
+    if ( m_RainSurfaceDepthSamplerState ) {
+        return true;
+    }
+    if ( !device ) {
+        return false;
+    }
+    D3D11_SAMPLER_DESC depthSamplerDesc = {};
+    depthSamplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+    depthSamplerDesc.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
+    depthSamplerDesc.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
+    depthSamplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    depthSamplerDesc.MaxAnisotropy = 1;
+    depthSamplerDesc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+    depthSamplerDesc.MinLOD = -FLT_MAX;
+    depthSamplerDesc.MaxLOD = FLT_MAX;
+
+    if ( FAILED( device->CreateSamplerState( &depthSamplerDesc, m_RainSurfaceDepthSamplerState.GetAddressOf() ) ) ) {
+        return false;
+    }
+    SetDebugName( m_RainSurfaceDepthSamplerState.Get(), "RainSurfaceDepthSamplerState" );
+    return true;
+}
+
+void D3D11Effect::InvalidateActorExposure( const zCVob* vob ) {
+    if ( !vob ) {
+        for ( int i = 0; i < 2; ++i ) {
+            m_ActorExposureVobs[i].clear();
+            m_ActorExposurePending[i] = false;
+        }
+        return;
+    }
+    for ( int i = 0; i < 2; ++i ) {
+        for ( zCVob*& entry : m_ActorExposureVobs[i] ) {
+            if ( entry == vob ) {
+                entry = nullptr;
+            }
+        }
+    }
 }
 
 /** Renders the rain-shadowmap */
@@ -664,18 +698,21 @@ XRESULT D3D11Effect::DrawRainShadowmap() {
 }
 
 void D3D11Effect::UpdateActorRainExposure( D3D11GraphicsEngineBase* engine ) {
-    if ( !engine || !engine->GetDevice() || !engine->GetContext() || !RainShadowmap || FeatureLevel10Compatibility ) {
+    if ( !engine || !engine->GetDevice() || !engine->GetContext() || !RainShadowmap
+        || FeatureLevel10Compatibility || !Engine::GAPI ) {
         return;
     }
 
-    if ( Engine::GAPI->GetSnowFXWeight() <= 0.02f
+    const bool allowNpcSnow = Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveSnowAccumulation();
+    const bool needSnowProbes = allowNpcSnow && Engine::GAPI->GetSnowFXWeight() > 0.02f;
+    if ( !needSnowProbes
         && Engine::GAPI->GetLiquidRainFXWeight() <= 0.02f
         && !Engine::GAPI->HasActiveActorWeather() ) {
+        InvalidateActorExposure( nullptr );
         return;
     }
-    if ( !Engine::GAPI || (!Engine::GAPI->HasActiveActorWeather()
-        && Engine::GAPI->GetSnowFXWeight() <= 0.005f
-        && Engine::GAPI->GetLiquidRainFXWeight() <= 0.005f) ) {
+
+    if ( !EnsureRainSurfaceDepthSampler( engine->GetDevice().Get() ) ) {
         return;
     }
 
@@ -685,7 +722,17 @@ void D3D11Effect::UpdateActorRainExposure( D3D11GraphicsEngineBase* engine ) {
     }
 
     constexpr UINT kMaxProbes = 64;
-    if ( !m_ActorExposureCB ) {
+    if ( !m_ActorExposureCB || !m_ActorExposureUAVBuf || !m_ActorExposureUAV
+        || !m_ActorExposureStaging[0] || !m_ActorExposureStaging[1] ) {
+        auto resetActorResources = [&]() {
+            m_ActorExposureCB.Reset();
+            m_ActorExposureUAVBuf.Reset();
+            m_ActorExposureUAV.Reset();
+            m_ActorExposureStaging[0].Reset();
+            m_ActorExposureStaging[1].Reset();
+        };
+        resetActorResources();
+
         struct ActorRainExposureCBData {
             XMFLOAT4X4 AE_RainViewProj;
             UINT AE_ActorCount;
@@ -698,6 +745,7 @@ void D3D11Effect::UpdateActorRainExposure( D3D11GraphicsEngineBase* engine ) {
         cbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
         cbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
         if ( FAILED( engine->GetDevice()->CreateBuffer( &cbDesc, nullptr, m_ActorExposureCB.GetAddressOf() ) ) ) {
+            resetActorResources();
             return;
         }
 
@@ -708,6 +756,7 @@ void D3D11Effect::UpdateActorRainExposure( D3D11GraphicsEngineBase* engine ) {
         uavBufDesc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
         uavBufDesc.StructureByteStride = sizeof( float );
         if ( FAILED( engine->GetDevice()->CreateBuffer( &uavBufDesc, nullptr, m_ActorExposureUAVBuf.GetAddressOf() ) ) ) {
+            resetActorResources();
             return;
         }
 
@@ -717,6 +766,7 @@ void D3D11Effect::UpdateActorRainExposure( D3D11GraphicsEngineBase* engine ) {
         uavDesc.Buffer.FirstElement = 0;
         uavDesc.Buffer.NumElements = kMaxProbes;
         if ( FAILED( engine->GetDevice()->CreateUnorderedAccessView( m_ActorExposureUAVBuf.Get(), &uavDesc, m_ActorExposureUAV.GetAddressOf() ) ) ) {
+            resetActorResources();
             return;
         }
 
@@ -726,29 +776,35 @@ void D3D11Effect::UpdateActorRainExposure( D3D11GraphicsEngineBase* engine ) {
         stgDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
         for ( int i = 0; i < 2; ++i ) {
             if ( FAILED( engine->GetDevice()->CreateBuffer( &stgDesc, nullptr, m_ActorExposureStaging[i].GetAddressOf() ) ) ) {
+                resetActorResources();
                 return;
             }
         }
     }
 
     auto& context = engine->GetContext();
-    const UINT writeSlot = m_ActorExposureParity & 1u;
-    const UINT readSlot = 1u - writeSlot;
-
-    if ( m_ActorExposurePending[readSlot] && m_ActorExposureStaging[readSlot] && !m_ActorExposureVobs[readSlot].empty() ) {
-        D3D11_MAPPED_SUBRESOURCE readMapped = {};
-        const HRESULT mapHr = context->Map( m_ActorExposureStaging[readSlot].Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &readMapped );
-        if ( SUCCEEDED( mapHr ) && readMapped.pData ) {
-            const float* results = reinterpret_cast<const float*>(readMapped.pData);
-            Engine::GAPI->SubmitActorExposureResults(
-                m_ActorExposureVobs[readSlot].data(),
-                results,
-                m_ActorExposureVobs[readSlot].size() );
-            context->Unmap( m_ActorExposureStaging[readSlot].Get(), 0 );
-            m_ActorExposurePending[readSlot] = false;
+    // Drain whichever pending staging slot has completed (prevents ping-pong deadlock after STILL_DRAWING).
+    for ( UINT s = 0; s < 2; ++s ) {
+        const UINT slot = (m_ActorExposureParity + 1u + s) & 1u;
+        if ( m_ActorExposurePending[slot] && m_ActorExposureStaging[slot] ) {
+            D3D11_MAPPED_SUBRESOURCE readMapped = {};
+            const HRESULT mapHr = context->Map( m_ActorExposureStaging[slot].Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &readMapped );
+            if ( SUCCEEDED( mapHr ) && readMapped.pData ) {
+                if ( !m_ActorExposureVobs[slot].empty() ) {
+                    const float* results = reinterpret_cast<const float*>(readMapped.pData);
+                    Engine::GAPI->SubmitActorExposureResults(
+                        m_ActorExposureVobs[slot].data(),
+                        results,
+                        m_ActorExposureVobs[slot].size() );
+                }
+                context->Unmap( m_ActorExposureStaging[slot].Get(), 0 );
+                m_ActorExposurePending[slot] = false;
+                m_ActorExposureVobs[slot].clear();
+            }
         }
     }
 
+    const UINT writeSlot = m_ActorExposureParity & 1u;
     if ( m_ActorExposurePending[writeSlot] ) {
         return;
     }

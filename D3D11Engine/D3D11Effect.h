@@ -24,6 +24,7 @@ public:
 
     /** Async GPU RainShadowmap exposure query for NPCs & monsters (2-frame staging ring, zero GPU stall) */
     void UpdateActorRainExposure( D3D11GraphicsEngineBase* engine );
+    void InvalidateActorExposure( const zCVob* vob = nullptr );
 
     /** Returns the current rain-shadowmap camera replacement */
     CameraReplacement& GetRainShadowmapCameraRepl() { return RainShadowmapCameraRepl; }
@@ -34,6 +35,7 @@ protected:
 
     /** Fills vectors of random raindrop data, split into mutable and immutable parts */
     void FillRandomRaindropData( std::vector<RainParticleDynamic>& dynamicData, std::vector<RainParticleStatic>& staticData );
+    bool EnsureRainSurfaceDepthSampler( ID3D11Device1* device );
     ID3D11BlendState* GetRainReactiveBlendState();
     AdvanceRainConstantBuffer BuildAdvanceRainConstantBuffer( bool outputResolution, bool useRainExclusionMask, bool snowLandingActive, float snowBlend, int moveOrParticleCount );
     XRESULT RenderPrecipitationLayers( D3D11GraphicsEngineBase* e, UINT numParticles, const float3& pad1, float rainWeight, float snowWeight, float snowAccumulation );

@@ -229,6 +229,9 @@ public:
     /** Called when a vob was removed from the world */
     virtual XRESULT OnVobRemovedFromWorld( zCVob* vob ) { return XR_SUCCESS; }
 
+    /** Called when the world is unloaded or reset to clear cached per-world GPU state. */
+    virtual void OnWorldReset() {}
+
     /** Reloads shaders */
     virtual XRESULT ReloadShaders( ShaderCategory categories = ShaderCategory::All ) { return XR_SUCCESS; }
 

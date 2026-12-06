@@ -286,6 +286,7 @@ XRESULT GSky::RenderSky() {
     XMFLOAT3 camPos = Engine::GAPI->GetCameraPosition();
 
     const bool rainEnabled = Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveRain();
+    const bool snowCoverEnabled = Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveSnowAccumulation();
     float atmosphericRainWeight = rainEnabled ? Engine::GAPI->GetRainFXWeight() : 0.0f;
     if ( !std::isfinite( atmosphericRainWeight ) ) {
         atmosphericRainWeight = 0.0f;
@@ -304,7 +305,7 @@ XRESULT GSky::RenderSky() {
     const bool isIndoorWorld = Engine::GAPI->GetLoadedWorldInfo()
         && Engine::GAPI->GetLoadedWorldInfo()->BspTree
         && Engine::GAPI->GetLoadedWorldInfo()->BspTree->GetBspTreeMode() == zBSP_MODE_INDOOR;
-    float snowAccumulation = (rainEnabled && !isIndoorWorld) ? Engine::GAPI->GetSnowAccumulation() : 0.0f;
+    float snowAccumulation = (rainEnabled && snowCoverEnabled && !isIndoorWorld) ? Engine::GAPI->GetSnowAccumulation() : 0.0f;
     if ( !std::isfinite( snowAccumulation ) ) {
         snowAccumulation = 0.0f;
     }
@@ -332,8 +333,7 @@ XRESULT GSky::RenderSky() {
     }
 
     float cloudOvercastWeight = 0.0f;
-    const bool isSnowMode = Engine::GAPI->IsSnowWeather();
-    if ( rainEnabled && !isIndoorWorld && activeSkyController && !isSnowMode ) {
+    if ( rainEnabled && !isIndoorWorld && activeSkyController ) {
         const float skyTime = activeSkyController->GetMasterTime();
         if ( PrevCloudMasterTime >= 0.0f && (PrevCloudMasterTime - skyTime) > 0.90f ) {
             ++CloudDayCounter;
@@ -372,7 +372,7 @@ XRESULT GSky::RenderSky() {
             const float startDist = fmodf( startRain - skyTime + 1.0f, 1.0f );
             const float stopDist = fmodf( skyTime - stopRain + 1.0f, 1.0f );
             if ( skyTime >= startRain && skyTime <= stopRain ) {
-                preRainRamp = 0.62f;
+                preRainRamp = 1.0f;
             } else if ( startDist <= leadDays ) {
                 preRainRamp = 0.62f * smooth01( 0.0f, leadDays, leadDays - startDist );
             } else if ( stopDist <= tailDays ) {
@@ -384,6 +384,11 @@ XRESULT GSky::RenderSky() {
         const float targetOvercast = std::clamp(
             (std::max)( dailyAmbientClouds, (std::max)( preRainRamp, atmosphericRainWeight ) ),
             0.0f, 1.0f );
+        const uint32_t weatherJumpSerial = Engine::GAPI->GetWeatherTimeJumpSerial();
+        if ( weatherJumpSerial != LastWeatherTimeJumpSerial ) {
+            LastWeatherTimeJumpSerial = weatherJumpSerial;
+            CloudOvercastInitialized = false;
+        }
         if ( !CloudOvercastInitialized ) {
             SmoothedCloudOvercast = targetOvercast;
             CloudOvercastInitialized = true;

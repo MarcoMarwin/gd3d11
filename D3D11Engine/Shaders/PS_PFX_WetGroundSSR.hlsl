@@ -823,8 +823,10 @@ WetMaterialReflectionTrace TraceWetMaterialSSR(
         return result;
 
     float3 rayDirection = normalize(reflect(viewRay, reflectionNormal));
-    if (rayDirection.y <= 0.015f)
+    float rayHorizonFade = smoothstep(-0.015f, 0.085f, rayDirection.y);
+    if (rayHorizonFade <= 0.001f)
         return result;
+    float3 traceDirection = normalize(float3(rayDirection.x, max(rayDirection.y, 0.015f), rayDirection.z));
 
     float2 viewportSize = GetViewportSize();
     float traceRoughness = saturate(hitRoughness);
@@ -834,7 +836,7 @@ WetMaterialReflectionTrace TraceWetMaterialSSR(
     SSRTraceResult trace = SSRCore_TraceWorldRay(
         TX_Depth,
         wsPosition + reflectionNormal * 4.0f,
-        rayDirection,
+        traceDirection,
         WG_ViewProj,
         viewportSize,
         WG_ProjParams.z,
@@ -861,7 +863,7 @@ WetMaterialReflectionTrace TraceWetMaterialSSR(
                 reflectedDepth,
                 reflectedUV);
             result.Color = screenSpaceReflection;
-            result.Weight = saturate(trace.confidence);
+            result.Weight = saturate(trace.confidence) * rayHorizonFade;
         }
     }
 
@@ -935,8 +937,9 @@ PuddleReflectionResult TracePuddleSSR(
     PuddleReflectionResult result;
 
     // 1. Parallax-corrected geometry cubemap composited live over sky cubemap:
-    float3 cubemapColor = SamplePuddleWorldCubemap(rayDirection, wsPosition);
-    float baseCubemapWeight = smoothstep(0.010f, 0.080f, rayDirection.y);
+    float3 traceDirection = normalize(float3(rayDirection.x, max(rayDirection.y, 0.012f), rayDirection.z));
+    float3 cubemapColor = SamplePuddleWorldCubemap(traceDirection, wsPosition);
+    float baseCubemapWeight = smoothstep(-0.025f, 0.095f, rayDirection.y);
     result.Color = cubemapColor;
     result.Weight = baseCubemapWeight;
 
@@ -944,7 +947,7 @@ PuddleReflectionResult TracePuddleSSR(
     SSRTraceResult trace = SSRCore_TraceWorldRay(
         TX_Depth,
         wsPosition + reflectionNormal * 3.5f,
-        rayDirection,
+        traceDirection,
         WG_ViewProj,
         viewportSize,
         WG_ProjParams.z,
@@ -983,7 +986,7 @@ PuddleReflectionResult TracePuddleSSR(
                 float smoothConfidence = smoothstep(0.08f, 0.92f, saturate(trace.confidence)) * nearSsrFade * 0.78f;
 
                 result.Color = lerp(cubemapColor, hitColor, smoothConfidence);
-                result.Weight = lerp(baseCubemapWeight, 1.0f, smoothConfidence);
+                result.Weight = lerp(baseCubemapWeight, 1.0f, smoothConfidence) * smoothstep(-0.025f, 0.055f, rayDirection.y);
             }
         }
     }
@@ -1061,14 +1064,15 @@ PS_OUTPUT PSMain(PS_INPUT input)
     float puddleAccumulation = smoothstep(puddleStartThreshold, 0.95f, saturate(WG_PuddleAccumulation));
     float commonWetMask = upwardMask * rainExposure * wetness * wetSSRVisibility;
 
-    float snowDriftMacro = PuddleValueNoise(wsPosition.xz * 0.0042f);
-    float snowDriftMid = PuddleValueNoise(wsPosition.xz * 0.0145f + float2(17.3f, 17.3f));
+    float2 snowDriftCoord = wsPosition.xz + float2(wsPosition.y * 0.45f, -wsPosition.y * 0.35f);
+    float snowDriftMacro = PuddleValueNoise(snowDriftCoord * 0.0042f);
+    float snowDriftMid = PuddleValueNoise(snowDriftCoord * 0.0145f + float2(17.3f, 17.3f));
     float snowDriftMicro = PuddleValueNoise(wsPosition.xz * 0.0480f + float2(41.7f, 41.7f));
-    float snowDriftPattern = snowDriftMacro * 0.40f + snowDriftMid * 0.36f + snowDriftMicro * 0.24f;
+    float snowDriftPattern = snowDriftMacro * 0.38f + snowDriftMid * 0.38f + snowDriftMicro * 0.24f;
 
-    // Suppress wet-stone sheen where cold dry snow blankets the ground; boost icy glaze during rain/melt thaw.
+    // Suppress wet-stone sheen smoothly as snow drifts over stone; keep glassy glaze during melt/thaw.
     float materialSnowHide = (snowAccum > 0.01f)
-        ? smoothstep(0.14f, 0.66f, snowAccum + (snowDriftPattern - 0.5f) * 0.24f)
+        ? smoothstep(0.10f, 0.74f, snowAccum + (snowDriftPattern - 0.5f) * 0.34f)
             * saturate(rainExposure) * (1.0f - snowThawMelt * 0.85f)
         : 0.0f;
 
@@ -1118,19 +1122,20 @@ PS_OUTPUT PSMain(PS_INPUT input)
         ? ApplyOrganicTransitionEdge(rainExposure, puddleEdgeNoise, 0.36f, 0.16f, 0.80f)
         : 0.0f;
 
-    // Puddles under snowfall freeze into ice first and then gradually disappear under drifting snow from
-    // shallow margins inward (matching PLS_ApplyWinterSnowCover without leaving sharp brown cutouts).
-    float puddleDepthBias = smoothstep(0.10f, 0.88f, puddleMask) * 0.38f;
+    // Puddles under snowfall freeze into ice first and then gradually drift over with snow
+    // across a broad organic gradient so no hard edge appears from any viewing angle.
+    float puddleDepthBias = smoothstep(0.08f, 0.90f, puddleMask) * 0.36f;
     float puddleSnowBurial = (snowAccum > 0.01f && puddleMask > 0.001f)
-        ? smoothstep(0.16f + puddleDepthBias, 0.62f + puddleDepthBias * 0.85f,
-            snowAccum + (snowDriftPattern - 0.5f) * 0.28f)
-            * saturate(puddleRainExposure + 0.08f)
+        ? smoothstep(0.08f + puddleDepthBias * 0.65f, 0.84f + puddleDepthBias * 0.45f,
+            snowAccum + (snowDriftPattern - 0.5f) * 0.42f)
+            * saturate(puddleRainExposure + 0.10f)
             * (1.0f - snowThawMelt * 0.65f)
         : 0.0f;
     float puddleWetMask = saturate(
         puddleAccumulation * wetSSRVisibility * puddleMask * puddleRainExposure * 1.12f)
-        * (1.0f - puddleSnowBurial);
-    float frozenIcePresence = saturate(max(coldSnowFreeze * (1.0f - puddleSnowBurial), snowThawMelt) * (puddleMask > 0.001f ? 1.0f : 0.45f * snowThawMelt));
+        * smoothstep(0.0f, 1.0f, 1.0f - puddleSnowBurial);
+    float puddleFreezeGate = lerp(0.45f * snowThawMelt, 1.0f, smoothstep(0.02f, 0.32f, puddleMask));
+    float frozenIcePresence = saturate(max(coldSnowFreeze * (1.0f - puddleSnowBurial), snowThawMelt) * puddleFreezeGate);
     float wetMask = saturate(materialWetMask + puddleWetMask * (1.0f - materialWetMask));
     float rainAmount = saturate(WG_RainFXWeight) * (1.0f - coldSnowFreeze * 0.96f);
     float rainImpactDistFade = 1.0f - smoothstep(1500.0f, 3000.0f, pixelCameraDist);
@@ -1194,7 +1199,8 @@ PS_OUTPUT PSMain(PS_INPUT input)
         puddleWaterMask * lerp(0.62f, 1.0f, puddleBodyMask));
     float puddleBaseBlend = puddleBasePresence
         * lerp(0.14f, 0.24f, puddleBodyMask)
-        * (1.0f - puddleSnowBurial);
+        * smoothstep(0.0f, 1.0f, 1.0f - puddleSnowBurial)
+        * lerp(0.65f, 1.0f, 1.0f - snowAccum);
     float3 puddleTintColor = lerp(
         surfaceColor * 0.78f,
         surfaceColor * float3(0.80f, 0.87f, 0.96f) + float3(0.018f, 0.025f, 0.036f) * (1.0f - rainImpactNightAmount * 0.70f),
@@ -1229,10 +1235,11 @@ PS_OUTPUT PSMain(PS_INPUT input)
 
     float3 puddleWetNormal = normalize(
         puddlePlaneNormal + float3(rainNormalDistortion.x + microTensionDistortion.x, 0.0f, rainNormalDistortion.y + microTensionDistortion.y));
-    float thawIceMaterialBoost = snowThawMelt * saturate(1.0f - puddleMask) * slopeWaterFade * rainExposure;
+    float thawIceMaterialBoost = snowThawMelt * (1.0f - smoothstep(0.05f, 0.55f, puddleWetMask)) * slopeWaterFade * rainExposure;
     float puddleTraceMask = saturate(puddleWetMask * slopeWaterFade);
-    float materialTraceMask = (puddleTraceMask > 0.01f || puddleMask > 0.01f) ? 0.0f :
-        saturate(max(materialWetMask, thawIceMaterialBoost * 0.75f * reflectionsEnabled)) * (1.0f - smoothstep(0.70f, 0.98f, footCavityPresence));
+    float materialTraceMask = (1.0f - smoothstep(0.01f, 0.28f, puddleTraceMask))
+        * saturate(max(materialWetMask, thawIceMaterialBoost * 0.75f * reflectionsEnabled))
+        * (1.0f - smoothstep(0.70f, 0.98f, footCavityPresence));
     float3 composedColor = surfaceColor;
     [branch]
     if (reflectionsEnabled > 0.001f && materialTraceMask > 0.001f && pixelCameraDist < 3000.0f)
@@ -1246,7 +1253,7 @@ PS_OUTPUT PSMain(PS_INPUT input)
                 wsPosition,
                 sourceWSNormal,
                 materialWetGroundSSRStrength);
-            float materialMicrostructure = lerp(0.115f, 0.045f, puddleMask);
+            float materialMicrostructure = lerp(0.115f, 0.045f, puddleWetMask);
             float2 baseNormalDistortion = float2(staticDistortion.x * 0.55f, staticDistortion.y * 0.85f);
             float3 materialWetNormal = normalize(
                 wsNormal + float3(
@@ -1267,9 +1274,8 @@ PS_OUTPUT PSMain(PS_INPUT input)
             float materialLuma = dot(materialReflection.Color, float3(0.2126f, 0.7152f, 0.0722f));
             float materialLightBoost = smoothstep(0.45f, 1.35f, materialLuma);
             float materialReflectionBlend = saturate(
-                max(materialWetMask, thawIceMaterialBoost * 0.75f) * materialReflection.Weight
-                * lerp(materialFresnel * WG_Strength * 3.00f, 0.76f, materialLightBoost * 0.65f) * materialSsrDistWeight)
-                * (1.0f - footCavityPresence * 0.95f);
+                materialTraceMask * materialReflection.Weight
+                * lerp(materialFresnel * WG_Strength * 3.00f, 0.76f, materialLightBoost * 0.65f) * materialSsrDistWeight);
             composedColor = lerp(
                 composedColor,
                 materialReflection.Color,
@@ -1282,7 +1288,8 @@ PS_OUTPUT PSMain(PS_INPUT input)
         && WG_PuddleReflectionsStrength > 0.0f)
     {
         float3 rayDirection = normalize(reflect(viewRay, puddleWetNormal));
-        if (rayDirection.y > 0.010f)
+        float puddleRaySkyFade = smoothstep(-0.025f, 0.095f, rayDirection.y);
+        if (puddleRaySkyFade > 0.001f)
         {
             PuddleReflectionResult puddleSSR = TracePuddleSSR(
                 wsPosition, puddleWetNormal, rayDirection, pixelCameraDist, viewportSize);
@@ -1300,15 +1307,17 @@ PS_OUTPUT PSMain(PS_INPUT input)
 
             float puddleFresnelBase = pow(
                 1.0f - saturate(dot(-viewRay, puddleWetNormal)), 3.0f);
-            float puddleFresnel = max(puddleFresnelBase, lerp(0.12f, 0.22f, frozenIcePresence));
+            float puddleMinReflectance = lerp(0.12f, 0.22f, frozenIcePresence) * smoothstep(0.04f, 0.40f, puddleWetMask);
+            float puddleFresnel = max(puddleFresnelBase, puddleMinReflectance);
 
             float waterReflectionCurve = lerp(0.16f, 0.56f, puddleFresnel);
             float iceReflectionCurve = lerp(0.24f, 0.72f, puddleFresnel);
             float surfaceReflectivity = lerp(waterReflectionCurve, iceReflectionCurve, frozenIcePresence);
             surfaceReflectivity = lerp(surfaceReflectivity, max(surfaceReflectivity, 0.84f), brightLightHighlight * 0.78f);
 
+            float puddleEdgeFeather = smoothstep(0.01f, 0.25f, puddleWetMask);
             float puddleReflectionBlend = saturate(
-                puddleWetMask * slopeWaterFade
+                puddleWetMask * puddleEdgeFeather * slopeWaterFade * puddleRaySkyFade
                 * surfaceReflectivity * max(WG_Strength, 0.85f)
                 * max(WG_PuddleReflectionsStrength, 0.0f)) * puddleSourceWeight
                 * (1.0f - footCavityPresence * 0.90f);

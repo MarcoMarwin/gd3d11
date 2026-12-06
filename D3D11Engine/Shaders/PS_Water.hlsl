@@ -2203,7 +2203,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
                 relief = lerp(1.0f, relief, lerp(0.9f, 0.35f, rainAmount));
                 float3 waterHue = min(finalColor / max(dot(finalColor, WATER_LUMA_WEIGHTS), 0.02f), 2.0f);
                 float3 body = lerp(lerp(1.0f, waterHue, 0.35f) * 0.80f, lerp(1.0f, waterHue, 0.12f), foam.thickness);
-                float3 sunTint = lerp(float3(1.0f, 0.80f, 0.62f), float3(1.0f, 1.0f, 1.0f), saturate(AC_LightPos.y * 3.0f));
+                float3 sunTint = lerp(float3(1.0f, 0.80f, 0.62f), float3(1.0f, 1.0f, 1.0f), max(saturate(AC_LightPos.y * 3.0f), max(rainAmount, GetRainCloudTransitionWeight())));
                 float3 dayFoam = ApplyAtmosphericScatteringGround(Input.vWorldPosition, WATER_FOAM_ALBEDO * sunTint * lerp(0.58f, 1.0f, saturate(AC_LightPos.y * 2.0f)));
                 dayFoam = lerp(dayFoam, dot(dayFoam, WATER_LUMA_WEIGHTS).xxx * 0.85f, rainAmount * 0.5f);
                 float3 nightFoam = WATER_FOAM_ALBEDO * (float3(0.035f, 0.045f, 0.07f) + cube * 0.12f);

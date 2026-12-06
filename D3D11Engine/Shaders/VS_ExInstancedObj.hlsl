@@ -200,7 +200,8 @@ float3 CalculateSingleActorInfluence(
     float3 vertexLocalPos,
     float minHeight,
     float maxHeight,
-    float4x4 instWorldMatrix
+    float4x4 instWorldMatrix,
+    float grassShearProfile
 )
 {
     if (actorPositionAndActive.w <= 0.5f)
@@ -209,8 +210,9 @@ float3 CalculateSingleActorInfluence(
     float heightRange = max(maxHeight - minHeight, 0.001f);
     float vertexHeightNorm = saturate((vertexLocalPos.y - minHeight) / heightRange);
 
-    // 15% of object height check
+    // 15% of object height check for trees/shrubs; grass uses affine ground shear in VSMain.
     float heightMask = smoothstep(0.14f, 0.16f, vertexHeightNorm);
+    float treeHeightWeight = lerp(vertexHeightNorm * heightMask, 1.0f, grassShearProfile);
 
     float3 vertexWorldPos = mul(float4(vertexLocalPos, 1.0f), instWorldMatrix).xyz;
     float3 toVertex = vertexWorldPos - actorPositionAndActive.xyz;
@@ -221,7 +223,7 @@ float3 CalculateSingleActorInfluence(
     float interactionRange = max(characterInteractionRange, 1.0f);
     float distanceFactor = exp(-(distanceXZ * distanceXZ) / (1.8f * interactionRange * interactionRange));
 
-    float influence = distanceFactor * vertexHeightNorm * heightMask;
+    float influence = distanceFactor * treeHeightWeight;
 
     float randomOffset = frac(sin(dot(vertexLocalPos.xz, float2(12.9898f, 78.233f))) * 43758.5453f);
     influence *= 0.9f + 0.1f * randomOffset;
@@ -234,7 +236,8 @@ float3 CalculateActorInteractionInfluence(
     float3 vertexLocalPos,
     float minHeight,
     float maxHeight,
-    float4x4 instWorldMatrix
+    float4x4 instWorldMatrix,
+    float grassShearProfile
 )
 {
     float3 totalInfluence = float3(0.0f, 0.0f, 0.0f);
@@ -247,7 +250,8 @@ float3 CalculateActorInteractionInfluence(
             vertexLocalPos,
             minHeight,
             maxHeight,
-            instWorldMatrix);
+            instWorldMatrix,
+            grassShearProfile);
     }
 
     float maxDisplacement = heroAffectStrength * characterInteractionStrength;
@@ -278,7 +282,7 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     float3 previousWorldWindOffset = 0.0f;
     float terrainRootWeight = 1.0f;
     float signedTerrainShear = 1.0f;
-    float terrainTreeProfile = 1.0f;
+    float validGroundPlane = 0.0f;
     float grassShearProfile = 0.0f;
 
 #if WIND_META_SRV
@@ -291,7 +295,7 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     localGroundPlane = meta.groundPlane;
     grassShearProfile = saturate(meta.grassShear);
 
-    const float validGroundPlane = step(
+    validGroundPlane = step(
         1.0e-8f, dot(localGroundPlane.xyz, localGroundPlane.xyz));
     if (grassShearProfile > 0.5f && validGroundPlane > 0.5f)
     {
@@ -299,39 +303,51 @@ VS_OUTPUT VSMain( VS_INPUT Input )
             float4(Input.vPosition, 1.0f), Input.InstanceWorldMatrix).xyz;
         float rootHeightAboveGround = dot(
             localGroundPlane.xyz, rootTestWorldPosition) + localGroundPlane.w;
-        float3 rootColumnTopWorldPosition = mul(
-            float4(Input.vPosition.x, localMaxHeight, Input.vPosition.z, 1.0f),
+        // Use one constant per-instance reference height along the ground plane so
+        // W(P) = K * (dot(n, P) + w) is a true 3D affine shear across sloped or
+        // tilted triangles: the soil intersection plane remains strictly at zero.
+        float3 pivotTopWorldPosition = mul(
+            float4(0.0f, localMaxHeight, 0.0f, 1.0f),
             Input.InstanceWorldMatrix).xyz;
-        float rootVisibleHeight = max(
-            dot(localGroundPlane.xyz, rootColumnTopWorldPosition)
-                + localGroundPlane.w,
-            0.001f);
-        terrainTreeProfile = 1.0f - grassShearProfile;
+        float3 pivotBottomWorldPosition = mul(
+            float4(0.0f, localMinHeight, 0.0f, 1.0f),
+            Input.InstanceWorldMatrix).xyz;
+        float meshGroundHeight = max(
+            abs(dot(localGroundPlane.xyz, pivotTopWorldPosition - pivotBottomWorldPosition)),
+            1.0f);
+        float pivotVisibleHeight = dot(
+            localGroundPlane.xyz, pivotTopWorldPosition) + localGroundPlane.w;
+        float rootVisibleHeight = max(pivotVisibleHeight, meshGroundHeight * 0.35f);
         float rigidRootCollar = min(5.0f, rootVisibleHeight * 0.08f);
         terrainRootWeight = saturate(
             (rootHeightAboveGround - rigidRootCollar)
             / max(rootVisibleHeight - rigidRootCollar, 0.001f));
-        // A bounded signed factor makes a coarse two-triangle grass card an
-        // affine shear around the terrain plane. Its interpolated soil crossing
-        // is therefore stationary. The bound prevents malformed placements
-        // from recreating the former large inverse-deformation artifacts.
+        // Wide enough negative bound (-2.0) keeps deeply buried grass cards
+        // strictly linear across the ground crossing while preventing buried
+        // degenerate placements from exploding.
         signedTerrainShear = clamp(
-            rootHeightAboveGround / rootVisibleHeight, -0.35f, 1.25f);
+            rootHeightAboveGround / rootVisibleHeight, -2.0f, 1.5f);
     }
     }
 #endif
+
+    float grassLocalShear = saturate(
+        (Input.vPosition.y - localMinHeight) / max(localMaxHeight - localMinHeight, 0.001f));
+    // Always anchor missing-GroundPoly grass to its local mesh base instead of
+    // letting bend = 1.0 slide the entire decal rigidly across the terrain.
+    float grassShearFactor = lerp(grassLocalShear, signedTerrainShear, validGroundPlane);
 
 #if SHD_INFLUENCE
     if (influenceEnabled > 0.5f && Input.InstanceWind.y > 0) {
         // CHARACTER INTERACTION MOVING BUSHES SHADER
         float3 interactionOffset = CalculateActorInteractionInfluence(
-            position, localMinHeight, localMaxHeight, Input.InstanceWorldMatrix);
-        interactionOffset *= lerp(terrainRootWeight, 1.0f, terrainTreeProfile);
+            position, localMinHeight, localMaxHeight, Input.InstanceWorldMatrix, grassShearProfile);
         float maxInteractionDisplacement = max(
             heroAffectStrength * characterInteractionStrength, 0.0001f);
         float interactionInfluence = saturate(
             length(interactionOffset) / maxInteractionDisplacement);
         interactionWindScale = 1.0f - interactionInfluence;
+        interactionOffset *= lerp(1.0f, grassShearFactor, grassShearProfile);
         position += interactionOffset;
         prevPosition += interactionOffset;
     }
@@ -343,13 +359,9 @@ VS_OUTPUT VSMain( VS_INPUT Input )
         // Protect 0 height
         float heightRange = max(localMaxHeight - localMinHeight, 0.001);
         float terrainHeightNorm = terrainRootWeight;
-        float legacyHeightNorm = saturate((Input.vPosition.y - localMinHeight) / heightRange);
-        float validTerrainAnchor = step(
-            1.0e-8f, dot(localGroundPlane.xyz, localGroundPlane.xyz));
-        // Terrain-relative height is exclusively a grass-card solution. Trees
-        // retain their authored local bounding-box height and rigid trunk.
+        float legacyHeightNorm = grassLocalShear;
         float vertexHeightNorm = lerp(legacyHeightNorm, terrainHeightNorm,
-            validTerrainAnchor * grassShearProfile);
+            validGroundPlane * grassShearProfile);
         float2 currentObjectWorldXZ = mul(float4(0.0f, 0.0f, 0.0f, 1.0f), Input.InstanceWorldMatrix).xz;
         float2 previousObjectWorldXZ = mul(float4(0.0f, 0.0f, 0.0f, 1.0f), Input.InstancePrevWorldMatrix).xz;
 
@@ -390,9 +402,9 @@ VS_OUTPUT VSMain( VS_INPUT Input )
         currentWorldWindOffset *= interactionWindScale;
         previousWorldWindOffset *= interactionWindScale;
         const float rootFactor = lerp(
-            signedTerrainShear,
             1.0f,
-            terrainTreeProfile);
+            grassShearFactor,
+            grassShearProfile);
         currentWorldWindOffset *= rootFactor;
         previousWorldWindOffset *= rootFactor;
     }

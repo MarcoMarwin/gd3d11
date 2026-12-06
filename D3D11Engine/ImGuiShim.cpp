@@ -626,6 +626,8 @@ void ImGuiShim::OnResize( INT2 newSize )
     }
 }
 
+static void SetWrappedItemTooltip( const char* text );
+
 template <typename Items, typename T>
 bool ImComboBoxC( const char* id, const Items& items, T* storage, const std::function<void()>& selected ) {
     if ( storage == nullptr || items.size() == 0 ) {
@@ -677,7 +679,7 @@ bool ImComboBoxCT( const char* id, const Items& items, T* storage, const std::fu
                 selected();
             }
             if ( std::get<2>(items[i]) ) {
-                ImGui::SetItemTooltip( "%s", std::get<2>( items[i] ) );
+                SetWrappedItemTooltip( std::get<2>( items[i] ) );
             }
 
             if ( isSelected ) {
@@ -827,8 +829,6 @@ namespace {
         // Vegetation Push is an Advanced-only override. Its normal/default
         // value is enabled and is not owned by any graphics preset.
         settings.HeroAffectsObjects = true;
-        settings.PrecipitationMode = GothicRendererSettings::PRECIP_NORMAL;
-        settings.EnableRain = true;
         settings.EnableFootsteps = true;
     }
 
@@ -841,9 +841,7 @@ struct GraphicsPresetComparable {
     bool ShadowQualityCustom;
     int AoMode;
     bool EnableDoF;
-    int PrecipitationMode;
     bool EnableFootsteps;
-    bool EnableDynamicClouds;
     int WindEffectsEnabled;
     bool EnableGodRays;
     bool AllowNormalmaps;
@@ -858,7 +856,6 @@ struct GraphicsPresetComparable {
     int XegtaoQuality;
     int XegtaoDenoise;
     float XegtaoRadius;
-    bool RainPuddles;
     int OutdoorSmallVobDrawDistance;
     int SectionDrawRadius;
     float AOStrength;
@@ -885,9 +882,7 @@ GraphicsPresetComparable MakeGraphicsPresetComparable(
         advancedActive ? !ShadowQualityMatchesProfile( s ) : false,
         static_cast<int>(s.AoMode),
         s.EnableDoF,
-        static_cast<int>( s.GetEffectivePrecipitationMode() ),
         s.GetEffectiveFootsteps(),
-        s.EnableDynamicClouds,
         IsWindEffectsControlVisible() ? static_cast<int>( s.WindEffectsEnabled ) : 0,
         s.EnableGodRays,
         s.AllowNormalmaps,
@@ -902,7 +897,6 @@ GraphicsPresetComparable MakeGraphicsPresetComparable(
         advancedActive ? s.XegtaoSettings.QualityLevel : defaultXegtao.QualityLevel,
         advancedActive ? s.XegtaoSettings.DenoisePasses : defaultXegtao.DenoisePasses,
         advancedActive ? s.XegtaoSettings.Radius : defaultXegtao.Radius,
-        s.RainPuddles,
         ObjectDrawDistanceMetersToUi(
             s.OutdoorSmallVobDrawRadius ),
         s.SectionDrawRadius,
@@ -923,9 +917,7 @@ bool GraphicsPresetComparableEqual(
         && a.ShadowQualityCustom == b.ShadowQualityCustom
         && a.AoMode == b.AoMode
         && a.EnableDoF == b.EnableDoF
-        && a.PrecipitationMode == b.PrecipitationMode
         && a.EnableFootsteps == b.EnableFootsteps
-        && a.EnableDynamicClouds == b.EnableDynamicClouds
         && a.WindEffectsEnabled == b.WindEffectsEnabled
         && a.EnableGodRays == b.EnableGodRays
         && a.AllowNormalmaps == b.AllowNormalmaps
@@ -940,7 +932,6 @@ bool GraphicsPresetComparableEqual(
         && a.XegtaoQuality == b.XegtaoQuality
         && a.XegtaoDenoise == b.XegtaoDenoise
         && std::abs( a.XegtaoRadius - b.XegtaoRadius ) < 0.0001f
-        && a.RainPuddles == b.RainPuddles
         && a.OutdoorSmallVobDrawDistance
             == b.OutdoorSmallVobDrawDistance
         && a.SectionDrawRadius == b.SectionDrawRadius
@@ -962,10 +953,8 @@ void ApplyGraphicsPresets( GothicRendererSettings& s, bool applyRuntimeUpdates =
     // Presets own the quality controls displayed below the menu separator and
     // are the reset source for all Advanced overrides.
     s.EnableGodRays = true;
-    s.EnableDynamicClouds = true;
     s.EnableSSR = true;
     s.SSRStrength = 1.0f;
-    s.RainPuddles = true;
     s.GrassDetailsLevel = 4;
     s.AdvancedWaterAnimation = true;
 
@@ -980,7 +969,6 @@ void ApplyGraphicsPresets( GothicRendererSettings& s, bool applyRuntimeUpdates =
         s.ShadowQuality = GothicRendererSettings::E_ShadowQuality::SHADOW_QUALITY_LOW;
         s.AoMode = AOMode::AO_XEGTAO;
         s.EnableDoF = false;
-        s.EnableDynamicClouds = false;
         if ( IsWindEffectsControlVisible() ) s.WindEffectsEnabled = GothicRendererSettings::EWindEffectsState::ENABLED;
         s.OutdoorSmallVobDrawRadius = ObjectDrawDistanceUiToMeters( 3 );
         s.SectionDrawRadius = 3;
@@ -988,7 +976,6 @@ void ApplyGraphicsPresets( GothicRendererSettings& s, bool applyRuntimeUpdates =
         s.AllowNormalmaps = false;
         s.EnableSSR = true;
         s.SSRStrength = 1.0f;
-        s.RainPuddles = false;
         s.EnableGodRays = true;
         s.GrassDetailsLevel = 2;
         s.AdvancedWaterAnimation = false;
@@ -997,7 +984,6 @@ void ApplyGraphicsPresets( GothicRendererSettings& s, bool applyRuntimeUpdates =
         s.ShadowQuality = GothicRendererSettings::E_ShadowQuality::SHADOW_QUALITY_MEDIUM;
         s.AoMode = AOMode::AO_XEGTAO;
         s.EnableDoF = true;
-        s.EnableDynamicClouds = false;
         if ( IsWindEffectsControlVisible() ) s.WindEffectsEnabled = GothicRendererSettings::EWindEffectsState::ENABLED;
         s.OutdoorSmallVobDrawRadius = ObjectDrawDistanceUiToMeters( 5 );
         s.SectionDrawRadius = 5;
@@ -1011,7 +997,6 @@ void ApplyGraphicsPresets( GothicRendererSettings& s, bool applyRuntimeUpdates =
         s.ShadowQuality = GothicRendererSettings::E_ShadowQuality::SHADOW_QUALITY_HIGH;
         s.AoMode = AOMode::AO_XEGTAO;
         s.EnableDoF = true;
-        s.EnableDynamicClouds = true;
         if ( IsWindEffectsControlVisible() ) s.WindEffectsEnabled = GothicRendererSettings::EWindEffectsState::ENABLED;
         s.OutdoorSmallVobDrawRadius = ObjectDrawDistanceUiToMeters( 7 );
         s.SectionDrawRadius = 7;
@@ -1024,7 +1009,6 @@ void ApplyGraphicsPresets( GothicRendererSettings& s, bool applyRuntimeUpdates =
         s.ShadowQuality = GothicRendererSettings::E_ShadowQuality::SHADOW_QUALITY_VERY_HIGH;
         s.AoMode = AOMode::AO_XEGTAO;
         s.EnableDoF = true;
-        s.EnableDynamicClouds = true;
         if ( IsWindEffectsControlVisible() ) s.WindEffectsEnabled = GothicRendererSettings::EWindEffectsState::ENABLED;
         s.OutdoorSmallVobDrawRadius = ObjectDrawDistanceUiToMeters( 9 );
         s.SectionDrawRadius = 9;
@@ -1108,6 +1092,7 @@ namespace
 {
     void FixupSettings( GothicRendererSettings& s ) {
         s.FixupUpscalingSettings();
+        s.ApplyWeatherSystemSettings();
         s.WindEffectsEnabled = GothicRendererSettings::WindEffectsStateOrDefault(
             static_cast<int>( s.WindEffectsEnabled ) );
         s.AoMode = GothicRendererSettings::AmbientOcclusionModeOrDefault( static_cast<int>( s.AoMode ) );
@@ -1213,7 +1198,7 @@ void ImGuiShim::RenderSettingsWindow()
         GothicRendererSettings& settings = Engine::GAPI->GetRendererState().RendererSettings;
         FixupSettings(settings);
         // Keep the displayed preset derived from the effective F11 values,
-        // including values loaded from UserSettings.ini or changed externally.
+        // including values loaded from Settings.ini or changed externally.
         SyncGraphicsPresetSelection( settings );
         const auto Tr = [&settings]( const char* english, const auto* germanText, const auto* polishText, const auto* russianText ) -> const char* {
             switch ( settings.D3D11Language ) {
@@ -1470,49 +1455,6 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"L\u00E4sst Pflanzen in der N\u00E4he auf vorbeigehende Figuren reagieren.",
                 u8"Sprawia, \u017Ce pobliskie ro\u015Bliny reaguj\u0105 na ruch postaci.",
                 u8"\u0420\u0430\u0441\u0442\u0435\u043D\u0438\u044F \u0440\u0435\u0430\u0433\u0438\u0440\u0443\u044E\u0442 \u043D\u0430 \u043F\u0440\u043E\u0445\u043E\u0434\u044F\u0449\u0438\u0445 \u043F\u0435\u0440\u0441\u043E\u043D\u0430\u0436\u0435\u0439." ) );
-
-            const std::array<std::tuple<const char*, GothicRendererSettings::E_PrecipitationMode, const char*>, 3> precipitationModes = {{
-                {
-                    Tr( "Off", u8"Aus", u8"Wy\u0142\u0105czone", u8"\u0412\u044B\u043A\u043B." ),
-                    GothicRendererSettings::PRECIP_OFF,
-                    Tr(
-                        "Disables rain, snow, and dynamic snow cover in the game world.",
-                        u8"Deaktiviert Regen, Schnee und dynamische Schneedecken in der Spielwelt.",
-                        u8"Wy\u0142\u0105cza deszcz, \u015Bnieg i dynamiczn\u0105 pokryw\u0119 \u015Bnie\u017Cn\u0105 w \u015Bwiecie gry.",
-                        u8"\u041E\u0442\u043A\u043B\u044E\u0447\u0430\u0435\u0442 \u0434\u043E\u0436\u0434\u044C, \u0441\u043D\u0435\u0433 \u0438 \u0434\u0438\u043D\u0430\u043C\u0438\u0447\u0435\u0441\u043A\u0438\u0439 \u0441\u043D\u0435\u0436\u043D\u044B\u0439 \u043F\u043E\u043A\u0440\u043E\u0432 \u0432 \u0438\u0433\u0440\u043E\u0432\u043E\u043C \u043C\u0438\u0440\u0435." )
-                },
-                {
-                    Tr( "Normal", u8"Normal", u8"Normalny", u8"\u041E\u0431\u044B\u0447\u043D\u044B\u0439" ),
-                    GothicRendererSettings::PRECIP_NORMAL,
-                    Tr(
-                        "Uses the regular in-game weather (rain or snow).",
-                        u8"Verwendet das regul\u00E4re Wetter im Spiel (Regen oder Schnee).",
-                        u8"U\u017Cywa standardowej pogody w grze (deszcz lub \u015Bnieg).",
-                        u8"\u0418\u0441\u043F\u043E\u043B\u044C\u0437\u0443\u0435\u0442 \u043E\u0431\u044B\u0447\u043D\u0443\u044E \u043F\u043E\u0433\u043E\u0434\u0443 \u0432 \u0438\u0433\u0440\u0435 (\u0434\u043E\u0436\u0434\u044C \u0438\u043B\u0438 \u0441\u043D\u0435\u0433)." )
-                },
-                {
-                    Tr( "Winter", u8"Winter", u8"Zima", u8"\u0417\u0438\u043C\u0430" ),
-                    GothicRendererSettings::PRECIP_WINTER,
-                    Tr(
-                        "Replaces in-game rain with snowfall and dynamic snow cover.",
-                        u8"Ersetzt Regen im Spiel immer durch Schneefall und eine dynamische Schneedecke.",
-                        u8"Zast\u0119puje deszcz w grze opadami \u015Bniegu i dynamiczn\u0105 pokryw\u0105 \u015Bnie\u017Cn\u0105.",
-                        u8"\u0417\u0430\u043C\u0435\u043D\u044F\u0435\u0442 \u0432\u043D\u0443\u0442\u0440\u0438\u0438\u0433\u0440\u043E\u0432\u043E\u0439 \u0434\u043E\u0436\u0434\u044C \u0441\u043D\u0435\u0433\u043E\u043F\u0430\u0434\u043E\u043C \u0438 \u0434\u0438\u043D\u0430\u043C\u0438\u0447\u0435\u0441\u043A\u0438\u043C \u0441\u043D\u0435\u0436\u043D\u044B\u043C \u043F\u043E\u043A\u0440\u043E\u0432\u043E\u043C." )
-                },
-            }};
-            advancedRow( Tr( "Precipitation", u8"Niederschlag", u8"Opady", u8"\u041E\u0441\u0430\u0434\u043A\u0438" ) );
-            settings.PrecipitationMode = GothicRendererSettings::PrecipitationModeOrDefault(
-                static_cast<int>( settings.PrecipitationMode ) );
-            if ( ImComboBoxCT( "##AdvancedPrecipitationMode", precipitationModes, &settings.PrecipitationMode, [&settings]() {
-                settings.EnableRain = (settings.PrecipitationMode != GothicRendererSettings::PRECIP_OFF);
-            } ) ) {
-                ImGui::EndCombo();
-            }
-            SetWrappedItemTooltip( Tr(
-                "Controls rain and snow in the world (Off, Normal game weather, or Winter snow whenever it rains).",
-                u8"Steuert Niederschlag in der Spielwelt (Aus, normales Spielwetter oder Winter mit Schnee statt Regen).",
-                u8"Steruje opadami w \u015Bwiecie gry (Wy\u0142., zwyk\u0142a pogoda gry lub Zima ze \u015Bniegiem zamiast deszczu).",
-                u8"\u0423\u043F\u0440\u0430\u0432\u043B\u044F\u0435\u0442 \u043E\u0441\u0430\u0434\u043A\u0430\u043C\u0438 \u0432 \u043C\u0438\u0440\u0435 (\u0412\u044B\u043A\u043B., \u043E\u0431\u044B\u0447\u043D\u0430\u044F \u043F\u043E\u0433\u043E\u0434\u0430 \u0438\u043B\u0438 \u0417\u0438\u043C\u0430 \u0441\u043E \u0441\u043D\u0435\u0433\u043E\u043C \u0432\u043C\u0435\u0441\u0442\u043E \u0434\u043E\u0436\u0434\u044F)." ) );
 
             advancedRow( Tr( "Footsteps", u8"Fu\u00DFspuren", u8"\u015Alady st\u00F3p", u8"\u0421\u043B\u0435\u0434\u044B" ) );
             MenuCheckbox( "##AdvancedFootsteps", &settings.EnableFootsteps );
@@ -2010,6 +1952,59 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"Reguluje jasno\u015B\u0107 obrazu.",
                 u8"\u041D\u0430\u0441\u0442\u0440\u0430\u0438\u0432\u0430\u0435\u0442 \u044F\u0440\u043A\u043E\u0441\u0442\u044C." ) );
 
+            const std::array<std::tuple<const char*, GothicRendererSettings::E_WeatherSystem, const char*>, 4> weatherSystems = {{
+                {
+                    Tr( "Off", u8"Aus", u8"Wy\u0142.", u8"\u0412\u044B\u043A\u043B." ),
+                    GothicRendererSettings::WEATHER_OFF,
+                    Tr(
+                        "Disables precipitation, weather overcast, puddles, 3D clouds, and dynamic snow.",
+                        u8"Deaktiviert Niederschlag, Wetterbew\u00F6lkung, Pf\u00FCtzen, dynamische Wolken und Schneedecken.",
+                        u8"Wy\u0142\u0105cza opady, zachmurzenie, ka\u0142u\u017Ce, chmury 3D i dynamiczny \u015Bnieg.",
+                        u8"\u041E\u0442\u043A\u043B\u044E\u0447\u0430\u0435\u0442 \u043E\u0441\u0430\u0434\u043A\u0438, \u043E\u0431\u043B\u0430\u0447\u043D\u043E\u0441\u0442\u044C, \u043B\u0443\u0436\u0438, 3D-\u043E\u0431\u043B\u0430\u043A\u0430 \u0438 \u0434\u0438\u043D\u0430\u043C\u0438\u0447\u0435\u0441\u043A\u0438\u0439 \u0441\u043D\u0435\u0433." )
+                },
+                {
+                    Tr( "Simple", u8"Einfach", u8"Prosty", u8"\u041F\u0440\u043E\u0441\u0442\u043E\u0439" ),
+                    GothicRendererSettings::WEATHER_SIMPLE,
+                    Tr(
+                        "Renders precipitation, cloud deck, and normal rain sheen without puddles, 3D clouds, or snow cover.",
+                        u8"Zeigt Niederschlag, Wolkenschicht und normalen Regenglanz ohne Pf\u00FCtzen, 3D-Wolken oder Schneefl\u00E4che.",
+                        u8"Renderuje opady, warstw\u0119 chmur i zwyk\u0142y po\u0142ysk deszczu bez ka\u0142u\u017C, chmur 3D i pokrywy \u015Bnie\u017Cnej.",
+                        u8"\u041E\u0442\u043E\u0431\u0440\u0430\u0436\u0430\u0435\u0442 \u043E\u0441\u0430\u0434\u043A\u0438, \u043E\u0431\u043B\u0430\u0447\u043D\u044B\u0439 \u0441\u043B\u043E\u0439 \u0438 \u043E\u0431\u044B\u0447\u043D\u044B\u0439 \u0431\u043B\u0435\u0441\u043A \u0434\u043E\u0436\u0434\u044F \u0431\u0435\u0437 \u043B\u0443\u0436, 3D-\u043E\u0431\u043B\u0430\u043A\u043E\u0432 \u0438 \u0441\u043D\u0435\u0436\u043D\u043E\u0433\u043E \u043F\u043E\u043A\u0440\u043E\u0432\u0430." )
+                },
+                {
+                    Tr( "Standard", u8"Standard", u8"Standardowy", u8"\u0421\u0442\u0430\u043D\u0434\u0430\u0440\u0442" ),
+                    GothicRendererSettings::WEATHER_STANDARD,
+                    Tr(
+                        "Full weather with dynamic 3D clouds, rain puddles, and snow cover during in-game snowfall.",
+                        u8"Volles Wettersystem mit dynamischen 3D-Wolken, Regenpf\u00FCtzen und Schneedecke bei Schneefall.",
+                        u8"Pe\u0142ny system pogody z dynamicznymi chmurami 3D, ka\u0142u\u017Cami i pokryw\u0105 \u015Bnie\u017Cn\u0105.",
+                        u8"\u041F\u043E\u043B\u043D\u0430\u044F \u0441\u0438\u0441\u0442\u0435\u043C\u0430 \u043F\u043E\u0433\u043E\u0434\u044B \u0441 3D-\u043E\u0431\u043B\u0430\u043A\u0430\u043C\u0438, \u043B\u0443\u0436\u0430\u043C\u0438 \u0438 \u0441\u043D\u0435\u0436\u043D\u044B\u043C \u043F\u043E\u043A\u0440\u043E\u0432\u043E\u043C." )
+                },
+                {
+                    Tr( "Winter", u8"Winter", u8"Zima", u8"\u0417\u0438\u043C\u0430" ),
+                    GothicRendererSettings::WEATHER_WINTER,
+                    Tr(
+                        "Replaces in-game rain with snowfall plus full 3D clouds, puddles, and dynamic snow cover.",
+                        u8"Ersetzt Regen im Spiel durch Schneefall mit dynamischen Wolken, Pf\u00FCtzen und Schneedecke.",
+                        u8"Zast\u0119puje deszcz \u015Bniegiem z chmurami 3D, ka\u0142u\u017Cami i dynamiczn\u0105 pokryw\u0105 \u015Bnie\u017Cn\u0105.",
+                        u8"\u0417\u0430\u043C\u0435\u043D\u044F\u0435\u0442 \u0434\u043E\u0436\u0434\u044C \u0441\u043D\u0435\u0433\u043E\u043F\u0430\u0434\u043E\u043C \u0441 3D-\u043E\u0431\u043B\u0430\u043A\u0430\u043C\u0438, \u043B\u0443\u0436\u0430\u043C\u0438 \u0438 \u0441\u043D\u0435\u0436\u043D\u044B\u043C \u043F\u043E\u043A\u0440\u043E\u0432\u043E\u043C." )
+                },
+            }};
+            ImText( Tr( "Weather System", u8"Wettersystem", u8"System pogody", u8"\u0421\u0438\u0441\u0442\u0435\u043C\u0430 \u043F\u043E\u0433\u043E\u0434\u044B" ), buttonWidth ); ImGui::SameLine();
+            settings.WeatherSystem = GothicRendererSettings::WeatherSystemOrDefault(
+                static_cast<int>(settings.WeatherSystem) );
+            ImGui::SetNextItemWidth( standardComboWidth );
+            if ( ImComboBoxCT( "##WeatherSystem", weatherSystems, &settings.WeatherSystem, [&settings]() {
+                settings.ApplyWeatherSystemSettings();
+            } ) ) {
+                ImGui::EndCombo();
+            }
+            SetWrappedItemTooltip( Tr(
+                "Selects weather complexity and mode (Off, Simple, Standard, or Winter).",
+                u8"W\u00E4hlt Detailgrad und Modus des Wettersystems (Aus, Einfach, Standard oder Winter).",
+                u8"Wybiera tryb i szczeg\u00F3\u0142owo\u015B\u0107 pogody (Wy\u0142., Prosty, Standardowy lub Zima).",
+                u8"\u0412\u044B\u0431\u0438\u0440\u0430\u0435\u0442 \u0440\u0435\u0436\u0438\u043C \u0438 \u0434\u0435\u0442\u0430\u043B\u0438\u0437\u0430\u0446\u0438\u044E \u043F\u043E\u0433\u043E\u0434\u044B (\u0412\u044B\u043A\u043B., \u041F\u0440\u043E\u0441\u0442\u043E\u0439, \u0421\u0442\u0430\u043D\u0434\u0430\u0440\u0442, \u0417\u0438\u043C\u0430)." ) );
+
             ImText( Tr( "HDR Tone Mapping", u8"HDR-Tonemapping", u8"Mapowanie HDR", u8"\u0422\u043E\u043D\u043E\u043C\u0435\u043F\u043F\u0438\u043D\u0433 HDR" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
             MenuCheckbox( "##Enable HDR Tone Mapping", &settings.EnableHDR );
             SetWrappedItemTooltip( Tr(
@@ -2017,7 +2012,9 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"Erh\u00E4lt durch HDR-Tonemapping Details in hellen und dunklen Bereichen.",
                 u8"Zachowuje detale w jasnych i ciemnych partiach dzi\u0119ki HDR.",
                 u8"\u0421\u043E\u0445\u0440\u0430\u043D\u044F\u0435\u0442 \u0434\u0435\u0442\u0430\u043B\u0438 \u0432 \u0441\u0432\u0435\u0442\u043B\u044B\u0445 \u0438 \u0442\u0451\u043C\u043D\u044B\u0445 \u0437\u043E\u043D\u0430\u0445 HDR." ) );
-            ImText( Tr( "Motion Blur", u8"Bewegungsunsch\u00E4rfe", u8"Rozmycie w ruchu", u8"\u0420\u0430\u0437\u043C\u044B\u0442\u0438\u0435 \u0434\u0432\u0438\u0436\u0435\u043D\u0438\u044F" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
+            ImGui::SameLine();
+
+            ImText( Tr( "Motion Blur", u8"Bewegungsunsch\u00E4rfe", u8"Rozmycie w ruchu", u8"\u0420\u0430\u0437\u043C\u044B\u0442\u0438\u0435 \u0434\u0432\u0438\u0436\u0435\u043D\u0438\u044F" ), { controlWidth - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
             MenuCheckbox( "##Enable Motion Blur", &settings.EnableMotionBlur );
             SetWrappedItemTooltip( Tr(
                 "Applies cinematic motion blur during movement and camera rotation.",
@@ -2193,6 +2190,15 @@ void ImGuiShim::RenderSettingsWindow()
                     u8"\u041D\u0430\u0441\u0442\u0440\u0430\u0438\u0432\u0430\u0435\u0442 \u0438\u043D\u0442\u0435\u043D\u0441\u0438\u0432\u043D\u043E\u0441\u0442\u044C \u0437\u0430\u0442\u0435\u043D\u0435\u043D\u0438\u044F." )
                 : aoUnavailableTooltip );
 
+            ImGui::PopItemWidth();
+            ImGui::EndGroup();
+        }
+
+        ImGui::SameLine();
+
+        {
+            ImGui::BeginGroup();
+
             bool godRaysEnabled = settings.EnableGodRays;
             ImText( Tr( "Light Shafts", u8"Lichtstrahlen", u8"Promienie \u015Bwiat\u0142a", u8"\u041B\u0443\u0447\u0438 \u0441\u0432\u0435\u0442\u0430" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
             if ( CoupledStrengthCheckbox( "##Enable Godrays", "GodRayStrength",
@@ -2217,14 +2223,6 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"Passt die St\u00E4rke von Sonnenstrahlen und Lichtstreuung an.",
                 u8"Reguluje intensywno\u015B\u0107 promieni i rozproszenia.",
                 u8"\u041D\u0430\u0441\u0442\u0440\u0430\u0438\u0432\u0430\u0435\u0442 \u0441\u0438\u043B\u0443 \u0441\u043E\u043B\u043D\u0435\u0447\u043D\u044B\u0445 \u043B\u0443\u0447\u0435\u0439 \u0438 \u0440\u0430\u0441\u0441\u0435\u044F\u043D\u0438\u044F \u0441\u0432\u0435\u0442\u0430." ) );
-            ImGui::PopItemWidth();
-            ImGui::EndGroup();
-        }
-
-        ImGui::SameLine();
-
-        {
-            ImGui::BeginGroup();
 
             float depthOfFieldStrength = settings.DoFBokehRadius / 3.5f;
             ImText( Tr( "Depth of Field", u8"Tiefensch\u00E4rfe", u8"G\u0142\u0119bia ostro\u015Bci", u8"\u0413\u043B\u0443\u0431\u0438\u043D\u0430 \u0440\u0435\u0437\u043A\u043E\u0441\u0442\u0438" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
@@ -2311,22 +2309,6 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"Simuliert 3D-Wellen und K\u00FCstenbrandung mit Schaum.",
                 u8"Symuluje tr\u00F3jwymiarowe fale i przybrze\u017Cn\u0105 pian\u0119.",
                 u8"\u0421\u0438\u043C\u0443\u043B\u0438\u0440\u0443\u0435\u0442 3D-\u0432\u043E\u043B\u043D\u044B \u0438 \u043F\u0440\u0438\u0431\u043E\u0439 \u0441 \u043F\u0435\u043D\u043E\u0439." ) );
-
-            ImText( Tr( "Rain Puddles", u8"Regenpf\u00FCtzen", u8"Ka\u0142u\u017Ce deszczu", u8"\u0414\u043E\u0436\u0434\u0435\u0432\u044B\u0435 \u043B\u0443\u0436\u0438" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
-            MenuCheckbox( "##Enable Rain Puddles", &settings.RainPuddles );
-            SetWrappedItemTooltip( Tr(
-                "Creates puddles on the ground while it rains.",
-                u8"Erzeugt bei Regen Pf\u00FCtzen auf dem Boden.",
-                u8"Tworzy ka\u0142u\u017Ce na ziemi podczas deszczu.",
-                u8"\u0421\u043E\u0437\u0434\u0430\u0451\u0442 \u043B\u0443\u0436\u0438 \u043D\u0430 \u0437\u0435\u043C\u043B\u0435 \u0432\u043E \u0432\u0440\u0435\u043C\u044F \u0434\u043E\u0436\u0434\u044F." ) );
-
-            ImText( Tr( "Dynamic Clouds", u8"Dynamische Wolken", u8"Dynamiczne chmury", u8"\u0414\u0438\u043D\u0430\u043C\u0438\u0447\u0435\u0441\u043A\u0438\u0435 \u043E\u0431\u043B\u0430\u043A\u0430" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
-            MenuCheckbox( "##Enable Dynamic Clouds", &settings.EnableDynamicClouds );
-            SetWrappedItemTooltip( Tr(
-                "Adds moving low clouds to the sky.",
-                u8"F\u00FCgt bewegte tiefe Wolken am Himmel hinzu.",
-                u8"Dodaje poruszaj\u0105ce si\u0119 niskie chmury na niebie.",
-                u8"\u0414\u043E\u0431\u0430\u0432\u043B\u044F\u0435\u0442 \u0434\u0432\u0438\u0436\u0443\u0449\u0438\u0435\u0441\u044F \u043E\u0431\u043B\u0430\u043A\u0430 \u043D\u0430 \u043D\u0435\u0431\u0435." ) );
 
             ImText( Tr( "Surface Detail", u8"Oberfl\u00E4chendetail", u8"Detale powierzchni", u8"\u0420\u0435\u043B\u044C\u0435\u0444 \u043F\u043E\u0432\u0435\u0440\u0445\u043D\u043E\u0441\u0442\u0435\u0439" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
             if ( MenuCheckbox( "##Enable Surface Detail", &settings.AllowNormalmaps ) ) {

@@ -173,7 +173,7 @@ float3 ApplyAmbientNightTint(float3 color, float amount)
 	// Twilight peaks when sun is near horizon (daylight ~ 0.5)
 	const float linearDaylight = saturate((AC_LightPos.y + 0.08f) / 0.20f);
 	const float daylight = linearDaylight * linearDaylight * (3.0f - 2.0f * linearDaylight);
-	const float rainMod = 1.0f - saturate(AC_RainFXWeight) * 0.75f;
+	const float rainMod = 1.0f - max(saturate(AC_RainFXWeight), GetRainCloudTransitionWeight());
 	const float twilight = 4.0f * daylight * (1.0f - daylight) * rainMod;
 
 	const float3 nightTarget = lerp(coldNightColor, warmSunsetColor, twilight);
@@ -674,6 +674,7 @@ float3 ApplyAtmosphericScatteringGround(float3 worldPosition, float3 in_color, b
 		v3SamplePoint += v3SampleRay;
 	}
 	// Rain scattering attenuation
+	float rainCloudCover = max(saturate(AC_RainFXWeight), GetRainCloudTransitionWeight());
 	v3FrontColor *= 1.0f - GetRainCloudTransitionWeight();
 	
 	// Finally, scale the Mie and Rayleigh colors and set up the varying variables for the pixel shader.
@@ -682,6 +683,13 @@ float3 ApplyAtmosphericScatteringGround(float3 worldPosition, float3 in_color, b
 	float nightDistanceFade = GetNightDistanceFade(worldPosition);
 	c0 *= 1.0f - nightDistanceFade;
 	float3 c1 = v3Attenuate;
+	if (rainCloudCover > 0.001f)
+	{
+		// Under overcast rain/snow clouds, remove horizon sunrise/sunset red/orange attenuation bias
+		// while preserving exact day-to-night transmittance luminance.
+		float c1Luma = dot(c1, float3(0.2126f, 0.7152f, 0.0722f));
+		c1 = lerp(c1, float3(c1Luma, c1Luma, c1Luma), rainCloudCover);
+	}
 	
 	float3 dayColor = c0 + in_color * c1;
 	float nearNightBrightness = max(0.0f, AC_NearNightBrightness);
