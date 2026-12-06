@@ -23,8 +23,8 @@
 constexpr float snowSpeedFactor = 0.15f;
 
 namespace {
-    const float2 snowScale( 3.0f, 3.0f );
-    const float2 rainScale( 3.2f, 4.0f );
+    const float2 snowScale( 2.6f, 2.6f );
+    const float2 rainScale( 2.85f, 3.65f );
 
     float2 ComputeRainParticleScale( bool isSnow, const float3& pad1, const GothicRendererState& state ) {
         float2 scale = isSnow ? snowScale : rainScale;
@@ -167,7 +167,7 @@ AdvanceRainConstantBuffer D3D11Effect::BuildAdvanceRainConstantBuffer( bool outp
     return acb;
 }
 
-XRESULT D3D11Effect::RenderPrecipitationLayers( D3D11GraphicsEngineBase* e, UINT numParticles, const float3& pad1, float rainWeight, float snowWeight ) {
+XRESULT D3D11Effect::RenderPrecipitationLayers( D3D11GraphicsEngineBase* e, UINT numParticles, const float3& pad1, float rainWeight, float snowWeight, float snowAccumulation ) {
     GothicRendererState& state = Engine::GAPI->GetRendererState();
     auto particleVS = e->GetShaderManager().GetVShader( VShaderID::VS_ParticlePointShaded );
     if ( !particleVS || !particleVS->GetShader().Get() ) {
@@ -230,7 +230,7 @@ XRESULT D3D11Effect::RenderPrecipitationLayers( D3D11GraphicsEngineBase* e, UINT
         gcb.CameraPosition = Engine::GAPI->GetCameraPosition();
         gcb.PGS_RainFxWeight = layerWeight;
         gcb.PGS_RainHeight = state.RendererSettings.RainHeightRange;
-        gcb.PGS_Pad = isSnowLayer ? 1.0f : 0.0f;
+        gcb.PGS_Pad = isSnowLayer ? (1.0f + std::clamp( snowAccumulation, 0.0f, 1.0f )) : 0.0f;
         gcb.PGS_RainScale = ComputeRainParticleScale( isSnowLayer, pad1, state );
         particleVS->GetBuffer( "ParticleGSInfo" ).Update( &gcb ).Bind();
 
@@ -268,6 +268,8 @@ XRESULT D3D11Effect::DrawRain( bool outputResolution, bool useRainExclusionMask 
     const float rainWeight = Engine::GAPI->GetLiquidRainFXWeight();
     const float snowWeight = Engine::GAPI->GetSnowFXWeight();
     const float snowBlend = Engine::GAPI->GetSnowWeatherBlend();
+    const float snowAccum = Engine::GAPI->GetSnowAccumulation();
+    // Allow snowflakes to alight and melt gently whenever snow is actively falling
     const bool snowLandingActive = (snowWeight > 0.01f) || (snowBlend > 0.25f);
 
     // Particle count setup
@@ -365,7 +367,7 @@ XRESULT D3D11Effect::DrawRain( bool outputResolution, bool useRainExclusionMask 
         std::swap( RainBufferDrawFrom, RainBufferStreamTo );
     }
 
-    return RenderPrecipitationLayers( e, numParticles, acb.AR_Pad1, rainWeight, snowWeight );
+    return RenderPrecipitationLayers( e, numParticles, acb.AR_Pad1, rainWeight, snowWeight, snowAccum );
 }
 
 XRESULT D3D11Effect::DrawRain_CS( bool outputResolution, bool useRainExclusionMask ) {
@@ -381,6 +383,8 @@ XRESULT D3D11Effect::DrawRain_CS( bool outputResolution, bool useRainExclusionMa
     const float rainWeight = Engine::GAPI->GetLiquidRainFXWeight();
     const float snowWeight = Engine::GAPI->GetSnowFXWeight();
     const float snowBlend = Engine::GAPI->GetSnowWeatherBlend();
+    const float snowAccum = Engine::GAPI->GetSnowAccumulation();
+    // Allow snowflakes to alight and melt gently whenever snow is actively falling
     const bool snowLandingActive = (snowWeight > 0.01f) || (snowBlend > 0.25f);
 
     UINT numParticles = state.RendererSettings.RainNumParticles;
@@ -455,7 +459,7 @@ XRESULT D3D11Effect::DrawRain_CS( bool outputResolution, bool useRainExclusionMa
         e->GetContext()->CSSetShader( nullptr, nullptr, 0 );
     }
 
-    return RenderPrecipitationLayers( e, numParticles, acb.AR_Pad1, rainWeight, snowWeight );
+    return RenderPrecipitationLayers( e, numParticles, acb.AR_Pad1, rainWeight, snowWeight, snowAccum );
 }
 
 XRESULT D3D11Effect::LoadRainResources()
@@ -639,9 +643,9 @@ XRESULT D3D11Effect::DrawRainShadowmap() {
     Microsoft::WRL::ComPtr<ID3D11DepthStencilView> oldDSV;
     e->GetContext()->OMGetRenderTargets( 1, oldRTV.GetAddressOf(), oldDSV.GetAddressOf() );
 
-    // Render both front and back faces (dontCull = true) so thin, single-sided Gothic
-    // roofs, awnings, and overhangs reliably block rain and prevent indoor rain leaks.
-    e->RenderShadowmaps( p, RainShadowmap.get(), false, true );
+    // Render front and back faces (dontCull = true) AND water surfaces (includeWater = true)
+    // so roofs, awnings, overhangs, and water bodies block precipitation and underwater snow.
+    e->RenderShadowmaps( p, RainShadowmap.get(), false, true, nullptr, nullptr, true );
 
     // Restore old settings
     e->GetContext()->OMSetRenderTargets( 1, oldRTV.GetAddressOf(), oldDSV.Get() );
@@ -657,6 +661,149 @@ XRESULT D3D11Effect::DrawRainShadowmap() {
     Engine::GAPI->SetCameraReplacementPtr( nullptr );
 
     return XR_SUCCESS;
+}
+
+void D3D11Effect::UpdateActorRainExposure( D3D11GraphicsEngineBase* engine ) {
+    if ( !engine || !engine->GetDevice() || !engine->GetContext() || !RainShadowmap || FeatureLevel10Compatibility ) {
+        return;
+    }
+
+    if ( Engine::GAPI->GetSnowFXWeight() <= 0.02f
+        && Engine::GAPI->GetLiquidRainFXWeight() <= 0.02f
+        && !Engine::GAPI->HasActiveActorWeather() ) {
+        return;
+    }
+    if ( !Engine::GAPI || (!Engine::GAPI->HasActiveActorWeather()
+        && Engine::GAPI->GetSnowFXWeight() <= 0.005f
+        && Engine::GAPI->GetLiquidRainFXWeight() <= 0.005f) ) {
+        return;
+    }
+
+    auto actorExposureCS = engine->GetShaderManager().GetCShader( CShaderID::CS_ActorRainExposure );
+    if ( !actorExposureCS || !actorExposureCS->GetShader() ) {
+        return;
+    }
+
+    constexpr UINT kMaxProbes = 64;
+    if ( !m_ActorExposureCB ) {
+        struct ActorRainExposureCBData {
+            XMFLOAT4X4 AE_RainViewProj;
+            UINT AE_ActorCount;
+            float AE_Pad[3];
+            XMFLOAT4 AE_Actors[kMaxProbes];
+        };
+        D3D11_BUFFER_DESC cbDesc = {};
+        cbDesc.ByteWidth = sizeof( ActorRainExposureCBData );
+        cbDesc.Usage = D3D11_USAGE_DYNAMIC;
+        cbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        cbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        if ( FAILED( engine->GetDevice()->CreateBuffer( &cbDesc, nullptr, m_ActorExposureCB.GetAddressOf() ) ) ) {
+            return;
+        }
+
+        D3D11_BUFFER_DESC uavBufDesc = {};
+        uavBufDesc.ByteWidth = kMaxProbes * sizeof( float );
+        uavBufDesc.Usage = D3D11_USAGE_DEFAULT;
+        uavBufDesc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+        uavBufDesc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+        uavBufDesc.StructureByteStride = sizeof( float );
+        if ( FAILED( engine->GetDevice()->CreateBuffer( &uavBufDesc, nullptr, m_ActorExposureUAVBuf.GetAddressOf() ) ) ) {
+            return;
+        }
+
+        D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
+        uavDesc.Format = DXGI_FORMAT_UNKNOWN;
+        uavDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+        uavDesc.Buffer.FirstElement = 0;
+        uavDesc.Buffer.NumElements = kMaxProbes;
+        if ( FAILED( engine->GetDevice()->CreateUnorderedAccessView( m_ActorExposureUAVBuf.Get(), &uavDesc, m_ActorExposureUAV.GetAddressOf() ) ) ) {
+            return;
+        }
+
+        D3D11_BUFFER_DESC stgDesc = {};
+        stgDesc.ByteWidth = kMaxProbes * sizeof( float );
+        stgDesc.Usage = D3D11_USAGE_STAGING;
+        stgDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        for ( int i = 0; i < 2; ++i ) {
+            if ( FAILED( engine->GetDevice()->CreateBuffer( &stgDesc, nullptr, m_ActorExposureStaging[i].GetAddressOf() ) ) ) {
+                return;
+            }
+        }
+    }
+
+    auto& context = engine->GetContext();
+    const UINT writeSlot = m_ActorExposureParity & 1u;
+    const UINT readSlot = 1u - writeSlot;
+
+    if ( m_ActorExposurePending[readSlot] && m_ActorExposureStaging[readSlot] && !m_ActorExposureVobs[readSlot].empty() ) {
+        D3D11_MAPPED_SUBRESOURCE readMapped = {};
+        const HRESULT mapHr = context->Map( m_ActorExposureStaging[readSlot].Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &readMapped );
+        if ( SUCCEEDED( mapHr ) && readMapped.pData ) {
+            const float* results = reinterpret_cast<const float*>(readMapped.pData);
+            Engine::GAPI->SubmitActorExposureResults(
+                m_ActorExposureVobs[readSlot].data(),
+                results,
+                m_ActorExposureVobs[readSlot].size() );
+            context->Unmap( m_ActorExposureStaging[readSlot].Get(), 0 );
+            m_ActorExposurePending[readSlot] = false;
+        }
+    }
+
+    if ( m_ActorExposurePending[writeSlot] ) {
+        return;
+    }
+
+    std::vector<XMFLOAT4> probePositions;
+    Engine::GAPI->CollectActorWeatherProbes( m_ActorExposureVobs[writeSlot], probePositions, kMaxProbes );
+    if ( probePositions.empty() ) {
+        m_ActorExposureParity ^= 1u;
+        return;
+    }
+
+    D3D11_MAPPED_SUBRESOURCE cbMapped = {};
+    if ( SUCCEEDED( context->Map( m_ActorExposureCB.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &cbMapped ) ) ) {
+        struct ActorRainExposureCBData {
+            XMFLOAT4X4 AE_RainViewProj;
+            UINT AE_ActorCount;
+            float AE_Pad[3];
+            XMFLOAT4 AE_Actors[kMaxProbes];
+        };
+        auto* cbData = reinterpret_cast<ActorRainExposureCBData*>(cbMapped.pData);
+        XMStoreFloat4x4( &cbData->AE_RainViewProj,
+            XMLoadFloat4x4( &RainShadowmapCameraRepl.ProjectionReplacement ) * XMLoadFloat4x4( &RainShadowmapCameraRepl.ViewReplacement ) );
+        cbData->AE_ActorCount = static_cast<UINT>(probePositions.size());
+        cbData->AE_Pad[0] = cbData->AE_Pad[1] = cbData->AE_Pad[2] = 0.0f;
+        for ( size_t i = 0; i < probePositions.size(); ++i ) {
+            cbData->AE_Actors[i] = probePositions[i];
+        }
+        context->Unmap( m_ActorExposureCB.Get(), 0 );
+    }
+
+    ID3D11Buffer* cbs[1] = { m_ActorExposureCB.Get() };
+    ID3D11ShaderResourceView* srvs[1] = { RainShadowmap->GetShaderResView().Get() };
+    ID3D11UnorderedAccessView* uavs[1] = { m_ActorExposureUAV.Get() };
+    ID3D11SamplerState* samplers[1] = { m_RainSurfaceDepthSamplerState.Get() };
+
+    actorExposureCS->Apply();
+    context->CSSetConstantBuffers( 0, 1, cbs );
+    context->CSSetShaderResources( 0, 1, srvs );
+    context->CSSetSamplers( 0, 1, samplers );
+    context->CSSetUnorderedAccessViews( 0, 1, uavs, nullptr );
+    context->Dispatch( 1, 1, 1 );
+
+    ID3D11Buffer* emptyCB = nullptr;
+    ID3D11ShaderResourceView* emptySRV = nullptr;
+    ID3D11UnorderedAccessView* emptyUAV = nullptr;
+    ID3D11SamplerState* emptySampler = nullptr;
+    context->CSSetConstantBuffers( 0, 1, &emptyCB );
+    context->CSSetShaderResources( 0, 1, &emptySRV );
+    context->CSSetSamplers( 0, 1, &emptySampler );
+    context->CSSetUnorderedAccessViews( 0, 1, &emptyUAV, nullptr );
+    context->CSSetShader( nullptr, nullptr, 0 );
+
+    context->CopyResource( m_ActorExposureStaging[writeSlot].Get(), m_ActorExposureUAVBuf.Get() );
+    m_ActorExposurePending[writeSlot] = true;
+    m_ActorExposureParity ^= 1u;
 }
 
 //--------------------------------------------------------------------------------------

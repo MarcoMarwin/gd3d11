@@ -269,10 +269,13 @@ FORWARD_PLUS_PS_OUTPUT PSMain( PS_INPUT Input )
 	}
 #endif
 
+	bool hasNpcWeather = (npcMaterial > 0.5f && MI_Color.a < -1.10f && MI_Color.a > -1.45f);
+	float npcSnowCover = hasNpcWeather ? saturate(MI_WetGroundSSRStrength) : 0.0f;
+	float npcWetness = hasNpcWeather ? saturate(MI_MaterialPadding2) : 0.0f;
 	float fpMaterialMask = npcMaterial > 0.5f ? 0.0f : MI_MaterialPadding2;
 	float fpSnowCover = 0.0f;
 	float fpFootprintShadow = 1.0f;
-	float3 litPixel = FP_ComputeSunLighting(wsPosition, vsPosition, nrm, color.rgb, specIntensity, specPower, shadow, vertLighting, twoSidedBacklitMaterial, vegetationBacklitMask, npcMaterial, fpMaterialMask, fpSnowCover, fpFootprintShadow);
+	float3 litPixel = FP_ComputeSunLighting(wsPosition, vsPosition, nrm, color.rgb, specIntensity, specPower, shadow, vertLighting, twoSidedBacklitMaterial, vegetationBacklitMask, npcMaterial, fpMaterialMask, fpSnowCover, fpFootprintShadow, npcSnowCover, npcWetness);
 	
 	// Atmospheric scattering affects reflected surface lighting, not light
 	// emitted by the lamp itself.
@@ -287,7 +290,7 @@ FORWARD_PLUS_PS_OUTPUT PSMain( PS_INPUT Input )
 	// Point lights, only when close enough
 	if (pixelDistZ < 6000.0f) 
 	{
-		litPixel += FP_ComputePointLighting(wsPosition, vsPosition, nrm, float4(color.rgb, Input.vDiffuse.a), specIntensity, specPower, Input.vPosition.xy, twoSidedBacklitMaterial, npcMaterial, vegetationBacklitMask, fpSnowCover, fpFootprintShadow, saturate(MI_WetGroundSSRStrength));
+		litPixel += FP_ComputePointLighting(wsPosition, vsPosition, nrm, float4(color.rgb, Input.vDiffuse.a), specIntensity, specPower, Input.vPosition.xy, twoSidedBacklitMaterial, npcMaterial, vegetationBacklitMask, fpSnowCover, fpFootprintShadow, npcMaterial > 0.5f ? 0.0f : saturate(MI_WetGroundSSRStrength), npcWetness);
 	}
 
 	output.vColor = float4(litPixel, 1);
@@ -404,10 +407,21 @@ DEFERRED_PS_OUTPUT PSMain( PS_INPUT Input ) : SV_TARGET
 #else
 	output.vSI_SP.y = deferredSpecPower;
 #endif
-	float ssrVal = saturate(MI_WetGroundSSRStrength);
-	float softSurfaceType = (MI_Color.a < -0.5f && MI_Color.a >= -2.0f) ? 0.0f : MI_MaterialPadding2;
-	output.vSI_SP.z = softSurfaceType > 1.5f ? -(ssrVal + 3.0f)
-		: (softSurfaceType > 0.5f ? -(ssrVal + 1.0f) : ssrVal);
+	bool isNpcDeferred = (MI_Color.a < -0.5f && MI_Color.a > -2.0f);
+	if (isNpcDeferred) {
+		if (MI_Color.a < -1.10f && MI_Color.a > -1.45f) {
+			float packedSnow = clamp(saturate(MI_WetGroundSSRStrength) * 0.99f, 0.0f, 0.99f);
+			float packedWet = floor(saturate(MI_MaterialPadding2) * 15.0f + 0.5f) * 2.0f;
+			output.vSI_SP.z = packedSnow + packedWet;
+		} else {
+			output.vSI_SP.z = 0.0f;
+		}
+	} else {
+		float ssrVal = saturate(MI_WetGroundSSRStrength);
+		float softSurfaceType = MI_MaterialPadding2;
+		output.vSI_SP.z = softSurfaceType > 1.5f ? -(ssrVal + 3.0f)
+			: (softSurfaceType > 0.5f ? -(ssrVal + 1.0f) : ssrVal);
+	}
 	float waterObjectMaterial = MI_Color.a < -0.1f ? 1.0f : 0.0f;
 	// Keep the linked oil-lamp palette available to deferred lighting while
 	// reserving the negative range for direct VOB/NPC exclusion in water.

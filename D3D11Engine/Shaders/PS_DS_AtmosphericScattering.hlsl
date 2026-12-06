@@ -180,27 +180,42 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
 	}
 #endif
 
-    // Progressive winter snow cover (outdoor surfaces, grass decals and bush crowns, excluded indoors and under roofs)
-    float softSurfaceType = gb3.z < -2.5f ? 2.0f : (gb3.z < -0.5f ? 1.0f : 0.0f);
+    // Progressive winter snow cover (outdoor surfaces, crops/grass, and RainShadowmap-driven NPCs/monsters)
+    float softSurfaceType = npcMaterial > 0.5f ? 0.0f : (gb3.z < -2.5f ? 2.0f : (gb3.z < -0.5f ? 1.0f : 0.0f));
+    float npcSnow = 0.0f;
+    float npcWet = 0.0f;
+    if (npcMaterial > 0.5f)
+    {
+        PLS_DecodeNpcWeather(gb3.z, npcSnow, npcWet);
+    }
     float3 preSnowDiffuse = diffuse.rgb;
     float snowCover = 0.0f;
     diffuse.rgb = PLS_ApplyWinterSnowCover(
         TX_RainShadowmap, SS_Comp, SQ_RainViewProj,
         wsPosition, wsNormal, preSnowDiffuse, AC_SnowAccumulation,
-        vertLighting, vegetationMask, twoSidedBacklitMaterial, npcMaterial, snowCover );
+        vertLighting, vegetationMask, twoSidedBacklitMaterial, npcMaterial, snowCover, npcSnow );
     float footprintShadow = 1.0f;
-    diffuse.rgb = PLS_ApplySurfaceFootprints(
+    float3 fpPerturbWS = float3(0.0f, 0.0f, 0.0f);
+    diffuse.rgb = PLS_ApplySurfaceFootprintsWithNormal(
         TX_FootprintTrackMap, SS_Linear,
         AC_FootprintTrackOriginAndSize, AC_FootprintTrackEnabled,
         wsPosition, wsNormal, diffuse.rgb, preSnowDiffuse,
-        snowCover, softSurfaceType, npcMaterial, footprintShadow );
+        snowCover, softSurfaceType, npcMaterial, footprintShadow, fpPerturbWS );
     specIntensity = lerp(specIntensity, 0.22f, snowCover);
     specPower = lerp(specPower, 28.0f, snowCover);
+    if (npcMaterial > 0.5f)
+    {
+        PLS_ApplyNpcWetness(npcWet, snowCover, diffuse.rgb, specIntensity, specPower);
+    }
 
     // Compute specular lighting
-
+    float3 snowNormalVS = PLS_GetSnowLightingNormalVS(wsPosition, normal, SQ_View, snowCover);
+    if (dot(fpPerturbWS, fpPerturbWS) > 1e-8f)
+    {
+        snowNormalVS = normalize(snowNormalVS + mul(float4(fpPerturbWS, 0.0f), SQ_View).xyz);
+    }
     float3 H = normalize(SQ_LightDirectionVS + V);
-    float spec = CalcBlinnPhongLighting(normal, H);
+    float spec = CalcBlinnPhongLighting(snowNormalVS, H);
     float specMod = pow(dot(float3(0.333f, 0.333f, 0.333f), diffuse.rgb), 2);
 
     float4 lightColor = SQ_LightColor;
@@ -216,14 +231,14 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
         ? saturate(AC_MoonVisibility)
         : saturate(AC_SunVisibility);
     float3 mainLightDir = normalize(SQ_LightDirectionVS);
-    float directNoL = PLS_ComputeThinBacklitNdl(mainLightDir, normal, twoSidedBacklitMaterial * AC_EnableSSS);
-    float frontDirect = saturate(dot(mainLightDir, normal));
+    float directNoL = PLS_ComputeThinBacklitNdl(mainLightDir, snowNormalVS, twoSidedBacklitMaterial * AC_EnableSSS);
+    float frontDirect = PLS_ComputeSnowDirectNdl(mainLightDir, snowNormalVS, saturate(dot(mainLightDir, snowNormalVS)), snowCover);
     float backTransmissionDirect = max(directNoL - frontDirect, 0.0f) * saturate(twoSidedBacklitMaterial * AC_EnableSSS);
     float sun = saturate((frontDirect + backTransmissionDirect) * shadow) * mainLightVisibility * lerp(1.0f, footprintShadow, 0.65f);
     spec = pow(spec, specPower) * specIntensity * lerp(1.0f, footprintShadow, 0.75f);
 
-    float shadowAO = lerp(1.0f, vertLighting, SQ_ShadowAOStrength) * lerp(1.0f, footprintShadow, 0.45f);
-    float worldAO = lerp(1.0f, vertLighting, SQ_WorldAOStrength) * lerp(1.0f, footprintShadow, 0.45f);
+    float shadowAO = lerp(1.0f, vertLighting, lerp(SQ_ShadowAOStrength, SQ_ShadowAOStrength * 0.72f, snowCover)) * lerp(1.0f, footprintShadow, 0.45f);
+    float worldAO = lerp(1.0f, vertLighting, lerp(SQ_WorldAOStrength, SQ_WorldAOStrength * 0.72f, snowCover)) * lerp(1.0f, footprintShadow, 0.45f);
 
     float3 litPixel;
     if (moonLightActive)

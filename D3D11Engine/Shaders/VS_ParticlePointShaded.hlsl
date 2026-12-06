@@ -85,6 +85,8 @@ VS_OUTPUT VSMain( VS_INPUT Input )
 
 	bool isLanded = (Input.vVelocity.y >= 99.5f);
 	bool isSnowPass = (PGS_Pad > 0.5f);
+	float snowAccumulation = isSnowPass ? saturate(PGS_Pad - 1.0f) : 0.0f;
+	float surfaceVisScale = lerp(0.95f, 0.62f, smoothstep(0.22f, 0.82f, snowAccumulation));
 	if (isLanded && !isSnowPass)
 	{
 		VS_OUTPUT discarded = (VS_OUTPUT)0;
@@ -109,16 +111,18 @@ VS_OUTPUT VSMain( VS_INPUT Input )
         float dwellAge = Input.vVelocity.y - 100.0f;
         float dwellDuration = max(Input.vVelocity.z, 0.8f);
         float dwellProgress = saturate(dwellAge / dwellDuration);
-        landFade = smoothstep(0.0f, 0.12f, dwellProgress) * (1.0f - smoothstep(0.55f, 1.0f, dwellProgress));
-        landScale = lerp(0.85f, 0.52f, dwellProgress);
+        landFade = smoothstep(0.0f, 0.12f, dwellProgress)
+            * (1.0f - smoothstep(0.45f, 1.0f, dwellProgress))
+            * surfaceVisScale;
+        landScale = lerp(0.76f, 0.44f, dwellProgress);
 
         float s, c;
         sincos(Input.vVelocity.x, s, c);
         float3 refAxis = abs(planeNormal.y) > 0.98f ? float3(0.0f, 0.0f, 1.0f) : float3(0.0f, 1.0f, 0.0f);
         float3 camRight = normalize(cross(refAxis, planeNormal));
         float3 camUp = normalize(cross(planeNormal, camRight));
-        rightVector = normalize(lerp(float3(c, 0.0f, s), camRight, 0.22f));
-        upVector = normalize(lerp(float3(-s, 0.0f, c), camUp, 0.22f));
+        rightVector = normalize(lerp(float3(c, 0.0f, s), camRight, 0.30f));
+        upVector = normalize(lerp(float3(-s, 0.0f, c), camUp, 0.34f));
     }
     else
     {
@@ -146,12 +150,12 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     Output.vPosition = mul(float4(position, 1.0f), frame.M_ViewProj);
     Output.vTexcoord = float2(tu[Input.vertexID], tv[Input.vertexID]);
     Output.type = staticInfo.drawMode;
-    Output.vDiffuse = float4(0, 0, 0, brightness);
+    Output.vDiffuse = float4(isLanded ? 1.0f : 0.0f, 0.0f, 0.0f, brightness);
     Output.vNormal = planeNormal;
     Output.vWorldPosition = position;
     
     float rand = (staticInfo.drawMode >> 16 & 0xFFFF);
-    if (rand > pow(saturate(PGS_RainFxWeight), 1.6f) * 0xFFFF)
+    if (rand > pow(saturate(PGS_RainFxWeight), 1.65f) * 0.82f * 0xFFFF)
         Output.vPosition = float4(0.0f, 0.0f, 0.0f, -1.0f);
     
     return Output;

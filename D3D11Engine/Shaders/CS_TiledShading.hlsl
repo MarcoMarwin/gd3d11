@@ -69,6 +69,26 @@ void CSMain( uint3 groupID : SV_GroupID, uint3 threadID : SV_GroupThreadID, uint
     if ( pixelCoord.x >= (uint)ViewportSize.x || pixelCoord.y >= (uint)ViewportSize.y )
         return;
 
+    float expDepth = TX_Depth.Load( int3( pixelCoord, 0 ) ).r;
+    if ( !(expDepth > 0.0f) )
+        return;
+
+    float3 vsPosition = VSPositionFromDepth( expDepth, pixelCoord );
+
+    // Find the cluster first so pixels with zero point lights skip G-buffer, snow, and footprint work completely.
+    float2 unjitteredPixelCoord = float2( pixelCoord ) - JitterOffset * ViewportSize;
+    uint tileX = min( (uint)max( 0.0f, unjitteredPixelCoord.x ) / TILE_SIZE, NumTilesX - 1u );
+    uint tileY = (uint)max( 0.0f, unjitteredPixelCoord.y ) / TILE_SIZE;
+    uint tileIndex = tileY * NumTilesX + tileX;
+    float zView = abs( vsPosition.z );
+    float zSliceT = log2( max( zView, ClusterNearZ ) / ClusterNearZ )
+        / log2( ClusterFarZ / ClusterNearZ );
+    uint slice = (uint)clamp( floor( zSliceT * (float)NUM_Z_SLICES ), 0.0f, (float)( NUM_Z_SLICES - 1 ) );
+    uint cluster = tileIndex * NUM_Z_SLICES + slice;
+    uint wordMask = SB_LightGrid[cluster].WordOccupancy;
+    if ( wordMask == 0 )
+        return;
+
     // Integer loads keep the G-buffer lookup exact.
     float4 diffuse = TX_Diffuse.Load( int3( pixelCoord, 0 ) );
     float3 normal = DecodeNormalGBuffer( TX_Nrm.Load( int3( pixelCoord, 0 ) ).xy );
@@ -81,32 +101,23 @@ void CSMain( uint3 groupID : SV_GroupID, uint3 threadID : SV_GroupThreadID, uint
     float vegetationBacklitMask = PLS_ComputeBacklitVegetationMask(diffuse.rgb, alphaTestedMaterial, twoSidedBacklitMaterial);
     float specPower = alphaTestedMaterial > 0.5f ? max(-gb3.y - 1.0f, 1.0f) : gb3.y;
 
-    float expDepth = TX_Depth.Load( int3( pixelCoord, 0 ) ).r;
-    float3 vsPosition = VSPositionFromDepth( expDepth, pixelCoord );
-
     // Reconstruct world space once for shadow sampling.
     float3 wsPosition = mul( float4( vsPosition, 1 ), InvView ).xyz;
     float3 wsNormal = normalize( mul( float4( normal, 0 ), InvView ).xyz );
 
     float footprintShadow = 1.0f;
-    PLS_PrepareDeferredPointLightSurface(
+    float3 fpPerturbWS = float3( 0, 0, 0 );
+    PLS_PrepareDeferredPointLightSurfaceEx(
         TX_RainShadowmap, SS_Comp, RainViewProj,
         TX_FootprintTrackMap, SS_Linear,
         AC_FootprintTrackOriginAndSize, AC_FootprintTrackEnabled,
         AC_SnowAccumulation, AC_SceneWettness,
         wsPosition, wsNormal, diffuse.a, vegetationBacklitMask, twoSidedBacklitMaterial, npcMaterial, gb3.z,
-        diffuse.rgb, specIntensity, specPower, footprintShadow );
-
-    // Find the cluster for this pixel.
-    float2 unjitteredPixelCoord = float2( pixelCoord ) - JitterOffset * ViewportSize;
-    uint tileX = min( (uint)max( 0.0f, unjitteredPixelCoord.x ) / TILE_SIZE, NumTilesX - 1u );
-    uint tileY = (uint)max( 0.0f, unjitteredPixelCoord.y ) / TILE_SIZE;
-    uint tileIndex = tileY * NumTilesX + tileX;
-    float zView = abs( vsPosition.z );
-    float zSliceT = log2( max( zView, ClusterNearZ ) / ClusterNearZ )
-        / log2( ClusterFarZ / ClusterNearZ );
-    uint slice = (uint)clamp( floor( zSliceT * (float)NUM_Z_SLICES ), 0.0f, (float)( NUM_Z_SLICES - 1 ) );
-    uint cluster = tileIndex * NUM_Z_SLICES + slice;
+        diffuse.rgb, specIntensity, specPower, footprintShadow, fpPerturbWS );
+    if ( dot( fpPerturbWS, fpPerturbWS ) > 1e-8f ) {
+        normal = normalize( normal + mul( float4( fpPerturbWS, 0.0f ), transpose( InvView ) ).xyz );
+        wsNormal = normalize( wsNormal + fpPerturbWS );
+    }
 
     // Values shared by all lights.
     float3 V = normalize( -vsPosition );
@@ -115,7 +126,6 @@ void CSMain( uint3 groupID : SV_GroupID, uint3 threadID : SV_GroupThreadID, uint
     float3 totalLighting = float3( 0, 0, 0 );
     float3 maxLighting = float3( 0, 0, 0 );
 
-    uint wordMask = SB_LightGrid[cluster].WordOccupancy;
     while ( wordMask != 0 ) {
         uint word = firstbitlow( wordMask );
         wordMask &= wordMask - 1;

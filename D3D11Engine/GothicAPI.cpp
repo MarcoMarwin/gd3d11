@@ -1526,13 +1526,23 @@ void GothicAPI::OnWorldUpdate() {
                 float timeStartRain = std::min<float>( float( rand() ) / float( RAND_MAX ), 0.96f );
                 float timeStopRain = std::min<float>( timeStartRain + 0.04f + ( float( rand() ) / float( RAND_MAX ) * 0.04f ), 1.0f );
 #endif
+                const bool winterMode = RendererState.RendererSettings.GetEffectiveWinterPrecipitation();
                 int renderLightning = 0;
-                if ( skyController->GetRainingCounter() > 3 && ( float( rand() ) / float( RAND_MAX ) ) > 0.6f )
+                if ( !winterMode && skyController->GetRainingCounter() > 3 && ( float( rand() ) / float( RAND_MAX ) ) > 0.6f )
                     renderLightning = 1;
 
                 skyController->SetTimeStartRain( timeStartRain );
                 skyController->SetTimeStopRain( timeStopRain );
                 skyController->SetRenderLighting( renderLightning );
+                if ( winterMode ) {
+                    if ( skyController->GetWeatherType() == zTWeather::zTWEATHER_RAIN ) {
+                        skyController->SetWeatherType( zTWeather::zTWEATHER_SNOW );
+                        ForcedWinterSkyWeather = true;
+                    }
+                } else if ( skyController->GetWeatherType() == zTWeather::zTWEATHER_SNOW && SnowFXWeight <= 0.02f ) {
+                    skyController->SetWeatherType( zTWeather::zTWEATHER_RAIN );
+                    ForcedWinterSkyWeather = false;
+                }
             }
 
             skyController->SetLastMasterTime( masterTime );
@@ -5412,6 +5422,31 @@ LRESULT GothicAPI::OnWindowMessage( HWND hWnd, UINT msg, WPARAM wParam, LPARAM l
     Engine::ImGuiHandle->OnWindowMessage( hWnd, msg, wParam, lParam );
     Engine::GraphicsEngine->OnWindowMessage( hWnd, msg, wParam, lParam );
 
+    // Track Gothic Marvin-console weather commands ("zstartrain" vs "zstartsnow") because
+    // vanilla Gothic 2's zStartRain restarts the rain timer without resetting WeatherType from SNOW.
+    if ( msg == WM_CHAR && !Engine::ImGuiHandle->GetIsActive() ) {
+        const wchar_t ch = static_cast<wchar_t>(wParam);
+        if ( ch == L'\r' || ch == L'\n' ) {
+            if ( ConsoleInputRing.find( "zstartrain" ) != std::string::npos ) {
+                PendingConsoleRainOverride = true;
+            } else if ( ConsoleInputRing.find( "zstartsnow" ) != std::string::npos ) {
+                PendingConsoleRainOverride = false;
+            }
+            ConsoleInputRing.clear();
+        } else if ( ch == L'\b' ) {
+            if ( !ConsoleInputRing.empty() ) {
+                ConsoleInputRing.pop_back();
+            }
+        } else if ( ch == 0x1b ) {
+            ConsoleInputRing.clear();
+        } else if ( ch >= 32 && ch < 127 ) {
+            ConsoleInputRing.push_back( static_cast<char>(std::tolower( static_cast<unsigned char>(ch) )) );
+            if ( ConsoleInputRing.size() > 48 ) {
+                ConsoleInputRing.erase( 0, ConsoleInputRing.size() - 48 );
+            }
+        }
+    }
+
     // Handle renderer-specific hotkeys:
     if ( msg == WM_KEYDOWN ) {
         Engine::GraphicsEngine->OnKeyDown( wParam );
@@ -8349,6 +8384,14 @@ void GothicAPI::UpdateWaterDisplacement() {
 }
 
 void GothicAPI::UpdateFootprints() {
+    if ( !RendererState.RendererSettings.GetEffectiveFootsteps() ) {
+        if ( !FootprintActors.empty() || !PendingFootprintStamps.empty() ) {
+            FootprintActors.clear();
+            PendingFootprintStamps.clear();
+            FootprintResetPending = true;
+        }
+        return;
+    }
     if ( IsGamePaused() || !LoadedWorldInfo || !LoadedWorldInfo->MainWorld ) {
         return;
     }
@@ -8444,7 +8487,7 @@ void GothicAPI::UpdateFootprints() {
                  "DEMON", "DEM_BODY",
                  "SWAMPDRONE", "DRONE",
                  "MEATBUG", "MBG_BODY",
-                 "WISP", "IRRLICHT", "FIREFLY",
+                 "WISP", "IRRLICHT", "FIREFLY", "GARGOYLE",
                  "BAT", "FLEDERMAUS", "RAVEN", "RABE", "CROW", "BIRD", "VOGEL", "SEAGULL", "MOEWE", "EAGLE", "ADLER", "FALCON", "FALKE", "HAWK", "OWL", "EULE", "BEE", "BIENE", "WASP", "WESPE", "FLYING",
                  "SNAKE", "SERPENT", "SWAMPSHARK", "SHARK" } ) ) {
             state.PrintsEnabled = false;
@@ -8470,9 +8513,11 @@ void GothicAPI::UpdateFootprints() {
             state.StrengthScale = spec.StrengthScale;
         };
 
-        // Check compound names (like DRAGONSNAPPER) before broader base tokens (DRAGON).
+        // Check compound names (like DRAGONSNAPPER / DRACONIAN / GIANTBUG) before broader tokens.
         if ( hasAny( { "DRAGONSNAPPER", "SNAPPER", "RAZOR", "BITER" } ) ) {
             applySpec( { 3.0f, 1.06f, 15.0f, 42.0f, 56.0f, 74.0f, 0.96f } );
+        } else if ( hasAny( { "DRACONIAN", "LIZARDMAN", "LIZARD", "ECHSENMENSCH" } ) ) {
+            applySpec( { 3.0f, 1.18f, 16.5f, 42.0f, 54.0f, 70.0f, 0.96f } );
         } else if ( hasAny( { "DRAGON" } ) ) {
             applySpec( { 2.0f, 2.35f, 42.0f, 88.0f, 110.0f, 132.0f, 1.0f } );
         } else if ( hasAny( { "TROLL" } ) ) {
@@ -8481,20 +8526,24 @@ void GothicAPI::UpdateFootprints() {
             applySpec( { 2.0f, 1.75f, 26.0f, 68.0f, 82.0f, 98.0f, 1.0f } );
         } else if ( hasAny( { "SHADOWBEAST" } ) ) {
             applySpec( { 1.0f, 1.55f, 24.0f, 58.0f, 76.0f, 98.0f, 1.0f } );
+        } else if ( hasAny( { "GIANTBUG", "GIANT_BUG", "FELDRAEUBER", "MANTIS", "BUG" } ) ) {
+            applySpec( { 4.0f, 0.96f, 22.0f, 32.0f, 40.0f, 52.0f, 0.88f } );
+        } else if ( hasAny( { "MINECRAWLER", "CRAWLER", "SPIDER", "SPINNE" } ) ) {
+            applySpec( { 4.0f, 1.04f, 24.0f, 34.0f, 44.0f, 58.0f, 0.90f } );
         } else if ( hasAny( { "SCAVENGER" } ) ) {
             applySpec( { 3.0f, 0.88f, 12.0f, 36.0f, 46.0f, 60.0f, 0.88f } );
         } else if ( hasAny( { "GOBBO", "GOBLIN", "GOB_BODY" } ) ) {
             applySpec( { 3.0f, 0.72f, 9.5f, 30.0f, 38.0f, 50.0f, 0.85f } );
-        } else if ( hasAny( { "LURKER", "WARAN", "ALLIGATOR" } ) ) {
+        } else if ( hasAny( { "LURKER", "WARAN", "ALLIGATOR", "KROKODIL" } ) ) {
             applySpec( { 3.0f, 1.00f, 16.0f, 38.0f, 48.0f, 62.0f, 0.92f } );
-        } else if ( hasAny( { "MINECRAWLER", "CRAWLER" } ) ) {
-            applySpec( { 3.0f, 0.84f, 22.0f, 32.0f, 42.0f, 56.0f, 0.85f } );
         } else if ( hasAny( { "WOLF", "WARG", "HOUND", "DOG", "PANTHER", "PUMA", "SABRETOOTH", "RIPPER" } ) ) {
             applySpec( { 1.0f, 0.92f, 13.0f, 40.0f, 52.0f, 68.0f, 0.90f } );
         } else if ( hasAny( { "BOAR", "KEILER" } ) ) {
             applySpec( { 1.0f, 0.86f, 12.0f, 34.0f, 44.0f, 58.0f, 0.90f } );
         } else if ( hasAny( { "MOLERAT", "SHEEP" } ) ) {
             applySpec( { 1.0f, 0.68f, 9.5f, 28.0f, 36.0f, 46.0f, 0.80f } );
+        } else if ( hasAny( { "GIANTRAT", "RAT", "RATT" } ) ) {
+            applySpec( { 1.0f, 0.58f, 7.5f, 24.0f, 30.0f, 40.0f, 0.74f } );
         } else if ( hasAny( { "ORC" } ) ) {
             applySpec( { 0.0f, 1.24f, 15.0f, 46.0f, 58.0f, 74.0f, 0.98f } );
         } else {
@@ -8520,16 +8569,6 @@ void GothicAPI::UpdateFootprints() {
 
         auto& state = FootprintActors[npc];
         state.LastSeenUpdate = FootprintUpdateSerial;
-
-        zCVisual* visual = npc->GetVisual();
-        if ( !state.Initialized || state.CachedVisual != visual ) {
-            classifyFootprintActor( npc, visual, state );
-        }
-        if ( !state.PrintsEnabled ) {
-            state.Position = position;
-            state.Initialized = true;
-            return;
-        }
 
         if ( !state.Initialized ) {
             state.Position = position;
@@ -8591,6 +8630,14 @@ void GothicAPI::UpdateFootprints() {
             return;
         }
 
+        zCVisual* visual = npc->GetVisual();
+        if ( state.CachedVisual != visual ) {
+            classifyFootprintActor( npc, visual, state );
+        }
+        if ( !state.PrintsEnabled ) {
+            return;
+        }
+
         const zTPlane& plane = groundPoly->GetPolyPlane();
         auto computePlaneY = [&]( float x, float z, float fallbackY ) {
             if ( std::abs( plane.Normal.y ) > 0.30f ) {
@@ -8611,7 +8658,7 @@ void GothicAPI::UpdateFootprints() {
         const float actorBottomY = position.y + actorBox.Min.y;
 #endif
         if ( actorBox.Max.y > actorBox.Min.y && std::isfinite( actorBottomY )
-            && (actorBottomY - centerGroundY) > 42.0f ) {
+            && (actorBottomY - centerGroundY) > 34.0f ) {
             // Suppress prints while airborne (flying, hovering, jumping, falling), even for unknown mod flyers.
             state.StepAccumulated = 0.0f;
             return;
@@ -8870,7 +8917,8 @@ XRESULT GothicAPI::SaveMenuSettings( const std::string& file ) {
     WritePrivateProfileStringA( "Advanced", "WindowTransparency", std::to_string( s.AdvancedCityWindowTransparency ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Advanced", "BacklitVegetation", std::to_string( s.AdvancedBacklitVegetation ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Advanced", "VegetationInteraction", std::to_string( s.HeroAffectsObjects ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Advanced", "RainRendering", std::to_string( s.EnableRain ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Advanced", "RainRendering", std::to_string( static_cast<int>(GothicRendererSettings::PrecipitationModeOrDefault( s.PrecipitationMode )) ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Advanced", "Footsteps", std::to_string( s.EnableFootsteps ? TRUE : FALSE ).c_str(), ini.c_str() );
 
     return XR_SUCCESS;
 }
@@ -9004,7 +9052,9 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
         s.AdvancedCityWindowTransparency = ds.AdvancedCityWindowTransparency;
         s.AdvancedBacklitVegetation = ds.AdvancedBacklitVegetation;
         s.HeroAffectsObjects = true;
+        s.PrecipitationMode = ds.PrecipitationMode;
         s.EnableRain = ds.EnableRain;
+        s.EnableFootsteps = ds.EnableFootsteps;
         if ( s.AdvancedPerformanceOptions ) {
             s.AdvancedNightEnhance = GetPrivateProfileBoolA(
                 "Advanced", "AtmosphericNight", s.AdvancedNightEnhance, ini );
@@ -9014,8 +9064,22 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
                 "Advanced", "BacklitVegetation", s.AdvancedBacklitVegetation, ini );
             s.HeroAffectsObjects = GetPrivateProfileBoolA(
                 "Advanced", "VegetationInteraction", s.HeroAffectsObjects, ini );
-            s.EnableRain = GetPrivateProfileBoolA(
-                "Advanced", "RainRendering", s.EnableRain, ini );
+            char rainModeBuf[16] = {};
+            ::GetPrivateProfileStringA( "Advanced", "RainRendering", "1", rainModeBuf, sizeof( rainModeBuf ), ini.c_str() );
+            std::string_view rainModeView = trim( rainModeBuf );
+            if ( _stricmp( std::string( rainModeView ).c_str(), "true" ) == 0 || rainModeView == "1" ) {
+                s.PrecipitationMode = GothicRendererSettings::PRECIP_NORMAL;
+            } else if ( _stricmp( std::string( rainModeView ).c_str(), "false" ) == 0 || rainModeView == "0" ) {
+                s.PrecipitationMode = GothicRendererSettings::PRECIP_OFF;
+            } else if ( rainModeView == "2" ) {
+                s.PrecipitationMode = GothicRendererSettings::PRECIP_WINTER;
+            } else {
+                s.PrecipitationMode = GothicRendererSettings::PrecipitationModeOrDefault(
+                    GetPrivateProfileIntStrictA( "Advanced", "RainRendering", static_cast<int>(ds.PrecipitationMode), ini ) );
+            }
+            s.EnableRain = (s.PrecipitationMode != GothicRendererSettings::PRECIP_OFF);
+            s.EnableFootsteps = GetPrivateProfileBoolA(
+                "Advanced", "Footsteps", s.EnableFootsteps, ini );
         }
 
         // [Shadows]
@@ -9763,11 +9827,20 @@ float ComputeRainFXWeight( float rendererRainSceneWetness, bool includeSnow ) {
 
 /** Returns whether Gothic's outdoor sky controller is currently set to snow weather. */
 bool GothicAPI::IsSnowWeather() const {
+    if ( !RendererState.RendererSettings.GetEffectiveRain() ) {
+        return false;
+    }
     if ( PrecipitationStateInitialized ) {
         return SnowFXWeight > SNOW_ACTIVE_THRESHOLD || SnowWeatherBlend > 0.5f;
     }
     zCSkyController_Outdoor* skyController = GetActiveOutdoorSkyController();
-    return skyController && skyController->GetWeatherType() == zTWeather::zTWEATHER_SNOW;
+    if ( !skyController ) {
+        return false;
+    }
+    if ( RendererState.RendererSettings.GetEffectiveWinterPrecipitation() && skyController->GetRainFXWeight() > 0.005f ) {
+        return true;
+    }
+    return skyController->GetWeatherType() == zTWeather::zTWEATHER_SNOW;
 }
 
 /** Advances smooth rain/snow crossfade and progressive snow accumulation for the current frame. */
@@ -9776,6 +9849,7 @@ void GothicAPI::UpdatePrecipitationState() {
         return std::isfinite( value ) ? std::clamp( value, 0.0f, 1.0f ) : 0.0f;
     };
 
+    const bool winterMode = RendererState.RendererSettings.GetEffectiveWinterPrecipitation();
     if ( !RendererState.RendererSettings.GetEffectiveRain() ) {
         SmoothedPrecipitationWeight = 0.0f;
         SnowWeatherBlend = 0.0f;
@@ -9784,6 +9858,8 @@ void GothicAPI::UpdatePrecipitationState() {
         SnowAccumulation = 0.0f;
         SnowMeltDelayElapsed = 0.0f;
         SnowThawingActive = false;
+        PendingConsoleRainOverride = false;
+        ForcedWinterSkyWeather = false;
         SceneWetness = 0.0f;
         PuddleAccumulation = 0.0f;
         s_puddleWetnessReleasing = false;
@@ -9793,6 +9869,23 @@ void GothicAPI::UpdatePrecipitationState() {
 
     const float rendererRainWeight = sanitizeWeight( RendererState.RendererSettings.RainSceneWettness );
     zCSkyController_Outdoor* skyController = GetActiveOutdoorSkyController();
+    if ( winterMode ) {
+        PendingConsoleRainOverride = false;
+        if ( skyController && skyController->GetWeatherType() == zTWeather::zTWEATHER_RAIN ) {
+            skyController->SetWeatherType( zTWeather::zTWEATHER_SNOW );
+            ForcedWinterSkyWeather = true;
+        }
+    } else {
+        if ( ForcedWinterSkyWeather && skyController && skyController->GetWeatherType() == zTWeather::zTWEATHER_SNOW ) {
+            skyController->SetWeatherType( zTWeather::zTWEATHER_RAIN );
+            ForcedWinterSkyWeather = false;
+        }
+        if ( PendingConsoleRainOverride && skyController ) {
+            if ( skyController->GetWeatherType() == zTWeather::zTWEATHER_SNOW ) {
+                skyController->SetWeatherType( zTWeather::zTWEATHER_RAIN );
+            }
+        }
+    }
     const zTWeather weather = skyController ? skyController->GetWeatherType() : zTWeather::zTWEATHER_RAIN;
     float gothicWeight = 0.0f;
     if ( skyController && (weather == zTWeather::zTWEATHER_RAIN || weather == zTWeather::zTWEATHER_SNOW) ) {
@@ -9803,7 +9896,11 @@ void GothicAPI::UpdatePrecipitationState() {
 
     if ( !PrecipitationStateInitialized ) {
         if ( skyController || rendererRainWeight > 0.0f ) {
-            SnowWeatherBlend = (rendererRainWeight <= 0.01f && gothicWeight > 0.005f && weather == zTWeather::zTWEATHER_SNOW) ? 1.0f : 0.0f;
+            if ( winterMode ) {
+                SnowWeatherBlend = (rawPrecipWeight > 0.005f || weather == zTWeather::zTWEATHER_SNOW) ? 1.0f : 0.0f;
+            } else {
+                SnowWeatherBlend = (rendererRainWeight <= 0.01f && !PendingConsoleRainOverride && gothicWeight > 0.005f && weather == zTWeather::zTWEATHER_SNOW) ? 1.0f : 0.0f;
+            }
             SmoothedPrecipitationWeight = rawPrecipWeight;
             LiquidRainFXWeight = SmoothedPrecipitationWeight * (1.0f - SnowWeatherBlend);
             SnowFXWeight = SmoothedPrecipitationWeight * SnowWeatherBlend;
@@ -9821,12 +9918,19 @@ void GothicAPI::UpdatePrecipitationState() {
 
     if ( effectiveSnowSeconds > 0.0f ) {
         float targetSnowBlend = SnowWeatherBlend;
-        if ( rendererRainWeight > 0.01f ) {
+        if ( winterMode ) {
+            if ( rawPrecipWeight > 0.005f ) {
+                targetSnowBlend = 1.0f;
+            }
+        } else if ( rendererRainWeight > 0.01f || PendingConsoleRainOverride ) {
             targetSnowBlend = 0.0f;
         } else if ( gothicWeight > 0.005f ) {
             targetSnowBlend = (weather == zTWeather::zTWEATHER_SNOW) ? 1.0f : 0.0f;
         }
         SnowWeatherBlend = MoveTowardWeight( SnowWeatherBlend, targetSnowBlend, effectiveSnowSeconds / SNOW_CROSSFADE_SECONDS );
+        if ( PendingConsoleRainOverride && SnowWeatherBlend <= 0.02f ) {
+            PendingConsoleRainOverride = false;
+        }
 
         const float precipRate = (rawPrecipWeight > SmoothedPrecipitationWeight)
             ? effectiveSnowSeconds / (rendererRainWeight > gothicWeight ? 0.35f : SNOW_PRECIP_RISE_SECONDS)
@@ -9870,7 +9974,7 @@ void GothicAPI::UpdatePrecipitationState() {
         }
     }
 
-    // Persistent surface wetness and puddles driven by liquid rain (with gentle thaw runoff and snow freeze).
+    // Persistent surface wetness and puddles driven by liquid rain (with gradual snow freeze & icy thaw runoff).
     const float rain = std::clamp( LiquidRainFXWeight, 0.0f, 1.0f );
     if ( rain > PUDDLE_ACTIVE_RAIN_THRESHOLD ) {
         s_puddleWetnessReleasing = false;
@@ -9878,29 +9982,38 @@ void GothicAPI::UpdatePrecipitationState() {
         s_puddleReleaseStartWetness = 0.0f;
         s_puddleReleaseStartAccumulation = 0.0f;
 
-        SceneWetness = (std::max)( SceneWetness, rain );
-        const float rainBuildWeight = 0.35f + rain * 0.65f;
+        const float thawSlushWetness = SnowAccumulation > 0.02f ? std::min( 0.68f, SnowAccumulation * 0.85f ) : 0.0f;
+        SceneWetness = (std::max)( SceneWetness, (std::max)( rain, thawSlushWetness ) );
+        const float rainBuildWeight = 0.35f + rain * 0.65f + (SnowAccumulation > 0.04f ? 0.35f : 0.0f);
         PuddleAccumulation = std::clamp(
             PuddleAccumulation + deltaDays * rainBuildWeight / PUDDLE_BUILD_DAYS,
             0.0f,
             1.0f );
     } else {
-        if ( SnowAccumulation > 0.35f && !SnowThawingActive && deltaDays > 0.0f ) {
-            // Deep cold snow gradually freezes/covers standing puddles until thaw begins.
-            PuddleAccumulation = std::max( 0.0f, PuddleAccumulation - deltaDays / PUDDLE_BUILD_DAYS );
+        const bool snowFreezingPuddles = (SnowAccumulation > 0.04f && !SnowThawingActive && PuddleAccumulation > 0.02f);
+        if ( snowFreezingPuddles ) {
+            // Keep existing puddles frozen -> gradually drifted over by snow without abruptly vanishing.
+            if ( deltaDays > 0.0f && SnowAccumulation > 0.28f ) {
+                PuddleAccumulation = std::max( 0.0f, PuddleAccumulation - deltaDays / (PUDDLE_BUILD_DAYS * 1.85f) );
+            }
+            if ( PuddleAccumulation > 0.02f && SnowAccumulation < 0.90f ) {
+                SceneWetness = (std::max)( SceneWetness, std::min( 0.42f, PuddleAccumulation * 0.85f ) );
+            }
+            s_puddleWetnessReleasing = false;
+            s_puddleReleaseElapsedDays = 0.0f;
         } else if ( SnowThawingActive && SnowAccumulation > 0.04f && deltaDays > 0.0f ) {
-            // Active snowmelt produces modest thaw wetness and shallow meltwater puddles.
-            const float thawWetnessCap = (std::min)( 0.42f, SnowAccumulation * 0.55f );
+            // Active snowmelt produces glassy wet ice/slush sheen and meltwater puddles.
+            const float thawWetnessCap = (std::min)( 0.58f, SnowAccumulation * 0.72f );
             SceneWetness = (std::max)( SceneWetness, thawWetnessCap );
-            const float thawPuddleCap = (std::min)( 0.35f, SnowAccumulation * 0.42f );
+            const float thawPuddleCap = (std::min)( 0.48f, SnowAccumulation * 0.52f );
             if ( PuddleAccumulation < thawPuddleCap ) {
-                PuddleAccumulation = (std::min)( thawPuddleCap, PuddleAccumulation + deltaDays / SNOW_MELT_DAYS );
+                PuddleAccumulation = (std::min)( thawPuddleCap, PuddleAccumulation + deltaDays * 1.45f / SNOW_MELT_DAYS );
             }
             s_puddleWetnessReleasing = false;
             s_puddleReleaseElapsedDays = 0.0f;
         }
 
-        if ( !(SnowThawingActive && SnowAccumulation > 0.04f) ) {
+        if ( !snowFreezingPuddles && !(SnowThawingActive && SnowAccumulation > 0.04f) ) {
             if ( !s_puddleWetnessReleasing ) {
                 if ( SceneWetness <= 0.0f && PuddleAccumulation <= 0.0f ) {
                     SceneWetness = 0.0f;
@@ -9936,6 +10049,189 @@ void GothicAPI::UpdatePrecipitationState() {
             }
         }
     }
+
+    UpdateActorWeatherStates( dt );
+}
+
+void GothicAPI::SubmitActorExposureResults( const zCVob* const* vobs, const float* exposures, size_t count ) {
+    if ( !vobs || !exposures || count == 0 ) {
+        return;
+    }
+    for ( size_t i = 0; i < count; ++i ) {
+        const zCVob* vob = vobs[i];
+        if ( !vob ) {
+            continue;
+        }
+        auto& state = ActorWeatherStates[vob];
+        state.GpuExposure = std::clamp( exposures[i], 0.0f, 1.0f );
+        state.HasGpuExposure = true;
+    }
+}
+
+void GothicAPI::CollectActorWeatherProbes( std::vector<const zCVob*>& outVobs, std::vector<DirectX::XMFLOAT4>& outProbes, size_t maxCount ) const {
+    outVobs.clear();
+    outProbes.clear();
+    if ( maxCount == 0 ) {
+        return;
+    }
+
+    struct Candidate {
+        const zCVob* Vob;
+        DirectX::XMFLOAT4 Probe;
+        float DistSq;
+    };
+    std::vector<Candidate> candidates;
+    candidates.reserve( SkeletalMeshVobs.size() + 1 );
+
+    const XMFLOAT3 camPos = GetCameraPosition();
+    auto pushVob = [&]( const zCVob* vob ) {
+        if ( !vob || vob->GetVobType() != zVOB_TYPE_NSC ) {
+            return;
+        }
+        for ( const auto& c : candidates ) {
+            if ( c.Vob == vob ) {
+                return;
+            }
+        }
+        const XMFLOAT3 pos = vob->GetPositionWorld();
+        const float dx = pos.x - camPos.x;
+        const float dy = pos.y - camPos.y;
+        const float dz = pos.z - camPos.z;
+        const float distSq = dx * dx + dy * dy + dz * dz;
+        if ( distSq > 4500.0f * 4500.0f ) {
+            return;
+        }
+
+        XMFLOAT3 probePos( pos.x, pos.y + 45.0f, pos.z );
+        float spreadRadius = 24.0f;
+#if !defined(BUILD_SPACER)
+        const zTBBox3D box = vob->GetBBox();
+        if ( box.Max.y > box.Min.y ) {
+            probePos.x = (box.Min.x + box.Max.x) * 0.5f;
+            probePos.z = (box.Min.z + box.Max.z) * 0.5f;
+            probePos.y = box.Min.y + (box.Max.y - box.Min.y) * 0.72f;
+            const float halfExtent = std::max( (box.Max.x - box.Min.x) * 0.5f, (box.Max.z - box.Min.z) * 0.5f );
+            spreadRadius = std::clamp( halfExtent * 0.55f, 16.0f, 65.0f );
+        }
+#endif
+        candidates.push_back( { vob, DirectX::XMFLOAT4( probePos.x, probePos.y, probePos.z, spreadRadius ), distSq } );
+    };
+
+    if ( oCNPC* player = oCGame::GetPlayer() ) {
+        pushVob( player );
+    }
+    for ( const SkeletalVobInfo* svi : SkeletalMeshVobs ) {
+        if ( svi && svi->Vob ) {
+            pushVob( svi->Vob );
+        }
+    }
+
+    if ( candidates.size() > maxCount ) {
+        std::nth_element( candidates.begin(), candidates.begin() + maxCount, candidates.end(),
+            []( const Candidate& a, const Candidate& b ) { return a.DistSq < b.DistSq; } );
+        candidates.resize( maxCount );
+    }
+
+    outVobs.reserve( candidates.size() );
+    outProbes.reserve( candidates.size() );
+    for ( const auto& c : candidates ) {
+        outVobs.push_back( c.Vob );
+        outProbes.push_back( c.Probe );
+    }
+}
+
+void GothicAPI::GetActorWeatherState( const zCVob* vob, float& outSnowCover, float& outWetness ) const {
+    outSnowCover = 0.0f;
+    outWetness = 0.0f;
+    if ( !vob ) {
+        return;
+    }
+    auto it = ActorWeatherStates.find( vob );
+    if ( it != ActorWeatherStates.end() ) {
+        outSnowCover = it->second.SnowCover;
+        outWetness = it->second.Wetness;
+    }
+}
+
+bool GothicAPI::HasActiveActorWeather() const {
+    for ( const auto& [vob, state] : ActorWeatherStates ) {
+        if ( state.SnowCover > 0.004f || state.Wetness > 0.004f ) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void GothicAPI::UpdateActorWeatherStates( float dt ) {
+    if ( !RendererState.RendererSettings.GetEffectiveRain() ) {
+        ActorWeatherStates.clear();
+        return;
+    }
+
+    ++ActorWeatherUpdateSerial;
+    const float snowWeight = std::clamp( SnowFXWeight, 0.0f, 1.0f );
+    const float liquidRain = std::clamp( LiquidRainFXWeight, 0.0f, 1.0f );
+    const bool isSnowing = snowWeight > 0.02f;
+    const bool isRaining = liquidRain > 0.02f;
+
+    auto updateVob = [&]( const zCVob* vob ) {
+        if ( !vob || vob->GetVobType() != zVOB_TYPE_NSC ) {
+            return;
+        }
+        auto& state = ActorWeatherStates[vob];
+        state.LastSeenUpdate = ActorWeatherUpdateSerial;
+        if ( dt <= 0.0f ) {
+            return;
+        }
+
+        const float exposure = state.HasGpuExposure
+            ? (vob->IsIndoorVob() ? 0.0f : state.GpuExposure)
+            : (vob->IsIndoorVob() ? 0.0f : 1.0f);
+
+        const float prevSnow = state.SnowCover;
+        if ( isSnowing && exposure > 0.25f ) {
+            const float targetSnow = std::clamp( exposure * (0.35f + 0.65f * snowWeight), 0.0f, 1.0f );
+            state.SnowCover = MoveTowardWeight( state.SnowCover, targetSnow, dt * (0.4f + 0.6f * snowWeight) / 14.0f );
+            state.Wetness = MoveTowardWeight( state.Wetness, 0.20f * exposure, dt / 12.0f );
+        } else {
+            // Melt snow gradually when sheltered from RainShadowmap (indoors / under eaves / roof) or when snowfall stops.
+            const float meltSeconds = isRaining && exposure > 0.25f ? 7.5f : 16.0f;
+            state.SnowCover = MoveTowardWeight( state.SnowCover, 0.0f, dt / meltSeconds );
+        }
+
+        const float snowMelted = std::max( 0.0f, prevSnow - state.SnowCover );
+        if ( snowMelted > 0.0f ) {
+            state.Wetness = std::clamp( std::max( state.Wetness, std::min( 0.58f, state.SnowCover * 0.70f ) ) + snowMelted * 0.85f, 0.0f, 1.0f );
+        }
+
+        if ( isRaining && exposure > 0.25f ) {
+            const float targetWet = std::clamp( exposure * liquidRain, 0.0f, 1.0f );
+            state.Wetness = MoveTowardWeight( state.Wetness, targetWet, dt / 5.5f );
+        } else if ( !(isSnowing && exposure > 0.25f) && state.SnowCover <= 0.02f ) {
+            // Dry off gradually once sheltered from the RainShadowmap and remaining snow has melted.
+            state.Wetness = MoveTowardWeight( state.Wetness, 0.0f, dt / 22.0f );
+        } else if ( exposure <= 0.25f && state.SnowCover > 0.02f ) {
+            // While sheltered snow continues melting cleanly indoors, prevent moisture exceeding cap and bleed slowly.
+            state.Wetness = MoveTowardWeight( state.Wetness, std::min( 0.50f, state.SnowCover * 0.65f ), dt / 18.0f );
+        }
+    };
+
+    if ( oCNPC* player = oCGame::GetPlayer() ) {
+        updateVob( player );
+    }
+    for ( const SkeletalVobInfo* svi : SkeletalMeshVobs ) {
+        if ( svi && svi->Vob ) {
+            updateVob( svi->Vob );
+        }
+    }
+
+    for ( auto it = ActorWeatherStates.begin(); it != ActorWeatherStates.end(); ) {
+        if ( (ActorWeatherUpdateSerial - it->second.LastSeenUpdate) > 60 ) {
+            it = ActorWeatherStates.erase( it );
+        } else {
+            ++it;
+        }
+    }
 }
 
 /** Returns the current precipitation weight of the rain-fx (including snow). The bigger value of ours and gothics is returned. */
@@ -9950,6 +10246,9 @@ float GothicAPI::GetRainFXWeight() {
 float GothicAPI::GetLiquidRainFXWeight() {
     if ( PrecipitationStateInitialized ) {
         return LiquidRainFXWeight;
+    }
+    if ( RendererState.RendererSettings.GetEffectiveWinterPrecipitation() ) {
+        return 0.0f;
     }
     return ComputeRainFXWeight( RendererState.RendererSettings.RainSceneWettness, false );
 }

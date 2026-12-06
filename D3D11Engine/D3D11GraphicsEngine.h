@@ -159,7 +159,7 @@ public:
     void UpdateColorSpace_SwapChain();
 
     /** Sets up texture with normalmap and fxmap for rendering */
-    bool BindTextureNRFX( zCTexture* tex, bool bindShader, bool updateMaterialInfo = true, float materialClassMarker = 0.0f );
+    bool BindTextureNRFX( zCTexture* tex, bool bindShader, bool updateMaterialInfo = true, float materialClassMarker = 0.0f, const zCVob* sourceVob = nullptr );
     bool BindUntexturedSkeletalMaterial( zCMaterial* mat, SkeletalVobInfo* vi, float materialClassMarker = 0.0f, bool bindShader = true );
     D3D11Texture* GetSolidColorTexture( uint32_t bgraColor );
 
@@ -245,9 +245,11 @@ public:
 
     /** Draws everything around the given position */
     void ShadowPass_DrawWorldMesh_Indirect( const std::vector<WorldMeshSectionInfo*>& visibleSections,
-        const Frustum* cullingFrustum = nullptr );
+        const Frustum* cullingFrustum = nullptr,
+        bool includeWater = false );
     void ShadowPass_DrawWorldMesh( const std::vector<WorldMeshSectionInfo*>& visibleSections,
-        const Frustum* cullingFrustum = nullptr );
+        const Frustum* cullingFrustum = nullptr,
+        bool includeWater = false );
 
     void XM_CALLCONV DrawWorldAroundForWorldShadow( FXMVECTOR position, float sectionRange, const RenderShadowmapsParams& params );
     void XM_CALLCONV DrawWorldAround( FXMVECTOR position,
@@ -283,7 +285,7 @@ public:
     XRESULT DrawSky() override;
 
     /** Renders the shadowmaps for the sun */
-    void XM_CALLCONV RenderShadowmaps( FXMVECTOR cameraPosition, RenderToDepthStencilBuffer* target = nullptr, bool cullFront = true, bool dontCull = false, Microsoft::WRL::ComPtr<ID3D11DepthStencilView> dsvOverwrite = nullptr, Microsoft::WRL::ComPtr<ID3D11RenderTargetView> debugRTV = nullptr );
+    void XM_CALLCONV RenderShadowmaps( FXMVECTOR cameraPosition, RenderToDepthStencilBuffer* target = nullptr, bool cullFront = true, bool dontCull = false, Microsoft::WRL::ComPtr<ID3D11DepthStencilView> dsvOverwrite = nullptr, Microsoft::WRL::ComPtr<ID3D11RenderTargetView> debugRTV = nullptr, bool includeWater = false );
 
     /** Renders the shadowmaps for a pointlight */
     void XM_CALLCONV RenderShadowCube( FXMVECTOR position,
@@ -837,6 +839,7 @@ private:
     XMFLOAT2 m_FootprintTrackOrigin = XMFLOAT2( 0.0f, 0.0f );
     bool m_FootprintTrackInitialized = false;
     bool m_FootprintTrackHasContent = false;
+    float m_FootprintTrackActiveSeconds = 0.0f;
     Microsoft::WRL::ComPtr<ID3D11BlendState> m_FootprintMaxBlendState;
     std::unordered_map<int, Microsoft::WRL::ComPtr<ID3D11BlendState>> m_DecalReactiveBlendStates;
     XMFLOAT4X4 m_PrevViewProjMatrix;

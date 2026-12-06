@@ -512,6 +512,16 @@ struct GothicRendererSettings {
         PLS_UPDATE_DYNAMIC = 2,
         _PLS_NUM_SETTINGS
     };
+    enum E_PrecipitationMode : int {
+        PRECIP_OFF = 0,
+        PRECIP_NORMAL = 1,
+        PRECIP_WINTER = 2,
+    };
+    static constexpr E_PrecipitationMode PrecipitationModeOrDefault( int value ) {
+        return (value >= PRECIP_OFF && value <= PRECIP_WINTER)
+            ? static_cast<E_PrecipitationMode>(value)
+            : PRECIP_NORMAL;
+    }
     // Wind is a binary feature. Keep an explicit int-sized enum here because
     // this settings struct is exported to external Gothic consumers.
     enum class EWindEffectsState : int {
@@ -801,6 +811,8 @@ struct GothicRendererSettings {
         NightDarkeningMax = 1.0f;
 
         EnableRain = true;
+        PrecipitationMode = PRECIP_NORMAL;
+        EnableFootsteps = true;
         EnableDynamicClouds = false;
 
         GodRayDecay = 0.97f;
@@ -1509,6 +1521,9 @@ struct GothicRendererSettings {
     float PortalCullingNearRadius;
     /** Skip outdoor sun-shadow cascades while fully enclosed indoors with no visible outdoor portal. */
     bool EnablePortalShadowSkip;
+    /** Appended at end to keep existing field offsets stable: precipitation mode (Off/Normal/Winter) & footsteps toggle. */
+    E_PrecipitationMode PrecipitationMode = PRECIP_NORMAL;
+    bool EnableFootsteps = true;
     bool GetEffectiveWaterAnimation() const {
         return AdvancedWaterAnimation;
     }
@@ -1540,11 +1555,29 @@ struct GothicRendererSettings {
         return EnableMotionBlur;
     }
 
+    E_PrecipitationMode GetEffectivePrecipitationMode() const {
+        if ( !AdvancedPerformanceOptions ) {
+            return PRECIP_NORMAL;
+        }
+        if ( !EnableRain ) {
+            return PRECIP_OFF;
+        }
+        return PrecipitationModeOrDefault( static_cast<int>(PrecipitationMode) );
+    }
+
+    bool GetEffectiveWinterPrecipitation() const {
+        return GetEffectivePrecipitationMode() == PRECIP_WINTER;
+    }
+
+    bool GetEffectiveFootsteps() const {
+        return !AdvancedPerformanceOptions || EnableFootsteps;
+    }
+
     bool GetEffectiveRain() const {
-        // The Advanced checkbox directly controls rain rendering.
+        // The Advanced selector directly controls precipitation rendering.
         // Advanced off keeps the normal/default presentation (enabled);
-        // only an active Advanced override can turn it off.
-        return !AdvancedPerformanceOptions || EnableRain;
+        // only an active Advanced override can turn it off or force Winter.
+        return GetEffectivePrecipitationMode() != PRECIP_OFF;
     }
 
     bool GetEffectiveLazyCascadeUpdate() const {

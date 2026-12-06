@@ -130,7 +130,7 @@ float3 FP_ComputePointLighting(
     float3 wsPosition, float3 vsPosition, float3 normal,
     float4 diffuseColor, float specIntensity, float specPower,
     float2 screenPos, float twoSidedBacklitMaterial, float npcMaterial,
-    float vegetationBacklitMask, float snowCover, float footprintShadow, float ssrStrength )
+    float vegetationBacklitMask, float snowCover = 0.0f, float footprintShadow = 1.0f, float ssrStrength = 0.0f, float npcWetness = 0.0f )
 {
     float2 unjitteredScreenPos = screenPos - SQ_JitterOffset * FP_ViewportSize;
     uint tileX = min( (uint)max( 0.0f, unjitteredScreenPos.x ) / FP_TILE_SIZE, FP_NumTilesX - 1u );
@@ -141,20 +141,27 @@ float3 FP_ComputePointLighting(
         / log2( FP_ClusterFarZ / FP_ClusterNearZ );
     uint slice = (uint)clamp( floor( zSliceT * (float)FP_NUM_Z_SLICES ), 0.0f, (float)( FP_NUM_Z_SLICES - 1u ) );
     uint cluster = tileIndex * FP_NUM_Z_SLICES + slice;
+    uint wordMask = FP_LightGrid[cluster].WordOccupancy;
+    if ( wordMask == 0 )
+        return float3( 0, 0, 0 );
+
     float3 totalLighting = float3( 0, 0, 0 );
     float3 maxLighting = float3( 0, 0, 0 );
 
-    // These only need to be calculated once per pixel
+    // These only need to be calculated once per pixel (and only when at least one light affects this cluster)
     float3 V = normalize( -vsPosition );
     float3 wsNormal = normalize( mul( float4( normal, 0 ), SQ_InvView ).xyz );
+    if ( npcMaterial > 0.5f )
+    {
+        PLS_ApplyNpcWetness( npcWetness, snowCover, diffuseColor.rgb, specIntensity, specPower );
+    }
     PLS_ApplyWetPointLightSurface(
         TX_RainShadowmap, SS_Comp, SQ_RainViewProj,
         wsPosition, wsNormal, diffuseColor.a, AC_SceneWettness,
         ssrStrength, snowCover, max( twoSidedBacklitMaterial, vegetationBacklitMask ), npcMaterial,
         diffuseColor.rgb, specIntensity, specPower );
     float specMod = PLS_ComputeSpecMod( diffuseColor.rgb );
-    
-    uint wordMask = FP_LightGrid[cluster].WordOccupancy;
+
     while ( wordMask != 0 )
     {
         uint word = firstbitlow( wordMask );
@@ -230,7 +237,7 @@ float3 FP_ComputeSunLighting(
     inout float3 diffuseColor, inout float specIntensity, inout float specPower,
     float shadow, float vertLighting,
     float twoSidedBacklitMaterial, float vegetationBacklitMask, float npcMaterial, float softSurfaceType,
-    out float outSnowCover, out float outFootprintShadow )
+    out float outSnowCover, out float outFootprintShadow, float npcSnowCover = 0.0f, float npcWetness = 0.0f )
 {
     float3 wsNormal = normalize( mul( float4( normal, 0.0f ), SQ_InvView ).xyz );
     float3 preSnowDiffuse = diffuseColor;
@@ -238,21 +245,31 @@ float3 FP_ComputeSunLighting(
     diffuseColor = PLS_ApplyWinterSnowCover(
         TX_RainShadowmap, SS_Comp, SQ_RainViewProj,
         wsPosition, wsNormal, preSnowDiffuse, AC_SnowAccumulation,
-        vertLighting, vegetationBacklitMask, twoSidedBacklitMaterial, npcMaterial, snowCover );
+        vertLighting, vegetationBacklitMask, twoSidedBacklitMaterial, npcMaterial, snowCover, npcSnowCover );
     float footprintShadow = 1.0f;
-    diffuseColor = PLS_ApplySurfaceFootprints(
+    float3 fpPerturbWS = float3( 0, 0, 0 );
+    diffuseColor = PLS_ApplySurfaceFootprintsWithNormal(
         TX_FootprintTrackMap, FP_SS_Linear,
         AC_FootprintTrackOriginAndSize, AC_FootprintTrackEnabled,
         wsPosition, wsNormal, diffuseColor, preSnowDiffuse,
-        snowCover, softSurfaceType, npcMaterial, footprintShadow );
+        snowCover, softSurfaceType, npcMaterial, footprintShadow, fpPerturbWS );
     outSnowCover = snowCover;
     outFootprintShadow = footprintShadow;
     specIntensity = lerp( specIntensity, 0.22f, snowCover );
     specPower = lerp( specPower, 28.0f, snowCover );
+    if ( npcMaterial > 0.5f )
+    {
+        PLS_ApplyNpcWetness( npcWetness, snowCover, diffuseColor, specIntensity, specPower );
+    }
 
+    float3 snowNormalVS = PLS_GetSnowLightingNormalVS( wsPosition, normal, SQ_View, snowCover );
+    if ( dot( fpPerturbWS, fpPerturbWS ) > 1e-8f )
+    {
+        snowNormalVS = normalize( snowNormalVS + mul( float4( fpPerturbWS, 0.0f ), SQ_View ).xyz );
+    }
     float3 V = normalize( -vsPosition );
     float3 H = normalize( SQ_LightDirectionVS + V );
-    float spec = PLS_CalcBlinnPhongLighting( normal, H );
+    float spec = PLS_CalcBlinnPhongLighting( snowNormalVS, H );
     float specMod = pow( dot( float3( 0.333f, 0.333f, 0.333f ), diffuseColor ), 2 );
 
     float4 lightColor = SQ_LightColor;
@@ -262,15 +279,15 @@ float3 FP_ComputeSunLighting(
         ? saturate( AC_MoonVisibility )
         : saturate( AC_SunVisibility );
     float3 mainLightDir = normalize( SQ_LightDirectionVS );
-    float frontDirect = saturate(dot(mainLightDir, normal));
-    float thinDirect = PLS_ComputeThinBacklitNdl(mainLightDir, normal, twoSidedBacklitMaterial * AC_EnableSSS);
-    float backTransmissionDirect = max(thinDirect - frontDirect, 0.0f) * saturate(twoSidedBacklitMaterial * AC_EnableSSS);
-    float sun = saturate((frontDirect + backTransmissionDirect) * shadow) * mainLightVisibility * lerp(1.0f, footprintShadow, 0.65f);
+    float frontDirect = PLS_ComputeSnowDirectNdl( mainLightDir, snowNormalVS, saturate( dot( mainLightDir, snowNormalVS ) ), snowCover );
+    float thinDirect = PLS_ComputeThinBacklitNdl( mainLightDir, snowNormalVS, twoSidedBacklitMaterial * AC_EnableSSS );
+    float backTransmissionDirect = max( thinDirect - frontDirect, 0.0f ) * saturate( twoSidedBacklitMaterial * AC_EnableSSS );
+    float sun = saturate( (frontDirect + backTransmissionDirect) * shadow ) * mainLightVisibility * lerp( 1.0f, footprintShadow, 0.65f );
 
     spec = pow( spec, specPower ) * specIntensity * lerp( 1.0f, footprintShadow, 0.75f );
 
-    float shadowAO = lerp( 1.0f, vertLighting, SQ_ShadowAOStrength ) * lerp( 1.0f, footprintShadow, 0.45f );
-    float worldAO = lerp( 1.0f, vertLighting, SQ_WorldAOStrength ) * lerp( 1.0f, footprintShadow, 0.45f );
+    float shadowAO = lerp( 1.0f, vertLighting, lerp( SQ_ShadowAOStrength, SQ_ShadowAOStrength * 0.72f, snowCover ) ) * lerp( 1.0f, footprintShadow, 0.45f );
+    float worldAO = lerp( 1.0f, vertLighting, lerp( SQ_WorldAOStrength, SQ_WorldAOStrength * 0.72f, snowCover ) ) * lerp( 1.0f, footprintShadow, 0.45f );
 
     float3 litPixel;
     if ( moonLightActive )

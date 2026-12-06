@@ -232,6 +232,9 @@ struct MaterialInfo {
 				NormalmapStrength == other.NormalmapStrength &&
 				DisplacementFactor == other.DisplacementFactor &&
 				WetGroundSSRStrength == other.WetGroundSSRStrength &&
+				Padding0 == other.Padding0 &&
+				Padding1 == other.Padding1 &&
+				Padding2 == other.Padding2 &&
 				Color == other.Color;
 		}
 	};
@@ -773,6 +776,12 @@ public:
     /** Advances smooth rain/snow crossfade and progressive snow accumulation for the current frame. */
     void UpdatePrecipitationState();
 
+    /** Submits async RainShadowmap exposure probes for active NPCs/monsters and updates snow/drying state. */
+    void SubmitActorExposureResults( const zCVob* const* vobs, const float* exposures, size_t count );
+    void CollectActorWeatherProbes( std::vector<const zCVob*>& outVobs, std::vector<DirectX::XMFLOAT4>& outProbes, size_t maxCount ) const;
+    void GetActorWeatherState( const zCVob* vob, float& outSnowCover, float& outWetness ) const;
+    bool HasActiveActorWeather() const;
+
     /** Returns the current precipitation weight of the rain-fx (including snow). The bigger value of ours and gothics is returned. */
     float GetRainFXWeight();
 
@@ -1171,6 +1180,20 @@ private:
     float SnowAccumulation = 0.0f;
     float SnowMeltDelayElapsed = 0.0f;
     bool SnowThawingActive = false;
+    bool PendingConsoleRainOverride = false;
+    bool ForcedWinterSkyWeather = false;
+    std::string ConsoleInputRing;
+
+    struct ActorWeatherState {
+        float GpuExposure = 1.0f;
+        bool HasGpuExposure = false;
+        float SnowCover = 0.0f;
+        float Wetness = 0.0f;
+        uint64_t LastSeenUpdate = 0;
+    };
+    std::unordered_map<const zCVob*, ActorWeatherState> ActorWeatherStates;
+    uint64_t ActorWeatherUpdateSerial = 0;
+    void UpdateActorWeatherStates( float dt );
 
     bool _canRain;
 

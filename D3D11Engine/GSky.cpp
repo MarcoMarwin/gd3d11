@@ -332,7 +332,8 @@ XRESULT GSky::RenderSky() {
     }
 
     float cloudOvercastWeight = 0.0f;
-    if ( rainEnabled && !isIndoorWorld && activeSkyController ) {
+    const bool isSnowMode = Engine::GAPI->IsSnowWeather();
+    if ( rainEnabled && !isIndoorWorld && activeSkyController && !isSnowMode ) {
         const float skyTime = activeSkyController->GetMasterTime();
         if ( PrevCloudMasterTime >= 0.0f && (PrevCloudMasterTime - skyTime) > 0.90f ) {
             ++CloudDayCounter;

@@ -494,6 +494,7 @@ XRESULT D3D11ShaderManager::Init() {
     if ( !FeatureLevel10Compatibility ) {
 
         Shaders.push_back( ShaderInfo::make<CShaderID::CS_AdvanceRain>( "CS_AdvanceRain.hlsl" ));
+        Shaders.push_back( ShaderInfo::make<CShaderID::CS_ActorRainExposure>( "CS_ActorRainExposure.hlsl" ));
 
         Shaders.push_back( ShaderInfo::make<CShaderID::CS_LightCulling>( "CS_LightCulling.hlsl" )
         .with_macros( {

@@ -319,18 +319,9 @@ namespace
         return false;
     }
 
-    // Wheat / grain crops (farm fields): backlit by SSS, shears in wind, protected from culling.
+    // Wheat fields: backlit by SSS, shears in wind, protected from Grass Details culling.
     bool IsKorn( const std::string& stem ) {
-        static constexpr const char* kornMarkers[] = {
-            "NW_KORN",
-            "NW_NATURE_PLANT_03"
-        };
-        for ( const char* marker : kornMarkers ) {
-            if ( stem.rfind( marker, 0 ) == 0 ) {
-                return true;
-            }
-        }
-        return false;
+        return stem.rfind( "NW_KORN", 0 ) == 0;
     }
 
     // Visual-level feature evaluators:
@@ -428,6 +419,7 @@ namespace
         float daylightFactor = 1.0f;
         float overcastFactor = 0.0f;
         float liquidRainFactor = 0.0f;
+        float snowFactor = 0.0f;
         float twilightFactor = 0.0f;
         if ( Engine::GAPI ) {
             if ( GSky* sky = Engine::GAPI->GetSky() ) {
@@ -438,20 +430,25 @@ namespace
                 twilightFactor = 4.0f * daylightFactor * (1.0f - daylightFactor);
                 overcastFactor = std::clamp( atmosphere.AC_RainFXWeight, 0.0f, 1.0f );
                 liquidRainFactor = std::clamp( atmosphere.AC_Pad12, 0.0f, overcastFactor );
+                snowFactor = std::clamp( std::max( atmosphere.AC_Pad6, atmosphere.AC_Pad13 ), 0.0f, 1.0f );
             }
         }
 
-        // Tint the static replacement with the current overcast atmosphere without
-        // letting the pixel shader reconstruct a second fake twilight pass.
-        const XMFLOAT3 clearDayTint( 0.84f, 0.86f, 0.90f );
-        const XMFLOAT3 sunsetTint( 0.95f, 0.66f, 0.42f );
-        const XMFLOAT3 rainyDayTint( 0.50f, 0.54f, 0.60f );
-        const XMFLOAT3 nightTint( 0.20f, 0.26f, 0.40f );
+        // Tint window glass with the current time-of-day, overcast, and winter snow conditions.
+        const XMFLOAT3 clearDayTint( 0.86f, 0.89f, 0.92f );
+        const XMFLOAT3 sunsetTint( 0.98f, 0.68f, 0.44f );
+        const XMFLOAT3 rainyDayTint( 0.54f, 0.58f, 0.65f );
+        const XMFLOAT3 snowDayTint( 0.78f, 0.84f, 0.92f );
+        const XMFLOAT3 nightTint( 0.24f, 0.30f, 0.44f );
+        XMFLOAT3 weatherTint(
+            std::lerp( rainyDayTint.x, snowDayTint.x, snowFactor ),
+            std::lerp( rainyDayTint.y, snowDayTint.y, snowFactor ),
+            std::lerp( rainyDayTint.z, snowDayTint.z, snowFactor ) );
         XMFLOAT3 dayTint(
-            std::lerp( clearDayTint.x, rainyDayTint.x, overcastFactor ),
-            std::lerp( clearDayTint.y, rainyDayTint.y, overcastFactor ),
-            std::lerp( clearDayTint.z, rainyDayTint.z, overcastFactor ) );
-        const float warmGlow = twilightFactor * (1.0f - overcastFactor * 0.78f);
+            std::lerp( clearDayTint.x, weatherTint.x, std::max( overcastFactor, snowFactor * 0.75f ) ),
+            std::lerp( clearDayTint.y, weatherTint.y, std::max( overcastFactor, snowFactor * 0.75f ) ),
+            std::lerp( clearDayTint.z, weatherTint.z, std::max( overcastFactor, snowFactor * 0.75f ) ) );
+        const float warmGlow = twilightFactor * (1.0f - overcastFactor * 0.72f);
         dayTint = XMFLOAT3(
             std::lerp( dayTint.x, sunsetTint.x, warmGlow ),
             std::lerp( dayTint.y, sunsetTint.y, warmGlow ),
@@ -3695,7 +3692,7 @@ XRESULT D3D11GraphicsEngine::DrawVertexBufferFF( D3D11VertexBuffer* vb,
 }
 
 /** Sets up texture with normalmap and fxmap for rendering */
-bool D3D11GraphicsEngine::BindTextureNRFX( zCTexture* tex, bool bindShader, bool updateMaterialInfo, float materialClassMarker ) {
+bool D3D11GraphicsEngine::BindTextureNRFX( zCTexture* tex, bool bindShader, bool updateMaterialInfo, float materialClassMarker, const zCVob* sourceVob ) {
     if ( !tex || tex->CacheIn( 0.6f ) != zRES_CACHED_IN ) {
         return false;
     }
@@ -3734,6 +3731,13 @@ bool D3D11GraphicsEngine::BindTextureNRFX( zCTexture* tex, bool bindShader, bool
         auto materialBuffer = GetEffectiveMaterialBuffer( info, surface );
         if ( materialClassMarker != 0.0f ) {
             materialBuffer.Color.w = materialClassMarker;
+        }
+        if ( sourceVob && materialClassMarker < -1.10f && materialClassMarker > -1.45f ) {
+            float actorSnow = 0.0f;
+            float actorWet = 0.0f;
+            Engine::GAPI->GetActorWeatherState( sourceVob, actorSnow, actorWet );
+            materialBuffer.WetGroundSSRStrength = actorSnow;
+            materialBuffer.Padding2 = actorWet;
         }
         BindPerObjectMaterialCB( 2, &materialBuffer, sizeof( materialBuffer ) );
     }
@@ -3811,7 +3815,15 @@ bool D3D11GraphicsEngine::BindUntexturedSkeletalMaterial( zCMaterial* mat, Skele
     materialBuffer.NormalmapStrength = 0.0f;
     materialBuffer.DisplacementFactor = 0.0f;
     materialBuffer.WetGroundSSRStrength = 0.0f;
+    materialBuffer.Padding2 = 0.0f;
     materialBuffer.Color = float4( 1.0f, 1.0f, 1.0f, materialClassMarker );
+    if ( vi && vi->Vob && materialClassMarker < -1.10f && materialClassMarker > -1.45f ) {
+        float actorSnow = 0.0f;
+        float actorWet = 0.0f;
+        Engine::GAPI->GetActorWeatherState( vi->Vob, actorSnow, actorWet );
+        materialBuffer.WetGroundSSRStrength = actorSnow;
+        materialBuffer.Padding2 = actorWet;
+    }
 
     if ( GetActivePS() ) {
         BindPerObjectMaterialCB( 2, &materialBuffer, sizeof( materialBuffer ) );
@@ -4016,11 +4028,11 @@ XRESULT D3D11GraphicsEngine::DrawSkeletalMesh( SkeletalVobInfo* vi,
             if ( ActivePS && !isUntextured ) {
                 const float materialClassMarker = (vi && vi->Vob)
                     ? (vi->Vob->GetVobType() == zVOB_TYPE_NSC
-                        ? -1.0f : WATER_VOB_MATERIAL_CLASS_MARKER)
+                        ? -1.25f : WATER_VOB_MATERIAL_CLASS_MARKER)
                     : 0.0f;
-                if ( !BindTextureNRFX( tex, (RenderingStage != DES_GHOST), true, materialClassMarker ) ) { continue; }
+                if ( !BindTextureNRFX( tex, (RenderingStage != DES_GHOST), true, materialClassMarker, vi ? vi->Vob : nullptr ) ) { continue; }
             } else if ( ActivePS && isUntextured ) {
-                const float marker = (vi && vi->Vob) ? (vi->Vob->GetVobType() == zVOB_TYPE_NSC ? -1.0f : WATER_VOB_MATERIAL_CLASS_MARKER) : 0.0f;
+                const float marker = (vi && vi->Vob) ? (vi->Vob->GetVobType() == zVOB_TYPE_NSC ? -1.25f : WATER_VOB_MATERIAL_CLASS_MARKER) : 0.0f;
                 if ( !BindUntexturedSkeletalMaterial( mat, vi, marker, (RenderingStage != DES_GHOST) ) ) {
                     continue;
                 }
@@ -4477,6 +4489,7 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
     const bool isMainPass = RenderingStage == DES_MAIN;
     zCTexture* lastTex = nullptr;
     float lastMaterialClassMarker = 999.0f;
+    const SkeletalVobInfo* lastVobInfo = nullptr;
     auto bindTextureForPass = [&]( zCTexture* tex, float materialClassMarker, zCMaterial* mat = nullptr, SkeletalVobInfo* vobInfo = nullptr ) {
         const bool isUntextured = IsUntexturedOrDefaultTexture( tex );
         if ( isUntextured ) {
@@ -4491,12 +4504,15 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
             } else {
                 lastTex = nullptr;
                 lastMaterialClassMarker = materialClassMarker;
+                lastVobInfo = vobInfo;
                 return BindUntexturedSkeletalMaterial( mat, vobInfo, materialClassMarker, isMainPass );
             }
         }
-        if (tex == lastTex && materialClassMarker == lastMaterialClassMarker)
+        const bool trackPerActor = (materialClassMarker < -1.10f && materialClassMarker > -1.45f);
+        if (tex == lastTex && materialClassMarker == lastMaterialClassMarker && (!trackPerActor || vobInfo == lastVobInfo))
             return true;
         lastMaterialClassMarker = materialClassMarker;
+        lastVobInfo = vobInfo;
 
         if ( isZPrepass ) {
             if ( !tex || tex->CacheIn( 0.6f ) != zRES_CACHED_IN ) {
@@ -4524,7 +4540,7 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
             return true;
         } else {
             lastTex = tex;
-            return BindTextureNRFX( tex, isMainPass, true, materialClassMarker );
+            return BindTextureNRFX( tex, isMainPass, true, materialClassMarker, vobInfo ? vobInfo->Vob : nullptr );
         }
     };
 
@@ -4546,7 +4562,7 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
                 continue;
 
             const float materialClassMarker = vi->Vob->GetVobType() == zVOB_TYPE_NSC
-                ? -1.0f : WATER_VOB_MATERIAL_CLASS_MARKER;
+                ? -1.25f : WATER_VOB_MATERIAL_CLASS_MARKER;
             float4 modelColor;
             if ( enableShadows ) {
                 // Let shadows do the work
@@ -4791,6 +4807,10 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
             auto vi = data.VobInfo;
             const float materialClassMarker = (vi && vi->Vob)
                 ? (vi->Vob->GetVobType() == zVOB_TYPE_NSC
+                    ? -1.25f : WATER_VOB_MATERIAL_CLASS_MARKER)
+                : 0.0f;
+            const float attachmentBatchMarker = (vi && vi->Vob)
+                ? (vi->Vob->GetVobType() == zVOB_TYPE_NSC
                     ? -1.0f : WATER_VOB_MATERIAL_CLASS_MARKER)
                 : 0.0f;
             auto model = data.Model;
@@ -4919,7 +4939,7 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
                             for ( auto const& itm : mvi->Meshes ) {
                                 zCTexture* texture;
                                 if ( itm.first && (texture = itm.first->GetAniTexture()) != nullptr ) {
-                                    if ( !bindTextureForPass( texture, materialClassMarker ) )
+                                    if ( !bindTextureForPass( texture, materialClassMarker, itm.first, vi ) )
                                         continue;
                                 }
                                 for ( unsigned int m = 0; m < itm.second.size(); m++ ) {
@@ -4980,7 +5000,7 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
                             meshSortKey.withMesh( itm.second[m]->meshId );
 
                             instancedDrawItems.emplace_back( meshSortKey.sortKey, itm.second[m], texture, itm.first,
-                                materialClassMarker, instData,
+                                attachmentBatchMarker, instData,
                                 (texture && texture->HasAlphaChannel()) || (itm.first && itm.first->HasAlphaTest())
                             );
                         }
@@ -9397,7 +9417,8 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
 
 void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh_Indirect(
     const std::vector<WorldMeshSectionInfo*>& visibleSections,
-    const Frustum* cullingFrustum )
+    const Frustum* cullingFrustum,
+    bool includeWater )
 {
     TracyD3D11ZoneCGX( "ShadowPass_DrawWorldMesh_Indirect" );
     auto _scopeShadowPassIndirect = RecordGraphicsEvent( GE_NAME( "ShadowPass_DrawWorldMesh_Indirect" ) );
@@ -9438,25 +9459,36 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh_Indirect(
         uint32_t IndexCount;
     };
     static thread_local std::vector<D3D11_DRAW_INDEXED_INSTANCED_INDIRECT_ARGS> opaqueDrawArgs;
+    static thread_local std::vector<D3D11_DRAW_INDEXED_INSTANCED_INDIRECT_ARGS> waterDrawArgs;
     static thread_local std::vector<ShadowAlphaRange> alphaMeshes;
     static thread_local std::vector<MeshDrawRange> shadowClusterRanges;
     opaqueDrawArgs.clear();
+    waterDrawArgs.clear();
     alphaMeshes.clear();
     shadowClusterRanges.clear();
     if ( opaqueDrawArgs.capacity() == 0 ) {
         opaqueDrawArgs.reserve( 4096 );
+        waterDrawArgs.reserve( 256 );
         alphaMeshes.reserve( 512 );
     }
 
     {
         TracyD3D11ZoneCGX( "ShadowPass_DrawWorldMesh_Indirect::Classify" );
         auto _scopeClassify = RecordGraphicsEvent( GE_NAME( "ShadowPass_DrawWorldMesh_Indirect::Classify" ) );
-        auto appendCaster = [&]( WorldMeshInfo* mesh, zCTexture* tex, bool alphaTest,
+        auto appendCaster = [&]( WorldMeshInfo* mesh, zCTexture* tex, bool alphaTest, bool isWaterCaster,
             uint32_t indexOffset, uint32_t indexCount ) {
             if ( !mesh || indexCount == 0 )
                 return;
 
-            if ( alphaTest ) {
+            if ( isWaterCaster ) {
+                D3D11_DRAW_INDEXED_INSTANCED_INDIRECT_ARGS args;
+                args.IndexCountPerInstance = indexCount;
+                args.InstanceCount = 1;
+                args.StartIndexLocation = mesh->BaseIndexLocation + indexOffset;
+                args.BaseVertexLocation = 0;
+                args.StartInstanceLocation = 0;
+                waterDrawArgs.push_back( args );
+            } else if ( alphaTest ) {
                 alphaMeshes.push_back( ShadowAlphaRange{ tex, mesh, indexOffset, indexCount } );
             } else {
                 D3D11_DRAW_INDEXED_INSTANCED_INDIRECT_ARGS args;
@@ -9472,21 +9504,27 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh_Indirect(
 
         auto classifyEntry = [&]( const MeshKey& meshKey, WorldMeshInfo* mesh,
             uint32_t indexOffset, uint32_t indexCount ) {
-            if ( !meshKey.Info || meshKey.Info->MaterialType != MaterialInfo::MT_None )
+            if ( !meshKey.Info )
+                return;
+            const bool isWaterCaster = includeWater
+                && (meshKey.Info->MaterialType == MaterialInfo::MT_Water || meshKey.Info->MaterialType == MaterialInfo::MT_Ocean);
+            if ( meshKey.Info->MaterialType != MaterialInfo::MT_None && !isWaterCaster )
                 return;
             zCMaterial* material = meshKey.Material;
             if ( !material )
                 return;
-            const int alphaFunc = material->GetAlphaFunc();
-            if ( (alphaFunc > zMAT_ALPHA_FUNC_NONE && alphaFunc != zMAT_ALPHA_FUNC_TEST)
-                || (alphaFunc == zMAT_ALPHA_FUNC_NONE && zColor( material->GetColor() ).bgra.alpha < 255) )
-                return;
+            if ( !isWaterCaster ) {
+                const int alphaFunc = material->GetAlphaFunc();
+                if ( (alphaFunc > zMAT_ALPHA_FUNC_NONE && alphaFunc != zMAT_ALPHA_FUNC_TEST)
+                    || (alphaFunc == zMAT_ALPHA_FUNC_NONE && zColor( material->GetColor() ).bgra.alpha < 255) )
+                    return;
+            }
 
             zCTexture* tex = material->GetTexture();
-            const bool alphaTest = tex && tex->HasAlphaChannel() && alphaRef > 0.0f;
+            const bool alphaTest = !isWaterCaster && tex && tex->HasAlphaChannel() && alphaRef > 0.0f;
             if ( alphaTest && tex->CacheIn( 0.6f ) != zRES_CACHED_IN )
                 return;
-            appendCaster( mesh, tex, alphaTest, indexOffset, indexCount );
+            appendCaster( mesh, tex, alphaTest, isWaterCaster, indexOffset, indexCount );
         };
 
         if ( cullingFrustum
@@ -9501,9 +9539,14 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh_Indirect(
                     if ( cullingFrustum && !Engine::GAPI->IsWorldMeshVisibleInFrustum( mesh, *cullingFrustum ) )
                         continue;
 
+                    const bool isWaterCaster = includeWater && meshPair.first.Info
+                        && (meshPair.first.Info->MaterialType == MaterialInfo::MT_Water || meshPair.first.Info->MaterialType == MaterialInfo::MT_Ocean);
                     zCTexture* tex = meshPair.first.Material ? meshPair.first.Material->GetTexture() : nullptr;
-                    const bool alphaTest = tex && tex->HasAlphaChannel() && alphaRef > 0.0f;
-                    classifyEntry( meshPair.first, mesh, 0u, GetShadowAwareIndexCount( mesh, alphaTest ) );
+                    const bool alphaTest = !isWaterCaster && tex && tex->HasAlphaChannel() && alphaRef > 0.0f;
+                    const uint32_t idxCount = isWaterCaster
+                        ? static_cast<uint32_t>( mesh ? mesh->Indices.size() : 0 )
+                        : GetShadowAwareIndexCount( mesh, alphaTest );
+                    classifyEntry( meshPair.first, mesh, 0u, idxCount );
                 }
             }
         }
@@ -9511,7 +9554,7 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh_Indirect(
 
     MeshInfo* wrappedWorldMesh = Engine::GAPI->GetWrappedWorldMesh();
 
-    if ( opaqueDrawArgs.empty() && alphaMeshes.empty() ) {
+    if ( opaqueDrawArgs.empty() && alphaMeshes.empty() && waterDrawArgs.empty() ) {
         UnbindWindowCutouts();
         return;
     }
@@ -9619,12 +9662,25 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh_Indirect(
                 entry.Mesh->BaseIndexLocation + entry.IndexOffset );
         }
     }
+    if ( !waterDrawArgs.empty() && wrappedWorldMesh && wrappedWorldMesh->MeshVertexBuffer && wrappedWorldMesh->MeshIndexBuffer ) {
+        UINT offset = 0;
+        UINT uStride = sizeof( ExVertexStruct );
+        Context->IASetVertexBuffers( 0, 1, wrappedWorldMesh->MeshVertexBuffer->GetVertexBuffer().GetAddressOf(), &uStride, &offset );
+        Context->IASetIndexBuffer( wrappedWorldMesh->MeshIndexBuffer->GetVertexBuffer().Get(), DXGI_FORMAT_R32_UINT, 0 );
+        if ( !linearDepth ) {
+            D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
+        }
+        for ( const auto& wargs : waterDrawArgs ) {
+            DrawVertexBufferIndexedUINT( nullptr, nullptr, wargs.IndexCountPerInstance, wargs.StartIndexLocation );
+        }
+    }
     UnbindWindowCutouts();
 }
 
 void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh(
     const std::vector<WorldMeshSectionInfo*>& visibleSections,
-    const Frustum* cullingFrustum )
+    const Frustum* cullingFrustum,
+    bool includeWater )
 {
     TracyD3D11ZoneCGX( "ShadowPass_DrawWorldMesh" );
     auto _scopeShadowPass = RecordGraphicsEvent( GE_NAME( "ShadowPass_DrawWorldMesh" ) );
@@ -9637,17 +9693,21 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh(
         : 0;
 
     static thread_local std::vector<WorldMeshInfo*> opaqueMeshes;
+    static thread_local std::vector<WorldMeshInfo*> waterMeshes;
     static thread_local std::vector<std::pair<zCTexture*, MeshInfo*>> alphaMeshes;
     opaqueMeshes.clear();
+    waterMeshes.clear();
     alphaMeshes.clear();
 
     {
         ZoneScopedN( "ShadowPass_DrawWorldMesh::Classify" );
         auto _scopeClassify = RecordGraphicsEvent( GE_NAME( "ShadowPass_DrawWorldMesh::Classify" ) );
-        auto appendCaster = [&]( WorldMeshInfo* mesh, zCTexture* tex, bool alphaTest ) {
+        auto appendCaster = [&]( WorldMeshInfo* mesh, zCTexture* tex, bool alphaTest, bool isWaterCaster ) {
             if ( !mesh )
                 return;
-            if ( alphaTest )
+            if ( isWaterCaster )
+                waterMeshes.push_back( mesh );
+            else if ( alphaTest )
                 alphaMeshes.emplace_back( tex, mesh );
             else
                 opaqueMeshes.push_back( mesh );
@@ -9655,8 +9715,11 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh(
 
         for ( const WorldMeshSectionInfo* section : visibleSections ) {
             for ( const auto& meshPair : section->WorldMeshes ) {
-                // Skip non-standard materials (water, portals, etc.)
-                if ( !meshPair.first.Info || meshPair.first.Info->MaterialType != MaterialInfo::MT_None )
+                if ( !meshPair.first.Info )
+                    continue;
+                const bool isWaterCaster = includeWater
+                    && (meshPair.first.Info->MaterialType == MaterialInfo::MT_Water || meshPair.first.Info->MaterialType == MaterialInfo::MT_Ocean);
+                if ( meshPair.first.Info->MaterialType != MaterialInfo::MT_None && !isWaterCaster )
                     continue;
 
                 if ( cullingFrustum && !Engine::GAPI->IsWorldMeshVisibleInFrustum( meshPair.second, *cullingFrustum ) )
@@ -9665,21 +9728,23 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh(
                 zCMaterial* material = meshPair.first.Material;
                 if ( !material )
                     continue;
-                const int alphaFunc = material->GetAlphaFunc();
-                if ( (alphaFunc > zMAT_ALPHA_FUNC_NONE && alphaFunc != zMAT_ALPHA_FUNC_TEST)
-                    || (alphaFunc == zMAT_ALPHA_FUNC_NONE && zColor( material->GetColor() ).bgra.alpha < 255) )
-                    continue;
+                if ( !isWaterCaster ) {
+                    const int alphaFunc = material->GetAlphaFunc();
+                    if ( (alphaFunc > zMAT_ALPHA_FUNC_NONE && alphaFunc != zMAT_ALPHA_FUNC_TEST)
+                        || (alphaFunc == zMAT_ALPHA_FUNC_NONE && zColor( material->GetColor() ).bgra.alpha < 255) )
+                        continue;
+                }
 
                 zCTexture* tex = material->GetTexture();
-                const bool alphaTest = tex && tex->HasAlphaChannel() && alphaRef > 0.0f;
+                const bool alphaTest = !isWaterCaster && tex && tex->HasAlphaChannel() && alphaRef > 0.0f;
                 if ( alphaTest && tex->CacheIn( 0.6f ) != zRES_CACHED_IN )
                     continue;
-                appendCaster( meshPair.second, tex, alphaTest );
+                appendCaster( meshPair.second, tex, alphaTest, isWaterCaster );
             }
         }
     }
 
-    if (opaqueMeshes.empty() && alphaMeshes.empty() ) {
+    if ( opaqueMeshes.empty() && alphaMeshes.empty() && waterMeshes.empty() ) {
         UnbindWindowCutouts();
         return;
     }
@@ -9744,6 +9809,17 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh(
             }
             DrawVertexBufferIndexed( nullptr, nullptr,
                 GetShadowAwareIndexCount( mesh, true ),
+                mesh->BaseIndexLocation );
+        }
+    }
+    if ( !waterMeshes.empty() ) {
+        if ( !linearDepth ) {
+            D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
+        }
+        Context->IASetIndexBuffer( wrappedWorldMesh->MeshIndexBuffer->GetVertexBuffer().Get(), DXGI_FORMAT_R32_UINT, 0 );
+        for ( auto mesh : waterMeshes ) {
+            DrawVertexBufferIndexedUINT( nullptr, nullptr,
+                static_cast<unsigned int>( mesh->Indices.size() ),
                 mesh->BaseIndexLocation );
         }
     }
@@ -9860,12 +9936,12 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
                 && wrappedWorldMesh->MeshIndexBuffer
                 && wrappedWorldMesh->MeshShadowIndexBuffer
                 ) {
-                ShadowPass_DrawWorldMesh_Indirect( visibleSections, worldMeshShadowFrustum );
+                ShadowPass_DrawWorldMesh_Indirect( visibleSections, worldMeshShadowFrustum, params.IncludeWater );
             } else {
-                ShadowPass_DrawWorldMesh( visibleSections, worldMeshShadowFrustum );
+                ShadowPass_DrawWorldMesh( visibleSections, worldMeshShadowFrustum, params.IncludeWater );
             }
         } else {
-            ShadowPass_DrawWorldMesh( visibleSections, worldMeshShadowFrustum );
+            ShadowPass_DrawWorldMesh( visibleSections, worldMeshShadowFrustum, params.IncludeWater );
         }
     }
 
@@ -12525,7 +12601,8 @@ bool D3D11GraphicsEngine::AreRainPuddlesActive() const {
 
     const auto& rendererState = Engine::GAPI->GetRendererState();
     const float puddleAccum = Engine::GAPI->GetPuddleAccumulation();
-    return ( puddleAccum > 0.18f )
+    const float puddleThreshold = (Engine::GAPI->GetSnowAccumulation() > 0.04f) ? 0.06f : 0.18f;
+    return ( puddleAccum > puddleThreshold )
         && rendererState.RendererSettings.GetEffectiveRain()
         && rendererState.RendererSettings.GetEffectiveRainPuddles();
 }
@@ -12734,7 +12811,8 @@ void XM_CALLCONV D3D11GraphicsEngine::RenderShadowmaps( FXMVECTOR cameraPosition
     RenderToDepthStencilBuffer* target,
     bool cullFront, bool dontCull,
     Microsoft::WRL::ComPtr<ID3D11DepthStencilView> dsvOverwrite,
-    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> debugRTV ) {
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> debugRTV,
+    bool includeWater ) {
 
     if ( Engine::IsShuttingDown() || !Engine::GAPI || !ShadowMaps ) {
         return;
@@ -12750,6 +12828,7 @@ void XM_CALLCONV D3D11GraphicsEngine::RenderShadowmaps( FXMVECTOR cameraPosition
     renderParams.CascadeIndex = -1;
     renderParams.CascadeSplits = std::vector<float>();
     renderParams.CascadeCameraReplacements = nullptr;
+    renderParams.IncludeWater = includeWater;
 
     ShadowMaps->RenderShadowmaps( renderParams );
 }
@@ -14546,6 +14625,12 @@ void D3D11GraphicsEngine::UpdateFootprintTrackMap() {
 
     bool resetTrackMap = false;
     std::vector<FootprintStamp> pendingStamps = Engine::GAPI->ConsumePendingFootprints( resetTrackMap );
+    const bool footstepsEnabled = Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveFootsteps();
+    if ( !footstepsEnabled ) {
+        resetTrackMap = m_FootprintTrackHasContent || m_FootprintTrackActiveSeconds > 0.0f;
+        pendingStamps.clear();
+        m_FootprintTrackActiveSeconds = 0.0f;
+    }
     const XMFLOAT3 camPos = Engine::GAPI->GetCameraPosition();
     const float targetOriginX = std::floor( (camPos.x - kTrackWorldSize * 0.5f) / kTexelWorldSize ) * kTexelWorldSize;
     const float targetOriginZ = std::floor( (camPos.z - kTrackWorldSize * 0.5f) / kTexelWorldSize ) * kTexelWorldSize;
@@ -14558,11 +14643,12 @@ void D3D11GraphicsEngine::UpdateFootprintTrackMap() {
             }
         }
         m_FootprintTrackHasContent = false;
+        m_FootprintTrackActiveSeconds = 0.0f;
         m_FootprintTrackOrigin = XMFLOAT2( targetOriginX, targetOriginZ );
     }
 
-    // Defer GPU resource creation & passes until a footprint is actually stamped or content exists.
-    if ( pendingStamps.empty() && !m_FootprintTrackHasContent ) {
+    // Defer GPU resource creation & passes until footsteps are enabled and a footprint is active.
+    if ( !footstepsEnabled || (pendingStamps.empty() && !m_FootprintTrackHasContent) ) {
         m_FootprintTrackOrigin = XMFLOAT2( targetOriginX, targetOriginZ );
         return;
     }
@@ -14646,42 +14732,57 @@ void D3D11GraphicsEngine::UpdateFootprintTrackMap() {
     const float fadeHalfLife = snowFall > 0.02f
         ? std::lerp( 90.0f, 28.0f, snowFall )
         : 180.0f;
+    const float maxTrackIdleLifetime = fadeHalfLife * 5.2f;
+    if ( !pendingStamps.empty() ) {
+        m_FootprintTrackActiveSeconds = maxTrackIdleLifetime;
+    } else if ( dt > 0.0f ) {
+        m_FootprintTrackActiveSeconds = std::clamp( m_FootprintTrackActiveSeconds - dt, 0.0f, maxTrackIdleLifetime );
+    }
+    const bool expiredIdle = (m_FootprintTrackActiveSeconds <= 0.0f) && pendingStamps.empty();
     const float fadeFactor = dt > 0.0f ? std::exp( -dt / fadeHalfLife ) : 1.0f;
 
-    if ( m_FootprintTrackHasContent && (largeTeleport || std::abs( shiftX ) >= kTexelWorldSize || std::abs( shiftZ ) >= kTexelWorldSize || fadeFactor < 0.9999f) ) {
-        const int nextIndex = 1 - m_FootprintTrackIndex;
-        ID3D11RenderTargetView* targetRTV = m_FootprintTrackMaps[nextIndex]->GetRenderTargetView().Get();
-        ID3D11ShaderResourceView* prevSRV = m_FootprintTrackMaps[m_FootprintTrackIndex]->GetShaderResView().Get();
-
-        Context->OMSetRenderTargets( 1, &targetRTV, nullptr );
-        Context->OMSetBlendState( nullptr, nullptr, 0xffffffff );
-        D3D11PipelineStateCache::SetPrimitiveTopology( Context.Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
-
-        vsScroll->Apply();
-        psScroll->Apply();
-
-        struct FootprintScrollCB {
-            XMFLOAT2 ScrollOffsetUV;
-            float FadeFactor;
-            float ClearAll;
-        } scrollCB = {
-            XMFLOAT2( shiftX / kTrackWorldSize, shiftZ / kTrackWorldSize ),
-            fadeFactor,
-            largeTeleport ? 1.0f : 0.0f
-        };
-        auto scrollBuf = psScroll->GetBuffer( "FootprintScrollCB" );
-        if ( scrollBuf.GetRawBuffer() ) {
-            scrollBuf.Update( &scrollCB ).Bind();
-        }
-
-        Context->PSSetShaderResources( 0, 1, &prevSRV );
-        Context->Draw( 3, 0 );
-
-        ID3D11ShaderResourceView* nullSRV = nullptr;
-        Context->PSSetShaderResources( 0, 1, &nullSRV );
-        m_FootprintTrackIndex = nextIndex;
-        if ( largeTeleport ) {
+    if ( m_FootprintTrackHasContent && (expiredIdle || largeTeleport || std::abs( shiftX ) >= kTexelWorldSize || std::abs( shiftZ ) >= kTexelWorldSize || fadeFactor < 0.9999f) ) {
+        if ( expiredIdle || largeTeleport ) {
+            constexpr float clearZero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+            for ( int i = 0; i < 2; ++i ) {
+                if ( m_FootprintTrackMaps[i] && m_FootprintTrackMaps[i]->GetRenderTargetView() ) {
+                    Context->ClearRenderTargetView( m_FootprintTrackMaps[i]->GetRenderTargetView().Get(), clearZero );
+                }
+            }
             m_FootprintTrackHasContent = false;
+            m_FootprintTrackActiveSeconds = 0.0f;
+        } else {
+            const int nextIndex = 1 - m_FootprintTrackIndex;
+            ID3D11RenderTargetView* targetRTV = m_FootprintTrackMaps[nextIndex]->GetRenderTargetView().Get();
+            ID3D11ShaderResourceView* prevSRV = m_FootprintTrackMaps[m_FootprintTrackIndex]->GetShaderResView().Get();
+
+            Context->OMSetRenderTargets( 1, &targetRTV, nullptr );
+            Context->OMSetBlendState( nullptr, nullptr, 0xffffffff );
+            D3D11PipelineStateCache::SetPrimitiveTopology( Context.Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+
+            vsScroll->Apply();
+            psScroll->Apply();
+
+            struct FootprintScrollCB {
+                XMFLOAT2 ScrollOffsetUV;
+                float FadeFactor;
+                float ClearAll;
+            } scrollCB = {
+                XMFLOAT2( shiftX / kTrackWorldSize, shiftZ / kTrackWorldSize ),
+                fadeFactor,
+                0.0f
+            };
+            auto scrollBuf = psScroll->GetBuffer( "FootprintScrollCB" );
+            if ( scrollBuf.GetRawBuffer() ) {
+                scrollBuf.Update( &scrollCB ).Bind();
+            }
+
+            Context->PSSetShaderResources( 0, 1, &prevSRV );
+            Context->Draw( 3, 0 );
+
+            ID3D11ShaderResourceView* nullSRV = nullptr;
+            Context->PSSetShaderResources( 0, 1, &nullSRV );
+            m_FootprintTrackIndex = nextIndex;
         }
     }
     m_FootprintTrackOrigin = XMFLOAT2( targetOriginX, targetOriginZ );
@@ -14710,7 +14811,7 @@ void D3D11GraphicsEngine::UpdateFootprintTrackMap() {
 
             for ( UINT i = 0; i < batchCount; ++i ) {
                 const auto& st = pendingStamps[offset + i];
-                const int profileInt = std::clamp( static_cast<int>(std::lround( st.ProfileType )), 0, 3 );
+                const int profileInt = std::clamp( static_cast<int>(std::lround( st.ProfileType )), 0, 4 );
                 const float packedFlags = ((st.IsRightFoot > 0.5f) ? 1.0f : 0.0f) + static_cast<float>(profileInt * 2);
                 stampsCB.StampsPosHeading[i] = XMFLOAT4( st.Position.x, st.Position.y, st.Position.z, st.HeadingRadians );
                 stampsCB.StampsParams[i] = XMFLOAT4( st.Scale, st.Strength, packedFlags, st.SurfaceY * 0.01f );
@@ -14733,4 +14834,15 @@ void D3D11GraphicsEngine::UpdateFootprintTrackMap() {
     }
     SetDefaultStates();
     UpdateRenderStates();
+
+    // Keep AtmosphereCB footprint track params synchronized before deferred/forward lighting
+    // passes read TX_FootprintTrackMap (DrawSky/RenderSky may run later in the frame).
+    if ( GSky* sky = Engine::GAPI->GetSky() ) {
+        float3 originAndSize( 0.0f, 0.0f, 1.0f );
+        float trackEnabled = 0.0f;
+        GetFootprintTrackParams( originAndSize, trackEnabled );
+        auto& acb = sky->GetAtmosphereCB();
+        acb.AC_Pad7 = XMFLOAT3( originAndSize.x, originAndSize.y, originAndSize.z );
+        acb.AC_Pad8 = trackEnabled;
+    }
 }

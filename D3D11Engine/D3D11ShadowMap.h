@@ -74,6 +74,7 @@ struct RenderShadowmapsParams {
     D3D11_VIEWPORT ViewportOverride = {};
     bool UseViewportOverride = false;
     bool SkipClear = false;
+    bool IncludeWater = false;
 };
 
 class D3D11ShadowMap {

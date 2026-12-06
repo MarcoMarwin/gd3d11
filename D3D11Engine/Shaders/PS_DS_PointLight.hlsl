@@ -104,17 +104,23 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	// Get screen UV
 	float2 uv = Input.vPosition.xy / PL_ViewportSize;
 	
-	// Look up the diffuse color
-	float4 diffuse = TX_Diffuse.Sample(SS_Linear, uv);
-	
-	// Get the second GBuffer
-	float2 gb2 = TX_Nrm.Sample(SS_Linear, uv).xy;
-	
-	// Decode the view-space normal from octahedral R16G16_SNORM
+	// Reject sky and out-of-range pixels before reading G-buffer or sampling snow/footprints.
+	float expDepth = TX_Depth.SampleLevel(SS_Linear, uv, 0).r;
+	if (!(expDepth > 0.0f))
+		return float4(0, 0, 0, 0);
+	float3 vsPosition = VSPositionFromDepth(expDepth, uv);
+	float3 lightDir = Pl_PositionView - vsPosition;
+	float distSq = dot(lightDir, lightDir);
+	if (distSq >= PL_Range * PL_Range || distSq <= 1e-8f)
+		return float4(0, 0, 0, 0);
+	float distance = sqrt(distSq);
+	lightDir /= distance;
+
+	// Look up GBuffer with explicit mip 0 so early-out above creates no gradient flow-control hazard.
+	float4 diffuse = TX_Diffuse.SampleLevel(SS_Linear, uv, 0);
+	float2 gb2 = TX_Nrm.SampleLevel(SS_Linear, uv, 0).xy;
 	float3 normal = DecodeNormalGBuffer(gb2);
-	
-	// Get specular parameters
-	float4 gb3 = TX_SI_SP.Sample(SS_Linear, uv);
+	float4 gb3 = TX_SI_SP.SampleLevel(SS_Linear, uv, 0);
 	float twoSidedBacklitMaterial = gb3.x < -2.0f ? 1.0f : 0.0f;
 	float npcMaterial = (gb3.x < -0.5f && gb3.x >= -2.0f) ? 1.0f : 0.0f;
 	float specIntensity = twoSidedBacklitMaterial > 0.5f ? max(-gb3.x - 3.0f, 0.0f)
@@ -123,25 +129,22 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	float vegetationBacklitMask = PLS_ComputeBacklitVegetationMask(diffuse.rgb, alphaTestedMaterial, twoSidedBacklitMaterial);
 	float specPower = alphaTestedMaterial > 0.5f ? max(-gb3.y - 1.0f, 1.0f) : gb3.y;
 	
-	// Reconstruct VS/WS position from depth
-	float expDepth = TX_Depth.Sample(SS_Linear, uv).r;
-	float3 vsPosition = VSPositionFromDepth(expDepth, uv);
 	float3 wsPosition = mul(float4(vsPosition, 1), PL_InvView).xyz;
 	float3 wsNormal = normalize(mul(float4(normal, 0), PL_InvView).xyz);
 
 	float footprintShadow = 1.0f;
-	PLS_PrepareDeferredPointLightSurface(
+	float3 fpPerturbWS = float3(0, 0, 0);
+	PLS_PrepareDeferredPointLightSurfaceEx(
 		TX_RainShadowmap, SS_Comp, PL_RainViewProj,
 		TX_FootprintTrackMap, SS_Linear,
 		AC_FootprintTrackOriginAndSize, AC_FootprintTrackEnabled,
 		AC_SnowAccumulation, AC_SceneWettness,
 		wsPosition, wsNormal, diffuse.a, vegetationBacklitMask, twoSidedBacklitMaterial, npcMaterial, gb3.z,
-		diffuse.rgb, specIntensity, specPower, footprintShadow);
-	
-	// Get direction and distance from the light to that position
-	float3 lightDir = Pl_PositionView - vsPosition;
-	float distance = length(lightDir);
-	lightDir /= distance; // Normalize the direction
+		diffuse.rgb, specIntensity, specPower, footprintShadow, fpPerturbWS);
+	if (dot(fpPerturbWS, fpPerturbWS) > 1e-8f) {
+		normal = normalize(normal + mul(float4(fpPerturbWS, 0.0f), transpose(PL_InvView)).xyz);
+		wsNormal = normalize(wsNormal + fpPerturbWS);
+	}
 	
 	// Do some simple NdL-Lighting
 	float ndl = PLS_ComputePointLightNdlBacklit(lightDir, normal, Pl_PositionWorld, wsPosition, wsNormal, twoSidedBacklitMaterial, AC_EnableSSS)

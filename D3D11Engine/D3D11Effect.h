@@ -22,6 +22,9 @@ public:
     /** Renders the rain-shadowmap */
     XRESULT DrawRainShadowmap();
 
+    /** Async GPU RainShadowmap exposure query for NPCs & monsters (2-frame staging ring, zero GPU stall) */
+    void UpdateActorRainExposure( D3D11GraphicsEngineBase* engine );
+
     /** Returns the current rain-shadowmap camera replacement */
     CameraReplacement& GetRainShadowmapCameraRepl() { return RainShadowmapCameraRepl; }
 
@@ -33,7 +36,7 @@ protected:
     void FillRandomRaindropData( std::vector<RainParticleDynamic>& dynamicData, std::vector<RainParticleStatic>& staticData );
     ID3D11BlendState* GetRainReactiveBlendState();
     AdvanceRainConstantBuffer BuildAdvanceRainConstantBuffer( bool outputResolution, bool useRainExclusionMask, bool snowLandingActive, float snowBlend, int moveOrParticleCount );
-    XRESULT RenderPrecipitationLayers( D3D11GraphicsEngineBase* e, UINT numParticles, const float3& pad1, float rainWeight, float snowWeight );
+    XRESULT RenderPrecipitationLayers( D3D11GraphicsEngineBase* e, UINT numParticles, const float3& pad1, float rainWeight, float snowWeight, float snowAccumulation );
 
     /** Rain */
     D3D11VertexBuffer* RainBufferStatic;
@@ -51,5 +54,13 @@ protected:
     Microsoft::WRL::ComPtr<ID3D11SamplerState> m_RainDropShadowSamplerState;
     Microsoft::WRL::ComPtr<ID3D11SamplerState> m_RainSurfaceDepthSamplerState;
     Microsoft::WRL::ComPtr<ID3D11BlendState> m_RainReactiveBlendState;
+
+    Microsoft::WRL::ComPtr<ID3D11Buffer> m_ActorExposureCB;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> m_ActorExposureUAVBuf;
+    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> m_ActorExposureUAV;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> m_ActorExposureStaging[2];
+    std::vector<const zCVob*> m_ActorExposureVobs[2];
+    bool m_ActorExposurePending[2] = { false, false };
+    UINT m_ActorExposureParity = 0;
 };
 

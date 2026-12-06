@@ -171,6 +171,15 @@ public:
 #endif
     }
 
+    /** Sets the outdoor weather type */
+    void SetWeatherType( zTWeather weatherType ) {
+#ifdef BUILD_GOTHIC_2_6_fix
+        *reinterpret_cast<zTWeather*>(THISPTR_OFFSET( GothicMemoryLocations::zCSkyController_Outdoor::Offset_WeatherType )) = weatherType;
+#else
+        (void)weatherType;
+#endif
+    }
+
     float GetTimeStartRain() {
         return *reinterpret_cast<float*>(THISPTR_OFFSET( GothicMemoryLocations::zCSkyController_Outdoor::Offset_TimeStartRain ));
     }

@@ -1601,7 +1601,7 @@ XRESULT D3D11ShadowMap::DrawRainShadowmap() {
         currentWorld = game->_zCSession_world;
     }
     if ( !rainEnabled || !IsLoadedWorldOutdoor()
-        || (rainWeight <= activeThreshold && puddleAccumulation <= activeThreshold && snowAccumulation <= activeThreshold) ) {
+        || (rainWeight <= activeThreshold && puddleAccumulation <= activeThreshold && snowAccumulation <= activeThreshold && !Engine::GAPI->HasActiveActorWeather()) ) {
         hasLastUpdatePosition = false;
         lastWorld = currentWorld;
         return XR_SUCCESS;
@@ -1622,6 +1622,7 @@ XRESULT D3D11ShadowMap::DrawRainShadowmap() {
         hasLastUpdatePosition = true;
         lastWorld = currentWorld;
     }
+    graphicsEngine->Effects->UpdateActorRainExposure( graphicsEngine );
     return XR_SUCCESS;
 }
 

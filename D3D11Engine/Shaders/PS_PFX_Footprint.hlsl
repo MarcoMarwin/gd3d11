@@ -63,11 +63,12 @@ static const float2 kQuadCorners[4] = {
     float2(  1.0f,  1.0f )
 };
 
-static const float2 kProfileHalfExtents[4] = {
-    float2( 14.0f, 24.0f ), // 0: Humanoid boot sole
+static const float2 kProfileHalfExtents[5] = {
+    float2( 13.5f, 23.0f ), // 0: Humanoid boot sole
     float2( 15.0f, 18.0f ), // 1: Quadruped paw pad + toes
     float2( 22.0f, 26.0f ), // 2: Heavy giant stomp (Troll / Golem / Dragon)
-    float2( 16.5f, 23.0f )  // 3: Reptilian / avian 3-toed claw
+    float2( 16.5f, 23.0f ), // 3: Reptilian / avian 3-toed claw
+    float2( 17.5f, 21.0f )  // 4: Arthropod / insectoid tarsal print (Giantbug / Crawler)
 };
 
 PS_STAMP_INPUT VSMainStamp( uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID )
@@ -82,7 +83,7 @@ PS_STAMP_INPUT VSMainStamp( uint vertexID : SV_VertexID, uint instanceID : SV_In
     float2 rightXZ = float2( c, -s );
 
     uint flags = (uint)round( max( params.z, 0.0f ) );
-    uint profileType = min( flags >> 1u, 3u );
+    uint profileType = min( (flags >> 1u) & 7u, 4u );
     float2 baseExtents = kProfileHalfExtents[profileType] * params.x;
 
     float2 localCorner = kQuadCorners[vertexID];
@@ -112,16 +113,21 @@ float CapsuleDist( float2 p, float2 a, float2 b )
 
 void EvaluateHumanoidBoot( float2 p, float footMirror, out float depth, out float rim )
 {
-    p.x += footMirror * (0.08f * exp( -p.y * p.y * 4.5f ));
+    // Pronounced instep curve so left and right boots read naturally as Left/Right soles.
+    p.x += footMirror * (0.10f * exp( -p.y * p.y * 5.0f ));
 
-    float2 foreDelta = float2( p.x * 1.45f, (p.y - 0.24f) * 1.15f );
-    float2 heelDelta = float2( p.x * 1.65f, (p.y + 0.34f) * 1.45f );
-    float bootDist = min( length( foreDelta ), length( heelDelta ) );
+    float2 foreDelta = float2( p.x * 1.62f, (p.y - 0.25f) * 1.18f );
+    float2 heelDelta = float2( p.x * 1.85f, (p.y + 0.36f) * 1.55f );
+    float foreDist = length( foreDelta );
+    float heelDist = length( heelDelta );
+    float bootDist = min( foreDist, heelDist );
 
-    depth = 1.0f - smoothstep( 0.26f, 0.58f, bootDist );
-    float tread = 0.88f + 0.12f * sin( p.y * 26.0f );
+    // Crisp recessed arch divider between ball and heel + boot sole tread bars
+    float archCut = 1.0f - 0.55f * exp( -(p.y + 0.06f) * (p.y + 0.06f) * 95.0f ) * smoothstep( -0.05f, 0.35f, p.x * footMirror );
+    depth = (1.0f - smoothstep( 0.22f, 0.50f, bootDist )) * archCut;
+    float tread = 0.86f + 0.14f * sin( p.y * 28.0f );
     depth *= tread;
-    rim = smoothstep( 0.42f, 0.62f, bootDist ) * (1.0f - smoothstep( 0.62f, 0.88f, bootDist ));
+    rim = smoothstep( 0.36f, 0.54f, bootDist ) * (1.0f - smoothstep( 0.54f, 0.80f, bootDist )) * 1.05f;
 }
 
 void EvaluateQuadrupedPaw( float2 p, out float depth, out float rim )
@@ -175,11 +181,25 @@ void EvaluateThreeToedClaw( float2 p, float footMirror, out float depth, out flo
     rim = smoothstep( 0.70f, 0.98f, clawDist ) * (1.0f - smoothstep( 0.98f, 1.30f, clawDist )) * 0.92f;
 }
 
+void EvaluateArthropodPrint( float2 p, float footMirror, out float depth, out float rim )
+{
+    // Twin splayed chitinous tarsal prongs + narrow central drag impression (Giantbug / Minecrawler)
+    p.x += footMirror * 0.04f;
+    float baseJoint = EllipseDist( p, float2( 0.0f, -0.30f ), float2( 0.20f, 0.24f ) );
+    float outerProng = CapsuleDist( p, float2( 0.04f, -0.24f ), float2( 0.52f, 0.44f ) ) / 0.115f;
+    float innerProng = CapsuleDist( p, float2( -0.04f, -0.20f ), float2( -0.44f, 0.50f ) ) / 0.115f;
+    float spurTip = CapsuleDist( p, float2( 0.0f, -0.40f ), float2( footMirror * 0.14f, -0.72f ) ) / 0.09f;
+
+    float arthropodDist = min( min( baseJoint, spurTip ), min( outerProng, innerProng ) );
+    depth = 1.0f - smoothstep( 0.40f, 0.92f, arthropodDist );
+    rim = smoothstep( 0.68f, 0.96f, arthropodDist ) * (1.0f - smoothstep( 0.96f, 1.32f, arthropodDist )) * 0.90f;
+}
+
 float4 PSMainStamp( PS_STAMP_INPUT input ) : SV_TARGET
 {
     uint flags = (uint)round( max( input.Params.y, 0.0f ) );
     float footMirror = ((flags & 1u) != 0u) ? -1.0f : 1.0f;
-    uint profileType = min( flags >> 1u, 3u );
+    uint profileType = min( (flags >> 1u) & 7u, 4u );
 
     float depth = 0.0f;
     float rim = 0.0f;
@@ -189,6 +209,8 @@ float4 PSMainStamp( PS_STAMP_INPUT input ) : SV_TARGET
         EvaluateHeavyGiant( input.LocalUV, footMirror, depth, rim );
     else if ( profileType == 3u )
         EvaluateThreeToedClaw( input.LocalUV, footMirror, depth, rim );
+    else if ( profileType == 4u )
+        EvaluateArthropodPrint( input.LocalUV, footMirror, depth, rim );
     else
         EvaluateHumanoidBoot( input.LocalUV, footMirror, depth, rim );
 

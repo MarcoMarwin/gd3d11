@@ -230,7 +230,7 @@ void rainResponse(PS_INPUT input, float3 lightVector, float lightIntensity, floa
         float hOpacity2 = lerp(col3, col4, s);
 
         opacity = saturate(lerp(hOpacity1, hOpacity2, t));
-        opacity = saturate(pow(opacity, 0.72f) * saturate(0.55f + 0.45f * lightIntensity) * 0.82f * fallOff);
+        opacity = saturate(pow(opacity, 0.78f) * saturate(0.48f + 0.44f * lightIntensity) * 0.66f * fallOff);
 #else
 		const float v2MaxFactor = 0.032f;
 		
@@ -289,9 +289,10 @@ PS_OUTPUT PSMain( PS_INPUT Input )
         uint maskWidth, maskHeight;
         TX_RainExclusionMask.GetDimensions(maskWidth, maskHeight);
         int2 maskPixel = clamp(inputPixel, int2(0, 0), int2((int)maskWidth - 1, (int)maskHeight - 1));
-        // 0.25 marks regular water for wet-ground SSR only; 1.0 is the hard
-        // rain exclusion used by transparent world materials and waterfalls.
-        if (TX_RainExclusionMask.Load(int3(maskPixel, 0)) > 0.75f)
+        // 0.25 marks regular water surfaces; skip lingering landed snowflakes on water as well
+        // as heavily excluded regions (transparent world materials and waterfalls).
+        float rainExclusion = TX_RainExclusionMask.Load(int3(maskPixel, 0));
+        if (rainExclusion > 0.75f || (Input.vDiffuse.x > 0.5f && rainExclusion > 0.10f))
             discard;
     }
 	//float4 color = pow(TX_Texture0.Sample(SS_Linear, Input.vTexcoord), 1.0f);
@@ -306,7 +307,7 @@ PS_OUTPUT PSMain( PS_INPUT Input )
 	float3 dropLightColor = float3(1.0, 1.0, 1.0);
 #else
 	// Overcast ambient tint keeps raindrops naturally visible without stark white streaks.
-	float3 dropLightColor = float3(0.78f, 0.82f, 0.88f);
+	float3 dropLightColor = float3(0.68f, 0.73f, 0.80f);
 #endif
     rainResponse(Input, lightPos, globalLighting * Input.vDiffuse.a, dropLightColor, AR_CameraPosition - Input.vWorldPosition, false, directionalLight);
 
@@ -318,17 +319,20 @@ PS_OUTPUT PSMain( PS_INPUT Input )
 	float verticalFade = smoothstep(0.0f, 0.16f, Input.vTexcoord.y)
 		* (1.0f - smoothstep(0.84f, 1.0f, Input.vTexcoord.y));
 	directionalLight.rgb *= lerp(1.0f, 0.78f, nightRainBlend);
-	directionalLight.w *= 0.85f * lerp(1.0f, 0.62f, nightRainBlend) * horizontalFade * verticalFade;
+	directionalLight.w *= 0.68f * lerp(1.0f, 0.56f, nightRainBlend) * horizontalFade * verticalFade;
 #endif
 	
 	//float tx = TX_RainTextureArray.Sample(SS_Anisotropic, float3(Input.vTexcoord, 0)).r;
 	
-	// if snow, then softly day/night-lit white
+	// if snow, then softly day/night-lit and matched on-ground to the snow cover albedo
 #ifdef SNOW_FEATURE
 	float snowSunHeight = normalize(AR_LightPosition - AR_CameraPosition).y;
 	float snowNightBlend = smoothstep(0.0f, 1.0f, saturate(-snowSunHeight * 4.0f));
-	float3 snowColor = lerp(float3(0.92f, 0.94f, 0.97f), float3(0.32f, 0.37f, 0.46f), snowNightBlend);
-	directionalLight = float4(snowColor, directionalLight.w);
+	float isLandedFlake = saturate(Input.vDiffuse.x);
+	float3 airSnowColor = lerp(float3(0.76f, 0.80f, 0.86f), float3(0.24f, 0.29f, 0.37f), snowNightBlend);
+	float3 groundSnowColor = lerp(float3(0.74f, 0.79f, 0.87f), float3(0.21f, 0.26f, 0.35f), snowNightBlend);
+	float3 snowColor = lerp(airSnowColor, groundSnowColor, isLandedFlake);
+	directionalLight = float4(snowColor, directionalLight.w * lerp(1.0f, 0.86f, isLandedFlake));
 #endif
     PS_OUTPUT output;
     const float fsr3Rain = saturate(AR_Pad1.y);

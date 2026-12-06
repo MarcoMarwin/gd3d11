@@ -827,7 +827,9 @@ namespace {
         // Vegetation Push is an Advanced-only override. Its normal/default
         // value is enabled and is not owned by any graphics preset.
         settings.HeroAffectsObjects = true;
+        settings.PrecipitationMode = GothicRendererSettings::PRECIP_NORMAL;
         settings.EnableRain = true;
+        settings.EnableFootsteps = true;
     }
 
 }
@@ -839,7 +841,8 @@ struct GraphicsPresetComparable {
     bool ShadowQualityCustom;
     int AoMode;
     bool EnableDoF;
-    bool EnableRain;
+    int PrecipitationMode;
+    bool EnableFootsteps;
     bool EnableDynamicClouds;
     int WindEffectsEnabled;
     bool EnableGodRays;
@@ -882,7 +885,8 @@ GraphicsPresetComparable MakeGraphicsPresetComparable(
         advancedActive ? !ShadowQualityMatchesProfile( s ) : false,
         static_cast<int>(s.AoMode),
         s.EnableDoF,
-        advancedActive ? s.EnableRain : true,
+        static_cast<int>( s.GetEffectivePrecipitationMode() ),
+        s.GetEffectiveFootsteps(),
         s.EnableDynamicClouds,
         IsWindEffectsControlVisible() ? static_cast<int>( s.WindEffectsEnabled ) : 0,
         s.EnableGodRays,
@@ -919,7 +923,8 @@ bool GraphicsPresetComparableEqual(
         && a.ShadowQualityCustom == b.ShadowQualityCustom
         && a.AoMode == b.AoMode
         && a.EnableDoF == b.EnableDoF
-        && a.EnableRain == b.EnableRain
+        && a.PrecipitationMode == b.PrecipitationMode
+        && a.EnableFootsteps == b.EnableFootsteps
         && a.EnableDynamicClouds == b.EnableDynamicClouds
         && a.WindEffectsEnabled == b.WindEffectsEnabled
         && a.EnableGodRays == b.EnableGodRays
@@ -1466,13 +1471,56 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"Sprawia, \u017Ce pobliskie ro\u015Bliny reaguj\u0105 na ruch postaci.",
                 u8"\u0420\u0430\u0441\u0442\u0435\u043D\u0438\u044F \u0440\u0435\u0430\u0433\u0438\u0440\u0443\u044E\u0442 \u043D\u0430 \u043F\u0440\u043E\u0445\u043E\u0434\u044F\u0449\u0438\u0445 \u043F\u0435\u0440\u0441\u043E\u043D\u0430\u0436\u0435\u0439." ) );
 
+            const std::array<std::tuple<const char*, GothicRendererSettings::E_PrecipitationMode, const char*>, 3> precipitationModes = {{
+                {
+                    Tr( "Off", u8"Aus", u8"Wy\u0142\u0105czone", u8"\u0412\u044B\u043A\u043B." ),
+                    GothicRendererSettings::PRECIP_OFF,
+                    Tr(
+                        "Disables rain, snow, and dynamic snow cover in the game world.",
+                        u8"Deaktiviert Regen, Schnee und dynamische Schneedecken in der Spielwelt.",
+                        u8"Wy\u0142\u0105cza deszcz, \u015Bnieg i dynamiczn\u0105 pokryw\u0119 \u015Bnie\u017Cn\u0105 w \u015Bwiecie gry.",
+                        u8"\u041E\u0442\u043A\u043B\u044E\u0447\u0430\u0435\u0442 \u0434\u043E\u0436\u0434\u044C, \u0441\u043D\u0435\u0433 \u0438 \u0434\u0438\u043D\u0430\u043C\u0438\u0447\u0435\u0441\u043A\u0438\u0439 \u0441\u043D\u0435\u0436\u043D\u044B\u0439 \u043F\u043E\u043A\u0440\u043E\u0432 \u0432 \u0438\u0433\u0440\u043E\u0432\u043E\u043C \u043C\u0438\u0440\u0435." )
+                },
+                {
+                    Tr( "Normal", u8"Normal", u8"Normalny", u8"\u041E\u0431\u044B\u0447\u043D\u044B\u0439" ),
+                    GothicRendererSettings::PRECIP_NORMAL,
+                    Tr(
+                        "Uses the regular in-game weather (rain or snow).",
+                        u8"Verwendet das regul\u00E4re Wetter im Spiel (Regen oder Schnee).",
+                        u8"U\u017Cywa standardowej pogody w grze (deszcz lub \u015Bnieg).",
+                        u8"\u0418\u0441\u043F\u043E\u043B\u044C\u0437\u0443\u0435\u0442 \u043E\u0431\u044B\u0447\u043D\u0443\u044E \u043F\u043E\u0433\u043E\u0434\u0443 \u0432 \u0438\u0433\u0440\u0435 (\u0434\u043E\u0436\u0434\u044C \u0438\u043B\u0438 \u0441\u043D\u0435\u0433)." )
+                },
+                {
+                    Tr( "Winter", u8"Winter", u8"Zima", u8"\u0417\u0438\u043C\u0430" ),
+                    GothicRendererSettings::PRECIP_WINTER,
+                    Tr(
+                        "Replaces in-game rain with snowfall and dynamic snow cover.",
+                        u8"Ersetzt Regen im Spiel immer durch Schneefall und eine dynamische Schneedecke.",
+                        u8"Zast\u0119puje deszcz w grze opadami \u015Bniegu i dynamiczn\u0105 pokryw\u0105 \u015Bnie\u017Cn\u0105.",
+                        u8"\u0417\u0430\u043C\u0435\u043D\u044F\u0435\u0442 \u0432\u043D\u0443\u0442\u0440\u0438\u0438\u0433\u0440\u043E\u0432\u043E\u0439 \u0434\u043E\u0436\u0434\u044C \u0441\u043D\u0435\u0433\u043E\u043F\u0430\u0434\u043E\u043C \u0438 \u0434\u0438\u043D\u0430\u043C\u0438\u0447\u0435\u0441\u043A\u0438\u043C \u0441\u043D\u0435\u0436\u043D\u044B\u043C \u043F\u043E\u043A\u0440\u043E\u0432\u043E\u043C." )
+                },
+            }};
             advancedRow( Tr( "Precipitation", u8"Niederschlag", u8"Opady", u8"\u041E\u0441\u0430\u0434\u043A\u0438" ) );
-            MenuCheckbox( "##AdvancedRainRendering", &settings.EnableRain );
+            settings.PrecipitationMode = GothicRendererSettings::PrecipitationModeOrDefault(
+                static_cast<int>( settings.PrecipitationMode ) );
+            if ( ImComboBoxCT( "##AdvancedPrecipitationMode", precipitationModes, &settings.PrecipitationMode, [&settings]() {
+                settings.EnableRain = (settings.PrecipitationMode != GothicRendererSettings::PRECIP_OFF);
+            } ) ) {
+                ImGui::EndCombo();
+            }
             SetWrappedItemTooltip( Tr(
-                "Shows rain, snow, and dynamic snow cover in the game world.",
-                u8"Zeigt Regen, Schnee und dynamische Schneedecken in der Spielwelt an.",
-                u8"Wy\u015Bwietla deszcz, \u015Bnieg i dynamiczn\u0105 pokryw\u0119 \u015Bnie\u017Cn\u0105 w \u015Bwiecie gry.",
-                u8"\u041E\u0442\u043E\u0431\u0440\u0430\u0436\u0430\u0435\u0442 \u0434\u043E\u0436\u0434\u044C, \u0441\u043D\u0435\u0433 \u0438 \u0434\u0438\u043D\u0430\u043C\u0438\u0447\u0435\u0441\u043A\u0438\u0439 \u0441\u043D\u0435\u0436\u043D\u044B\u0439 \u043F\u043E\u043A\u0440\u043E\u0432 \u0432 \u0438\u0433\u0440\u043E\u0432\u043E\u043C \u043C\u0438\u0440\u0435." ) );
+                "Controls rain and snow in the world (Off, Normal game weather, or Winter snow whenever it rains).",
+                u8"Steuert Niederschlag in der Spielwelt (Aus, normales Spielwetter oder Winter mit Schnee statt Regen).",
+                u8"Steruje opadami w \u015Bwiecie gry (Wy\u0142., zwyk\u0142a pogoda gry lub Zima ze \u015Bniegiem zamiast deszczu).",
+                u8"\u0423\u043F\u0440\u0430\u0432\u043B\u044F\u0435\u0442 \u043E\u0441\u0430\u0434\u043A\u0430\u043C\u0438 \u0432 \u043C\u0438\u0440\u0435 (\u0412\u044B\u043A\u043B., \u043E\u0431\u044B\u0447\u043D\u0430\u044F \u043F\u043E\u0433\u043E\u0434\u0430 \u0438\u043B\u0438 \u0417\u0438\u043C\u0430 \u0441\u043E \u0441\u043D\u0435\u0433\u043E\u043C \u0432\u043C\u0435\u0441\u0442\u043E \u0434\u043E\u0436\u0434\u044F)." ) );
+
+            advancedRow( Tr( "Footsteps", u8"Fu\u00DFspuren", u8"\u015Alady st\u00F3p", u8"\u0421\u043B\u0435\u0434\u044B" ) );
+            MenuCheckbox( "##AdvancedFootsteps", &settings.EnableFootsteps );
+            SetWrappedItemTooltip( Tr(
+                "Shows dynamic footprints from characters and creatures in snow and sand.",
+                u8"Zeigt dynamische Fu\u00DFspuren von Charakteren und Kreaturen in Schnee und Sand an.",
+                u8"Wy\u015Bwietla dynamiczne \u015Blady st\u00F3p postaci i stworze\u0144 na \u015Bniegu i piasku.",
+                u8"\u041E\u0442\u043E\u0431\u0440\u0430\u0436\u0430\u0435\u0442 \u0434\u0438\u043D\u0430\u043C\u0438\u0447\u0435\u0441\u043A\u0438\u0435 \u0441\u043B\u0435\u0434\u044B \u043F\u0435\u0440\u0441\u043E\u043D\u0430\u0436\u0435\u0439 \u0438 \u0441\u0443\u0449\u0435\u0441\u0442\u0432 \u043D\u0430 \u0441\u043D\u0435\u0433\u0443 \u0438 \u043F\u0435\u0441\u043A\u0435." ) );
 
             ImGui::EndTable();
             }

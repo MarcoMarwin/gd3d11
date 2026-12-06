@@ -125,6 +125,7 @@ enum class GShaderID : size_t {
 
 enum class CShaderID : size_t {
     CS_AdvanceRain,
+    CS_ActorRainExposure,
     CS_LightCulling,
     CS_TiledShading,
     CS_PFX_GodRayMask,
