@@ -1,3 +1,10 @@
+## Build 321
+- **Korrekturpush für Build 320 (`Release_G1`) (`GothicAPI.h`):**
+  - `GothicAPI::GetWeatherTimeJumpSerial()` in den `public:`-Bereich verschoben (`error C2248` beim Zugriff aus `GSky.cpp` behoben).
+- **Wellen-/Relief-Tiefenwirkung für Fußspuren in Schnee & Sand (`D3D11GraphicsEngine.cpp`, `GothicAPI.cpp`, `Shaders/PS_PFX_Footprint.hlsl`, `Shaders/Include/PointLightShadows.h`, `Shaders/PS_DS_AtmosphericScattering.hlsl`, `Shaders/Include/ForwardPlusLighting.hlsl`, `Shaders/CS_TiledShading.hlsl`, `Shaders/PS_DS_PointLight.hlsl`, `Shaders/PS_DS_PointLightDynShadow.hlsl`):**
+  - Trackmap von `512 × 512` auf `1024 × 1024` bei `2048 cm` (`2,0 cm/Texel` statt `8,0 cm/Texel`, `MaxActorDistance = 1400 cm`) verfeinert sowie SDF-Sohlen-/Tierprofile in `PS_PFX_Footprint.hlsl` über `SmoothMin` geglättet (ohne aliasende Hochfrequenz-Rillen).
+  - 2-Schritt-View-Ray-Parallax-Tiefe (`wsViewDir`), glatter `1.5`-Texel-Bilinear-Gradient (`outNormalPerturbWS`), erhaltener direkter `dot(L, N)`-Relief-Kontrast entlang der Abdruckwände und helle eisblaue Schnee- statt dunkler Bodentönung.
+
 ## Build 320
 - **Korrekturpush für Build 319 (`Release_G1`) (`GothicAPI.h`, `GothicAPI.cpp`, `D3D11Effect.h`):**
   - `const`-Qualifier-Fehler (`C2662`) in `GothicAPI::CollectActorWeatherProbes` und den Lambda-Hilfsfunktionen (`pushVob`/`updateVob`) behoben (`CollectActorWeatherProbes` nicht-`const`, Vob-Listen `zCVob*` statt `const zCVob*`, da `GetCameraPosition()`, `zCVob::GetVobType()` und `zCVob::IsIndoorVob()` nicht als `const` deklariert sind).

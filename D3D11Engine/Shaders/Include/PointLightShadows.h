@@ -539,7 +539,8 @@ float3 PLS_ApplySurfaceFootprintsWithNormal(
     float softSurfaceType,
     float npcMaterial,
     out float outFootprintShadow,
-    out float3 outNormalPerturbWS )
+    out float3 outNormalPerturbWS,
+    float3 wsViewDir = float3( 0.0f, 1.0f, 0.0f ) )
 {
     outFootprintShadow = 1.0f;
     outNormalPerturbWS = float3( 0.0f, 0.0f, 0.0f );
@@ -560,11 +561,20 @@ float3 PLS_ApplySurfaceFootprintsWithNormal(
         return currentAlbedo;
 
     // Fast single-tap rejection: >98% of terrain sits outside individual prints.
-    float2 trackRG = footprintTrackMap.SampleLevel( linearSampler, saturate( trackUV ), 0 ).rg;
-    if ( max( trackRG.r, trackRG.g ) <= 0.003f )
+    float2 trackRG0 = footprintTrackMap.SampleLevel( linearSampler, saturate( trackUV ), 0 ).rg;
+    if ( max( trackRG0.r, trackRG0.g ) <= 0.002f )
         return currentAlbedo;
 
-    int2 trackPixel = clamp( int2( trackUV * 512.0f ), int2( 0, 0 ), int2( 511, 511 ) );
+    // 2-step view-ray parallax height shift gives genuine 3D trough depth and far-wall visibility.
+    float2 parallaxDirUV = wsViewDir.xz / max( abs( wsViewDir.y ), 0.42f );
+    float h0 = trackRG0.g * 0.35f - trackRG0.r;
+    float2 uvStep1 = saturate( trackUV + parallaxDirUV * (h0 * 0.0026f) );
+    float2 trackRG1 = footprintTrackMap.SampleLevel( linearSampler, uvStep1, 0 ).rg;
+    float hMid = 0.5f * (h0 + (trackRG1.g * 0.35f - trackRG1.r));
+    float2 sampleUV = saturate( trackUV + parallaxDirUV * (hMid * 0.0026f) );
+    float2 trackRG = footprintTrackMap.SampleLevel( linearSampler, sampleUV, 0 ).rg;
+
+    int2 trackPixel = clamp( int2( sampleUV * 1024.0f ), int2( 0, 0 ), int2( 1023, 1023 ) );
     float encodedY = footprintTrackMap.Load( int3( trackPixel, 0 ) ).b;
     if ( encodedY < 20.0f )
         return currentAlbedo;
@@ -579,30 +589,39 @@ float3 PLS_ApplySurfaceFootprintsWithNormal(
     if ( footprintDepth <= 0.002f && footprintRim <= 0.002f )
         return currentAlbedo;
 
-    outFootprintShadow = lerp( 1.0f, 0.72f, footprintDepth );
+    // Smooth 4-tap bilinear cross gradient (~3cm span at 2cm/texel) for wave-like sculpted bevel normals.
+    const float gradStep = 1.5f / 1024.0f;
+    float2 rgL = footprintTrackMap.SampleLevel( linearSampler, saturate( sampleUV - float2( gradStep, 0.0f ) ), 0 ).rg;
+    float2 rgR = footprintTrackMap.SampleLevel( linearSampler, saturate( sampleUV + float2( gradStep, 0.0f ) ), 0 ).rg;
+    float2 rgD = footprintTrackMap.SampleLevel( linearSampler, saturate( sampleUV - float2( 0.0f, gradStep ) ), 0 ).rg;
+    float2 rgU = footprintTrackMap.SampleLevel( linearSampler, saturate( sampleUV + float2( 0.0f, gradStep ) ), 0 ).rg;
 
-    // 4-tap finite-difference gradient only on pixels actually inside a stamped print.
-    const float texel = 1.0f / 512.0f;
-    float2 rgL = footprintTrackMap.SampleLevel( linearSampler, saturate( trackUV - float2( texel, 0.0f ) ), 0 ).rg;
-    float2 rgR = footprintTrackMap.SampleLevel( linearSampler, saturate( trackUV + float2( texel, 0.0f ) ), 0 ).rg;
-    float2 rgD = footprintTrackMap.SampleLevel( linearSampler, saturate( trackUV - float2( 0.0f, texel ) ), 0 ).rg;
-    float2 rgU = footprintTrackMap.SampleLevel( linearSampler, saturate( trackUV + float2( 0.0f, texel ) ), 0 ).rg;
+    float hL = rgL.g * 0.50f - rgL.r * 1.15f;
+    float hR = rgR.g * 0.50f - rgR.r * 1.15f;
+    float hD = rgD.g * 0.50f - rgD.r * 1.15f;
+    float hU = rgU.g * 0.50f - rgU.r * 1.15f;
+    float2 fpGrad = float2( hL - hR, hD - hU );
+    outNormalPerturbWS = float3( fpGrad.x * 2.15f, 0.0f, fpGrad.y * 2.15f ) * gate;
 
-    float hL = rgL.g * 0.55f - rgL.r * 1.15f;
-    float hR = rgR.g * 0.55f - rgR.r * 1.15f;
-    float hD = rgD.g * 0.55f - rgD.r * 1.15f;
-    float hU = rgU.g * 0.55f - rgU.r * 1.15f;
-    outNormalPerturbWS = float3( (hL - hR) * 1.15f, 0.0f, (hD - hU) * 1.15f ) * gate;
+    float wallSlope = saturate( length( fpGrad ) * 1.05f ) * gate;
+    // Gentle sky/cavity shadow along indented walls without turning white snow black.
+    outFootprintShadow = lerp( 1.0f, 0.88f, saturate( footprintDepth * 0.55f + wallSlope * 0.45f ) );
 
-    float3 compressedGround = preSnowDiffuse * float3( 0.84f, 0.87f, 0.92f );
-    float3 dynAlbedo = lerp( currentAlbedo, compressedGround, footprintDepth * 0.58f );
-    dynAlbedo *= lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.78f, 0.83f, 0.91f ), footprintDepth * 0.75f );
-    dynAlbedo += float3( 0.06f, 0.07f, 0.09f ) * footprintRim * (1.0f - footprintDepth);
+    // Compressed ground only peeks faintly through very thin frost/initial snow; deeper snow stays snow-white
+    // with cool icy-blue ambient shading in the trough and subtle sunlit crest lift on the displaced rim.
+    float thinSnowGroundLeak = (1.0f - smoothstep( 0.08f, 0.38f, snowCover )) * 0.38f;
+    float3 compressedGround = preSnowDiffuse * float3( 0.86f, 0.89f, 0.94f );
+    float3 dynAlbedo = lerp( currentAlbedo, compressedGround, footprintDepth * thinSnowGroundLeak );
+    dynAlbedo *= lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.87f, 0.91f, 0.98f ), footprintDepth * 0.72f );
+    dynAlbedo *= lerp( 1.0f, 0.93f, wallSlope );
+    dynAlbedo += float3( 0.05f, 0.06f, 0.07f ) * footprintRim * (1.0f - footprintDepth);
 
-    float3 staticSnowAlbedo = currentAlbedo * lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.72f, 0.77f, 0.86f ), footprintDepth * 0.85f );
-    staticSnowAlbedo += float3( 0.06f, 0.07f, 0.09f ) * footprintRim * (1.0f - footprintDepth);
+    float3 staticSnowAlbedo = currentAlbedo * lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.85f, 0.90f, 0.97f ), footprintDepth * 0.75f );
+    staticSnowAlbedo *= lerp( 1.0f, 0.93f, wallSlope );
+    staticSnowAlbedo += float3( 0.05f, 0.06f, 0.07f ) * footprintRim * (1.0f - footprintDepth);
 
-    float3 sandAlbedo = currentAlbedo * lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.72f, 0.67f, 0.60f ), footprintDepth * 0.82f );
+    float3 sandAlbedo = currentAlbedo * lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.84f, 0.79f, 0.72f ), footprintDepth * 0.78f );
+    sandAlbedo *= lerp( 1.0f, 0.93f, wallSlope );
     sandAlbedo *= (1.0f + footprintRim * 0.08f * (1.0f - footprintDepth));
 
     float snowBlend = saturate( max( dynamicMask, staticSnowMask ) );
@@ -758,7 +777,8 @@ void PLS_PrepareDeferredPointLightSurfaceEx(
     inout float specIntensity,
     inout float specPower,
     out float outFootprintShadow,
-    out float3 outFootprintPerturbWS )
+    out float3 outFootprintPerturbWS,
+    float3 wsViewDir = float3( 0.0f, 1.0f, 0.0f ) )
 {
     outFootprintShadow = 1.0f;
     outFootprintPerturbWS = float3( 0.0f, 0.0f, 0.0f );
@@ -801,9 +821,11 @@ void PLS_PrepareDeferredPointLightSurfaceEx(
         footprintTrackMap, linearSampler,
         footprintOriginAndSize, footprintEnabled,
         wsPosition, wsNormal, diffuseColor, preSnowDiffuse,
-        snowCover, softSurfaceType, npcMaterial, outFootprintShadow, outFootprintPerturbWS );
+        snowCover, softSurfaceType, npcMaterial, outFootprintShadow, outFootprintPerturbWS, wsViewDir );
     specIntensity = lerp( specIntensity, 0.22f, snowCover );
     specPower = lerp( specPower, 28.0f, snowCover );
+    float fpSlopeSpec = saturate( length( outFootprintPerturbWS ) * 0.35f );
+    specIntensity = lerp( specIntensity, max( specIntensity, 0.34f ), fpSlopeSpec );
 
     if ( npcMaterial > 0.5f )
     {

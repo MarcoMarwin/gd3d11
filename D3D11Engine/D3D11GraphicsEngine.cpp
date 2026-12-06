@@ -14638,7 +14638,7 @@ void D3D11GraphicsEngine::StoreVobPreviousTransforms() {
 }
 
 void D3D11GraphicsEngine::GetFootprintTrackParams( float3& outOriginAndSize, float& outEnabled ) const {
-    constexpr float kFootprintTrackWorldSize = 4096.0f;
+    constexpr float kFootprintTrackWorldSize = 2048.0f;
     outOriginAndSize = float3( m_FootprintTrackOrigin.x, m_FootprintTrackOrigin.y, kFootprintTrackWorldSize );
     outEnabled = (m_FootprintTrackInitialized && m_FootprintTrackHasContent && GetFootprintTrackSRV() != nullptr)
         ? 1.0f : 0.0f;
@@ -14656,8 +14656,8 @@ void D3D11GraphicsEngine::UpdateFootprintTrackMap() {
         return;
     }
 
-    constexpr UINT kTrackRes = 512;
-    constexpr float kTrackWorldSize = 4096.0f;
+    constexpr UINT kTrackRes = 1024;
+    constexpr float kTrackWorldSize = 2048.0f;
     constexpr float kTexelWorldSize = kTrackWorldSize / static_cast<float>(kTrackRes);
 
     bool resetTrackMap = false;

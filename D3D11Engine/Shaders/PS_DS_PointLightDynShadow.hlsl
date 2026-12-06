@@ -96,13 +96,15 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 
 	float footprintShadow = 1.0f;
 	float3 fpPerturbWS = float3(0, 0, 0);
+	float3 V = normalize(-vsPosition);
+	float3 wsViewDir = normalize(mul(float4(V, 0.0f), PL_InvView).xyz);
 	PLS_PrepareDeferredPointLightSurfaceEx(
 		TX_RainShadowmap, SS_Comp, PL_RainViewProj,
 		TX_FootprintTrackMap, SS_Linear,
 		AC_FootprintTrackOriginAndSize, AC_FootprintTrackEnabled,
 		AC_SnowAccumulation, AC_SceneWettness,
 		wsPosition, wsNormal, diffuse.a, vegetationBacklitMask, twoSidedBacklitMaterial, npcMaterial, gb3.z,
-		diffuse.rgb, specIntensity, specPower, footprintShadow, fpPerturbWS);
+		diffuse.rgb, specIntensity, specPower, footprintShadow, fpPerturbWS, wsViewDir);
 	if (dot(fpPerturbWS, fpPerturbWS) > 1e-8f) {
 		normal = normalize(normal + mul(float4(fpPerturbWS, 0.0f), transpose(PL_InvView)).xyz);
 		wsNormal = normalize(wsNormal + fpPerturbWS);
@@ -110,7 +112,7 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	
 	// Do some simple NdL-Lighting
 	float ndl = PLS_ComputePointLightNdlBacklit(lightDir, normal, Pl_PositionWorld, wsPosition, wsNormal, twoSidedBacklitMaterial, AC_EnableSSS)
-		* lerp(1.0f, footprintShadow, 0.55f);
+		* lerp(1.0f, footprintShadow, 0.35f);
 	
 	// Dynamic pointlight shadows are disabled for NPC receivers together with
 	// animated casters. Static/world geometry keeps normal shadow reception.
@@ -124,9 +126,8 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	float falloff = PLS_ComputeRangeFalloff(distance, PL_Range);
 	
 	// Compute specular lighting
-	float3 V = normalize(-vsPosition);
 	float3 H = normalize(lightDir + V);
-	float spec = PLS_CalcBlinnPhongLighting(normal, H) * lerp(1.0f, footprintShadow, 0.65f);
+	float spec = PLS_CalcBlinnPhongLighting(normal, H) * lerp(1.0f, footprintShadow, 0.45f);
 	float specMod = PLS_ComputeSpecMod(diffuse.rgb);
 	float3 lighting = PLS_ComputePointLightLightingBacklit(
 		diffuse.rgb, PL_Color.rgb, ndl, falloff, spec, specIntensity, specPower, specMod,

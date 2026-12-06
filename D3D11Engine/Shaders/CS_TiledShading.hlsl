@@ -107,20 +107,21 @@ void CSMain( uint3 groupID : SV_GroupID, uint3 threadID : SV_GroupThreadID, uint
 
     float footprintShadow = 1.0f;
     float3 fpPerturbWS = float3( 0, 0, 0 );
+    float3 V = normalize( -vsPosition );
+    float3 wsViewDir = normalize( mul( float4( V, 0.0f ), InvView ).xyz );
     PLS_PrepareDeferredPointLightSurfaceEx(
         TX_RainShadowmap, SS_Comp, RainViewProj,
         TX_FootprintTrackMap, SS_Linear,
         AC_FootprintTrackOriginAndSize, AC_FootprintTrackEnabled,
         AC_SnowAccumulation, AC_SceneWettness,
         wsPosition, wsNormal, diffuse.a, vegetationBacklitMask, twoSidedBacklitMaterial, npcMaterial, gb3.z,
-        diffuse.rgb, specIntensity, specPower, footprintShadow, fpPerturbWS );
+        diffuse.rgb, specIntensity, specPower, footprintShadow, fpPerturbWS, wsViewDir );
     if ( dot( fpPerturbWS, fpPerturbWS ) > 1e-8f ) {
         normal = normalize( normal + mul( float4( fpPerturbWS, 0.0f ), transpose( InvView ) ).xyz );
         wsNormal = normalize( wsNormal + fpPerturbWS );
     }
 
     // Values shared by all lights.
-    float3 V = normalize( -vsPosition );
     float specMod = PLS_ComputeSpecMod( diffuse.rgb );
 
     float3 totalLighting = float3( 0, 0, 0 );
@@ -145,11 +146,11 @@ void CSMain( uint3 groupID : SV_GroupID, uint3 threadID : SV_GroupThreadID, uint
             lightDir /= distance;
 
             float ndl = PLS_ComputePointLightNdlBacklit( lightDir, normal, light.PositionWorld, wsPosition, wsNormal, twoSidedBacklitMaterial, AC_EnableSSS )
-                * lerp( 1.0f, footprintShadow, 0.55f );
+                * lerp( 1.0f, footprintShadow, 0.35f );
             float falloff = PLS_ComputeRangeFalloff( distance, light.Range );
 
             float3 H = normalize( lightDir + V );
-            float spec = PLS_CalcBlinnPhongLighting( normal, H ) * lerp( 1.0f, footprintShadow, 0.65f );
+            float spec = PLS_CalcBlinnPhongLighting( normal, H ) * lerp( 1.0f, footprintShadow, 0.45f );
             float3 lighting = PLS_ComputePointLightLightingBacklit(
                 diffuse.rgb, light.Color.rgb, ndl, falloff, spec, specIntensity, specPower, specMod,
                 lightDir, normal, V, vegetationBacklitMask, twoSidedBacklitMaterial,

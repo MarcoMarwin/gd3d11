@@ -196,13 +196,16 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
         vertLighting, vegetationMask, twoSidedBacklitMaterial, npcMaterial, snowCover, npcSnow );
     float footprintShadow = 1.0f;
     float3 fpPerturbWS = float3(0.0f, 0.0f, 0.0f);
+    float3 wsViewDir = normalize(mul(float4(V, 0.0f), SQ_InvView).xyz);
     diffuse.rgb = PLS_ApplySurfaceFootprintsWithNormal(
         TX_FootprintTrackMap, SS_Linear,
         AC_FootprintTrackOriginAndSize, AC_FootprintTrackEnabled,
         wsPosition, wsNormal, diffuse.rgb, preSnowDiffuse,
-        snowCover, softSurfaceType, npcMaterial, footprintShadow, fpPerturbWS );
+        snowCover, softSurfaceType, npcMaterial, footprintShadow, fpPerturbWS, wsViewDir );
     specIntensity = lerp(specIntensity, 0.22f, snowCover);
     specPower = lerp(specPower, 28.0f, snowCover);
+    float fpSlopeStrength = saturate(length(fpPerturbWS) * 0.75f);
+    specIntensity = lerp(specIntensity, max(specIntensity, 0.34f), saturate(length(fpPerturbWS) * 0.35f));
     if (npcMaterial > 0.5f)
     {
         PLS_ApplyNpcWetness(npcWet, snowCover, diffuse.rgb, specIntensity, specPower);
@@ -232,13 +235,13 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
         : saturate(AC_SunVisibility);
     float3 mainLightDir = normalize(SQ_LightDirectionVS);
     float directNoL = PLS_ComputeThinBacklitNdl(mainLightDir, snowNormalVS, twoSidedBacklitMaterial * AC_EnableSSS);
-    float frontDirect = PLS_ComputeSnowDirectNdl(mainLightDir, snowNormalVS, saturate(dot(mainLightDir, snowNormalVS)), snowCover);
+    float frontDirect = PLS_ComputeSnowDirectNdl(mainLightDir, snowNormalVS, saturate(dot(mainLightDir, snowNormalVS)), snowCover * (1.0f - fpSlopeStrength * 0.85f));
     float backTransmissionDirect = max(directNoL - frontDirect, 0.0f) * saturate(twoSidedBacklitMaterial * AC_EnableSSS);
-    float sun = saturate((frontDirect + backTransmissionDirect) * shadow) * mainLightVisibility * lerp(1.0f, footprintShadow, 0.65f);
-    spec = pow(spec, specPower) * specIntensity * lerp(1.0f, footprintShadow, 0.75f);
+    float sun = saturate((frontDirect + backTransmissionDirect) * shadow) * mainLightVisibility * lerp(1.0f, footprintShadow, 0.30f);
+    spec = pow(spec, specPower) * specIntensity * lerp(1.0f, footprintShadow, 0.45f);
 
-    float shadowAO = lerp(1.0f, vertLighting, lerp(SQ_ShadowAOStrength, SQ_ShadowAOStrength * 0.72f, snowCover)) * lerp(1.0f, footprintShadow, 0.45f);
-    float worldAO = lerp(1.0f, vertLighting, lerp(SQ_WorldAOStrength, SQ_WorldAOStrength * 0.72f, snowCover)) * lerp(1.0f, footprintShadow, 0.45f);
+    float shadowAO = lerp(1.0f, vertLighting, lerp(SQ_ShadowAOStrength, SQ_ShadowAOStrength * 0.72f, snowCover)) * lerp(1.0f, footprintShadow, 0.22f);
+    float worldAO = lerp(1.0f, vertLighting, lerp(SQ_WorldAOStrength, SQ_WorldAOStrength * 0.72f, snowCover)) * lerp(1.0f, footprintShadow, 0.22f);
 
     float3 litPixel;
     if (moonLightActive)

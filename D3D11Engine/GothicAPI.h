@@ -797,6 +797,9 @@ public:
     /** Returns the progressive ground snow cover accumulation [0..1]. */
     float GetSnowAccumulation() const { return SnowAccumulation; }
 
+    /** Monotonic serial incremented when console time jumps reset weather state. */
+    uint32_t GetWeatherTimeJumpSerial() const { return WeatherTimeJumpSerial; }
+
 /** Returns the wetness of the scene. Lasts longer than RainFXWeight */
 float GetSceneWetness();
 /** Returns the slowly accumulated wetness used only for procedural puddle formation. */
@@ -1187,8 +1190,6 @@ private:
     float PrevGothicPrecipWeight = 0.0f;
     uint32_t WeatherTimeJumpSerial = 0;
     std::string ConsoleInputRing;
-
-    uint32_t GetWeatherTimeJumpSerial() const { return WeatherTimeJumpSerial; }
 
     struct ActorWeatherState {
         float GpuExposure = 1.0f;

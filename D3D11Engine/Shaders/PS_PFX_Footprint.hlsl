@@ -111,88 +111,93 @@ float CapsuleDist( float2 p, float2 a, float2 b )
     return length( pa - ba * h );
 }
 
+float SmoothMin( float a, float b, float k )
+{
+    float h = saturate( 0.5f + 0.5f * (b - a) / max( k, 1e-4f ) );
+    return lerp( b, a, h ) - k * h * (1.0f - h);
+}
+
 void EvaluateHumanoidBoot( float2 p, float footMirror, out float depth, out float rim )
 {
     // Pronounced instep curve so left and right boots read naturally as Left/Right soles.
-    p.x += footMirror * (0.10f * exp( -p.y * p.y * 5.0f ));
+    p.x += footMirror * (0.09f * exp( -p.y * p.y * 4.5f ));
 
-    float2 foreDelta = float2( p.x * 1.62f, (p.y - 0.25f) * 1.18f );
-    float2 heelDelta = float2( p.x * 1.85f, (p.y + 0.36f) * 1.55f );
+    float2 foreDelta = float2( p.x * 1.56f, (p.y - 0.24f) * 1.16f );
+    float2 heelDelta = float2( p.x * 1.78f, (p.y + 0.36f) * 1.50f );
     float foreDist = length( foreDelta );
     float heelDist = length( heelDelta );
-    float bootDist = min( foreDist, heelDist );
+    float bootDist = SmoothMin( foreDist, heelDist, 0.16f );
 
-    // Crisp recessed arch divider between ball and heel + boot sole tread bars
-    float archCut = 1.0f - 0.55f * exp( -(p.y + 0.06f) * (p.y + 0.06f) * 95.0f ) * smoothstep( -0.05f, 0.35f, p.x * footMirror );
-    depth = (1.0f - smoothstep( 0.22f, 0.50f, bootDist )) * archCut;
-    float tread = 0.86f + 0.14f * sin( p.y * 28.0f );
-    depth *= tread;
-    rim = smoothstep( 0.36f, 0.54f, bootDist ) * (1.0f - smoothstep( 0.54f, 0.80f, bootDist )) * 1.05f;
+    // Gentle arch saddle between ball and heel (4+ texels wide at 2cm/texel -> no pixel aliasing)
+    float archSaddle = 1.0f - 0.24f * exp( -(p.y + 0.06f) * (p.y + 0.06f) * 22.0f );
+    float bowl = 1.0f - smoothstep( 0.12f, 0.56f, bootDist );
+    depth = pow( saturate( bowl ), 0.85f ) * archSaddle;
+    rim = smoothstep( 0.38f, 0.58f, bootDist ) * (1.0f - smoothstep( 0.58f, 0.94f, bootDist )) * 0.95f;
 }
 
 void EvaluateQuadrupedPaw( float2 p, out float depth, out float rim )
 {
-    // Central metacarpal pad + four fanned front toe pads + sharp front claw tips
+    // Central metacarpal pad + four fanned front toe pads + soft front claw impressions
     float mainPad = EllipseDist( p, float2( 0.0f, -0.22f ), float2( 0.36f, 0.30f ) );
-    float dToe1 = EllipseDist( p, float2( -0.44f,  0.14f ), float2( 0.14f, 0.20f ) );
-    float dToe2 = EllipseDist( p, float2( -0.16f,  0.34f ), float2( 0.15f, 0.22f ) );
-    float dToe3 = EllipseDist( p, float2(  0.16f,  0.34f ), float2( 0.15f, 0.22f ) );
-    float dToe4 = EllipseDist( p, float2(  0.44f,  0.14f ), float2( 0.14f, 0.20f ) );
-    float pads = min( mainPad, min( min( dToe1, dToe2 ), min( dToe3, dToe4 ) ) );
+    float dToe1 = EllipseDist( p, float2( -0.44f,  0.14f ), float2( 0.15f, 0.21f ) );
+    float dToe2 = EllipseDist( p, float2( -0.16f,  0.34f ), float2( 0.16f, 0.23f ) );
+    float dToe3 = EllipseDist( p, float2(  0.16f,  0.34f ), float2( 0.16f, 0.23f ) );
+    float dToe4 = EllipseDist( p, float2(  0.44f,  0.14f ), float2( 0.15f, 0.21f ) );
+    float pads = SmoothMin( mainPad, min( min( dToe1, dToe2 ), min( dToe3, dToe4 ) ), 0.10f );
 
-    float c1 = CapsuleDist( p, float2( -0.49f, 0.34f ), float2( -0.57f, 0.50f ) ) / 0.075f;
-    float c2 = CapsuleDist( p, float2( -0.18f, 0.56f ), float2( -0.20f, 0.74f ) ) / 0.075f;
-    float c3 = CapsuleDist( p, float2(  0.18f, 0.56f ), float2(  0.20f, 0.74f ) ) / 0.075f;
-    float c4 = CapsuleDist( p, float2(  0.49f, 0.34f ), float2(  0.57f, 0.50f ) ) / 0.075f;
+    float c1 = CapsuleDist( p, float2( -0.49f, 0.34f ), float2( -0.57f, 0.50f ) ) / 0.085f;
+    float c2 = CapsuleDist( p, float2( -0.18f, 0.56f ), float2( -0.20f, 0.74f ) ) / 0.085f;
+    float c3 = CapsuleDist( p, float2(  0.18f, 0.56f ), float2(  0.20f, 0.74f ) ) / 0.085f;
+    float c4 = CapsuleDist( p, float2(  0.49f, 0.34f ), float2(  0.57f, 0.50f ) ) / 0.085f;
     float claws = min( min( c1, c2 ), min( c3, c4 ) );
 
-    float padDepth = (1.0f - smoothstep( 0.55f, 0.98f, pads ));
-    float clawDepth = (1.0f - smoothstep( 0.45f, 0.95f, claws )) * 0.78f;
+    float padDepth = (1.0f - smoothstep( 0.42f, 0.98f, pads ));
+    float clawDepth = (1.0f - smoothstep( 0.38f, 0.98f, claws )) * 0.72f;
     depth = max( padDepth, clawDepth );
 
-    float envelope = min( pads, claws * 1.15f );
-    rim = smoothstep( 0.78f, 1.05f, envelope ) * (1.0f - smoothstep( 1.05f, 1.38f, envelope )) * 0.90f;
+    float envelope = min( pads, claws * 1.12f );
+    rim = smoothstep( 0.74f, 1.04f, envelope ) * (1.0f - smoothstep( 1.04f, 1.42f, envelope )) * 0.88f;
 }
 
 void EvaluateHeavyGiant( float2 p, float footMirror, out float depth, out float rim )
 {
     p.x += footMirror * 0.05f * p.y;
     float body = EllipseDist( p, float2( 0.0f, -0.06f ), float2( 0.56f, 0.56f ) );
-    float t1 = EllipseDist( p, float2( -0.40f, 0.44f ), float2( 0.18f, 0.22f ) );
-    float t2 = EllipseDist( p, float2(  0.00f, 0.54f ), float2( 0.19f, 0.24f ) );
-    float t3 = EllipseDist( p, float2(  0.40f, 0.44f ), float2( 0.18f, 0.22f ) );
-    float stompDist = min( body, min( t1, min( t2, t3 ) ) );
+    float t1 = EllipseDist( p, float2( -0.40f, 0.44f ), float2( 0.19f, 0.23f ) );
+    float t2 = EllipseDist( p, float2(  0.00f, 0.54f ), float2( 0.20f, 0.25f ) );
+    float t3 = EllipseDist( p, float2(  0.40f, 0.44f ), float2( 0.19f, 0.23f ) );
+    float stompDist = SmoothMin( body, min( t1, min( t2, t3 ) ), 0.12f );
 
-    depth = 1.0f - smoothstep( 0.48f, 0.94f, stompDist );
-    rim = smoothstep( 0.74f, 0.96f, stompDist ) * (1.0f - smoothstep( 0.96f, 1.24f, stompDist )) * 1.15f;
+    depth = 1.0f - smoothstep( 0.36f, 0.96f, stompDist );
+    rim = smoothstep( 0.72f, 0.96f, stompDist ) * (1.0f - smoothstep( 0.96f, 1.30f, stompDist )) * 1.05f;
 }
 
 void EvaluateThreeToedClaw( float2 p, float footMirror, out float depth, out float rim )
 {
     p.x += footMirror * 0.04f;
-    float heel = EllipseDist( p, float2( 0.0f, -0.34f ), float2( 0.24f, 0.26f ) );
-    float midToe = CapsuleDist( p, float2( 0.0f, -0.22f ), float2( 0.0f, 0.68f ) ) / 0.16f;
-    float leftToe = CapsuleDist( p, float2( -0.06f, -0.18f ), float2( -0.54f, 0.46f ) ) / 0.145f;
-    float rightToe = CapsuleDist( p, float2( 0.06f, -0.18f ), float2( 0.54f, 0.46f ) ) / 0.145f;
-    float backSpur = CapsuleDist( p, float2( 0.0f, -0.44f ), float2( 0.0f, -0.74f ) ) / 0.10f;
+    float heel = EllipseDist( p, float2( 0.0f, -0.34f ), float2( 0.25f, 0.27f ) );
+    float midToe = CapsuleDist( p, float2( 0.0f, -0.22f ), float2( 0.0f, 0.68f ) ) / 0.17f;
+    float leftToe = CapsuleDist( p, float2( -0.06f, -0.18f ), float2( -0.54f, 0.46f ) ) / 0.155f;
+    float rightToe = CapsuleDist( p, float2( 0.06f, -0.18f ), float2( 0.54f, 0.46f ) ) / 0.155f;
+    float backSpur = CapsuleDist( p, float2( 0.0f, -0.44f ), float2( 0.0f, -0.74f ) ) / 0.11f;
 
-    float clawDist = min( heel, min( min( midToe, leftToe ), min( rightToe, backSpur ) ) );
-    depth = 1.0f - smoothstep( 0.42f, 0.94f, clawDist );
-    rim = smoothstep( 0.70f, 0.98f, clawDist ) * (1.0f - smoothstep( 0.98f, 1.30f, clawDist )) * 0.92f;
+    float clawDist = SmoothMin( heel, min( min( midToe, leftToe ), min( rightToe, backSpur ) ), 0.10f );
+    depth = 1.0f - smoothstep( 0.34f, 0.96f, clawDist );
+    rim = smoothstep( 0.68f, 0.98f, clawDist ) * (1.0f - smoothstep( 0.98f, 1.34f, clawDist )) * 0.90f;
 }
 
 void EvaluateArthropodPrint( float2 p, float footMirror, out float depth, out float rim )
 {
     // Twin splayed chitinous tarsal prongs + narrow central drag impression (Giantbug / Minecrawler)
     p.x += footMirror * 0.04f;
-    float baseJoint = EllipseDist( p, float2( 0.0f, -0.30f ), float2( 0.20f, 0.24f ) );
-    float outerProng = CapsuleDist( p, float2( 0.04f, -0.24f ), float2( 0.52f, 0.44f ) ) / 0.115f;
-    float innerProng = CapsuleDist( p, float2( -0.04f, -0.20f ), float2( -0.44f, 0.50f ) ) / 0.115f;
-    float spurTip = CapsuleDist( p, float2( 0.0f, -0.40f ), float2( footMirror * 0.14f, -0.72f ) ) / 0.09f;
+    float baseJoint = EllipseDist( p, float2( 0.0f, -0.30f ), float2( 0.21f, 0.25f ) );
+    float outerProng = CapsuleDist( p, float2( 0.04f, -0.24f ), float2( 0.52f, 0.44f ) ) / 0.125f;
+    float innerProng = CapsuleDist( p, float2( -0.04f, -0.20f ), float2( -0.44f, 0.50f ) ) / 0.125f;
+    float spurTip = CapsuleDist( p, float2( 0.0f, -0.40f ), float2( footMirror * 0.14f, -0.72f ) ) / 0.10f;
 
-    float arthropodDist = min( min( baseJoint, spurTip ), min( outerProng, innerProng ) );
-    depth = 1.0f - smoothstep( 0.40f, 0.92f, arthropodDist );
-    rim = smoothstep( 0.68f, 0.96f, arthropodDist ) * (1.0f - smoothstep( 0.96f, 1.32f, arthropodDist )) * 0.90f;
+    float arthropodDist = SmoothMin( min( baseJoint, spurTip ), min( outerProng, innerProng ), 0.10f );
+    depth = 1.0f - smoothstep( 0.32f, 0.95f, arthropodDist );
+    rim = smoothstep( 0.66f, 0.96f, arthropodDist ) * (1.0f - smoothstep( 0.96f, 1.36f, arthropodDist )) * 0.88f;
 }
 
 float4 PSMainStamp( PS_STAMP_INPUT input ) : SV_TARGET
@@ -216,7 +221,7 @@ float4 PSMainStamp( PS_STAMP_INPUT input ) : SV_TARGET
 
     float strength = saturate( input.Params.x );
     float footprintSignal = max( depth, rim );
-    if ( footprintSignal <= 0.01f )
+    if ( footprintSignal <= 0.004f )
         discard;
 
     // Encode height in +400m offset so BlendOp = MAX combines overlapping footprints

@@ -8494,7 +8494,7 @@ void GothicAPI::UpdateFootprints() {
 
     ++FootprintUpdateSerial;
     const XMFLOAT3 cameraPosition = GetCameraPosition();
-    constexpr float MaxActorDistance = 2600.0f;
+    constexpr float MaxActorDistance = 1400.0f;
     constexpr float MaxActorDistanceSq = MaxActorDistance * MaxActorDistance;
     constexpr size_t MaxStampsPerFrame = 96;
 
