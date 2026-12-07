@@ -138,8 +138,13 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     float3 positionWorld = mul(float4(position + PI_ModelFatness * normal, 1), M_World).xyz;
     float3 prevPositionWorld = mul(float4(prevPosition + PI_ModelFatness * prevNormal, 1), M_PrevWorld).xyz;
 	
+	float3 actorOriginWorld = mul(float4(0.0f, 0.0f, 0.0f, 1.0f), M_World).xyz;
+	float heightAbovePelvis = positionWorld.y - actorOriginWorld.y;
+	float npcUpperBodyGate = smoothstep(14.0f, 32.0f, heightAbovePelvis);
+
 	Output.vPosition = mul(float4(positionWorld,1), frame.M_ViewProj);
-	Output.vTexcoord2 = Input.vTex1;
+	// Pack skeletal upper-body height gate (-100..-101) so PS_Diffuse keeps boots, belts and arms snow-free.
+	Output.vTexcoord2 = float2(-100.0f - npcUpperBodyGate, -100.0f);
 	Output.vTexcoord = Input.vTex1;
 	Output.vDiffuse  = PI_ModelColor;
 	Output.vNormalVS = mul(Input.vBindPoseNormal, (float3x3)mul(M_World, frame.M_View));

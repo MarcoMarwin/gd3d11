@@ -447,9 +447,9 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     Output.vDiffuse = Input.InstanceColor;
     if (grassGroundHeightCm >= 0.0f)
     {
-        // Pack ground proximity in vDiffuse.z as negative values (-1..-2) so
-        // non-instanced / non-grass geometry (>= 0) never falsely triggers it.
-        float grassBaseProximity = 1.0f - saturate(grassGroundHeightCm / 22.0f);
+        // Pack ground proximity over 0..32 cm in vDiffuse.z as negative values (-1..-2)
+        // so the shader separates soil snow collar, frosted mid-blade, and snow-dusted tips.
+        float grassBaseProximity = 1.0f - saturate(grassGroundHeightCm / 32.0f);
         Output.vDiffuse.z = -1.0f - grassBaseProximity;
     }
     Output.vEmissiveColor = Input.InstanceEmissiveColor;

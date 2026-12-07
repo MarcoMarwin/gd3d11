@@ -1,3 +1,14 @@
+## Build 326
+- **RainShadowmap-Laubdurchlässigkeit ohne Schraffur (`D3D11GraphicsEngine.cpp`, `Shaders/PS_Diffuse.hlsl`):**
+  - 4x4-Bayer-Cutout (`kRainLeafBayer4x4`, `ggs_Pad3.x`) im `ALPHATEST_SHADOWS`-Pfad entfernt und stattdessen schneidurchlässige Laub-Geometrie (`IsRainPermeableFoliage`, `isVegetation`) direkt im `RainShadowmap`-Durchgang übersprungen, während Stämme, Dächer, Brücken und Mauern vollständig blockieren.
+- **Natürlicher Gras-, Nadelbaum- und NPC-Schnee (`Shaders/VS_ExInstancedObj.hlsl`, `Shaders/VS_ExSkeletal.hlsl`, `Shaders/PS_Diffuse.hlsl`, `Shaders/Include/PointLightShadows.h`):**
+  - **Gras:** `grassBaseProximity` auf `32 cm` verbreitert und Schneeverteilung gezielt auf Wurzelansatz (`grassBaseSnow`) sowie Halmspitzen (`grassTipSnow`) konzentriert, statt ganze Halme einzuweißen.
+  - **Bäume/Nadelbäume:** Zusammenhängendere Schneeablagerung auf dunklem Nadel-/Laubwerk über `darkPineMask` und `treeLeafCatch` (`softBranchAngle`, `crownExposure`) statt unruhiger Einzelkarten.
+  - **NPCs:** `npcUpperBodyGate` über `vTexcoord2` (Forward+ & Deferred) auf Kopf, Schultern und Oberkörper begrenzt sowie Schneedrift von gestreckten Normalen auf kompakte, isotrope 3D-Punktflecken (`flakeCluster`, `flakeDot`, `fineDust`) umgestellt.
+- **HDR-Nachtbelichtung & Konsolen-Bereinigung (`Shaders/HDR.h`, `GothicAPI.h`, `GothicAPI.cpp`):**
+  - `maximumExposure` in `LPMToneMap` von `2.25f` auf `1.50f` abgesenkt, damit Nachthimmel, Regen-/Schneewolken und Schneeflächen bei aktiviertem HDR realistisch dunkel bleiben.
+  - Unwirksamen `WM_CHAR`-Konsolen-Override (`PendingConsoleWeatherOverride`, `ConsoleInputRing`, `PendingConsoleWeatherBridge*`) sauber zurückgebaut.
+
 ## Build 325
 - **Einheitliches Wettersystem, Konsole & LowClouds-Lebenszyklus (`GothicAPI.h/.cpp`, `GSky.h/.cpp`, `D3D11GraphicsEngine.cpp`, `Shaders/AtmosphericScattering.h`, `Shaders/PS_PFX_LowClouds.hlsl`, `Shaders/PS_PFX_LowCloudComposite.hlsl`, `D3D11PFX_GodRays.cpp`, `Shaders/DepthReconstruction.h`, `Shaders/PS_PFX_GodRayMask.hlsl`, `Shaders/CS_PFX_GodRayMask.hlsl`, `Shaders/CS_PFX_GodRayZoom.hlsl`):**
   - Einheitliche `1h Hold + 1h Fade`-Nachlaufzeit (`WEATHER_EFFECT_HOLD_DAYS`, `WEATHER_EFFECT_FADE_DAYS`) für Regen/Pfützen und Schnee mit gekoppeltem Schmelzwasser-/Frost-Auslauf ohne `SceneWetness`-Sprünge, korrigierter World-Load-/Reset-Reihenfolge (`WorldLoadSerial`, `SceneWetness`), einmaligem Pro-Frame-`SmoothedCloudOvercast`-Filter (`LastCloudFilterTimeSec`) und synchronem Mitternachts-Wrap (`ComputeWrappedRainWindowProgress`).

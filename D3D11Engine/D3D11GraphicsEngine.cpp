@@ -352,8 +352,9 @@ namespace
         return IsGrass( stem ) || IsKorn( stem );
     }
 
-    // Tree & bush foliage cards in RainShadowmap: allow snow and rain to sift through
-    // leaf canopies while keeping opaque trunks, roofs, awnings and walls 100% solid.
+    // Tree & bush foliage cards in RainShadowmap: skip permeable leaf canopies so snow
+    // blankets the ground beneath trees cleanly without Bayer hatching, while opaque
+    // trunks, roofs, awnings, bridges and walls remain 100% watertight.
     bool IsRainPermeableFoliage( const MeshVisualInfo* visual, zCTexture* tx, MyDirectDrawSurface7* surface, bool isWindowGlass ) {
         if ( isWindowGlass ) {
             return false;
@@ -9707,7 +9708,7 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh_Indirect(
         ActivePS->Apply();
         zCTexture* lastTex = nullptr;
         const bool isRainShadowWorldPass = !linearDepth && (alphaRef > 0.70f);
-        bool worldLeafPermeable = false;
+        bool lastTexPermeable = false;
         Context->PSSetShaderResources( 0, 3, s_nullSRVs );
         Context->IASetIndexBuffer( wrappedWorldMesh->MeshIndexBuffer->GetVertexBuffer().Get(), DXGI_FORMAT_R32_UINT, 0 );
 
@@ -9720,34 +9721,23 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh_Indirect(
                 MyDirectDrawSurface7* surface = (textureReady && tex) ? tex->GetSurface() : nullptr;
                 D3D11Texture* engineTex = surface ? surface->GetEngineTexture() : nullptr;
                 if ( engineTex ) {
-                    auto t = engineTex->GetShaderResourceView().Get();
-                    Context->PSSetShaderResources( 0, 1, &t );
                     lastTex = tex;
-                    const bool wantLeaf = isRainShadowWorldPass && IsRainPermeableFoliage( nullptr, tex, surface, false );
-                    if ( wantLeaf != worldLeafPermeable ) {
-                        worldLeafPermeable = wantLeaf;
-                        Engine::GAPI->GetRendererState().GraphicsState.ggs_Pad3.x = wantLeaf ? 1.0f : 0.0f;
-                        ActivePS->GetBuffer( "FFPipelineConstantBuffer" )
-                            .Update( &Engine::GAPI->GetRendererState().GraphicsState )
-                            .Bind();
+                    lastTexPermeable = isRainShadowWorldPass && IsRainPermeableFoliage( nullptr, tex, surface, false );
+                    if ( !lastTexPermeable ) {
+                        auto t = engineTex->GetShaderResourceView().Get();
+                        Context->PSSetShaderResources( 0, 1, &t );
                     }
                 } else {
                     textureReady = false;
                 }
             }
-            if ( !textureReady ) {
+            if ( !textureReady || lastTexPermeable ) {
                 continue;
             }
 
             DrawVertexBufferIndexedUINT( nullptr, nullptr,
                 entry.IndexCount,
                 entry.Mesh->BaseIndexLocation + entry.IndexOffset );
-        }
-        if ( worldLeafPermeable ) {
-            Engine::GAPI->GetRendererState().GraphicsState.ggs_Pad3.x = 0.0f;
-            ActivePS->GetBuffer( "FFPipelineConstantBuffer" )
-                .Update( &Engine::GAPI->GetRendererState().GraphicsState )
-                .Bind();
         }
     }
     if ( !waterDrawArgs.empty() && wrappedWorldMesh && wrappedWorldMesh->MeshVertexBuffer && wrappedWorldMesh->MeshIndexBuffer ) {
@@ -9875,7 +9865,7 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh(
         ActivePS->Apply();
         zCTexture* lastTex = nullptr;
         const bool isRainShadowWorldPass = !linearDepth && (alphaRef > 0.70f);
-        bool worldLeafPermeable = false;
+        bool lastTexPermeable = false;
 
         Context->PSSetShaderResources( 0, 3, s_nullSRVs );
         Context->IASetIndexBuffer( wrappedWorldMesh->MeshIndexBuffer->GetVertexBuffer().Get(), DXGI_FORMAT_R32_UINT, 0 );
@@ -9889,33 +9879,22 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh(
                 surface = (textureReady && tex) ? tex->GetSurface() : nullptr;
                 D3D11Texture* engineTex = surface ? surface->GetEngineTexture() : nullptr;
                 if ( engineTex ) {
-                    auto t = engineTex->GetShaderResourceView().Get();
-                    Context->PSSetShaderResources( 0, 1, &t );
                     lastTex = tex;
-                    const bool wantLeaf = isRainShadowWorldPass && IsRainPermeableFoliage( nullptr, tex, surface, false );
-                    if ( wantLeaf != worldLeafPermeable ) {
-                        worldLeafPermeable = wantLeaf;
-                        Engine::GAPI->GetRendererState().GraphicsState.ggs_Pad3.x = wantLeaf ? 1.0f : 0.0f;
-                        ActivePS->GetBuffer( "FFPipelineConstantBuffer" )
-                            .Update( &Engine::GAPI->GetRendererState().GraphicsState )
-                            .Bind();
+                    lastTexPermeable = isRainShadowWorldPass && IsRainPermeableFoliage( nullptr, tex, surface, false );
+                    if ( !lastTexPermeable ) {
+                        auto t = engineTex->GetShaderResourceView().Get();
+                        Context->PSSetShaderResources( 0, 1, &t );
                     }
                 } else {
                     textureReady = false;
                 }
             }
-            if ( !textureReady ) {
+            if ( !textureReady || lastTexPermeable ) {
                 continue;
             }
             DrawVertexBufferIndexed( nullptr, nullptr,
                 GetShadowAwareIndexCount( mesh, true ),
                 mesh->BaseIndexLocation );
-        }
-        if ( worldLeafPermeable ) {
-            Engine::GAPI->GetRendererState().GraphicsState.ggs_Pad3.x = 0.0f;
-            ActivePS->GetBuffer( "FFPipelineConstantBuffer" )
-                .Update( &Engine::GAPI->GetRendererState().GraphicsState )
-                .Bind();
         }
     }
     if ( !waterMeshes.empty() ) {
@@ -9981,11 +9960,9 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
     // Set constant buffer
     const bool isRainShadowPass = (params.Target != nullptr && params.CascadeIndex == -1);
     const float prevShadowAlphaRef = Engine::GAPI->GetRendererState().GraphicsState.FF_AlphaRef;
-    const float prevPad3X = Engine::GAPI->GetRendererState().GraphicsState.ggs_Pad3.x;
     if ( !isRainShadowPass ) {
         Engine::GAPI->GetRendererState().GraphicsState.FF_AlphaRef = 170.0f / 255.0f; // zRnd_D3D uses 0xb0 = 170 as default alpha ref
     }
-    Engine::GAPI->GetRendererState().GraphicsState.ggs_Pad3.x = 0.0f;
     ActivePS->GetBuffer( "FFPipelineConstantBuffer" )
         .Update( &Engine::GAPI->GetRendererState().GraphicsState )
         .Bind();
@@ -10329,7 +10306,6 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
         zCTexture* previousTx = nullptr;
         ID3D11ShaderResourceView* previousShadowSrv = nullptr;
         MeshVisualInfo* lastWindVisual = nullptr;
-        bool currentLeafPermeable = false;
 
         for ( size_t drawIndex = 0; drawIndex < instancedMeshesToDraw.size(); ++drawIndex ) {
             const auto& drawItem = instancedMeshesToDraw[drawIndex];
@@ -10376,6 +10352,10 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
                     continue;
                 }
                 MyDirectDrawSurface7* surface = tx->GetSurface();
+                if ( isRainShadowPass && !linearDepth
+                    && (isVegetation || IsRainPermeableFoliage( staticMeshVisual, tx, surface, windowGlassMaterial )) ) {
+                    continue;
+                }
                 D3D11Texture* engineTex = surface ? surface->GetEngineTexture() : nullptr;
                 ID3D11ShaderResourceView* shadowSrv = indoorWindowGlass
                     ? GetWindowGlassReplacementSRV()
@@ -10395,16 +10375,6 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
                     }
                     previousTx = tx;
                     previousShadowSrv = shadowSrv;
-                }
-                const bool wantLeafPermeable = isRainShadowPass
-                    && !linearDepth
-                    && IsRainPermeableFoliage( staticMeshVisual, tx, surface, windowGlassMaterial );
-                if ( wantLeafPermeable != currentLeafPermeable && currPs ) {
-                    currentLeafPermeable = wantLeafPermeable;
-                    Engine::GAPI->GetRendererState().GraphicsState.ggs_Pad3.x = wantLeafPermeable ? 1.0f : 0.0f;
-                    currPs->GetBuffer( "FFPipelineConstantBuffer" )
-                        .Update( &Engine::GAPI->GetRendererState().GraphicsState )
-                        .Bind();
                 }
 
             } else {
@@ -10481,15 +10451,6 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
             Engine::GAPI->GetRendererState().RendererInfo.FrameDrawnVobs += 1;
         }
 
-        if ( currentLeafPermeable ) {
-            Engine::GAPI->GetRendererState().GraphicsState.ggs_Pad3.x = 0.0f;
-            if ( defaultPS ) {
-                defaultPS->GetBuffer( "FFPipelineConstantBuffer" )
-                    .Update( &Engine::GAPI->GetRendererState().GraphicsState )
-                    .Bind();
-            }
-        }
-
         if ( useWindMetadata ) {
             UnbindWindMetadata();
         }
@@ -10558,7 +10519,6 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
     }
 
     Engine::GAPI->GetRendererState().GraphicsState.FF_AlphaRef = prevShadowAlphaRef;
-    Engine::GAPI->GetRendererState().GraphicsState.ggs_Pad3.x = prevPad3X;
 
     Engine::GAPI->GetRendererState().RasterizerState.DepthClipEnable = oldDepthClipEnable;
     Engine::GAPI->GetRendererState().RasterizerState.SetDirty();

@@ -1194,20 +1194,9 @@ private:
     float SnowMeltDelayElapsed = 0.0f;
     bool SnowThawingActive = false;
     float DynamicCloudRecoveryFade = 1.0f;
-    enum class EConsoleWeatherOverride : uint8_t {
-        None = 0,
-        Rain,
-        Snow
-    };
-    EConsoleWeatherOverride PendingConsoleWeatherOverride = EConsoleWeatherOverride::None;
     bool ForcedWinterSkyWeather = false;
-    float PendingConsoleWeatherBridgeSeconds = 0.0f;
-    float PendingConsoleWeatherBridgeWeight = 0.0f;
-    float PrevGothicPrecipWeight = 0.0f;
     uint32_t WeatherTimeJumpSerial = 0;
     uint32_t WorldLoadSerial = 0;
-    std::string ConsoleInputRing;
-    bool ConsoleTabUsed = false;
 
     struct ActorWeatherState {
         float GpuExposure = 1.0f;

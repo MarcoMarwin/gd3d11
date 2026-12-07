@@ -273,7 +273,10 @@ FORWARD_PLUS_PS_OUTPUT PSMain( PS_INPUT Input )
 #endif
 
 	bool hasNpcWeather = (npcMaterial > 0.5f && MI_Color.a < -1.10f && MI_Color.a > -1.45f);
-	float npcSnowCover = hasNpcWeather ? saturate(MI_WetGroundSSRStrength) : 0.0f;
+	float npcUpperBodyGate = (hasNpcWeather && Input.vTexcoord2.x < -50.0f && Input.vTexcoord2.y < -50.0f)
+		? saturate(-Input.vTexcoord2.x - 100.0f)
+		: 1.0f;
+	float npcSnowCover = hasNpcWeather ? saturate(MI_WetGroundSSRStrength) * npcUpperBodyGate : 0.0f;
 	float npcWetness = hasNpcWeather ? saturate(MI_MaterialPadding2) : 0.0f;
 	float fpMaterialMask = npcMaterial > 0.5f ? 0.0f : MI_MaterialPadding2;
 	float fpSnowCover = 0.0f;
@@ -337,20 +340,6 @@ void PSMain( PS_INPUT Input )
 	ClipDistanceEffect(abs(Input.vViewPosition.z), DIST_DrawDistance, color.r * 2 - 1, 500.0f);
 
 	DoAlphaTest(color.a);
-	if (ggs_Pad3.x > 0.5f)
-	{
-		// Deterministic 4x4 Bayer cutout in RainShadowmap space lets snow/rain sift through
-		// stacked tree leaf cards while solid trunks, roofs and overhangs remain watertight.
-		static const float kRainLeafBayer4x4[16] = {
-			 0.0f / 16.0f,  8.0f / 16.0f,  2.0f / 16.0f, 10.0f / 16.0f,
-			12.0f / 16.0f,  4.0f / 16.0f, 14.0f / 16.0f,  6.0f / 16.0f,
-			 3.0f / 16.0f, 11.0f / 16.0f,  1.0f / 16.0f,  9.0f / 16.0f,
-			15.0f / 16.0f,  7.0f / 16.0f, 13.0f / 16.0f,  5.0f / 16.0f
-		};
-		uint2 cell = uint2(Input.vPosition.xy) & 3u;
-		if (kRainLeafBayer4x4[cell.y * 4u + cell.x] < 0.625f)
-			discard;
-	}
 }
 
 
@@ -428,7 +417,10 @@ DEFERRED_PS_OUTPUT PSMain( PS_INPUT Input ) : SV_TARGET
 	bool isNpcDeferred = (MI_Color.a < -0.5f && MI_Color.a > -2.0f);
 	if (isNpcDeferred) {
 		if (MI_Color.a < -1.10f && MI_Color.a > -1.45f) {
-			float packedSnow = clamp(saturate(MI_WetGroundSSRStrength) * 0.99f, 0.0f, 0.99f);
+			float npcUpperBodyGate = (Input.vTexcoord2.x < -50.0f && Input.vTexcoord2.y < -50.0f)
+				? saturate(-Input.vTexcoord2.x - 100.0f)
+				: 1.0f;
+			float packedSnow = clamp(saturate(MI_WetGroundSSRStrength) * npcUpperBodyGate * 0.99f, 0.0f, 0.99f);
 			float packedWet = floor(saturate(MI_MaterialPadding2) * 15.0f + 0.5f) * 2.0f;
 			output.vSI_SP.z = packedSnow + packedWet;
 		} else {

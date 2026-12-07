@@ -1973,8 +1973,6 @@ void GothicAPI::ResetVobs() {
     SnowMeltDelayElapsed = 0.0f;
     SnowThawingActive = false;
     ForcedWinterSkyWeather = false;
-    PendingConsoleWeatherOverride = EConsoleWeatherOverride::None;
-    ConsoleTabUsed = false;
     DynamicCloudRecoveryFade = 1.0f;
     if ( Engine::GraphicsEngine ) {
         Engine::GraphicsEngine->OnWorldReset();
@@ -2171,11 +2169,6 @@ FootprintResetPending = true;
 ActorWeatherStates.clear();
 ActorWeatherUpdateSerial = 0;
 ForcedWinterSkyWeather = false;
-PendingConsoleWeatherOverride = EConsoleWeatherOverride::None;
-ConsoleTabUsed = false;
-PendingConsoleWeatherBridgeSeconds = 0.0f;
-PendingConsoleWeatherBridgeWeight = 0.0f;
-PrevGothicPrecipWeight = 0.0f;
 ++WeatherTimeJumpSerial;
 if ( graphicsEngine ) {
     graphicsEngine->OnWorldReset();
@@ -5548,60 +5541,10 @@ LRESULT GothicAPI::OnWindowMessage( HWND hWnd, UINT msg, WPARAM wParam, LPARAM l
     Engine::ImGuiHandle->OnWindowMessage( hWnd, msg, wParam, lParam );
     Engine::GraphicsEngine->OnWindowMessage( hWnd, msg, wParam, lParam );
 
-    // Track Gothic Marvin-console weather commands ("zstartrain" vs "zstartsnow") because
-    // vanilla Gothic 2 can keep the previous WeatherType active when toggling mid-precipitation,
-    // and both commands reset rainFXWeight to 0 even when precipitation was already active.
-    if ( msg == WM_CHAR && !Engine::ImGuiHandle->GetIsActive() ) {
-        const wchar_t ch = static_cast<wchar_t>(wParam);
-        if ( ch == L'\r' || ch == L'\n' ) {
-            const bool startRainCmd = ConsoleInputRing.find( "zstartrain" ) != std::string::npos
-                || (ConsoleTabUsed && ConsoleInputRing.find( "zstartr" ) != std::string::npos);
-            const bool startSnowCmd = ConsoleInputRing.find( "zstartsnow" ) != std::string::npos
-                || (ConsoleTabUsed && ConsoleInputRing.find( "zstarts" ) != std::string::npos);
-            const bool stopRainCmd = ConsoleInputRing.find( "zstoprain" ) != std::string::npos
-                || (ConsoleTabUsed && ConsoleInputRing.find( "zstopr" ) != std::string::npos);
-            if ( stopRainCmd ) {
-                PendingConsoleWeatherOverride = EConsoleWeatherOverride::None;
-                PendingConsoleWeatherBridgeSeconds = 0.0f;
-                PendingConsoleWeatherBridgeWeight = 0.0f;
-            } else {
-                if ( startSnowCmd ) {
-                    PendingConsoleWeatherOverride = EConsoleWeatherOverride::Snow;
-                } else if ( startRainCmd ) {
-                    PendingConsoleWeatherOverride = EConsoleWeatherOverride::Rain;
-                }
-                if ( (startRainCmd || startSnowCmd) && SmoothedPrecipitationWeight > 0.05f ) {
-                    PendingConsoleWeatherBridgeSeconds = 6.0f;
-                    PendingConsoleWeatherBridgeWeight = (std::max)( PendingConsoleWeatherBridgeWeight, SmoothedPrecipitationWeight );
-                }
-            }
-            ConsoleInputRing.clear();
-            ConsoleTabUsed = false;
-        } else if ( ch == L'\t' ) {
-            ConsoleTabUsed = true;
-        } else if ( ch == L'\b' ) {
-            if ( !ConsoleInputRing.empty() ) {
-                ConsoleInputRing.pop_back();
-            }
-            ConsoleTabUsed = false;
-        } else if ( ch == 0x1b ) {
-            ConsoleInputRing.clear();
-            ConsoleTabUsed = false;
-        } else if ( ch >= 32 && ch < 127 ) {
-            ConsoleInputRing.push_back( static_cast<char>(std::tolower( static_cast<unsigned char>(ch) )) );
-            if ( ConsoleInputRing.size() > 48 ) {
-                ConsoleInputRing.erase( 0, ConsoleInputRing.size() - 48 );
-            }
-        }
-    }
-
     // Handle renderer-specific hotkeys:
     if ( msg == WM_KEYDOWN ) {
         Engine::GraphicsEngine->OnKeyDown( wParam );
-        if ( wParam == VK_F2 ) {
-            ConsoleInputRing.clear();
-            ConsoleTabUsed = false;
-        } else if ( wParam == VK_F11 ) {
+        if ( wParam == VK_F11 ) {
             Engine::GraphicsEngine->OnUIEvent( BaseGraphicsEngine::EUIEvent::UI_OpenSettings );
             return 0;
         }
@@ -10074,10 +10017,6 @@ void GothicAPI::UpdatePrecipitationState() {
         SnowMeltDelayElapsed = 0.0f;
         SnowThawingActive = false;
         DynamicCloudRecoveryFade = 1.0f;
-        PendingConsoleWeatherOverride = EConsoleWeatherOverride::None;
-        PendingConsoleWeatherBridgeSeconds = 0.0f;
-        PendingConsoleWeatherBridgeWeight = 0.0f;
-        PrevGothicPrecipWeight = 0.0f;
         ForcedWinterSkyWeather = false;
         SceneWetness = 0.0f;
         PuddleAccumulation = 0.0f;
@@ -10093,25 +10032,13 @@ void GothicAPI::UpdatePrecipitationState() {
 
     const float rendererRainWeight = sanitizeWeight( RendererState.RendererSettings.RainSceneWettness );
     if ( winterMode ) {
-        PendingConsoleWeatherOverride = EConsoleWeatherOverride::None;
         if ( skyController && skyController->GetWeatherType() == zTWeather::zTWEATHER_RAIN ) {
             skyController->SetWeatherType( zTWeather::zTWEATHER_SNOW );
             ForcedWinterSkyWeather = true;
         }
-    } else {
-        if ( ForcedWinterSkyWeather && skyController && skyController->GetWeatherType() == zTWeather::zTWEATHER_SNOW ) {
-            skyController->SetWeatherType( zTWeather::zTWEATHER_RAIN );
-            ForcedWinterSkyWeather = false;
-        }
-        if ( PendingConsoleWeatherOverride == EConsoleWeatherOverride::Rain && skyController ) {
-            if ( skyController->GetWeatherType() != zTWeather::zTWEATHER_RAIN ) {
-                skyController->SetWeatherType( zTWeather::zTWEATHER_RAIN );
-            }
-        } else if ( PendingConsoleWeatherOverride == EConsoleWeatherOverride::Snow && skyController ) {
-            if ( skyController->GetWeatherType() != zTWeather::zTWEATHER_SNOW ) {
-                skyController->SetWeatherType( zTWeather::zTWEATHER_SNOW );
-            }
-        }
+    } else if ( ForcedWinterSkyWeather && skyController && skyController->GetWeatherType() == zTWeather::zTWEATHER_SNOW ) {
+        skyController->SetWeatherType( zTWeather::zTWEATHER_RAIN );
+        ForcedWinterSkyWeather = false;
     }
 
     const zTWeather weather = skyController ? skyController->GetWeatherType() : zTWeather::zTWEATHER_RAIN;
@@ -10139,10 +10066,6 @@ void GothicAPI::UpdatePrecipitationState() {
         if ( skyController || rendererRainWeight > 0.0f ) {
             if ( winterMode ) {
                 SnowWeatherBlend = (rawPrecipWeight > 0.005f || scheduledWeightAtCurr > 0.005f || weather == zTWeather::zTWEATHER_SNOW) ? 1.0f : 0.0f;
-            } else if ( PendingConsoleWeatherOverride == EConsoleWeatherOverride::Rain ) {
-                SnowWeatherBlend = 0.0f;
-            } else if ( PendingConsoleWeatherOverride == EConsoleWeatherOverride::Snow ) {
-                SnowWeatherBlend = 1.0f;
             } else {
                 SnowWeatherBlend = (rendererRainWeight <= 0.01f && (gothicWeight > 0.005f || scheduledWeightAtCurr > 0.005f) && weather == zTWeather::zTWEATHER_SNOW) ? 1.0f : 0.0f;
             }
@@ -10155,7 +10078,6 @@ void GothicAPI::UpdatePrecipitationState() {
             // Avoid reading pre-load SkyRenderer->AC_Pad5.x on the first frame before RenderSky() refreshes it;
             // stepGroundWeather catches any scheduled overcast once RenderSky() runs.
             DynamicCloudRecoveryFade = (SceneWetness > 1e-6f || SnowAccumulation > 1e-6f || SmoothedPrecipitationWeight >= 0.58f) ? 0.0f : 1.0f;
-            PrevGothicPrecipWeight = gothicWeight;
             PrecipitationStateInitialized = true;
         }
         return;
@@ -10293,24 +10215,16 @@ void GothicAPI::UpdatePrecipitationState() {
         if ( rawPrecipWeight > 0.005f || scheduledWeightAtCurr > 0.005f || weather == zTWeather::zTWEATHER_SNOW ) {
             targetSnowBlend = 1.0f;
         }
-    } else if ( rendererRainWeight > 0.01f || PendingConsoleWeatherOverride == EConsoleWeatherOverride::Rain ) {
+    } else if ( rendererRainWeight > 0.01f ) {
         targetSnowBlend = 0.0f;
-    } else if ( PendingConsoleWeatherOverride == EConsoleWeatherOverride::Snow ) {
-        targetSnowBlend = 1.0f;
     } else if ( gothicWeight > 0.005f || scheduledWeightAtCurr > 0.005f ) {
         targetSnowBlend = (weather == zTWeather::zTWEATHER_SNOW) ? 1.0f : 0.0f;
     }
 
     if ( clock.TimeJumped ) {
         ++WeatherTimeJumpSerial;
-        PendingConsoleWeatherBridgeSeconds = 0.0f;
-        PendingConsoleWeatherBridgeWeight = 0.0f;
         const float destPrecipWeight = (std::max)( rawPrecipWeight, scheduledWeightAtCurr );
         SnowWeatherBlend = targetSnowBlend;
-        if ( (PendingConsoleWeatherOverride == EConsoleWeatherOverride::Rain && SnowWeatherBlend <= 0.02f)
-            || (PendingConsoleWeatherOverride == EConsoleWeatherOverride::Snow && SnowWeatherBlend >= 0.98f) ) {
-            PendingConsoleWeatherOverride = EConsoleWeatherOverride::None;
-        }
         SmoothedPrecipitationWeight = destPrecipWeight;
         LiquidRainFXWeight = SmoothedPrecipitationWeight * (1.0f - SnowWeatherBlend);
         SnowFXWeight = SmoothedPrecipitationWeight * SnowWeatherBlend;
@@ -10356,49 +10270,20 @@ void GothicAPI::UpdatePrecipitationState() {
             actorJumpSeconds = clock.DeltaDays * 24.0f * 100.0f;
         }
 
-        PrevGothicPrecipWeight = gothicWeight;
         UpdateActorWeatherStates( (std::max)( dt, actorJumpSeconds ), true );
         return;
     }
-
-    // Bridge brief Gothic rainFXWeight drops to 0 when switching rain <-> snow mid-storm.
-    float activeRainPos = 0.0f;
-    float activeRainLen = 0.0f;
-    const bool inRainSpan = skyController
-        && ComputeWrappedRainWindowProgress( clock.CurrMasterTime, startRain, stopRain, activeRainPos, activeRainLen );
-    const bool inActiveRainWindow = inRainSpan && (activeRainLen - activeRainPos) > 0.002f;
-    const bool inStormRampPhase = inRainSpan && (activeRainLen - activeRainPos) > activeRainLen * 0.15f;
-    if ( PrevGothicPrecipWeight > 0.50f && gothicWeight < 0.15f && inActiveRainWindow && SmoothedPrecipitationWeight > 0.15f ) {
-        PendingConsoleWeatherBridgeSeconds = 6.0f;
-        PendingConsoleWeatherBridgeWeight = (std::max)( PendingConsoleWeatherBridgeWeight, SmoothedPrecipitationWeight );
-    }
-    if ( PendingConsoleWeatherBridgeWeight > 0.0f ) {
-        PendingConsoleWeatherBridgeSeconds = std::max( 0.0f, PendingConsoleWeatherBridgeSeconds - dt );
-        const bool bridgeExpired = !inStormRampPhase && PendingConsoleWeatherBridgeSeconds <= 0.0f;
-        if ( rawPrecipWeight >= PendingConsoleWeatherBridgeWeight * 0.90f || bridgeExpired ) {
-            PendingConsoleWeatherBridgeSeconds = 0.0f;
-            PendingConsoleWeatherBridgeWeight = 0.0f;
-        }
-    }
-    const float bridgedPrecipWeight = (PendingConsoleWeatherBridgeWeight > 0.0f)
-        ? (std::max)( rawPrecipWeight, PendingConsoleWeatherBridgeWeight )
-        : rawPrecipWeight;
-    PrevGothicPrecipWeight = gothicWeight;
 
     const float deltaDays = clock.DeltaDays;
     const float effectiveSnowSeconds = std::max( dt, deltaDays * 24.0f * 100.0f );
 
     if ( effectiveSnowSeconds > 0.0f ) {
         SnowWeatherBlend = MoveTowardWeight( SnowWeatherBlend, targetSnowBlend, effectiveSnowSeconds / SNOW_CROSSFADE_SECONDS );
-        if ( (PendingConsoleWeatherOverride == EConsoleWeatherOverride::Rain && SnowWeatherBlend <= 0.02f)
-            || (PendingConsoleWeatherOverride == EConsoleWeatherOverride::Snow && SnowWeatherBlend >= 0.98f) ) {
-            PendingConsoleWeatherOverride = EConsoleWeatherOverride::None;
-        }
 
-        const float precipRate = (bridgedPrecipWeight > SmoothedPrecipitationWeight)
+        const float precipRate = (rawPrecipWeight > SmoothedPrecipitationWeight)
             ? effectiveSnowSeconds / (rendererRainWeight > gothicWeight ? 0.35f : SNOW_PRECIP_RISE_SECONDS)
             : effectiveSnowSeconds / (rendererRainWeight > 0.0f || gothicWeight <= 0.0f ? SNOW_PRECIP_FALL_SECONDS : SNOW_PRECIP_RISE_SECONDS);
-        SmoothedPrecipitationWeight = MoveTowardWeight( SmoothedPrecipitationWeight, bridgedPrecipWeight, precipRate );
+        SmoothedPrecipitationWeight = MoveTowardWeight( SmoothedPrecipitationWeight, rawPrecipWeight, precipRate );
     }
 
     LiquidRainFXWeight = SmoothedPrecipitationWeight * (1.0f - SnowWeatherBlend);
