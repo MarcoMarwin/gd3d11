@@ -300,7 +300,7 @@ XRESULT D3D11PfxRenderer::RenderMotionBlur(
     return XR_SUCCESS;
 }
 
-XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV, ID3D11ShaderResourceView* sceneSRV, ID3D11ShaderResourceView* depthSRV, ID3D11ShaderResourceView* normalsSRV, ID3D11ShaderResourceView* waterMaskSRV, ID3D11ShaderResourceView* materialSRV, ID3D11ShaderResourceView* lowCloudLayerSRV, ID3D11RenderTargetView* reactiveMaskRTV ) {
+XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV, ID3D11ShaderResourceView* sceneSRV, ID3D11ShaderResourceView* depthSRV, ID3D11ShaderResourceView* normalsSRV, ID3D11ShaderResourceView* waterMaskSRV, ID3D11ShaderResourceView* materialSRV, ID3D11RenderTargetView* reactiveMaskRTV ) {
     auto* engine = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
     auto& context = engine->GetContext();
     auto* rainShadow = engine->Effects ? engine->Effects->GetRainShadowmap() : nullptr;
@@ -374,7 +374,6 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
     }
     context->PSSetShaderResources( 5, 1, &waterMaskSRV );
     context->PSSetShaderResources( 6, 1, &materialSRV );
-    context->PSSetShaderResources( 7, 1, &lowCloudLayerSRV );
 
     const bool worldCubemapActive = engine->AreRainPuddlesActive();
     ID3D11ShaderResourceView* reflectionCubeSRV = ( worldCubemapActive && engine->DynamicWorldCubemap && engine->DynamicWorldCubemap->GetShaderResView() )

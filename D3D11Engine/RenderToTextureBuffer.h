@@ -126,9 +126,16 @@ struct RenderToTextureBuffer {
             DescUAV.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
             DescUAV.Texture2D.MipSlice = 0;
 
-            auto oldHR = hr;
-            LE( device->CreateUnorderedAccessView( Texture.Get(), &DescUAV, UnorderedAccessView.ReleaseAndGetAddressOf() ) );
-            hr = oldHR;
+            HRESULT uavHr = S_OK;
+            {
+                HRESULT prevHr = hr;
+                LE( device->CreateUnorderedAccessView( Texture.Get(), &DescUAV, UnorderedAccessView.ReleaseAndGetAddressOf() ) );
+                uavHr = hr;
+                hr = prevHr;
+            }
+            if ( FAILED( uavHr ) ) {
+                UnorderedAccessView.Reset();
+            }
         }
 
         if ( Result )*Result = hr;
@@ -202,6 +209,7 @@ struct RenderToDepthStencilBuffer {
 
         if ( arraySize != 1 && arraySize != 6 ) {
             LogError() << "Only supporting single render targets and cubemaps ATM. Unsupported Arraysize: " << arraySize;
+            if ( Result )*Result = E_INVALIDARG;
             return;
         }
 
@@ -229,6 +237,7 @@ struct RenderToDepthStencilBuffer {
 
         if ( !Texture.Get() ) {
             LogError() << "Could not create Texture!";
+            if ( Result )*Result = FAILED( hr ) ? hr : E_FAIL;
             return;
         }
 
@@ -249,11 +258,13 @@ struct RenderToDepthStencilBuffer {
         DescDSV.Flags = 0;
 
         LE( device->CreateDepthStencilView( Texture.Get(), &DescDSV, DepthStencilView.GetAddressOf() ) );
+        HRESULT dsvHr = hr;
 
         if ( arraySize == 1 ) {
             D3D11_DEPTH_STENCIL_VIEW_DESC ReadOnlyDescDSV = DescDSV;
             ReadOnlyDescDSV.Flags = D3D11_DSV_READ_ONLY_DEPTH;
             LE( device->CreateDepthStencilView( Texture.Get(), &ReadOnlyDescDSV, ReadOnlyDepthStencilView.GetAddressOf() ) );
+            if ( SUCCEEDED( dsvHr ) ) dsvHr = hr;
         }
 
         if ( arraySize > 1 ) {
@@ -262,6 +273,7 @@ struct RenderToDepthStencilBuffer {
             for ( int i = 0; i < 6; ++i ) {
                 DescDSV.Texture2DArray.FirstArraySlice = i;
                 LE( device->CreateDepthStencilView( Texture.Get(), &DescDSV, CubeMapDSVs[i].GetAddressOf() ) );
+                if ( SUCCEEDED( dsvHr ) ) dsvHr = hr;
             }
         }
 
@@ -277,9 +289,19 @@ struct RenderToDepthStencilBuffer {
         DescRV.Texture2D.MostDetailedMip = 0;
 
         LE( device->CreateShaderResourceView( Texture.Get(), &DescRV, ShaderResView.GetAddressOf() ) );
+        if ( SUCCEEDED( hr ) && FAILED( dsvHr ) ) {
+            hr = dsvHr;
+        }
 
         if ( FAILED( hr ) ) {
             LogError() << "Could not create ID3D11Texture2D, ID3D11ShaderResourceView, or ID3D11DepthStencilView. Killing created resources (If any).";
+            Texture.Reset();
+            DepthStencilView.Reset();
+            ReadOnlyDepthStencilView.Reset();
+            ShaderResView.Reset();
+            for ( auto& dsv : CubeMapDSVs ) {
+                dsv.Reset();
+            }
             if ( Result )*Result = hr;
             return;
         }

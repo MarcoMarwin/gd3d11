@@ -85,6 +85,10 @@ XRESULT D3D11Texture::Init( INT2 size, ETextureFormat format, UINT mipMapCount, 
     }
 
     LE( engine->GetDevice()->CreateTexture2D( &textureDesc, data ? initialDataMips.data() : nullptr, Texture.ReleaseAndGetAddressOf() ) );
+    if ( !Texture ) {
+        ShaderResourceView.Reset();
+        return XR_FAILED;
+    }
     SetDebugName( Texture.Get(), "D3D11Texture(\"" + fileName + "\")->Texture" );
 
     D3D11_SHADER_RESOURCE_VIEW_DESC descRV = {};
@@ -93,6 +97,10 @@ XRESULT D3D11Texture::Init( INT2 size, ETextureFormat format, UINT mipMapCount, 
     descRV.Texture2D.MipLevels = mipMapCount;
     descRV.Texture2D.MostDetailedMip = 0;
     LE( engine->GetDevice()->CreateShaderResourceView( Texture.Get(), &descRV, ShaderResourceView.ReleaseAndGetAddressOf() ) );
+    if ( !ShaderResourceView ) {
+        Texture.Reset();
+        return XR_FAILED;
+    }
     SetDebugName( ShaderResourceView.Get(), "D3D11Texture(\"" + fileName + "\")->ShaderResourceView" );
 
     return XR_SUCCESS;
@@ -122,7 +130,7 @@ XRESULT D3D11Texture::Init( const std::string& file ) {
             0, // miscFlags
             DirectX::DDS_LOADER_DEFAULT,
             reinterpret_cast<ID3D11Resource**>(res.ReleaseAndGetAddressOf()),
-            ShaderResourceView.GetAddressOf()) );
+            ShaderResourceView.ReleaseAndGetAddressOf()) );
     } else {
         std::vector<uint8_t> fileData;
 
@@ -151,7 +159,7 @@ XRESULT D3D11Texture::Init( const std::string& file ) {
             0, // miscFlags
             DirectX::DDS_LOADER_DEFAULT,
             reinterpret_cast<ID3D11Resource**>(res.ReleaseAndGetAddressOf()),
-            ShaderResourceView.GetAddressOf() ) );
+            ShaderResourceView.ReleaseAndGetAddressOf() ) );
     }
 
 
@@ -186,7 +194,7 @@ XRESULT D3D11Texture::Init( const uint8_t* data, size_t size, const std::string&
 
     Microsoft::WRL::ComPtr<ID3D11Texture2D> res;
     LE( CreateDDSTextureFromMemory( engine->GetDevice().Get(), data, size,
-        reinterpret_cast<ID3D11Resource**>(res.ReleaseAndGetAddressOf()), ShaderResourceView.GetAddressOf() ) );
+        reinterpret_cast<ID3D11Resource**>(res.ReleaseAndGetAddressOf()), ShaderResourceView.ReleaseAndGetAddressOf() ) );
 
     if ( !ShaderResourceView.Get() || !res.Get() )
         return XR_FAILED;

@@ -223,6 +223,9 @@ FORWARD_PLUS_PS_OUTPUT PSMain( PS_INPUT Input )
 	float specPower = MI_SpecularPower * fx.g;
 	float vertLighting = Input.vDiffuse.y;
 	float twoSidedBacklitMaterial = MI_Color.a < -1.5f ? 1.0f : 0.0f;
+	float grassBaseProximity = (twoSidedBacklitMaterial > 0.5f && Input.vDiffuse.z < -0.5f)
+		? saturate(-Input.vDiffuse.z - 1.0f)
+		: 0.0f;
 	float npcMaterial = (MI_Color.a < -0.5f && MI_Color.a > -2.0f) ? 1.0f : 0.0f;
 	output.vNpcMask = npcMaterial;
 	// MI_Color.a is also used as a private draw-class marker. Values below
@@ -275,7 +278,7 @@ FORWARD_PLUS_PS_OUTPUT PSMain( PS_INPUT Input )
 	float fpMaterialMask = npcMaterial > 0.5f ? 0.0f : MI_MaterialPadding2;
 	float fpSnowCover = 0.0f;
 	float fpFootprintShadow = 1.0f;
-	float3 litPixel = FP_ComputeSunLighting(wsPosition, vsPosition, nrm, color.rgb, specIntensity, specPower, shadow, vertLighting, twoSidedBacklitMaterial, vegetationBacklitMask, npcMaterial, fpMaterialMask, fpSnowCover, fpFootprintShadow, npcSnowCover, npcWetness);
+	float3 litPixel = FP_ComputeSunLighting(wsPosition, vsPosition, nrm, color.rgb, specIntensity, specPower, shadow, vertLighting, twoSidedBacklitMaterial, vegetationBacklitMask, npcMaterial, fpMaterialMask, fpSnowCover, fpFootprintShadow, npcSnowCover, npcWetness, grassBaseProximity);
 	
 	// Atmospheric scattering affects reflected surface lighting, not light
 	// emitted by the lamp itself.
@@ -416,6 +419,8 @@ DEFERRED_PS_OUTPUT PSMain( PS_INPUT Input ) : SV_TARGET
 		} else {
 			output.vSI_SP.z = 0.0f;
 		}
+	} else if (MI_Color.a < -1.5f) {
+		output.vSI_SP.z = (Input.vDiffuse.z < -0.5f) ? saturate(-Input.vDiffuse.z - 1.0f) : 0.0f;
 	} else {
 		float ssrVal = saturate(MI_WetGroundSSRStrength);
 		float softSurfaceType = MI_MaterialPadding2;

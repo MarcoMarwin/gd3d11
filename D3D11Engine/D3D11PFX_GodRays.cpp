@@ -23,8 +23,11 @@ namespace {
 		if( !sky )
 			return 1.0f;
 
-		const float rain = std::clamp( sky->GetAtmosphereCB().AC_RainFXWeight, 0.0f, 1.0f );
-		const float transition = std::clamp( (rain - 0.05f) / 0.60f, 0.0f, 1.0f );
+		const auto& ac = sky->GetAtmosphereCB();
+		const float rain = std::clamp( ac.AC_RainFXWeight, 0.0f, 1.0f );
+		const float cloudOvercast = std::clamp( (ac.AC_Pad5.x - 0.36f) / 0.52f, 0.0f, 1.0f );
+		const float weather = (std::max)( rain, cloudOvercast );
+		const float transition = std::clamp( (weather - 0.05f) / 0.60f, 0.0f, 1.0f );
 		const float smoothOcclusion = transition * transition * (3.0f - 2.0f * transition);
 		return 1.0f - smoothOcclusion;
 	}

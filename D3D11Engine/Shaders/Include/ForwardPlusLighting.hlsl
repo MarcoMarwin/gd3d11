@@ -233,7 +233,8 @@ float3 FP_ComputeSunLighting(
     inout float3 diffuseColor, inout float specIntensity, inout float specPower,
     float shadow, float vertLighting,
     float twoSidedBacklitMaterial, float vegetationBacklitMask, float npcMaterial, float softSurfaceType,
-    out float outSnowCover, out float outFootprintShadow, float npcSnowCover = 0.0f, float npcWetness = 0.0f )
+    out float outSnowCover, out float outFootprintShadow, float npcSnowCover = 0.0f, float npcWetness = 0.0f,
+    float grassBaseProximity = 0.0f )
 {
     float3 wsNormal = normalize( mul( float4( normal, 0.0f ), SQ_InvView ).xyz );
     float3 preSnowDiffuse = diffuseColor;
@@ -241,7 +242,7 @@ float3 FP_ComputeSunLighting(
     diffuseColor = PLS_ApplyWinterSnowCover(
         TX_RainShadowmap, SS_Comp, SQ_RainViewProj,
         wsPosition, wsNormal, preSnowDiffuse, AC_SnowAccumulation,
-        vertLighting, vegetationBacklitMask, twoSidedBacklitMaterial, npcMaterial, snowCover, npcSnowCover );
+        vertLighting, vegetationBacklitMask, twoSidedBacklitMaterial, npcMaterial, snowCover, npcSnowCover, grassBaseProximity );
     float footprintShadow = 1.0f;
     float3 fpPerturbWS = float3( 0, 0, 0 );
     float3 V = normalize( -vsPosition );

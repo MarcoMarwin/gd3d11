@@ -73,9 +73,7 @@ static const float WATER_SHORE_RING_RADIUS = 75.0f;
 
 float LoadWaterSceneDepth(float2 uv)
 {
-    uint depthW = 1, depthH = 1;
-    TX_Depth.GetDimensions(depthW, depthH);
-    int2 texSize = max(int2((int)depthW, (int)depthH), int2(1, 1));
+    int2 texSize = max(int2(RI_ViewportSize), int2(1, 1));
     int2 pixel = clamp(int2(saturate(uv) * float2(texSize)), int2(0, 0), texSize - int2(1, 1));
     return TX_Depth.Load(int3(pixel, 0)).r;
 }
@@ -475,9 +473,10 @@ void AccumulateWaterRainImpactLayer(
 }
 
 float2 CalculateWaterRainNormalDistortion(
-    float3 worldPosition, float rainAmount, float horizontalWaterMask, float waterTopSide)
+    float3 worldPosition, float rainAmount, float horizontalWaterMask, float waterTopSide, float waterViewDistance)
 {
-    float ringVisibility = saturate(rainAmount) * saturate(horizontalWaterMask) * saturate(waterTopSide);
+    float rainDistFade = 1.0f - smoothstep(1600.0f, 3200.0f, waterViewDistance);
+    float ringVisibility = saturate(rainAmount) * saturate(horizontalWaterMask) * saturate(waterTopSide) * rainDistFade;
     if (ringVisibility <= 0.001f)
         return float2(0.0f, 0.0f);
 
@@ -671,20 +670,36 @@ float3 PrepareWaterCubeColor(float3 rawCubeColor, float nightAmount)
     return max(rawCubeColor, nightFloor * nightAmount);
 }
 
-float ComputeWaterGlintVisibility(
-    float lightHeight,
-    float lightVisibility,
+float ComputeWaterCelestialMask(
+    float3 celestialPos,
+    float celestialVisibility,
+    float discRadiusPixels,
     float weatherVisibility,
-    float cloudTransmission,
     float glintBlock,
-    float shoreVisibility)
+    float shoreVisibility,
+    float rawSpot,
+    float reflectedCloudTransmission)
 {
-    return smoothstep(-0.04f, 0.08f, lightHeight)
-        * smoothstep(0.0f, 0.08f, saturate(lightVisibility))
+    float baseVis = smoothstep(-0.04f, 0.08f, celestialPos.y)
+        * smoothstep(0.0f, 0.08f, saturate(celestialVisibility))
         * weatherVisibility
-        * cloudTransmission
         * (1.0f - glintBlock)
         * shoreVisibility;
+    [branch]
+    if (baseVis <= 0.001f || rawSpot <= 0.00005f)
+        return 0.0f;
+
+    float3 proj = ProjectCelestial(celestialPos);
+    float cloudA = 0.0f;
+    [branch]
+    if (proj.z > 0.001f)
+    {
+        float3 bg = TX_Scene.SampleLevel(SS_Clamp, proj.xy, 0).rgb;
+        cloudA = SampleValidLowCloudLayer(proj.xy, bg).a * proj.z;
+    }
+    float cloudTrans = min(1.0f - smoothstep(0.08f, 0.88f, cloudA), reflectedCloudTransmission);
+    float geomTrans = EvaluateCelestialGeometryTransmission(proj, discRadiusPixels);
+    return baseVis * cloudTrans * geomTrans;
 }
 
 //--------------------------------------------------------------------------------------
@@ -1092,7 +1107,8 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         Input.vWorldPosition,
         liquidRainAmount,
         horizontalWaterRainMask,
-        waterRainTopSide);
+        waterRainTopSide,
+        waterViewDistance);
     float actorWakeMask = 0.0f;
     float actorWakeFoam = 0.0f;
     // This shader is already executing for a water-surface pixel. Reusing the
@@ -1251,86 +1267,86 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float3 fallback = lerp(lerp(cube, dayRain, rainAmount), lerp(clearNight, rainNight, rainAmount), nightAmount);
     fallback = ApplyHorizonAtmosphereVeil(fallback, skyDir, nightAmount, rainAmount);
 
-    // Check foreground/midground terrain occlusion along the reflected sky ray.
+    float skyHorizonFade = smoothstep(-0.01f, 0.045f, skyDir.y) * waterTopSide * ssrEnabled;
     float skyOccluded = 0.0f;
-    float3 skyPos = Input.vWorldPosition;
-    float skyStepSize = 180.0f;
-
-    [unroll]
-    for (int k = 0; k < 14; k++)
-    {
-        skyPos += skyDir * skyStepSize;
-        skyStepSize *= 1.42f;
-        float4 q = mul(float4(skyPos, 1.0f), RI_ViewProj);
-        if (q.w <= 0.001f)
-            break;
-        q.xyz /= q.w;
-        float2 u = q.xy * float2(0.5f, -0.5f) + 0.5f;
-        if (any(u < 0.0f) || any(u > 1.0f) || q.z < 0.0f || q.z > 1.0f)
-            break;
-
-        float rawSceneDepth = LoadWaterSceneDepth(u);
-        if (rawSceneDepth <= 0.000001f)
-            break;
-
-        float sceneDepth = abs(LinearizeWaterDepth(rawSceneDepth));
-        float depthDiff = q.w - sceneDepth;
-        if (sceneDepth >= surfaceViewZ - 350.0f && depthDiff > 40.0f)
-        {
-            skyOccluded = 1.0f;
-            break;
-        }
-    }
-
-    // Project the sky ray smoothly at far sky distance so shallow ocean wave slopes
-    // never snap on discrete raymarch step boundaries or finite-range cutoffs.
-    float3 farSkyPos = RI_CameraPosition + skyDir * 100000.0f;
-    float4 qFar = mul(float4(farSkyPos, 1.0f), RI_ViewProj);
     float2 skyUV = screenUV;
     float skyOnScreenWeight = 0.0f;
     float farSkyUnoccluded = 1.0f;
-    if (qFar.w > 0.001f)
+
+    [branch]
+    if (skyHorizonFade > 0.001f)
     {
-        float2 farNdc = qFar.xy / qFar.w;
-        float farZ = qFar.z / qFar.w;
-        float2 farUV = farNdc * float2(0.5f, -0.5f) + 0.5f;
-        if (farZ >= 0.0f && farZ <= 1.0f && all(farUV >= 0.0f) && all(farUV <= 1.0f))
+        // Check foreground/midground terrain occlusion along the reflected sky ray.
+        float3 skyPos = Input.vWorldPosition;
+        float skyStepSize = 180.0f;
+
+        [unroll]
+        for (int k = 0; k < 14; k++)
         {
-            skyUV = farUV;
-            float2 edgeDist = min(farUV, 1.0f - farUV);
-            skyOnScreenWeight = smoothstep(0.0f, 0.05f, min(edgeDist.x, edgeDist.y));
-            float2 farProbeOffset = 2.5f / max(RI_ViewportSize, float2(1.0f, 1.0f));
-            float farSkySum =
-                (1.0f - step(0.000001f, LoadWaterSceneDepth(farUV))) * 0.40f
-                + (1.0f - step(0.000001f, LoadWaterSceneDepth(saturate(farUV + float2( farProbeOffset.x,  farProbeOffset.y))))) * 0.15f
-                + (1.0f - step(0.000001f, LoadWaterSceneDepth(saturate(farUV + float2(-farProbeOffset.x,  farProbeOffset.y))))) * 0.15f
-                + (1.0f - step(0.000001f, LoadWaterSceneDepth(saturate(farUV + float2( farProbeOffset.x, -farProbeOffset.y))))) * 0.15f
-                + (1.0f - step(0.000001f, LoadWaterSceneDepth(saturate(farUV + float2(-farProbeOffset.x, -farProbeOffset.y))))) * 0.15f;
-            farSkyUnoccluded = farSkySum;
-            skyOccluded = max(skyOccluded, (1.0f - farSkySum) * smoothstep(0.04f, 0.18f, skyDir.y));
+            skyPos += skyDir * skyStepSize;
+            skyStepSize *= 1.42f;
+            float4 q = mul(float4(skyPos, 1.0f), RI_ViewProj);
+            if (q.w <= 0.001f)
+                break;
+            q.xyz /= q.w;
+            float2 u = q.xy * float2(0.5f, -0.5f) + 0.5f;
+            if (any(u < 0.0f) || any(u > 1.0f) || q.z < 0.0f || q.z > 1.0f)
+                break;
+
+            float rawSceneDepth = LoadWaterSceneDepth(u);
+            if (rawSceneDepth <= 0.000001f)
+                break;
+
+            float sceneDepth = abs(LinearizeWaterDepth(rawSceneDepth));
+            float depthDiff = q.w - sceneDepth;
+            if (sceneDepth >= surfaceViewZ - 350.0f && depthDiff > 40.0f)
+            {
+                skyOccluded = 1.0f;
+                break;
+            }
+        }
+
+        // Project the sky ray smoothly at far sky distance so shallow ocean wave slopes
+        // never snap on discrete raymarch step boundaries or finite-range cutoffs.
+        float3 farSkyPos = RI_CameraPosition + skyDir * 100000.0f;
+        float4 qFar = mul(float4(farSkyPos, 1.0f), RI_ViewProj);
+        if (qFar.w > 0.001f)
+        {
+            float2 farNdc = qFar.xy / qFar.w;
+            float farZ = qFar.z / qFar.w;
+            float2 farUV = farNdc * float2(0.5f, -0.5f) + 0.5f;
+            if (farZ >= 0.0f && farZ <= 1.0f && all(farUV >= 0.0f) && all(farUV <= 1.0f))
+            {
+                skyUV = farUV;
+                float2 edgeDist = min(farUV, 1.0f - farUV);
+                skyOnScreenWeight = smoothstep(0.0f, 0.05f, min(edgeDist.x, edgeDist.y));
+                float2 farProbeOffset = 2.5f / max(RI_ViewportSize, float2(1.0f, 1.0f));
+                float farSkySum =
+                    (1.0f - step(0.000001f, LoadWaterSceneDepth(farUV))) * 0.40f
+                    + (1.0f - step(0.000001f, LoadWaterSceneDepth(saturate(farUV + float2( farProbeOffset.x,  farProbeOffset.y))))) * 0.15f
+                    + (1.0f - step(0.000001f, LoadWaterSceneDepth(saturate(farUV + float2(-farProbeOffset.x,  farProbeOffset.y))))) * 0.15f
+                    + (1.0f - step(0.000001f, LoadWaterSceneDepth(saturate(farUV + float2( farProbeOffset.x, -farProbeOffset.y))))) * 0.15f
+                    + (1.0f - step(0.000001f, LoadWaterSceneDepth(saturate(farUV + float2(-farProbeOffset.x, -farProbeOffset.y))))) * 0.15f;
+                farSkyUnoccluded = farSkySum;
+                skyOccluded = max(skyOccluded, (1.0f - farSkySum) * smoothstep(0.04f, 0.18f, skyDir.y));
+            }
         }
     }
 
-    float skyHorizonFade = smoothstep(-0.01f, 0.045f, skyDir.y) * waterTopSide * ssrEnabled;
     float skyClearPath = (1.0f - skyOccluded) * skyHorizonFade;
     float skyValid = skyClearPath * skyOnScreenWeight * farSkyUnoccluded;
     float skyOffscreenValid = skyClearPath * (1.0f - skyOnScreenWeight * farSkyUnoccluded);
 
-    static const float2 cloudOffsets[9] = {
+    static const float2 cloudOffsets[5] = {
         float2( 0.0f,  0.0f),
         float2( 1.0f,  0.0f),
         float2(-1.0f,  0.0f),
         float2( 0.0f,  1.0f),
-        float2( 0.0f, -1.0f),
-        float2( 1.0f,  1.0f),
-        float2(-1.0f,  1.0f),
-        float2( 1.0f, -1.0f),
-        float2(-1.0f, -1.0f)
+        float2( 0.0f, -1.0f)
     };
-    static const float cloudWeights[9] = {
-        0.28f,
-        0.12f, 0.12f, 0.12f, 0.12f,
-        0.06f, 0.06f, 0.06f, 0.06f
+    static const float cloudWeights[5] = {
+        0.36f,
+        0.16f, 0.16f, 0.16f, 0.16f
     };
 
     float3 liveSky = fallback;
@@ -1355,34 +1371,30 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             liveSky *= compressedLuma / liveSkyLuma;
         }
 
-        // Sky-only 9-tap filter reads exclusively valid SkyClouds texels (alpha >= 0) so
-        // below-horizon water or island pixels never contaminate distant water reflections.
+        // Sky-only 5-tap filter skips geometry taps before loading LowClouds so
+        // below-horizon terrain never wastes cloud fetches or contaminates reflections.
         float2 cloudOffset = 3.5f / max(RI_ViewportSize, float2(1.0f, 1.0f));
         float4 cloudAccum = float4(0.0f, 0.0f, 0.0f, 0.0f);
         float cloudWeightSum = 0.0f;
         [unroll]
-        for (int c = 0; c < 9; ++c)
+        for (int c = 0; c < 5; ++c)
         {
             float2 tapUV = saturate(skyUV + cloudOffsets[c] * cloudOffset);
-            float4 tapClouds = SampleValidSkyLowCloudsRaw(tapUV);
-            float tapSky = (1.0f - step(0.000001f, LoadWaterSceneDepth(tapUV))) * step(0.0f, tapClouds.a);
-            float w = cloudWeights[c] * tapSky;
-            cloudAccum += max(tapClouds, 0.0f) * w;
-            cloudWeightSum += w;
+            if (LoadWaterSceneDepth(tapUV) <= 0.000001f)
+            {
+                float4 tapClouds = SampleValidSkyLowCloudsRaw(tapUV);
+                if (tapClouds.a >= 0.0f)
+                {
+                    float w = cloudWeights[c];
+                    cloudAccum += max(tapClouds, 0.0f) * w;
+                    cloudWeightSum += w;
+                }
+            }
         }
         if (cloudWeightSum > 0.001f)
         {
             rawClouds = cloudAccum / cloudWeightSum;
             hasValidClouds = true;
-        }
-        else if (LoadWaterSceneDepth(skyUV) <= 0.000001f)
-        {
-            float4 centerClouds = SampleValidSkyLowCloudsRaw(skyUV);
-            if (centerClouds.a >= 0.0f)
-            {
-                rawClouds = centerClouds;
-                hasValidClouds = true;
-            }
         }
     }
     float4 clouds = (skyValid > 0.001f && hasValidClouds)
@@ -1413,13 +1425,17 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float ssrConfidence = 0.0f;
     SSRTraceResult trace = SSRCore_MissResult();
 
+    [branch]
     if (ssrActive)
     {
+        float waterSsrDistScale = 1.0f - smoothstep(15000.0f, 60000.0f, waterViewDistance);
+        int adaptiveWaterSsrSteps = int(round(lerp(10.0f, 24.0f, waterSsrDistScale)));
+        int adaptiveWaterRefineSteps = (waterViewDistance < 25000.0f) ? 5 : 3;
         trace = SSRCore_TraceWorldRayEx(
             TX_Depth, TX_MaterialClass,
             Input.vWorldPosition, geoDir, RI_ViewProj, RI_ViewportSize,
             RI_Projection._43, RI_Projection._33,
-            70000.0f, 24, 5, 2.0f, 350.0f, 0.001f, 0.0f, true);
+            70000.0f, adaptiveWaterSsrSteps, adaptiveWaterRefineSteps, 2.0f, 350.0f, 0.001f, 0.0f, true);
 
         if (trace.hit > 0.5f && trace.confidence > 0.0f)
         {
@@ -1519,22 +1535,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float skyPathBlocked = saturate(skyOccluded + (1.0f - skyAllowed));
     float downwardRay = 1.0f - smoothstep(-0.02f, 0.08f, geoDir.y);
     float glintBlock = saturate(geometryBlocked + edgeBlocked + skyPathBlocked + downwardRay);
-    float3 sunProj = ProjectCelestial(AC_LightPos.xyz);
-    float3 moonProj = ProjectCelestial(AC_MoonPos.xyz);
-    float sunCloudA = SampleValidLowCloudLayer(sunProj.xy, TX_Scene.SampleLevel(SS_Clamp, sunProj.xy, 0).rgb).a * sunProj.z;
-    float moonCloudA = SampleValidLowCloudLayer(moonProj.xy, TX_Scene.SampleLevel(SS_Clamp, moonProj.xy, 0).rgb).a * moonProj.z;
-    float reflectedCloudTransmission = 1 - smoothstep(.08f, .88f, saturate(clouds.a));
-    float sunCloudTransmission = min(
-        1 - smoothstep(.08f, .88f, sunCloudA),
-        reflectedCloudTransmission);
-    float moonCloudTransmission = min(
-        1 - smoothstep(.08f, .88f, moonCloudA),
-        reflectedCloudTransmission);
-
-    float sunGeomTransmission = EvaluateCelestialGeometryTransmission(sunProj, 12.0f);
-    float moonGeomTransmission = EvaluateCelestialGeometryTransmission(moonProj, 10.0f);
-    sunCloudTransmission *= sunGeomTransmission;
-    moonCloudTransmission *= moonGeomTransmission;
+    float reflectedCloudTransmission = 1.0f - smoothstep(0.08f, 0.88f, saturate(clouds.a));
 
     float3 finalColor;
     float maskOut;
@@ -1613,11 +1614,15 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         // When the underwater effect is active and no scene depth blocks the
         // view, the complete rendered sky remains visible through the surface,
         // including clouds, sun and moon contained in TX_Scene/TX_LowClouds.
-        float4 underClouds = SampleValidLowCloudLayer(distUV, sceneRefr);
-        float3 underComposedSky =
-            sceneRefr * (1 - underClouds.a) + underClouds.rgb;
         float underSky = cameraBelowSurface * (1 - refrValid);
-        oceanVolume = lerp(oceanVolume, underComposedSky, underSky);
+        float3 underComposedSky = sceneRefr;
+        [branch]
+        if (underSky > 0.001f)
+        {
+            float4 underClouds = SampleValidLowCloudLayer(distUV, sceneRefr);
+            underComposedSky = sceneRefr * (1 - underClouds.a) + underClouds.rgb;
+            oceanVolume = lerp(oceanVolume, underComposedSky, underSky);
+        }
         float underGeometry = cameraBelowSurface * refrValid;
         oceanVolume = lerp(
             oceanVolume,
@@ -1774,13 +1779,15 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         float sunSpot = pow(
             saturate(dot(smallRefl, -AC_LightPos.xyz)),
             500.0f) * 0.5f;
-        sunSpot *= ComputeWaterGlintVisibility(
-            AC_LightPos.y,
+        sunSpot *= ComputeWaterCelestialMask(
+            AC_LightPos.xyz,
             AC_SunVisibility,
+            12.0f,
             weather,
-            sunCloudTransmission,
             glintBlock,
-            1.0f);
+            1.0f,
+            sunSpot,
+            reflectedCloudTransmission);
         float oceanFallbackGlintDim = lerp(
             1.0f,
             0.25f,
@@ -1798,13 +1805,15 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         float moonSpot = pow(
             saturate(dot(smallRefl, moonDir)),
             420.0f) * 0.15f;
-        moonSpot *= ComputeWaterGlintVisibility(
-            AC_MoonPos.y,
+        moonSpot *= ComputeWaterCelestialMask(
+            AC_MoonPos.xyz,
             AC_MoonVisibility,
+            10.0f,
             weather,
-            moonCloudTransmission,
             glintBlock,
-            1.0f);
+            1.0f,
+            moonSpot,
+            reflectedCloudTransmission);
         float3 moonGlint = float3(.60f, .70f, 1.00f) * moonSpot * glintControl;
         float moonGlintLuma = dot(moonGlint, WATER_LUMA_WEIGHTS);
         if (moonGlintLuma > 1.0f)
@@ -2032,13 +2041,15 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         float3 legacyReflectVectorSmall = reflect(-viewDirection, legacyWavesSmall);
         float weatherLightVisibility = GetRainSkyVisibility();
         float sunSpot = pow(saturate(dot(legacyReflectVectorSmall, -AC_LightPos.xyz)), 500.0f) * 0.5f;
-        sunSpot *= ComputeWaterGlintVisibility(
-            AC_LightPos.y,
+        sunSpot *= ComputeWaterCelestialMask(
+            AC_LightPos.xyz,
             AC_SunVisibility,
+            12.0f,
             weatherLightVisibility,
-            sunCloudTransmission,
             glintBlock,
-            legacyShoreVisibility);
+            legacyShoreVisibility,
+            sunSpot,
+            reflectedCloudTransmission);
         float3 legacySunGlint = lerp(float3(1.2f, 0.6f, 0.2f), float3(5.0f, 5.0f, 5.0f), AC_LightPos.y) * sunSpot;
         float legacySunLuma = dot(legacySunGlint, WATER_LUMA_WEIGHTS);
         if (legacySunLuma > 1.5f)
@@ -2047,13 +2058,15 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         }
         legacyColor += legacySunGlint;
         float moonSpot = pow(saturate(dot(legacyReflectVectorSmall, normalize(-AC_MoonPos.xyz))), 360.0f) * 0.22f;
-        moonSpot *= ComputeWaterGlintVisibility(
-            AC_MoonPos.y,
+        moonSpot *= ComputeWaterCelestialMask(
+            AC_MoonPos.xyz,
             AC_MoonVisibility,
+            10.0f,
             weatherLightVisibility,
-            moonCloudTransmission,
             glintBlock,
-            legacyShoreVisibility);
+            legacyShoreVisibility,
+            moonSpot,
+            reflectedCloudTransmission);
         float3 legacyMoonGlint = float3(0.667f, 0.759f, 1.15f) * moonSpot;
         float legacyMoonLuma = dot(legacyMoonGlint, WATER_LUMA_WEIGHTS);
         if (legacyMoonLuma > 1.0f)
@@ -2181,14 +2194,18 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         float legacyCameraBelowSurface = step(0.5f, WM_CameraUnderwater);
         float legacyUnderwaterSky = legacyCameraBelowSurface
             * (1.0f - legacyVolumeValid);
-        float4 legacyUnderClouds = SampleValidLowCloudLayer(legacyDistUV, legacyScene);
-        float3 legacyUnderComposedSky =
-            legacyScene * (1.0f - legacyUnderClouds.a)
-            + legacyUnderClouds.rgb;
-        legacyFinalColor = lerp(
-            legacyFinalColor,
-            legacyUnderComposedSky,
-            legacyUnderwaterSky);
+        [branch]
+        if (legacyUnderwaterSky > 0.001f)
+        {
+            float4 legacyUnderClouds = SampleValidLowCloudLayer(legacyDistUV, legacyScene);
+            float3 legacyUnderComposedSky =
+                legacyScene * (1.0f - legacyUnderClouds.a)
+                + legacyUnderClouds.rgb;
+            legacyFinalColor = lerp(
+                legacyFinalColor,
+                legacyUnderComposedSky,
+                legacyUnderwaterSky);
+        }
 
         finalColor = legacyFinalColor;
         maskOut = lerp(0.25f, 1.0f, step(0.5f, WM_DisableRainEffects));

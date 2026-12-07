@@ -23,7 +23,7 @@
 constexpr float snowSpeedFactor = 0.15f;
 
 namespace {
-    const float2 snowScale( 2.6f, 2.6f );
+    const float2 snowScale( 1.25f, 1.25f );
     const float2 rainScale( 2.85f, 3.65f );
 
     float2 ComputeRainParticleScale( bool isSnow, const float3& pad1, const GothicRendererState& state ) {
@@ -809,7 +809,8 @@ void D3D11Effect::UpdateActorRainExposure( D3D11GraphicsEngineBase* engine ) {
         return;
     }
 
-    std::vector<XMFLOAT4> probePositions;
+    static thread_local std::vector<XMFLOAT4> probePositions;
+    probePositions.clear();
     Engine::GAPI->CollectActorWeatherProbes( m_ActorExposureVobs[writeSlot], probePositions, kMaxProbes );
     if ( probePositions.empty() ) {
         m_ActorExposureParity ^= 1u;

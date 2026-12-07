@@ -868,6 +868,9 @@ D3D11GraphicsEngine::~D3D11GraphicsEngine() {
     // Destroy it while the D3D device is still valid, especially before the AMD
     // path detaches and explicitly destroys that device below.
     ShadowMaps.reset();
+    // Release effects and GPU render-target pools while the device is still alive
+    // (before ReportLiveDeviceObjects and AMD AGS Device.Detach()).
+    Effects.reset();
     DynamicSkyCubemap.reset();
     DynamicWorldCubemap.reset();
     PendingWorldCubemap.reset();
@@ -1117,6 +1120,13 @@ unsigned int D3D11GraphicsEngine::UpdateAndBindWindowCutouts( bool daylightPass 
     candidates.clear();
     candidates.reserve( std::min( WindowCutoutVolumeCache.size(), MaxWindowCutouts + 1 ) );
     const XMVECTOR cameraPosition = Engine::GAPI->GetCameraPositionXM();
+    XMVECTOR distanceOrigin = cameraPosition;
+    if ( daylightPass && Engine::GAPI->GetCameraReplacementPtr() ) {
+        oCGame* game = oCGame::GetGame();
+        if ( zCVob* camVob = game ? game->_zCSession_camVob : nullptr ) {
+            distanceOrigin = camVob->GetPositionWorldXM();
+        }
+    }
 
     for ( const CachedWindowCutoutVolume& cached : WindowCutoutVolumeCache ) {
         VobInfo* vobInfo = cached.Vob;
@@ -1124,6 +1134,10 @@ unsigned int D3D11GraphicsEngine::UpdateAndBindWindowCutouts( bool daylightPass 
             || !vobInfo->Vob->GetShowVisual()
             || (vobInfo->CityWindowValidationInitialized
                 && !vobInfo->CityWindowTransparencyValid) ) {
+            continue;
+        }
+        auto* visualInfo = dynamic_cast<MeshVisualInfo*>(vobInfo->VisualInfo);
+        if ( daylightPass && visualInfo && IsIndoorWindowVisual( visualInfo->VisualName ) ) {
             continue;
         }
 
@@ -1150,7 +1164,7 @@ unsigned int D3D11GraphicsEngine::UpdateAndBindWindowCutouts( bool daylightPass 
         }
 
         const XMVECTOR worldPosition = vobInfo->Vob->GetPositionWorldXM();
-        const float distanceSq = XMVectorGetX( XMVector3LengthSq( worldPosition - cameraPosition ) );
+        const float distanceSq = XMVectorGetX( XMVector3LengthSq( worldPosition - distanceOrigin ) );
         if ( distanceSq > MaxWindowDistance * MaxWindowDistance ) {
             continue;
         }
@@ -4735,7 +4749,9 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
                 }
             } else {
                 auto* softSkins = model->GetMeshSoftSkinList();
-                if ( softSkins && softSkins->NumInArray > 0 && !AsyncVisualExtractor::IsPending( skeletalVisual ) ) {
+                if ( softSkins && softSkins->NumInArray > 0
+                    && !skeletalVisual->SoftSkinExtracted.load( std::memory_order_acquire )
+                    && !AsyncVisualExtractor::IsPending( skeletalVisual ) ) {
                     AsyncVisualExtractor::ExtractSkeletal( model, skeletalVisual );
                 }
             }
@@ -6252,6 +6268,8 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
     if ( rendererState.RendererSettings.EnableShadows
         && ShadowMaps->ShouldRenderCSMShadows() ) {
         ShadowMaps->PrepareRender();
+    } else if ( GSky* sky = Engine::GAPI->GetSky() ) {
+        sky->RenderSky();
     }
 
     RGResourceHandle colorResource = backBufferHandle;
@@ -6357,7 +6375,11 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
     const float godRayRain = godRaySky
         ? std::clamp( godRaySky->GetAtmosphereCB().AC_RainFXWeight, 0.0f, 1.0f )
         : 0.0f;
-    const float godRayRainTransition = std::clamp( (godRayRain - 0.05f) / 0.60f, 0.0f, 1.0f );
+    const float godRayCloudOvercast = godRaySky
+        ? std::clamp( (godRaySky->GetAtmosphereCB().AC_Pad5.x - 0.36f) / 0.52f, 0.0f, 1.0f )
+        : 0.0f;
+    const float godRayWeather = std::max( godRayRain, godRayCloudOvercast );
+    const float godRayRainTransition = std::clamp( (godRayWeather - 0.05f) / 0.60f, 0.0f, 1.0f );
     const float godRayRainSmoothOcclusion = godRayRainTransition * godRayRainTransition
         * (3.0f - 2.0f * godRayRainTransition);
     const float godRayRainVisibility = 1.0f - godRayRainSmoothOcclusion;
@@ -6710,16 +6732,12 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
           builder.Read( waterMaskResource );
           builder.Read( specularResource );
           builder.Read( backBufferHandle );
-          if ( compositionLowClouds )
-          {
-              builder.Read( lowCloudLayerResource );
-          }
           builder.Write( backBufferHandle );
           if ( fsr3ActiveForReactiveMask ) {
               builder.Read( reactiveMaskResource );
               builder.Write( reactiveMaskResource );
           }
-          pass.m_executeCallback = [this, backBufferHandle, normalsResource, waterMaskResource, specularResource, compositionLowClouds, lowCloudLayerResource, fsr3ActiveForReactiveMask, reactiveMaskResource](const RenderGraph& graph)
+          pass.m_executeCallback = [this, backBufferHandle, normalsResource, waterMaskResource, specularResource, fsr3ActiveForReactiveMask, reactiveMaskResource](const RenderGraph& graph)
           {
               TracyD3D11ZoneCGX( "D3D11GraphicsEngine::Wet Ground SSR" );
               auto* backBuffer = graph.GetPhysicalTexture( backBufferHandle );
@@ -6730,12 +6748,6 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
               if ( !backBuffer || !normals || !waterMask || !specular || !tempBuffer )
               {
                   return;
-              }
-              ID3D11ShaderResourceView* lowCloudLayerSRV = nullptr;
-              if ( compositionLowClouds )
-              {
-                  auto* lowCloudLayer = graph.GetPhysicalTexture( lowCloudLayerResource );
-                  lowCloudLayerSRV = lowCloudLayer ? lowCloudLayer->GetShaderResView().Get() : nullptr;
               }
               GetContext()->CopyResource( tempBuffer->GetTexture().Get(), backBuffer->GetTexture().Get() );
               ID3D11RenderTargetView* fsr3ReactiveMaskRTV = nullptr;
@@ -6750,7 +6762,6 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
                   normals->GetShaderResView().Get(),
                   waterMask->GetShaderResView().Get(),
                   specular->GetShaderResView().Get(),
-                  lowCloudLayerSRV,
                   fsr3ReactiveMaskRTV
               );
           };
@@ -6824,7 +6835,7 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
 
     const bool renderPrecipitationParticles = rendererState.RendererSettings.GetEffectiveRain()
         && isOutdoor
-        && Engine::GAPI->GetRainFXWeight() > 0.0f;
+        && Engine::GAPI->GetRainFXWeight() > 0.005f;
     const bool renderRainAfterUpscaling = fsr3ActiveForReactiveMask
         && renderPrecipitationParticles;
     if ( renderPrecipitationParticles && !renderRainAfterUpscaling ) {
@@ -8148,9 +8159,15 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
     ActivePS->Apply();
 
     MaterialInfo defInfo = {};
-    auto materialInfoBuffer = ActivePS->GetBuffer( "MI_MaterialInfo" )
-        .Update( &defInfo.buffer, sizeof(defInfo.buffer) )
-        .Bind();
+    auto materialInfoBuffer = ActivePS->GetBuffer( "MI_MaterialInfo" );
+    const bool usePooledMaterialCB = CanUsePooledMaterialCB();
+    ConstantBufferAllocation lastMatCbAllocation = {};
+    if ( usePooledMaterialCB ) {
+        lastMatCbAllocation = PerObjectMaterialInfoPooledBuffer->Allocate( GetContext().Get(), &defInfo.buffer, sizeof( defInfo.buffer ), m_SupportsConstantBufferNoOverwrite );
+        PerObjectMaterialInfoPooledBuffer->BindPS( materialInfoBuffer.GetSlot(), lastMatCbAllocation );
+    } else {
+        BindPerObjectMaterialCB( materialInfoBuffer.GetSlot(), &defInfo.buffer, sizeof( defInfo.buffer ) );
+    }
 
     // Now draw the actual pixels
     zCTexture* bound = nullptr;
@@ -8161,13 +8178,6 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
 
         const size_t numMeshes = meshList.size();
 
-        const bool usePooledMaterialCB = CanUsePooledMaterialCB();
-        ConstantBufferAllocation lastMatCbAllocation = {};
-        if ( usePooledMaterialCB ) {
-            lastMatCbAllocation = PerObjectMaterialInfoPooledBuffer->Allocate( GetContext().Get(), &defInfo.buffer, sizeof( defInfo.buffer ), m_SupportsConstantBufferNoOverwrite );
-        } else {
-            BindPerObjectMaterialCB( materialInfoBuffer.GetSlot(), &defInfo.buffer, sizeof( defInfo.buffer ) );
-        }
         MaterialInfo* lastInfo = nullptr;
         bool lastSnowMatGroup = false;
 
@@ -8360,7 +8370,11 @@ void D3D11GraphicsEngine::PrepareWaterZPrepass( ID3D11RenderTargetView* waterCov
         D3D11PipelineStateCache::SetPixelShader( GetContext().Get(), nullptr );
     }
 
-    if ( regularWaterDrawCount > 0 && !FeatureLevel10Compatibility && WaterIndirectBuffer && WaterIndirectBuffer->GetIndirectBuffer() ) {
+    const bool useWaterMDI = !FeatureLevel10Compatibility
+        && Engine::GAPI->GetRendererState().RendererSettings.DebugSettings.FeatureSet.UseMDI
+        && WaterIndirectBuffer && WaterIndirectBuffer->GetIndirectBuffer();
+
+    if ( regularWaterDrawCount > 0 && useWaterMDI ) {
         DrawMultiIndexedInstancedIndirect( Context.Get(),
             regularWaterDrawCount,
             WaterIndirectBuffer->GetIndirectBuffer().Get(),
@@ -8531,7 +8545,11 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
         ID3D11ShaderResourceView* nullSRV10 = nullptr;
         GetContext()->PSSetShaderResources( 10, 1, &nullSRV10 );
 
-        if ( !FeatureLevel10Compatibility ) {
+        const bool useWaterMDI = !FeatureLevel10Compatibility
+            && Engine::GAPI->GetRendererState().RendererSettings.DebugSettings.FeatureSet.UseMDI
+            && WaterIndirectBuffer && WaterIndirectBuffer->GetIndirectBuffer();
+
+        if ( useWaterMDI ) {
             // MDI path: one MDI call per texture batch
             for ( const auto& batch : m_WaterBatches ) {
                 batch.texture->CacheIn( -1 );
@@ -9433,7 +9451,8 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
 void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh_Indirect(
     const std::vector<WorldMeshSectionInfo*>& visibleSections,
     const Frustum* cullingFrustum,
-    bool includeWater )
+    bool includeWater,
+    bool allowWindowCutouts )
 {
     TracyD3D11ZoneCGX( "ShadowPass_DrawWorldMesh_Indirect" );
     auto _scopeShadowPassIndirect = RecordGraphicsEvent( GE_NAME( "ShadowPass_DrawWorldMesh_Indirect" ) );
@@ -9441,7 +9460,7 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh_Indirect(
     float alphaRef = Engine::GAPI->GetRendererState().GraphicsState.FF_AlphaRef;
     bool linearDepth = (Engine::GAPI->GetRendererState().GraphicsState.FF_GSwitches &
                 GSWITCH_LINEAR_DEPTH) != 0;
-    const unsigned int daylightCutoutCount = RenderingStage == DES_SHADOWMAP && IsSunDaylightActive()
+    const unsigned int daylightCutoutCount = allowWindowCutouts
         ? UpdateAndBindWindowCutouts( true )
         : 0;
 
@@ -9695,7 +9714,8 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh_Indirect(
 void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh(
     const std::vector<WorldMeshSectionInfo*>& visibleSections,
     const Frustum* cullingFrustum,
-    bool includeWater )
+    bool includeWater,
+    bool allowWindowCutouts )
 {
     TracyD3D11ZoneCGX( "ShadowPass_DrawWorldMesh" );
     auto _scopeShadowPass = RecordGraphicsEvent( GE_NAME( "ShadowPass_DrawWorldMesh" ) );
@@ -9703,7 +9723,7 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh(
     float alphaRef = Engine::GAPI->GetRendererState().GraphicsState.FF_AlphaRef;
     bool linearDepth = (Engine::GAPI->GetRendererState().GraphicsState.FF_GSwitches &
                 GSWITCH_LINEAR_DEPTH) != 0;
-    const unsigned int daylightCutoutCount = RenderingStage == DES_SHADOWMAP && IsSunDaylightActive()
+    const unsigned int daylightCutoutCount = allowWindowCutouts
         ? UpdateAndBindWindowCutouts( true )
         : 0;
 
@@ -9934,6 +9954,9 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
     }
 
     const Frustum* worldMeshShadowFrustum = currentFrustum;
+    const bool allowSunWindowCutouts = (params.CascadeIndex >= 0)
+        && RenderingStage == DES_SHADOWMAP
+        && IsSunDaylightActive();
 
     if ( Engine::GAPI->GetRendererState().RendererSettings.DrawWorldMesh ) {
         TracyD3D11ZoneCGX( "Shadows::DrawWorldMesh" );
@@ -9951,12 +9974,12 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
                 && wrappedWorldMesh->MeshIndexBuffer
                 && wrappedWorldMesh->MeshShadowIndexBuffer
                 ) {
-                ShadowPass_DrawWorldMesh_Indirect( visibleSections, worldMeshShadowFrustum, params.IncludeWater );
+                ShadowPass_DrawWorldMesh_Indirect( visibleSections, worldMeshShadowFrustum, params.IncludeWater, allowSunWindowCutouts );
             } else {
-                ShadowPass_DrawWorldMesh( visibleSections, worldMeshShadowFrustum, params.IncludeWater );
+                ShadowPass_DrawWorldMesh( visibleSections, worldMeshShadowFrustum, params.IncludeWater, allowSunWindowCutouts );
             }
         } else {
-            ShadowPass_DrawWorldMesh( visibleSections, worldMeshShadowFrustum, params.IncludeWater );
+            ShadowPass_DrawWorldMesh( visibleSections, worldMeshShadowFrustum, params.IncludeWater, allowSunWindowCutouts );
         }
     }
 
@@ -10242,7 +10265,9 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
             }
 
             zCTexture* tx = meshKey.Material->GetAniTexture();
-            const bool directionalDaylightPass = RenderingStage == DES_SHADOWMAP && IsSunDaylightActive();
+            const bool directionalDaylightPass = (params.CascadeIndex >= 0)
+                && RenderingStage == DES_SHADOWMAP
+                && IsSunDaylightActive();
             const bool windowGlassMaterial = IsCityWindowFeatureReady()
                 && IsWindowGlassMaterial( staticMeshVisual, tx );
             const bool indoorWindowGlass = directionalDaylightPass
@@ -10621,23 +10646,29 @@ void D3D11GraphicsEngine::ApplyWindProps( VS_ExConstantBuffer_Wind& windBuff ) {
 
     static float WindGlobalTime = 0.0f;
 
-    // get rain weight
-    float rainWeight = Engine::GAPI->GetRainFXWeight();
+    // Full storm gusts apply only to liquid rain; snowfall keeps a calm winter breeze.
+    const float liquidRainWeight = std::clamp( Engine::GAPI->GetLiquidRainFXWeight(), 0.0f, 1.0f );
+    const float snowWeight = std::clamp( Engine::GAPI->GetSnowFXWeight(), 0.0f, 1.0f );
 
-    // limit in 0..1 range
-    rainWeight = std::max<float>( 0.0f, std::min<float>( 1.0f, rainWeight ) );
-
-    // max multiplayers when rain is 1.0 (max)
     constexpr float rainMaxStrengthMultiplier = 2.75f;
     constexpr float rainMaxSpeedMultiplier = 2.15f;
+    constexpr float snowMaxStrengthMultiplier = 1.15f;
+    constexpr float snowMaxSpeedMultiplier = 1.05f;
+
+    const float precipStrengthMultiplier = 1.0f
+        + liquidRainWeight * (rainMaxStrengthMultiplier - 1.0f)
+        + snowWeight * (snowMaxStrengthMultiplier - 1.0f);
+    const float precipSpeedMultiplier = 1.0f
+        + liquidRainWeight * (rainMaxSpeedMultiplier - 1.0f)
+        + snowWeight * (snowMaxSpeedMultiplier - 1.0f);
 
     // UI-normalized wind strength: 1.0 keeps the former effective strength of 2.0.
-    vobAnimation_WindStrength = (1.0f + rainWeight * (rainMaxStrengthMultiplier - 1.0f))
+    vobAnimation_WindStrength = precipStrengthMultiplier
         * settings.WindEffectsStrength
         * 2.0f;
 
     const float prevWindGlobalTime = WindGlobalTime;
-    WindGlobalTime += dt * (1.5f * (1.0f + rainWeight * (rainMaxSpeedMultiplier - 1.0f)));
+    WindGlobalTime += dt * (1.5f * precipSpeedMultiplier);
     windBuff.globalTime = WindGlobalTime;
     windBuff.prevGlobalTime = prevWindGlobalTime;
 }
@@ -11336,61 +11367,16 @@ XRESULT D3D11GraphicsEngine::DrawAlphaMeshList(
         DepthStencilBuffer->GetDepthStencilView().Get() );
 
     bool useWindMetadata = false;
-    if ( ActiveVS && ActiveVS->GetInputIndex( "WindMetaData" ) != -1 && !alphaMeshes.empty() ) {
-        m_WindMetadataStaging.clear();
-        size_t alphaInstanceCount = 0;
-        for ( const auto& alphaData : alphaMeshes ) alphaInstanceCount += alphaData.instances.size();
-        m_WindMetadataStaging.reserve( alphaInstanceCount );
-
-        for ( auto& alphaData : alphaMeshes ) {
-            MeshVisualInfo* visual = alphaData.vi;
-            if ( !visual ) {
-                continue;
-            }
-
-            for ( auto& instance : alphaData.instances ) {
-                VobWindMetadata metadata = {};
-                if ( instance.GP_Slot < m_FrameGeometryCache.vobWindMetadata.size() ) {
-                    metadata = m_FrameGeometryCache.vobWindMetadata[instance.GP_Slot];
-                } else {
-                    metadata.MinHeight = visual->BBox.Min.y;
-                    metadata.MaxHeight = visual->BBox.Max.y;
-                    metadata.HorizontalExtent = float2(
-                        std::max( (visual->BBox.Max.x - visual->BBox.Min.x) * 0.5f, 0.001f ),
-                        std::max( (visual->BBox.Max.z - visual->BBox.Min.z) * 0.5f, 0.001f ) );
-                    metadata.GrassShear = IsGrassWindVisual( visual->VisualName ) ? 1.0f : 0.0f;
-                }
-                instance.GP_Slot = static_cast<DWORD>(m_WindMetadataStaging.size());
-                m_WindMetadataStaging.push_back( metadata );
-            }
-        }
-
-        if ( !m_WindMetadataStaging.empty() ) {
-            const UINT requiredSize = static_cast<UINT>(m_WindMetadataStaging.size() * sizeof( VobWindMetadata ));
-
-            if ( !WindMetadataBuffer || WindMetadataBuffer->GetSizeInBytes() < requiredSize ) {
-                WindMetadataBuffer = std::make_unique<D3D11VertexBuffer>();
-                    if ( XR_SUCCESS == WindMetadataBuffer->Init(
-                        nullptr,
-                        requiredSize,
-                        D3D11VertexBuffer::B_SHADER_RESOURCE,
-                        D3D11VertexBuffer::U_DEFAULT,
-                        D3D11VertexBuffer::CA_NONE,
-                    "WindMetadataBuffer",
-                    sizeof( VobWindMetadata ) ) ) {
-                    SetDebugName( WindMetadataBuffer->GetShaderResourceView().Get(), "WindMetadataBuffer->ShaderResourceView" );
-                    SetDebugName( WindMetadataBuffer->GetVertexBuffer().Get(), "WindMetadataBuffer->Buffer" );
-                } else {
-                    WindMetadataBuffer.reset();
-                }
-            }
-
-            if ( WindMetadataBuffer
-                && XR_SUCCESS == WindMetadataBuffer->UpdateBufferSubresource( m_WindMetadataStaging.data(), requiredSize ) ) {
-                ActiveVS->BindResource( "WindMetaData", WindMetadataBuffer->GetShaderResourceView().Get() );
-                useWindMetadata = true;
-            }
-        }
+    if ( m_FrameGeometryCache.vobWindMetadataPrepared
+        && ActiveVS && ActiveVS->GetInputIndex( "WindMetaData" ) != -1
+        && !m_FrameGeometryCache.vobWindMetadata.empty()
+        && WindMetadataBuffer && WindMetadataBuffer->GetShaderResourceView().Get() ) {
+        // MainVobInstancingBuffer carries GP_Slot indices into the full-frame vobWindMetadata table;
+        // keep WindMetadataBuffer aligned to that full table instead of compacting per alpha pass.
+        ActiveVS->BindResource( "WindMetaData", WindMetadataBuffer->GetShaderResourceView().Get() );
+        useWindMetadata = true;
+    } else {
+        UnbindWindMetadata();
     }
 
 

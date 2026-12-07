@@ -65,7 +65,6 @@ public:
         ID3D11ShaderResourceView* normalsSRV,
         ID3D11ShaderResourceView* waterMaskSRV,
         ID3D11ShaderResourceView* materialSRV,
-        ID3D11ShaderResourceView* lowCloudLayerSRV,
         ID3D11RenderTargetView* reactiveMaskRTV = nullptr
     );
 

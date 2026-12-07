@@ -1528,12 +1528,29 @@ XRESULT D3D11ShadowMap::DrawWorldShadow( )
     bool isOutdoor = Engine::GAPI->GetLoadedWorldInfo()->BspTree->GetBspTreeMode() == zBSP_MODE_OUTDOOR;
 
     if ( isOutdoor ) {
+        static bool s_portalOccludedCleared = false;
         if ( Engine::GAPI->AreSunShadowsFullyOccluded() ) {
             for ( int cascadeIdx = 0; cascadeIdx < numCascades; ++cascadeIdx ) {
                 m_RenderQueues[cascadeIdx]->Reset();
             }
+            if ( !s_portalOccludedCleared ) {
+                if ( m_useAtlas && m_shadowAtlas ) {
+                    if ( auto dsv = m_shadowAtlas->GetDepthStencilView() ) {
+                        m_context->ClearDepthStencilView( dsv, D3D11_CLEAR_DEPTH, 1.0f, 0 );
+                    }
+                } else {
+                    for ( int cascadeIdx = 0; cascadeIdx < numCascades; ++cascadeIdx ) {
+                        if ( auto dsv = GetCascadeDSV( static_cast<UINT>( cascadeIdx ) ) ) {
+                            m_context->ClearDepthStencilView( dsv, D3D11_CLEAR_DEPTH, 1.0f, 0 );
+                        }
+                    }
+                }
+                s_portalOccludedCleared = true;
+            }
+            m_ForceCsmUpdateAfterHeavyRain = true;
             return XR_SUCCESS;
         }
+        s_portalOccludedCleared = false;
 
         for ( int cascadeIdx = 0; cascadeIdx < numCascades; ++cascadeIdx ) {
             // only update every Nth frame for higher cascades to save performance
@@ -1594,6 +1611,7 @@ XRESULT D3D11ShadowMap::DrawRainShadowmap() {
     static zCWorld* lastWorld = nullptr;
     const bool rainEnabled = Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveRain();
     const float rainWeight = Engine::GAPI->GetRainFXWeight();
+    const float sceneWetness = Engine::GAPI->GetSceneWetness();
     const float puddleAccumulation = Engine::GAPI->GetPuddleAccumulation();
     const float snowAccumulation = Engine::GAPI->GetSnowAccumulation();
     zCWorld* currentWorld = nullptr;
@@ -1601,7 +1619,7 @@ XRESULT D3D11ShadowMap::DrawRainShadowmap() {
         currentWorld = game->_zCSession_world;
     }
     if ( !rainEnabled || !IsLoadedWorldOutdoor()
-        || (rainWeight <= activeThreshold && puddleAccumulation <= activeThreshold && snowAccumulation <= activeThreshold && !Engine::GAPI->HasActiveActorWeather()) ) {
+        || (rainWeight <= activeThreshold && sceneWetness <= activeThreshold && puddleAccumulation <= activeThreshold && snowAccumulation <= activeThreshold && !Engine::GAPI->HasActiveActorWeather()) ) {
         hasLastUpdatePosition = false;
         lastWorld = currentWorld;
         return XR_SUCCESS;

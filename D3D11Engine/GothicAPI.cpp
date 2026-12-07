@@ -218,9 +218,9 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
         return step;
     }
 
-    float EvaluateScheduledPrecipitationWeight( float masterTime, float startRain, float stopRain ) {
+    bool ComputeWrappedRainWindowProgress( float masterTime, float startRain, float stopRain, float& outPos, float& outLen ) {
         if ( !std::isfinite( masterTime ) || !std::isfinite( startRain ) || !std::isfinite( stopRain ) ) {
-            return 0.0f;
+            return false;
         }
         float len = stopRain - startRain;
         float pos = masterTime - startRain;
@@ -230,10 +230,18 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
                 len = (stopRain + 1.0f) - startRain;
                 pos = (masterTime >= startRain) ? (masterTime - startRain) : (masterTime + 1.0f - startRain);
             } else {
-                return 0.0f;
+                return false;
             }
         }
-        if ( pos < 0.0f || pos > len || len <= 1.0e-6f ) {
+        outPos = pos;
+        outLen = len;
+        return len > 1.0e-6f && pos >= 0.0f && pos <= len;
+    }
+
+    float EvaluateScheduledPrecipitationWeight( float masterTime, float startRain, float stopRain ) {
+        float pos = 0.0f;
+        float len = 0.0f;
+        if ( !ComputeWrappedRainWindowProgress( masterTime, startRain, stopRain, pos, len ) ) {
             return 0.0f;
         }
         const float phase = pos / len;
@@ -2908,12 +2916,18 @@ do { \
     if ( !mat )
         return;
     for ( auto&& it : SkeletalMeshVisuals ) {
-        UnloadMaterial( it.second->Meshes, mat );
-        UnloadMaterial( it.second->SkeletalMeshes, mat );
+        if ( it.second ) {
+            AsyncVisualExtractor::CancelAndWait( it.second );
+            UnloadMaterial( it.second->Meshes, mat );
+            UnloadMaterial( it.second->SkeletalMeshes, mat );
+        }
     }
     for ( auto&& it : SkeletalMeshNpcs ) {
-        UnloadMaterial( it.second->Meshes, mat );
-        UnloadMaterial( it.second->SkeletalMeshes, mat );
+        if ( it.second ) {
+            AsyncVisualExtractor::CancelAndWait( it.second );
+            UnloadMaterial( it.second->Meshes, mat );
+            UnloadMaterial( it.second->SkeletalMeshes, mat );
+        }
     }
 #undef UnloadMaterial
 }
@@ -3272,6 +3286,12 @@ void GothicAPI::OnRemovedVob( zCVob* vob, zCWorld* world ) {
         return;
 
     WaterDisplacementActors.erase( vob );
+    WaterDisplacementWakes.erase(
+        std::remove_if( WaterDisplacementWakes.begin(), WaterDisplacementWakes.end(),
+            [vob]( const WaterDisplacementWake& wake ) {
+                return wake.Owner == vob;
+            } ),
+        WaterDisplacementWakes.end() );
     ActorWeatherStates.erase( vob );
     FootprintActors.erase( vob );
 
@@ -4044,7 +4064,9 @@ void GothicAPI::DrawSkeletalMeshVob( SkeletalVobInfo* vi, float distance, bool u
         }
     } else {
         auto* softSkins = model->GetMeshSoftSkinList();
-        if ( softSkins && softSkins->NumInArray > 0 && !AsyncVisualExtractor::IsPending( skeletalVisual ) ) {
+        if ( softSkins && softSkins->NumInArray > 0
+            && !skeletalVisual->SoftSkinExtracted.load( std::memory_order_acquire )
+            && !AsyncVisualExtractor::IsPending( skeletalVisual ) ) {
             AsyncVisualExtractor::ExtractSkeletal( model, skeletalVisual );
         }
     }
@@ -4290,7 +4312,9 @@ void GothicAPI::DrawSkeletalMeshVob_Layered( SkeletalVobInfo * vi, float distanc
         }
     } else {
         auto* softSkins = model->GetMeshSoftSkinList();
-        if ( softSkins && softSkins->NumInArray > 0 && !AsyncVisualExtractor::IsPending( skeletalVisual ) ) {
+        if ( softSkins && softSkins->NumInArray > 0
+            && !skeletalVisual->SoftSkinExtracted.load( std::memory_order_acquire )
+            && !AsyncVisualExtractor::IsPending( skeletalVisual ) ) {
             AsyncVisualExtractor::ExtractSkeletal( model, skeletalVisual );
         }
     }
@@ -8310,12 +8334,25 @@ void GothicAPI::UpdateWaterDisplacement() {
     oCNPC* player = oCGame::GetPlayer();
     bool playerInCache = false;
 
+    auto eraseLiveBowWakeForOwner = [&]( zCVob* owner ) {
+        if ( !owner ) {
+            return;
+        }
+        WaterDisplacementWakes.erase(
+            std::remove_if( WaterDisplacementWakes.begin(), WaterDisplacementWakes.end(),
+                [owner]( const WaterDisplacementWake& wake ) {
+                    return wake.Owner == owner && wake.Age < 0.0f;
+                } ),
+            WaterDisplacementWakes.end() );
+    };
+
     auto processWaterActor = [&]( oCNPC* npc ) {
         if ( !npc ) {
             return;
         }
 
         if ( !npc->GetShowVisual() ) {
+            eraseLiveBowWakeForOwner( npc );
             return;
         }
 
@@ -8323,6 +8360,7 @@ void GothicAPI::UpdateWaterDisplacement() {
         const float cameraDX = position.x - cameraPosition.x;
         const float cameraDZ = position.z - cameraPosition.z;
         if ( cameraDX * cameraDX + cameraDZ * cameraDZ > MaxActorDistanceSq ) {
+            eraseLiveBowWakeForOwner( npc );
             auto stateIt = WaterDisplacementActors.find( npc );
             if ( stateIt != WaterDisplacementActors.end() ) {
                 stateIt->second.LastSeenUpdate = WaterDisplacementUpdateSerial;
@@ -8350,6 +8388,7 @@ void GothicAPI::UpdateWaterDisplacement() {
         // A large jump is a teleport/reset, not a water interaction. Re-anchor
         // the actor so a teleport cannot leave a long streak of ripples.
         if ( moveDistance > 500.0f ) {
+            eraseLiveBowWakeForOwner( npc );
             state.Position = position;
             state.Velocity = XMFLOAT3( 0.0f, 0.0f, 0.0f );
             state.Speed = 0.0f;
@@ -8525,6 +8564,7 @@ void GothicAPI::UpdateWaterDisplacement() {
 
     for ( auto it = WaterDisplacementActors.begin(); it != WaterDisplacementActors.end(); ) {
         if ( it->second.LastSeenUpdate != WaterDisplacementUpdateSerial ) {
+            eraseLiveBowWakeForOwner( it->first );
             it = WaterDisplacementActors.erase( it );
         } else {
             ++it;
@@ -9129,7 +9169,7 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
         s.LowLatency = GetPrivateProfileBoolA( "Display", "LowLatency", ds.LowLatency, ini );
         s.StretchWindow = !windowedMode;
         s.ResolutionScalePercent = std::clamp<int>(
-            GetPrivateProfileIntStrictA( "Display", "ResolutionScale", ds.ResolutionScalePercent, ini ), 33, 200 );
+            GetPrivateProfileIntStrictA( "Display", "ResolutionScale", ds.ResolutionScalePercent, ini ), 25, 200 );
         s.AntiAliasingMode = GothicRendererSettings::AntiAliasingModeOrDefault(
             GetPrivateProfileIntStrictA( "Display", "AntiAliasing", static_cast<int>(ds.AntiAliasingMode), ini ) );
         s.Upscaler = ds.Upscaler;
@@ -9261,7 +9301,9 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
             s.ShadowSoftness = std::clamp( GetPrivateProfileFloatA(
                 "Shadows", "Advanced_CSMSoftness", s.ShadowSoftness, ini ), 0.0f, 2.0f );
             s.PointlightShadowSoftness = std::clamp( GetPrivateProfileFloatA(
-                "Shadows", "Advanced_PointlightShadowSoftness", s.PointlightShadowSoftness, ini ), 0.0f, 2.0f );
+                "Shadows", "Advanced_PointlightSoftness",
+                GetPrivateProfileFloatA( "Shadows", "Advanced_PointlightShadowSoftness", s.PointlightShadowSoftness, ini ),
+                ini ), 0.0f, 2.0f );
         }
 
         // [AO]
@@ -10036,8 +10078,10 @@ void GothicAPI::UpdatePrecipitationState() {
     float startRain = 0.0f;
     float stopRain = 0.0f;
     if ( skyController ) {
+#if !defined(BUILD_SPACER)
         startRain = skyController->GetTimeStartRain();
         stopRain = skyController->GetTimeStopRain();
+#endif
         if ( weather == zTWeather::zTWEATHER_RAIN || weather == zTWeather::zTWEATHER_SNOW ) {
             gothicWeight = sanitizeWeight( skyController->GetRainFXWeight() / 0.85f );
         }
@@ -10232,12 +10276,14 @@ void GothicAPI::UpdatePrecipitationState() {
             s_puddleReleaseElapsedDays = 0.0f;
             ActorWeatherStates.clear();
 
-            if ( skyController && stopRain > startRain && clock.CurrMasterTime >= startRain ) {
-                const float replayDays = clock.CurrMasterTime - startRain;
+            float rainPos = 0.0f;
+            float rainLen = 0.0f;
+            if ( skyController && ComputeWrappedRainWindowProgress( clock.CurrMasterTime, startRain, stopRain, rainPos, rainLen ) ) {
+                const float replayDays = rainPos;
                 constexpr int kJumpSubsteps = 48;
                 const float stepDays = replayDays / static_cast<float>(kJumpSubsteps);
                 for ( int i = 0; i < kJumpSubsteps; ++i ) {
-                    const float tMid = startRain + stepDays * (static_cast<float>(i) + 0.5f);
+                    const float tMid = fmodf( startRain + stepDays * (static_cast<float>(i) + 0.5f), 1.0f );
                     const float stepPrecip = (std::max)( rendererRainWeight, EvaluateScheduledPrecipitationWeight( tMid, startRain, stopRain ) );
                     stepGroundWeather( stepDays, stepPrecip, targetSnowBlend );
                 }
@@ -10264,11 +10310,12 @@ void GothicAPI::UpdatePrecipitationState() {
     }
 
     // Bridge brief Gothic rainFXWeight drops to 0 when switching rain <-> snow mid-storm.
-    const bool inActiveRainWindow = skyController && stopRain > startRain
-        && clock.CurrMasterTime >= startRain && (stopRain - clock.CurrMasterTime) > 0.002f;
-    const bool inStormRampPhase = skyController && stopRain > startRain
-        && clock.CurrMasterTime >= startRain
-        && (stopRain - clock.CurrMasterTime) > (stopRain - startRain) * 0.15f;
+    float activeRainPos = 0.0f;
+    float activeRainLen = 0.0f;
+    const bool inRainSpan = skyController
+        && ComputeWrappedRainWindowProgress( clock.CurrMasterTime, startRain, stopRain, activeRainPos, activeRainLen );
+    const bool inActiveRainWindow = inRainSpan && (activeRainLen - activeRainPos) > 0.002f;
+    const bool inStormRampPhase = inRainSpan && (activeRainLen - activeRainPos) > activeRainLen * 0.15f;
     if ( PrevGothicPrecipWeight > 0.50f && gothicWeight < 0.15f && inActiveRainWindow && SmoothedPrecipitationWeight > 0.15f ) {
         PendingConsoleWeatherBridgeSeconds = 6.0f;
         PendingConsoleWeatherBridgeWeight = (std::max)( PendingConsoleWeatherBridgeWeight, SmoothedPrecipitationWeight );
@@ -10335,25 +10382,27 @@ void GothicAPI::CollectActorWeatherProbes( std::vector<zCVob*>& outVobs, std::ve
         DirectX::XMFLOAT4 Probe;
         float DistSq;
     };
-    std::vector<Candidate> candidates;
+    static thread_local std::vector<Candidate> candidates;
+    static thread_local std::unordered_set<zCVob*> seenVobs;
+    candidates.clear();
     candidates.reserve( SkeletalMeshVobs.size() + 1 );
+    seenVobs.clear();
 
     const XMFLOAT3 camPos = GetCameraPosition();
     auto pushVob = [&]( zCVob* vob ) {
         if ( !vob || vob->GetVobType() != zVOB_TYPE_NSC ) {
             return;
         }
-        for ( const auto& c : candidates ) {
-            if ( c.Vob == vob ) {
-                return;
-            }
+        if ( !seenVobs.insert( vob ).second ) {
+            return;
         }
         const XMFLOAT3 pos = vob->GetPositionWorld();
         const float dx = pos.x - camPos.x;
         const float dy = pos.y - camPos.y;
         const float dz = pos.z - camPos.z;
         const float distSq = dx * dx + dy * dy + dz * dz;
-        if ( distSq > 4500.0f * 4500.0f ) {
+        // Keep actor probes within the 16384 cm RainShadowmap (even up to 1000 cm before recenter).
+        if ( distSq > 7000.0f * 7000.0f ) {
             return;
         }
 
@@ -10448,11 +10497,22 @@ void GothicAPI::UpdateActorWeatherStates( float dt, bool snapToTimeJump ) {
             : (vob->IsIndoorVob() ? 0.0f : 1.0f);
 
         if ( snapToTimeJump ) {
+            state.NeedsInitialWeatherSeed = false;
             if ( allowSnowCover && isSnowing && exposure > 0.25f ) {
                 const float jumpProgress = std::clamp( (std::max)( SnowAccumulation, dt / 95.0f ), 0.0f, 1.0f );
                 const float targetSnow = std::clamp( exposure * (0.35f + 0.65f * snowWeight), 0.0f, 1.0f );
                 state.SnowCover = targetSnow * jumpProgress;
                 state.Wetness = std::clamp( std::max( state.Wetness, 0.20f * exposure ), 0.0f, 1.0f );
+            } else if ( allowSnowCover && !isRaining && SnowAccumulation > 0.02f && !SnowThawingActive && exposure > 0.25f ) {
+                const float coldFrostCap = std::clamp( exposure * SnowAccumulation * 0.60f, 0.0f, 1.0f );
+                state.SnowCover = (state.SnowCover > 0.001f)
+                    ? (std::min)( state.SnowCover, coldFrostCap )
+                    : coldFrostCap * 0.65f;
+            } else if ( allowSnowCover && state.SnowCover > 0.0f ) {
+                const float meltSeconds = (isRaining && exposure > 0.25f)
+                    ? 8.0f
+                    : (exposure <= 0.25f ? 14.0f : 24.0f);
+                state.SnowCover = MoveTowardWeight( state.SnowCover, 0.0f, dt / meltSeconds );
             } else {
                 state.SnowCover = 0.0f;
             }
@@ -10462,6 +10522,30 @@ void GothicAPI::UpdateActorWeatherStates( float dt, bool snapToTimeJump ) {
                 state.Wetness = std::clamp( SceneWetness * exposure, 0.0f, 1.0f );
             }
             return;
+        }
+
+        // Seed newly spawned / popped-in actors from ongoing weather as soon as their
+        // first RainShadowmap exposure query resolves, so outdoor spawns match the snowstorm
+        // immediately while sheltered/indoor spawns stay dry without a 1-frame flash.
+        if ( state.NeedsInitialWeatherSeed ) {
+            extern bool FeatureLevel10Compatibility;
+            if ( vob->IsIndoorVob() ) {
+                state.NeedsInitialWeatherSeed = false;
+            } else if ( state.HasGpuExposure || FeatureLevel10Compatibility ) {
+                state.NeedsInitialWeatherSeed = false;
+                if ( allowSnowCover && isSnowing && exposure > 0.25f ) {
+                    const float seedProgress = std::clamp( SnowAccumulation, 0.0f, 1.0f );
+                    const float targetSnow = std::clamp( exposure * (0.35f + 0.65f * snowWeight), 0.0f, 1.0f );
+                    state.SnowCover = (std::max)( state.SnowCover, targetSnow * seedProgress );
+                    state.Wetness = std::clamp( (std::max)( state.Wetness, 0.20f * exposure * seedProgress ), 0.0f, 1.0f );
+                } else if ( isRaining && exposure > 0.25f ) {
+                    state.Wetness = std::clamp( (std::max)( state.Wetness, exposure * liquidRain ), 0.0f, 1.0f );
+                }
+            } else {
+                // Defer snow/wetness accumulation until the first RainShadowmap probe resolves
+                // so out-of-range (>7000 cm) or queued (>64) actors do not creep up with exposure=1.0f.
+                return;
+            }
         }
 
         const float prevSnow = state.SnowCover;

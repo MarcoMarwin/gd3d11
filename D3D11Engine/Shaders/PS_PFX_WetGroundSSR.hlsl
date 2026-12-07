@@ -51,7 +51,6 @@ Texture2D TX_RainShadow : register(t3);
 Texture2D TX_Distortion : register(t4);
 Texture2D TX_WaterMask : register(t5);
 Texture2D TX_Material : register(t6);
-Texture2D TX_LowClouds : register(t7);
 TextureCube TX_ReflectionCube : register(t8);
 TextureCube TX_SkyCube : register(t9);
 
@@ -305,6 +304,27 @@ float3 ApplyWetGroundRainHaze(float3 reflectedColor, float reflectedDepth, float
     float limitedFogAmount = min(rainFogAmount, lerp(0.48f, 0.72f, normalizedDistance));
     return lerp(reflectedColor, WG_RainFogColor, limitedFogAmount);
 }
+float PuddleHash21(float2 p)
+{
+    p = frac(p * float2(123.34f, 456.21f));
+    p += dot(p, p + 45.32f);
+    return frac(p.x * p.y);
+}
+
+float PuddleValueNoise(float2 p)
+{
+    float2 i = floor(p);
+    float2 f = frac(p);
+    float2 u = f * f * (3.0f - 2.0f * f);
+
+    float a = PuddleHash21(i);
+    float b = PuddleHash21(i + float2(1.0f, 0.0f));
+    float c = PuddleHash21(i + float2(0.0f, 1.0f));
+    float d = PuddleHash21(i + float2(1.0f, 1.0f));
+
+    return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
+}
+
 float GetRainExposure(float3 wsPosition, float3 wsNormal)
 {
     if (wsNormal.y <= 0.15f)
@@ -317,22 +337,34 @@ float GetRainExposure(float3 wsPosition, float3 wsNormal)
     uint shadowHeight;
     TX_RainShadow.GetDimensions(shadowWidth, shadowHeight);
     float2 shadowTexelSize = 1.0f / max(float2(shadowWidth, shadowHeight), 1.0f);
-    // Scale depth bias by surface slope so offset taps (~1.32 texels = ~10.5cm) never self-shadow sloped roads.
+    // Scale depth bias by surface slope so offset + organic UV-warped taps never self-shadow sloped roads.
     float ny = saturate(wsNormal.y);
     float slopeTan = sqrt(max(0.0f, 1.0f - ny * ny)) / max(ny, 0.35f);
-    float depthBias = 0.00018f + min(slopeTan, 1.5f) * 0.00065f;
+    float depthBias = 0.00024f + min(slopeTan, 1.5f) * 0.00125f;
     float comparisonDepth = shadowPosition.z - depthBias;
+    // Break up the 8 cm RainShadowmap texel grid with world-space UV warping and tap rotation (same 5 taps).
+    float warpU = (PuddleValueNoise(wsPosition.xz * 0.021f + float2(11.7f, 29.3f)) - 0.5f) * 1.9f
+                + (PuddleValueNoise(wsPosition.xz * 0.072f + float2(43.1f, 17.9f)) - 0.5f) * 0.9f;
+    float warpV = (PuddleValueNoise(wsPosition.xz * 0.021f + float2(67.3f, 5.1f)) - 0.5f) * 1.9f
+                + (PuddleValueNoise(wsPosition.xz * 0.072f + float2(19.4f, 81.2f)) - 0.5f) * 0.9f;
+    float2 warpedUV = shadowUV + float2(warpU, warpV) * shadowTexelSize;
+    float rotAngle = PuddleValueNoise(wsPosition.xz * 0.14f + float2(3.1f, 8.7f)) * 6.283185f;
+    float sRot, cRot;
+    sincos(rotAngle, sRot, cRot);
     static const float2 rainOffsets[4] =
     {
-        float2( 1.20f,  0.55f), float2(-1.20f, -0.55f),
-        float2(-0.55f,  1.20f), float2( 0.55f, -1.20f)
+        float2( 2.00f,  0.90f), float2(-2.00f, -0.90f),
+        float2(-0.90f,  2.00f), float2( 0.90f, -2.00f)
     };
-    float exposure = TX_RainShadow.SampleCmpLevelZero(SS_Comp, shadowUV, comparisonDepth) * 0.36f;
+    float exposure = TX_RainShadow.SampleCmpLevelZero(SS_Comp, saturate(warpedUV), comparisonDepth) * 0.36f;
     [unroll]
     for (int i = 0; i < 4; ++i)
     {
+        float2 rotOffset = float2(
+            rainOffsets[i].x * cRot - rainOffsets[i].y * sRot,
+            rainOffsets[i].x * sRot + rainOffsets[i].y * cRot);
         exposure += TX_RainShadow.SampleCmpLevelZero(
-            SS_Comp, shadowUV + rainOffsets[i] * shadowTexelSize, comparisonDepth) * 0.16f;
+            SS_Comp, saturate(warpedUV + rotOffset * shadowTexelSize), comparisonDepth) * 0.16f;
     }
     return saturate(exposure);
 }
@@ -362,27 +394,6 @@ float SampleWetSSRBlockMask(float2 pixelPosition)
 float DecodeWetSSRBlock(float encodedMask)
 {
     return saturate(encodedMask / 0.25f);
-}
-
-float PuddleHash21(float2 p)
-{
-    p = frac(p * float2(123.34f, 456.21f));
-    p += dot(p, p + 45.32f);
-    return frac(p.x * p.y);
-}
-
-float PuddleValueNoise(float2 p)
-{
-    float2 i = floor(p);
-    float2 f = frac(p);
-    float2 u = f * f * (3.0f - 2.0f * f);
-
-    float a = PuddleHash21(i);
-    float b = PuddleHash21(i + float2(1.0f, 0.0f));
-    float c = PuddleHash21(i + float2(0.0f, 1.0f));
-    float d = PuddleHash21(i + float2(1.0f, 1.0f));
-
-    return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
 }
 
 float CalculateRawPuddleShape(float2 worldXZ, float wetness, bool highDetail = true)
@@ -445,15 +456,18 @@ float CalculatePuddleMask(float3 wsPosition, float wsNormalY, float wetness)
     if (puddleDistanceFade <= 0.001f)
         return 0.0f;
 
-    float2 worldXZ = wsPosition.xz;
-    float centerShape = CalculateRawPuddleShape(worldXZ, wetness, true);
-
-    float compactShape = smoothstep(0.090f, 0.590f, saturate(centerShape));
     float slopeFeather = lerp(0.012f, 0.022f, saturate(cameraDistance / 3500.0f));
     float puddleFlatness = smoothstep(
         0.952f - slopeFeather,
         0.992f,
         wsNormalY);
+    if (puddleFlatness <= 0.001f)
+        return 0.0f;
+
+    float2 worldXZ = wsPosition.xz;
+    float centerShape = CalculateRawPuddleShape(worldXZ, wetness, true);
+
+    float compactShape = smoothstep(0.090f, 0.590f, saturate(centerShape));
     float softSlopeFade = puddleFlatness * puddleFlatness * (3.0f - 2.0f * puddleFlatness);
     return saturate(compactShape * softSlopeFade * puddleDistanceFade);
 }
@@ -943,50 +957,57 @@ PuddleReflectionResult TracePuddleSSR(
     result.Color = cubemapColor;
     result.Weight = baseCubemapWeight;
 
-    // 2. Lightweight near-field SSR (16 steps, <= 12 m) softly blended over the 308 sphere-proxy cubemap:
-    SSRTraceResult trace = SSRCore_TraceWorldRay(
-        TX_Depth,
-        wsPosition + reflectionNormal * 3.5f,
-        traceDirection,
-        WG_ViewProj,
-        viewportSize,
-        WG_ProjParams.z,
-        WG_ProjParams.w,
-        1200.0f,
-        PUDDLE_SSR_TRACE_STEPS,
-        3,
-        4.0f,
-        32.0f,
-        0.120f,
-        0.0f,
-        true);
-
-    if (trace.hit > 0.5f)
+    // 2. Lightweight near-field SSR (up to 16 steps, <= 12 m) scaled down smoothly with camera distance:
+    float puddleSsrDistWeight = 1.0f - smoothstep(1400.0f, 2200.0f, receiverCameraDist);
+    int adaptivePuddleSteps = int(round(lerp(0.0f, float(PUDDLE_SSR_TRACE_STEPS), puddleSsrDistWeight)));
+    [branch]
+    if (adaptivePuddleSteps > 0)
     {
-        int2 hitPixel = UVToPixel(trace.hitUV, viewportSize);
-        float hitDepth = TX_Depth.Load(int3(hitPixel, 0)).r;
-        if (hitDepth > 1e-7f)
+        SSRTraceResult trace = SSRCore_TraceWorldRay(
+            TX_Depth,
+            wsPosition + reflectionNormal * 3.5f,
+            traceDirection,
+            WG_ViewProj,
+            viewportSize,
+            WG_ProjParams.z,
+            WG_ProjParams.w,
+            1200.0f,
+            adaptivePuddleSteps,
+            3,
+            4.0f,
+            32.0f,
+            0.120f,
+            0.0f,
+            true);
+
+        if (trace.hit > 0.5f)
         {
-            float3 hitWS = ReconstructWorldPosition(hitDepth, trace.hitUV);
-            float alongRay = dot(hitWS - wsPosition, rayDirection);
-            float hitHeightAbovePuddle = dot(hitWS - wsPosition, reflectionNormal);
-
-            // Reject ground self-hits on the puddle plane itself:
-            if (alongRay <= 4.0f && abs(hitHeightAbovePuddle) < 2.0f)
+            int2 hitPixel = UVToPixel(trace.hitUV, viewportSize);
+            float hitDepth = TX_Depth.Load(int3(hitPixel, 0)).r;
+            if (hitDepth > 1e-7f)
             {
-                return result;
-            }
+                float3 hitWS = ReconstructWorldPosition(hitDepth, trace.hitUV);
+                float alongRay = dot(hitWS - wsPosition, rayDirection);
+                float hitHeightAbovePuddle = dot(hitWS - wsPosition, reflectionNormal);
 
-            if (DecodeWetSSRBlock(SampleWetSSRBlockMask(hitPixel)) <= 0.001f)
-            {
-                float3 hitColor = SamplePuddleHitColor(trace.hitUV, viewportSize);
-                hitColor = ApplyWetGroundRainHaze(hitColor, hitDepth, trace.hitUV);
+                // Reject ground self-hits on the puddle plane itself:
+                if (alongRay <= 4.0f && abs(hitHeightAbovePuddle) < 2.0f)
+                {
+                    return result;
+                }
 
-                float nearSsrFade = 1.0f - smoothstep(650.0f, 1200.0f, alongRay);
-                float smoothConfidence = smoothstep(0.08f, 0.92f, saturate(trace.confidence)) * nearSsrFade * 0.78f;
+                if (DecodeWetSSRBlock(SampleWetSSRBlockMask(hitPixel)) <= 0.001f)
+                {
+                    float3 hitColor = SamplePuddleHitColor(trace.hitUV, viewportSize);
+                    hitColor = ApplyWetGroundRainHaze(hitColor, hitDepth, trace.hitUV);
 
-                result.Color = lerp(cubemapColor, hitColor, smoothConfidence);
-                result.Weight = lerp(baseCubemapWeight, 1.0f, smoothConfidence) * smoothstep(-0.025f, 0.055f, rayDirection.y);
+                    float nearSsrFade = 1.0f - smoothstep(650.0f, 1200.0f, alongRay);
+                    float smoothConfidence = smoothstep(0.08f, 0.92f, saturate(trace.confidence))
+                        * nearSsrFade * puddleSsrDistWeight * 0.78f;
+
+                    result.Color = lerp(cubemapColor, hitColor, smoothConfidence);
+                    result.Weight = lerp(baseCubemapWeight, 1.0f, smoothConfidence) * smoothstep(-0.025f, 0.055f, rayDirection.y);
+                }
             }
         }
     }
@@ -1064,17 +1085,20 @@ PS_OUTPUT PSMain(PS_INPUT input)
     float puddleAccumulation = smoothstep(puddleStartThreshold, 0.95f, saturate(WG_PuddleAccumulation));
     float commonWetMask = upwardMask * rainExposure * wetness * wetSSRVisibility;
 
-    float2 snowDriftCoord = wsPosition.xz + float2(wsPosition.y * 0.45f, -wsPosition.y * 0.35f);
-    float snowDriftMacro = PuddleValueNoise(snowDriftCoord * 0.0042f);
-    float snowDriftMid = PuddleValueNoise(snowDriftCoord * 0.0145f + float2(17.3f, 17.3f));
-    float snowDriftMicro = PuddleValueNoise(wsPosition.xz * 0.0480f + float2(41.7f, 41.7f));
-    float snowDriftPattern = snowDriftMacro * 0.38f + snowDriftMid * 0.38f + snowDriftMicro * 0.24f;
-
     // Suppress wet-stone sheen smoothly as snow drifts over stone; keep glassy glaze during melt/thaw.
-    float materialSnowHide = (snowAccum > 0.01f)
-        ? smoothstep(0.10f, 0.74f, snowAccum + (snowDriftPattern - 0.5f) * 0.34f)
-            * saturate(rainExposure) * (1.0f - snowThawMelt * 0.85f)
-        : 0.0f;
+    float snowDriftPattern = 0.5f;
+    float materialSnowHide = 0.0f;
+    [branch]
+    if (snowAccum > 0.01f)
+    {
+        float2 snowDriftCoord = wsPosition.xz + float2(wsPosition.y * 0.45f, -wsPosition.y * 0.35f);
+        float snowDriftMacro = PuddleValueNoise(snowDriftCoord * 0.0042f);
+        float snowDriftMid = PuddleValueNoise(snowDriftCoord * 0.0145f + float2(17.3f, 17.3f));
+        float snowDriftMicro = PuddleValueNoise(wsPosition.xz * 0.0480f + float2(41.7f, 41.7f));
+        snowDriftPattern = snowDriftMacro * 0.38f + snowDriftMid * 0.38f + snowDriftMicro * 0.24f;
+        materialSnowHide = smoothstep(0.10f, 0.74f, snowAccum + (snowDriftPattern - 0.5f) * 0.34f)
+            * saturate(rainExposure) * (1.0f - snowThawMelt * 0.85f);
+    }
 
     // Remap authored material wetness curve so typical stone/wood/dock values remain visible.
     float effectiveMaterialWetStrength = saturate(pow(materialWetGroundSSRStrength, 0.45f));
@@ -1090,24 +1114,44 @@ PS_OUTPUT PSMain(PS_INPUT input)
     float puddleEdgeNoise = 0.0f;
     float puddleMask = 0.0f;
     [branch]
-    if (puddleDistFade > 0.001f && upwardMask > 0.001f && WG_ProceduralPuddlesStrength > 0.001f && puddleAccumulation > 0.001f)
+    if (puddleDistFade > 0.001f && puddleGeometricWSNormal.y > 0.928f && upwardMask > 0.001f
+        && WG_ProceduralPuddlesStrength > 0.001f && puddleAccumulation > 0.001f)
     {
         float rawPuddleMask = CalculatePuddleMask(
             wsPosition, puddleGeometricWSNormal.y, puddleAccumulation);
         if (rawPuddleMask > 0.001f)
         {
-            float puddleSurfaceSupport = 0.0f;
-            float puddleBoundaryMask = 0.0f;
-            CalculatePuddleSurfaceContinuity(
-                uv,
-                wsPosition,
-                puddleGeometricWSNormal,
-                pixelCameraDist,
-                puddleSurfaceSupport,
-                puddleBoundaryMask);
-            puddleEdgeNoise = PuddleValueNoise(wsPosition.xz * 0.0185f + float2(19.3f, 67.1f)) - 0.5f;
-            float organicBoundary = ApplyOrganicTransitionEdge(
-                puddleBoundaryMask, puddleEdgeNoise, 0.42f, 0.14f, 0.86f);
+            float continuityDistWeight = 1.0f - smoothstep(1400.0f, 2000.0f, pixelCameraDist);
+            float puddleSurfaceSupport = 1.0f;
+            float puddleBoundaryMask = 1.0f;
+            [branch]
+            if (continuityDistWeight > 0.001f)
+            {
+                float rawSupport = 1.0f;
+                float rawBoundary = 1.0f;
+                CalculatePuddleSurfaceContinuity(
+                    uv,
+                    wsPosition,
+                    puddleGeometricWSNormal,
+                    pixelCameraDist,
+                    rawSupport,
+                    rawBoundary);
+                puddleSurfaceSupport = lerp(1.0f, rawSupport, continuityDistWeight);
+                puddleBoundaryMask = lerp(1.0f, rawBoundary, continuityDistWeight);
+            }
+
+            float organicBoundary = puddleBoundaryMask;
+            bool needEdgeNoise = ((puddleBoundaryMask > 0.001f && puddleBoundaryMask < 0.999f)
+                || (rainExposure > 0.001f && rainExposure < 0.999f));
+            [branch]
+            if (needEdgeNoise)
+            {
+                float coarsePuddleNoise = PuddleValueNoise(wsPosition.xz * 0.0185f + float2(19.3f, 67.1f)) - 0.5f;
+                float finePuddleNoise = PuddleValueNoise(wsPosition.xz * 0.0680f + float2(83.7f, 11.4f)) - 0.5f;
+                puddleEdgeNoise = coarsePuddleNoise * 0.60f + finePuddleNoise * 0.40f;
+                organicBoundary = ApplyOrganicTransitionEdge(
+                    puddleBoundaryMask, puddleEdgeNoise, 0.42f, 0.14f, 0.86f);
+            }
             float puddleSupportFade = smoothstep(0.04f, 0.92f, puddleSurfaceSupport);
             puddleMask = saturate(rawPuddleMask
                 * puddleSupportFade

@@ -435,20 +435,34 @@ XRESULT WorldConverter::LoadWorldMeshFromFile( const std::string& file, std::map
                 Engine::GraphicsEngine->CreateVertexBuffer( &it.second->MeshVertexBuffer );
                 Engine::GraphicsEngine->CreateVertexBuffer( &it.second->MeshIndexBuffer );
 
-                // Optimize faces and vertices (cached in memory/disk)
+                // Optimize faces and vertices, then preserve spatial cluster order while keeping
+                // intra-cluster vertex cache + vertex fetch locality intact.
                 OptimizeAndCacheMeshBuffers( it.second, nullptr );
-
-                // Spatially reorder triangles into contiguous 128-tri clusters BEFORE
-                // generating shadow indices so Indices and ShadowIndices share cluster ranges.
                 ClusterWorldMeshTriangles( it.second );
-
-                it.second->MeshVertexBuffer->GenerateShadowIndices(
-                    it.second->Indices.data(),
-                    reinterpret_cast<const byte*>(it.second->Vertices.data()),
-                    static_cast<unsigned int>(it.second->Indices.size()),
-                    static_cast<unsigned int>(it.second->Vertices.size()),
-                    sizeof( ExVertexStruct ),
-                    it.second->ShadowIndices );
+                if ( !it.second->Clusters.empty() ) {
+                    for ( const MeshCluster& cluster : it.second->Clusters ) {
+                        meshopt_optimizeVertexCache(
+                            it.second->Indices.data() + cluster.IndexOffset,
+                            it.second->Indices.data() + cluster.IndexOffset,
+                            cluster.IndexCount,
+                            it.second->Vertices.size() );
+                    }
+                    it.second->MeshVertexBuffer->OptimizeVertices(
+                        it.second->Indices.data(),
+                        reinterpret_cast<byte*>(it.second->Vertices.data()),
+                        static_cast<unsigned int>(it.second->Indices.size()),
+                        static_cast<unsigned int>(it.second->Vertices.size()),
+                        sizeof( ExVertexStruct ),
+                        &it.second->ShadowIndices );
+                } else {
+                    it.second->MeshVertexBuffer->GenerateShadowIndices(
+                        it.second->Indices.data(),
+                        reinterpret_cast<const byte*>(it.second->Vertices.data()),
+                        static_cast<unsigned int>(it.second->Indices.size()),
+                        static_cast<unsigned int>(it.second->Vertices.size()),
+                        sizeof( ExVertexStruct ),
+                        it.second->ShadowIndices );
+                }
 
                 // Init and fill them
                 it.second->MeshVertexBuffer->Init( &it.second->Vertices[0], it.second->Vertices.size() * sizeof( ExVertexStruct ), D3D11VertexBuffer::B_VERTEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
@@ -751,20 +765,34 @@ HRESULT WorldConverter::ConvertWorldMesh( zCPolygon** polys, unsigned int numPol
                 // Generate normals
                 GenerateVertexNormals( it.second->Vertices, it.second->Indices );
 
-                // Optimize faces and vertices (cached in memory/disk)
+                // Optimize faces and vertices, then preserve spatial cluster order while keeping
+                // intra-cluster vertex cache + vertex fetch locality intact.
                 OptimizeAndCacheMeshBuffers( it.second, nullptr );
-
-                // Spatially reorder triangles into contiguous 128-tri clusters BEFORE
-                // generating shadow indices so Indices and ShadowIndices share cluster ranges.
                 ClusterWorldMeshTriangles( it.second );
-
-                it.second->MeshVertexBuffer->GenerateShadowIndices(
-                    it.second->Indices.data(),
-                    reinterpret_cast<const byte*>(it.second->Vertices.data()),
-                    static_cast<unsigned int>(it.second->Indices.size()),
-                    static_cast<unsigned int>(it.second->Vertices.size()),
-                    sizeof( ExVertexStruct ),
-                    it.second->ShadowIndices );
+                if ( !it.second->Clusters.empty() ) {
+                    for ( const MeshCluster& cluster : it.second->Clusters ) {
+                        meshopt_optimizeVertexCache(
+                            it.second->Indices.data() + cluster.IndexOffset,
+                            it.second->Indices.data() + cluster.IndexOffset,
+                            cluster.IndexCount,
+                            it.second->Vertices.size() );
+                    }
+                    it.second->MeshVertexBuffer->OptimizeVertices(
+                        it.second->Indices.data(),
+                        reinterpret_cast<byte*>(it.second->Vertices.data()),
+                        static_cast<unsigned int>(it.second->Indices.size()),
+                        static_cast<unsigned int>(it.second->Vertices.size()),
+                        sizeof( ExVertexStruct ),
+                        &it.second->ShadowIndices );
+                } else {
+                    it.second->MeshVertexBuffer->GenerateShadowIndices(
+                        it.second->Indices.data(),
+                        reinterpret_cast<const byte*>(it.second->Vertices.data()),
+                        static_cast<unsigned int>(it.second->Indices.size()),
+                        static_cast<unsigned int>(it.second->Vertices.size()),
+                        sizeof( ExVertexStruct ),
+                        it.second->ShadowIndices );
+                }
 
                 // Init and fill them
                 it.second->MeshVertexBuffer->Init( &it.second->Vertices[0], it.second->Vertices.size() * sizeof( ExVertexStruct ), D3D11VertexBuffer::B_VERTEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
@@ -1155,6 +1183,10 @@ void WorldConverter::ExtractSkeletalMeshFromVob( const std::string& visualName, 
 
             zCMaterial* mat = m->Material;
 
+            if ( vertices.empty() || indices.empty() ) {
+                continue;
+            }
+
             SkeletalMeshInfo* mi = new SkeletalMeshInfo;
             mi->Vertices = std::move(vertices);
             mi->Indices = std::move(indices);
@@ -1166,8 +1198,8 @@ void WorldConverter::ExtractSkeletalMeshFromVob( const std::string& visualName, 
             Engine::GraphicsEngine->CreateVertexBuffer( &mi->MeshIndexBuffer );
 
             // Init and fill it
-            mi->MeshVertexBuffer->Init( &mi->Vertices[0], mi->Vertices.size() * sizeof( ExSkelVertexStruct ), D3D11VertexBuffer::B_VERTEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
-            mi->MeshIndexBuffer->Init( &mi->Indices[0], mi->Indices.size() * sizeof( VERTEX_INDEX ), D3D11VertexBuffer::B_INDEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
+            mi->MeshVertexBuffer->Init( mi->Vertices.data(), mi->Vertices.size() * sizeof( ExSkelVertexStruct ), D3D11VertexBuffer::B_VERTEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
+            mi->MeshIndexBuffer->Init( mi->Indices.data(), mi->Indices.size() * sizeof( VERTEX_INDEX ), D3D11VertexBuffer::B_INDEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
 
             MeshInfo* bmi = new MeshInfo;
             bmi->Indices = mi->Indices; // copy them
@@ -1176,11 +1208,13 @@ void WorldConverter::ExtractSkeletalMeshFromVob( const std::string& visualName, 
             Engine::GraphicsEngine->CreateVertexBuffer( &bmi->MeshVertexBuffer );
             Engine::GraphicsEngine->CreateVertexBuffer( &bmi->MeshIndexBuffer );
 
-            bmi->MeshVertexBuffer->Init( &bmi->Vertices[0], bmi->Vertices.size() * sizeof( ExVertexStruct ), D3D11VertexBuffer::B_VERTEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
-            bmi->MeshIndexBuffer->Init( &bmi->Indices[0], bmi->Indices.size() * sizeof( VERTEX_INDEX ), D3D11VertexBuffer::B_INDEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
+            if ( !bmi->Vertices.empty() ) {
+                bmi->MeshVertexBuffer->Init( bmi->Vertices.data(), bmi->Vertices.size() * sizeof( ExVertexStruct ), D3D11VertexBuffer::B_VERTEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
+            }
+            bmi->MeshIndexBuffer->Init( bmi->Indices.data(), bmi->Indices.size() * sizeof( VERTEX_INDEX ), D3D11VertexBuffer::B_INDEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
 
             const LONG addedBytes = static_cast<LONG>(
-                mi->Vertices.size() * sizeof( ExVertexStruct )
+                mi->Vertices.size() * sizeof( ExSkelVertexStruct )
                 + mi->Indices.size() * sizeof( VERTEX_INDEX ) );
             InterlockedExchangeAdd(
                 reinterpret_cast<volatile LONG*>( &Engine::GAPI->GetRendererState().RendererInfo.SkeletalVerticesDataSize ),

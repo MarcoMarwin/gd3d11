@@ -371,6 +371,7 @@ struct SkeletalMeshVisualInfo : public BaseVisualInfo {
 
         SkeletalMeshes.clear();
         Meshes.clear();
+        SoftSkinExtracted.store( false, std::memory_order_release );
     }
 
     /** Submeshes of this visual */
@@ -378,6 +379,7 @@ struct SkeletalMeshVisualInfo : public BaseVisualInfo {
 
     /** True once extraction (sync or worker thread) has finished publishing SkeletalMeshes/Meshes */
     std::atomic<bool> Ready{ true };
+    std::atomic<bool> SoftSkinExtracted{ false };
 };
 
 struct BaseVobInfo {

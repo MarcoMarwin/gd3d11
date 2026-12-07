@@ -46,6 +46,8 @@ float4 PSMainScroll( PS_SCROLL_INPUT input ) : SV_TARGET
     float4 prev = TX_PrevTrackMap.SampleLevel( SS_PointClamp, oldUV, 0 );
     prev.r *= FP_FadeFactor;
     prev.g *= FP_FadeFactor;
+    if ( max( prev.r, prev.g ) <= 0.004f )
+        return float4( 0.0f, 0.0f, 0.0f, 0.0f );
     return prev;
 }
 

@@ -28,6 +28,7 @@ void BspPortalCuller::Clear() {
     CurrentStamp = 0;
     WarnedBudget = false;
     OutdoorVisible = true;
+    OutdoorHiddenFrames = 0;
     LastStats = Stats{};
 }
 
@@ -226,14 +227,17 @@ void BspPortalCuller::TraceSectorPolyDown( zCBspBase* node, const XMFLOAT3& posi
         zCPolygon* poly = node->PolyList[i];
         if ( !poly ) continue;
 
-        if ( !poly->GetPolyFlags()->SectorPoly ) continue;
+        if ( poly->GetPolyFlags()->GhostOccluder ) continue;
+        const bool isSectorPoly = poly->GetPolyFlags()->SectorPoly != 0;
+        if ( !isSectorPoly && poly->IsPortal() ) continue;
 
         const uint8_t numVerts = poly->GetNumPolyVertices();
         zCVertex** verts = poly->getVertices();
         if ( numVerts < 3 || !verts ) continue;
 
         const zTPlane& plane = poly->GetPolyPlane();
-        if ( std::fabs( plane.Normal.y ) < 1e-4f ) continue;
+        const float minAbsNy = isSectorPoly ? 1e-4f : 0.20f;
+        if ( std::fabs( plane.Normal.y ) < minAbsNy ) continue;
 
         bool inside = false;
         for ( uint8_t a = 0, b = numVerts - 1; a < numVerts; b = a++ ) {
@@ -267,7 +271,7 @@ uint16_t BspPortalCuller::FindSectorBelow( const XMFLOAT3& position ) const {
     zCPolygon* hitPoly = nullptr;
     TraceSectorPolyDown( BspRoot, position, bestY, hitPoly );
 
-    if ( !hitPoly )
+    if ( !hitPoly || !hitPoly->GetPolyFlags()->SectorPoly )
         return SECTOR_OUTDOOR;
 
     zCMaterial* mat = hitPoly->GetMaterial();
@@ -482,8 +486,17 @@ void BspPortalCuller::Solve( FXMMATRIX worldToClip, const XMFLOAT3& cameraPositi
     LastStats.OutdoorSeenFromSector = SECTOR_OUTDOOR;
     LastStats.EnclosureWalkSectors = 0;
     LastStats.CameraRoomOpensOutdoor = false;
-    OutdoorVisible = ambiguous || cameraEnclosedIn == SECTOR_OUTDOOR
+    const bool instantOutdoorVisible = ambiguous || cameraEnclosedIn == SECTOR_OUTDOOR
         || ComputeOutdoorVisible( cameraEnclosedIn );
+    if ( instantOutdoorVisible ) {
+        OutdoorHiddenFrames = 0;
+        OutdoorVisible = true;
+    } else {
+        ++OutdoorHiddenFrames;
+        if ( OutdoorHiddenFrames >= 3 ) {
+            OutdoorVisible = false;
+        }
+    }
 
     int active = 0;
     for ( uint32_t s : Stamps ) {

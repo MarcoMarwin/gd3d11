@@ -366,17 +366,32 @@ XRESULT GSky::RenderSky() {
 #if !defined(BUILD_SPACER)
         const float startRain = activeSkyController->GetTimeStartRain();
         const float stopRain = activeSkyController->GetTimeStopRain();
-        if ( stopRain > startRain && stopRain <= 1.05f ) {
-            constexpr float leadDays = 0.0625f;   // ~1.5 in-game hours before precipitation
-            constexpr float tailDays = 0.0420f;   // ~1.0 in-game hour after precipitation
-            const float startDist = fmodf( startRain - skyTime + 1.0f, 1.0f );
-            const float stopDist = fmodf( skyTime - stopRain + 1.0f, 1.0f );
-            if ( skyTime >= startRain && skyTime <= stopRain ) {
-                preRainRamp = 1.0f;
-            } else if ( startDist <= leadDays ) {
-                preRainRamp = 0.62f * smooth01( 0.0f, leadDays, leadDays - startDist );
-            } else if ( stopDist <= tailDays ) {
-                preRainRamp = 0.62f * (1.0f - smooth01( 0.0f, tailDays, stopDist ));
+        auto wrap01 = []( float v ) -> float {
+            float r = fmodf( v, 1.0f );
+            return r < 0.0f ? (r + 1.0f) : r;
+        };
+        if ( std::isfinite( startRain ) && std::isfinite( stopRain )
+            && startRain >= 0.0f && startRain <= 1.05f
+            && stopRain >= 0.0f && stopRain <= 1.05f ) {
+            float len = stopRain - startRain;
+            if ( len <= 0.0f && stopRain < startRain && (startRain - stopRain) < 0.5f ) {
+                // Handle noon/midnight wrap consistently with EvaluateScheduledPrecipitationWeight.
+                len = (stopRain + 1.0f) - startRain;
+            }
+            if ( len > 1.0e-6f ) {
+                constexpr float leadDays = 0.0625f;   // ~1.5 in-game hours before precipitation
+                constexpr float tailDays = 0.0420f;   // ~1.0 in-game hour after precipitation
+                const float normStart = wrap01( startRain );
+                const float pos = wrap01( skyTime - normStart );
+                const float startDist = wrap01( normStart - skyTime );
+                const float stopDist = wrap01( pos - len );
+                if ( pos <= len ) {
+                    preRainRamp = 1.0f;
+                } else if ( startDist <= leadDays ) {
+                    preRainRamp = smooth01( 0.0f, leadDays, leadDays - startDist );
+                } else if ( stopDist <= tailDays ) {
+                    preRainRamp = 1.0f - smooth01( 0.0f, tailDays, stopDist );
+                }
             }
         }
 #endif
@@ -460,7 +475,12 @@ XRESULT GSky::RenderSky() {
         }
     }
 
-    const float rainLightFade = 1.0f - std::clamp( atmosphericRainWeight * 2.0f, 0.0f, 1.0f );
+    // Fade direct sunlight & moonlight smoothly as gathering storm clouds close overhead
+    // (> 0.36 keeps ordinary fair-weather dayCloudSeed <= 0.34 completely untouched).
+    const float cloudLightFade = smoothFade( (cloudOvercastWeight - 0.36f) / 0.52f );
+    const float rainLightFade = 1.0f - std::max(
+        std::clamp( atmosphericRainWeight * 2.0f, 0.0f, 1.0f ),
+        cloudLightFade );
     // Ensure sun visibility is strictly modulated by physical sun elevation
     // so it smoothly touches zero right at the horizon without any abrupt cutoff.
     sunTimeFade *= smoothFade( LightDir.y / 0.08f );

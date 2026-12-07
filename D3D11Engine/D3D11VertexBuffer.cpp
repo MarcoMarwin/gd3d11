@@ -180,7 +180,7 @@ XRESULT D3D11VertexBuffer::Init( void* initData, unsigned int sizeInBytes, EBind
         uavDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
         uavDesc.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
         uavDesc.Buffer.FirstElement = 0;
-        uavDesc.Buffer.NumElements = sizeInBytes / structuredByteSize;
+        uavDesc.Buffer.NumElements = sizeInBytes / sizeof( uint32_t );
 
         hr = engine->GetDevice()->CreateUnorderedAccessView( VertexBuffer.Get(), &uavDesc, UnorderedAccessView.ReleaseAndGetAddressOf() );
         if ( FAILED( hr ) || !UnorderedAccessView ) {
@@ -218,16 +218,12 @@ XRESULT D3D11VertexBuffer::UpdateBuffer( void* data, UINT size ) {
 
     if ( XR_SUCCESS == Map( EMapFlags::M_WRITE_DISCARD, &mappedData, &bsize ) ) {
         if ( mappedData ) {
-            if ( size ) {
-                size = std::min(size, bsize);
-            }
+            size = size ? std::min( size, bsize ) : bsize;
             if ( size < bsize ) {
                 ZeroMemory( mappedData, SizeInBytes );
             }
             // Copy data
-            if ( data ) {
-                memcpy( mappedData, data, size );
-            }
+            memcpy( mappedData, data, size );
         }
 
         return Unmap();

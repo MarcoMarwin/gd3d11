@@ -181,7 +181,8 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
 #endif
 
     // Progressive winter snow cover (outdoor surfaces, crops/grass, and RainShadowmap-driven NPCs/monsters)
-    float softSurfaceType = npcMaterial > 0.5f ? 0.0f : (gb3.z < -2.5f ? 2.0f : (gb3.z < -0.5f ? 1.0f : 0.0f));
+    float softSurfaceType = (npcMaterial > 0.5f || twoSidedBacklitMaterial > 0.5f) ? 0.0f : (gb3.z < -2.5f ? 2.0f : (gb3.z < -0.5f ? 1.0f : 0.0f));
+    float grassBaseProximity = twoSidedBacklitMaterial > 0.5f ? saturate(gb3.z) : 0.0f;
     float npcSnow = 0.0f;
     float npcWet = 0.0f;
     if (npcMaterial > 0.5f)
@@ -193,7 +194,7 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
     diffuse.rgb = PLS_ApplyWinterSnowCover(
         TX_RainShadowmap, SS_Comp, SQ_RainViewProj,
         wsPosition, wsNormal, preSnowDiffuse, AC_SnowAccumulation,
-        vertLighting, vegetationMask, twoSidedBacklitMaterial, npcMaterial, snowCover, npcSnow );
+        vertLighting, vegetationMask, twoSidedBacklitMaterial, npcMaterial, snowCover, npcSnow, grassBaseProximity );
     float footprintShadow = 1.0f;
     float3 fpPerturbWS = float3(0.0f, 0.0f, 0.0f);
     float3 wsViewDir = normalize(mul(float4(V, 0.0f), SQ_InvView).xyz);

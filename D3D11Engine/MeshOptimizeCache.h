@@ -15,6 +15,7 @@ struct MemoryEntry {
     std::vector<uint8_t> VerticesBytes;
     std::vector<VERTEX_INDEX> Indices;
     std::vector<VERTEX_INDEX> ShadowIndices;
+    bool HasShadow = false;
 
     size_t ByteSize() const noexcept {
         return VerticesBytes.size()
@@ -76,6 +77,7 @@ namespace detail {
         entry.VerticesBytes.resize( vBytes );
         std::memcpy( entry.VerticesBytes.data(), vertices, vBytes );
         entry.Indices.assign( indices, indices + indexCount );
+        entry.HasShadow = (shadowIndices != nullptr);
         if ( shadowIndices && !shadowIndices->empty() ) {
             entry.ShadowIndices = *shadowIndices;
         }
@@ -117,7 +119,7 @@ inline void OptimizeCached(
             if ( it != detail::g_MemoryEntries.end()
                 && it->second.VerticesBytes.size() == vertexCount * stride
                 && it->second.Indices.size() == indexCount
-                && ((outShadowIndices == nullptr) == it->second.ShadowIndices.empty()) ) {
+                && it->second.HasShadow == wantShadow ) {
                 std::memcpy( vertices, it->second.VerticesBytes.data(), it->second.VerticesBytes.size() );
                 std::memcpy( indices, it->second.Indices.data(), indexCount * sizeof( VERTEX_INDEX ) );
                 if ( outShadowIndices ) {

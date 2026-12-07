@@ -105,6 +105,16 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     float3 rightVector;
     float landScale = 1.0f;
     float landFade = 1.0f;
+    float flakeScale = 1.0f;
+    float nearCameraFade = 1.0f;
+
+    if (isSnowPass)
+    {
+        float sizeRand = frac(sin(float(Input.instanceID) * 12.9898f + staticInfo.randomBrightness * 78.233f) * 43758.5453f);
+        flakeScale = lerp(0.72f, 1.18f, sizeRand);
+        float camDist = length(Input.vPosition - CameraPosition);
+        nearCameraFade = smoothstep(55.0f, 155.0f, camDist);
+    }
 
     if (isLanded)
     {
@@ -114,7 +124,7 @@ VS_OUTPUT VSMain( VS_INPUT Input )
         landFade = smoothstep(0.0f, 0.12f, dwellProgress)
             * (1.0f - smoothstep(0.45f, 1.0f, dwellProgress))
             * surfaceVisScale;
-        landScale = lerp(0.76f, 0.44f, dwellProgress);
+        landScale = lerp(0.66f, 0.40f, dwellProgress);
 
         float s, c;
         sincos(Input.vVelocity.x, s, c);
@@ -136,11 +146,11 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     }
     
 	// Scale vectors
-    rightVector *= PGS_RainScale.x * landScale;
-    upVector *= PGS_RainScale.y * landScale;
+    rightVector *= PGS_RainScale.x * landScale * flakeScale;
+    upVector *= PGS_RainScale.y * landScale * flakeScale;
     
 	// Scale intensity
-    float brightness = staticInfo.randomBrightness * wet * landFade;
+    float brightness = staticInfo.randomBrightness * wet * landFade * nearCameraFade;
     
     float3 position = Input.vPosition;
     position += rightVector * vr[Input.vertexID];

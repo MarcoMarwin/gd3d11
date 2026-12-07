@@ -128,6 +128,7 @@ private:
     int VisitBudget = 0;
     bool WarnedBudget = false;
     bool OutdoorVisible = true;
+    int OutdoorHiddenFrames = 0;
 
     Stats LastStats{};
 };

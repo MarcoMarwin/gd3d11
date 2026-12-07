@@ -184,7 +184,12 @@ float3 ApplyVegetationWind(
         + dot(vertexPos.xz, float2(0.071f, 0.053f)))
         * (0.055f * detailLod) * detailWeight;
 
-    float amplitude = windStrength * windStrengMult * bend;
+    float rawAmplitude = windStrength * windStrengMult * bend;
+    // Softly compress storm displacement relative to plant height so grass tips bend realistically
+    // without stretching low tufts across the ground during heavy rain gales.
+    float maxGrassDisp = max(objectHeight * 0.45f, 18.0f);
+    float softGrassAmplitude = rawAmplitude / (1.0f + rawAmplitude / maxGrassDisp);
+    float amplitude = lerp(rawAmplitude, softGrassAmplitude, grassShearProfile * (1.0f - treeProfile));
     return (horizontalDirection * (downwind + detailWave)
         + crossDirection * crosswind) * amplitude;
 }
@@ -281,9 +286,9 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     float3 currentWorldWindOffset = 0.0f;
     float3 previousWorldWindOffset = 0.0f;
     float terrainRootWeight = 1.0f;
-    float signedTerrainShear = 1.0f;
     float validGroundPlane = 0.0f;
     float grassShearProfile = 0.0f;
+    float grassGroundHeightCm = -1.0f;
 
 #if WIND_META_SRV
     [branch] if (windMetadataEnabled > 0.5f)
@@ -303,6 +308,7 @@ VS_OUTPUT VSMain( VS_INPUT Input )
             float4(Input.vPosition, 1.0f), Input.InstanceWorldMatrix).xyz;
         float rootHeightAboveGround = dot(
             localGroundPlane.xyz, rootTestWorldPosition) + localGroundPlane.w;
+        grassGroundHeightCm = max(0.0f, rootHeightAboveGround);
         // Use one constant per-instance reference height along the ground plane so
         // W(P) = K * (dot(n, P) + w) is a true 3D affine shear across sloped or
         // tilted triangles: the soil intersection plane remains strictly at zero.
@@ -318,24 +324,30 @@ VS_OUTPUT VSMain( VS_INPUT Input )
         float pivotVisibleHeight = dot(
             localGroundPlane.xyz, pivotTopWorldPosition) + localGroundPlane.w;
         float rootVisibleHeight = max(pivotVisibleHeight, meshGroundHeight * 0.35f);
-        float rigidRootCollar = min(5.0f, rootVisibleHeight * 0.08f);
-        terrainRootWeight = saturate(
+        // Pin a realistic lower root collar strictly to zero and ramp upward nonlinearly so
+        // grass bends from a rooted stem instead of pivoting linearly (or seesawing below ground).
+        float rigidRootCollar = min(10.0f, rootVisibleHeight * 0.16f);
+        float normalizedRootHeight = saturate(
             (rootHeightAboveGround - rigidRootCollar)
             / max(rootVisibleHeight - rigidRootCollar, 0.001f));
-        // Wide enough negative bound (-2.0) keeps deeply buried grass cards
-        // strictly linear across the ground crossing while preventing buried
-        // degenerate placements from exploding.
-        signedTerrainShear = clamp(
-            rootHeightAboveGround / rootVisibleHeight, -2.0f, 1.5f);
+        terrainRootWeight = pow(normalizedRootHeight, 1.85f);
+    }
+    else if (grassShearProfile > 0.5f)
+    {
+        float worldUpScale = max(
+            length(mul(float4(0.0f, 1.0f, 0.0f, 0.0f), Input.InstanceWorldMatrix).xyz),
+            0.1f);
+        grassGroundHeightCm = max(0.0f, Input.vPosition.y - localMinHeight) * worldUpScale;
     }
     }
 #endif
 
     float grassLocalShear = saturate(
         (Input.vPosition.y - localMinHeight) / max(localMaxHeight - localMinHeight, 0.001f));
-    // Always anchor missing-GroundPoly grass to its local mesh base instead of
-    // letting bend = 1.0 slide the entire decal rigidly across the terrain.
-    float grassShearFactor = lerp(grassLocalShear, signedTerrainShear, validGroundPlane);
+    float grassLocalBase = saturate((grassLocalShear - 0.14f) / 0.86f);
+    float grassLocalCurve = pow(grassLocalBase, 1.85f);
+    // Anchor both terrain-plane and fallback-base grass strictly at the soil with a smooth bend curve.
+    float grassShearFactor = lerp(grassLocalCurve, terrainRootWeight, validGroundPlane);
 
 #if SHD_INFLUENCE
     if (influenceEnabled > 0.5f && Input.InstanceWind.y > 0) {
@@ -425,6 +437,13 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     Output.vTexcoord = Input.vTex1;
     Output.vTexcoord2 = Input.vTex2;
     Output.vDiffuse = Input.InstanceColor;
+    if (grassGroundHeightCm >= 0.0f)
+    {
+        // Pack ground proximity in vDiffuse.z as negative values (-1..-2) so
+        // non-instanced / non-grass geometry (>= 0) never falsely triggers it.
+        float grassBaseProximity = 1.0f - saturate(grassGroundHeightCm / 22.0f);
+        Output.vDiffuse.z = -1.0f - grassBaseProximity;
+    }
     Output.vEmissiveColor = Input.InstanceEmissiveColor;
     Output.vNormalVS = mul(Input.vNormal, mul((float3x3)Input.InstanceWorldMatrix, (float3x3)frame.M_View));
     Output.vViewPosition = mul(float4(worldPos, 1.0), frame.M_View);

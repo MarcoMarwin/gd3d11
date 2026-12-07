@@ -172,10 +172,11 @@ ConstantBufferAllocation ConstantBufferPool::Allocate( ID3D11DeviceContext* cont
         ? D3D11_MAP_WRITE_DISCARD
         : D3D11_MAP_WRITE_NO_OVERWRITE;
     D3D11_MAPPED_SUBRESOURCE mappedResource;
-    if ( SUCCEEDED( context->Map( slot.Buffer.Get(), 0, mapType, 0, &mappedResource ) ) ) {
-        memcpy( static_cast<uint8_t*>(mappedResource.pData) + m_currentOffset, pData, sizeInBytes );
-        context->Unmap( slot.Buffer.Get(), 0 );
+    if ( FAILED( context->Map( slot.Buffer.Get(), 0, mapType, 0, &mappedResource ) ) || !mappedResource.pData ) {
+        return {};
     }
+    memcpy( static_cast<uint8_t*>(mappedResource.pData) + m_currentOffset, pData, sizeInBytes );
+    context->Unmap( slot.Buffer.Get(), 0 );
 
     ConstantBufferAllocation alloc;
     alloc.pBuffer = slot.Buffer.Get();

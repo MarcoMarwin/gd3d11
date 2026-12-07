@@ -30,12 +30,14 @@ void ExtractSkeletal( zCModel* model, SkeletalMeshVisualInfo* info ) {
 
     auto* softSkinList = model->GetMeshSoftSkinList();
     if ( !softSkinList || softSkinList->NumInArray <= 0 ) {
+        info->SoftSkinExtracted.store( true, std::memory_order_release );
         info->Ready.store( true, std::memory_order_release );
         return;
     }
 
     if ( Engine::IsShuttingDown() || !Engine::WorkerThreadPool ) {
         WorldConverter::ExtractSkeletalMeshFromVob( model, info );
+        info->SoftSkinExtracted.store( true, std::memory_order_release );
         info->Ready.store( true, std::memory_order_release );
         return;
     }
@@ -51,6 +53,7 @@ void ExtractSkeletal( zCModel* model, SkeletalMeshVisualInfo* info ) {
     }
 
     if ( softSkins.empty() ) {
+        info->SoftSkinExtracted.store( true, std::memory_order_release );
         info->Ready.store( true, std::memory_order_release );
         return;
     }
@@ -75,6 +78,7 @@ void ExtractSkeletal( zCModel* model, SkeletalMeshVisualInfo* info ) {
             if ( !token.isCancelled() && !Engine::IsShuttingDown() ) {
                 WorldConverter::ExtractSkeletalMeshFromVob( visualName, softSkins, info );
                 if ( !token.isCancelled() ) {
+                    info->SoftSkinExtracted.store( true, std::memory_order_release );
                     info->Ready.store( true, std::memory_order_release );
                 }
             }

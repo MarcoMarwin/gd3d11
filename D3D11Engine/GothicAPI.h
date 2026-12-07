@@ -1196,6 +1196,7 @@ private:
     struct ActorWeatherState {
         float GpuExposure = 1.0f;
         bool HasGpuExposure = false;
+        bool NeedsInitialWeatherSeed = true;
         float SnowCover = 0.0f;
         float Wetness = 0.0f;
         uint64_t LastSeenUpdate = 0;

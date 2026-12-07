@@ -247,10 +247,12 @@ public:
     /** Draws everything around the given position */
     void ShadowPass_DrawWorldMesh_Indirect( const std::vector<WorldMeshSectionInfo*>& visibleSections,
         const Frustum* cullingFrustum = nullptr,
-        bool includeWater = false );
+        bool includeWater = false,
+        bool allowWindowCutouts = false );
     void ShadowPass_DrawWorldMesh( const std::vector<WorldMeshSectionInfo*>& visibleSections,
         const Frustum* cullingFrustum = nullptr,
-        bool includeWater = false );
+        bool includeWater = false,
+        bool allowWindowCutouts = false );
 
     void XM_CALLCONV DrawWorldAroundForWorldShadow( FXMVECTOR position, float sectionRange, const RenderShadowmapsParams& params );
     void XM_CALLCONV DrawWorldAround( FXMVECTOR position,
