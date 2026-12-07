@@ -86,7 +86,7 @@ VS_OUTPUT VSMain( VS_INPUT Input )
 	bool isLanded = (Input.vVelocity.y >= 99.5f);
 	bool isSnowPass = (PGS_Pad > 0.5f);
 	float snowAccumulation = isSnowPass ? saturate(PGS_Pad - 1.0f) : 0.0f;
-	float surfaceVisScale = lerp(0.95f, 0.62f, smoothstep(0.22f, 0.82f, snowAccumulation));
+	float surfaceVisScale = lerp(1.18f, 0.62f, smoothstep(0.18f, 0.78f, snowAccumulation));
 	if (isLanded && !isSnowPass)
 	{
 		VS_OUTPUT discarded = (VS_OUTPUT)0;
@@ -113,7 +113,7 @@ VS_OUTPUT VSMain( VS_INPUT Input )
         float sizeRand = frac(sin(float(Input.instanceID) * 12.9898f + staticInfo.randomBrightness * 78.233f) * 43758.5453f);
         flakeScale = lerp(0.78f, 1.24f, sizeRand);
         float camDist = length(Input.vPosition - CameraPosition);
-        nearCameraFade = smoothstep(25.0f, 95.0f, camDist);
+        nearCameraFade = isLanded ? smoothstep(15.0f, 45.0f, camDist) : smoothstep(25.0f, 95.0f, camDist);
     }
 
     if (isLanded)
@@ -121,10 +121,10 @@ VS_OUTPUT VSMain( VS_INPUT Input )
         float dwellAge = Input.vVelocity.y - 100.0f;
         float dwellDuration = max(Input.vVelocity.z, 0.8f);
         float dwellProgress = saturate(dwellAge / dwellDuration);
-        landFade = smoothstep(0.0f, 0.12f, dwellProgress)
-            * (1.0f - smoothstep(0.45f, 1.0f, dwellProgress))
+        landFade = smoothstep(0.0f, 0.08f, dwellProgress)
+            * (1.0f - smoothstep(0.62f, 1.0f, dwellProgress))
             * surfaceVisScale;
-        landScale = lerp(0.66f, 0.40f, dwellProgress);
+        landScale = lerp(0.78f, 0.48f, dwellProgress);
 
         float s, c;
         sincos(Input.vVelocity.x, s, c);
@@ -150,7 +150,8 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     upVector *= PGS_RainScale.y * landScale * flakeScale;
     
 	// Scale intensity
-    float brightness = staticInfo.randomBrightness * wet * landFade * nearCameraFade;
+    float particleBrightness = isLanded ? lerp(0.55f, 1.0f, staticInfo.randomBrightness) : staticInfo.randomBrightness;
+    float brightness = particleBrightness * wet * landFade * nearCameraFade;
     
     float3 position = Input.vPosition;
     position += rightVector * vr[Input.vertexID];
@@ -166,7 +167,9 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     
     float rand = (staticInfo.drawMode >> 16 & 0xFFFF);
     float densityFraction = isSnowPass
-        ? pow(saturate(PGS_RainFxWeight), 1.12f) * 0.98f
+        ? (isLanded
+            ? pow(saturate(PGS_RainFxWeight), 0.72f) * 0.99f
+            : pow(saturate(PGS_RainFxWeight), 1.12f) * 0.98f)
         : pow(saturate(PGS_RainFxWeight), 1.65f) * 0.82f;
     if (rand > densityFraction * 0xFFFF)
         Output.vPosition = float4(0.0f, 0.0f, 0.0f, -1.0f);

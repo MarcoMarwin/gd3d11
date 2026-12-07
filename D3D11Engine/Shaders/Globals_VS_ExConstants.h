@@ -143,9 +143,9 @@ inline void AdvancePrecipitationParticle(
 			if ( surfaceDepth < 0.9999f && prevClip.z <= surfaceDepth + 0.00015f && nextClip.z >= surfaceDepth )
 			{
 				float tHit = saturate( ( surfaceDepth - prevClip.z ) / max( nextClip.z - prevClip.z, 1e-6f ) );
-				vertexPosition = lerp( prevPos, vertexPosition, tHit ) + float3( 0.0f, 4.8f, 0.0f );
+				vertexPosition = lerp( prevPos, vertexPosition, tHit ) + float3( 0.0f, 5.8f, 0.0f );
 				float landAngle = frac( staticInfo.randomBrightness * 19.37f ) * 6.2831853f;
-				float dwellDuration = lerp( 1.35f, 2.95f, staticInfo.randomBrightness );
+				float dwellDuration = lerp( 3.0f, 6.2f, staticInfo.randomBrightness );
 				vertexVelocity = float3( landAngle, 100.0f, dwellDuration );
 			}
 		}

@@ -216,17 +216,17 @@ float PLS_SampleRainSkyExposureCore(
     float sy = length( float3( rainViewProj._12, rainViewProj._22, rainViewProj._32 ) );
     float sz = length( float3( rainViewProj._13, rainViewProj._23, rainViewProj._33 ) );
 
-    // Gentle large-scale UV offset breaks up the 8 cm RainShadowmap grid cleanly
-    // without high-frequency swirls or contour loops along roof & tree shadows.
-    float warpU = (PLS_SnowValueNoise( wsPosition.xz * 0.015f + float2( 11.7f, 29.3f ) ) - 0.5f) * 14.0f;
-    float warpV = (PLS_SnowValueNoise( wsPosition.xz * 0.015f + float2( 67.3f, 5.1f ) ) - 0.5f) * 14.0f;
+    // Gentle UV offset breaks up the 8 cm RainShadowmap grid cleanly
+    // without swirls or blurring roof and tree snow edges too broadly.
+    float warpU = (PLS_SnowValueNoise( wsPosition.xz * 0.028f + float2( 11.7f, 29.3f ) ) - 0.5f) * 9.0f;
+    float warpV = (PLS_SnowValueNoise( wsPosition.xz * 0.028f + float2( 67.3f, 5.1f ) ) - 0.5f) * 9.0f;
     float2 warpedRainUV = rainUV + float2( warpU * sx, warpV * sy );
 
-    float2 innerRadiusUV = float2( sx, sy ) * (fastMode ? 76.0f : 42.0f);
+    float2 innerRadiusUV = float2( sx, sy ) * (fastMode ? 52.0f : 26.0f);
     float zRef = rainClip.z - (0.00015f + 95.0f * sz);
 
-    float sum = rainShadowmap.SampleCmpLevelZero( compSampler, saturate( warpedRainUV ), zRef ) * 1.15f;
-    float weight = 1.15f;
+    float sum = rainShadowmap.SampleCmpLevelZero( compSampler, saturate( warpedRainUV ), zRef ) * 1.25f;
+    float weight = 1.25f;
 
     static const float2 kInnerCross[4] = {
         float2(  0.7071f,  0.7071f ), float2( -0.7071f,  0.7071f ),
@@ -242,8 +242,8 @@ float PLS_SampleRainSkyExposureCore(
 
     if ( !fastMode )
     {
-        float2 outerRadiusUV = float2( sx, sy ) * 105.0f;
-        const float wOuter = 0.62f;
+        float2 outerRadiusUV = float2( sx, sy ) * 68.0f;
+        const float wOuter = 0.50f;
         [unroll]
         for ( int i = 0; i < 4; ++i )
         {
@@ -359,14 +359,14 @@ float3 PLS_ApplyWinterSnowCoverWithExposure(
         dot( wsPosition.xz, float2( -0.51f, 0.86f ) ) * 0.0055f ) + wsPosition.y * 0.008f;
     float duneWave = PLS_SnowValueNoise( duneCoord + 9.1f );
     float macroDrift = macroNoise * 0.44f + midNoise * 0.32f + duneWave * 0.24f;
-    float driftPattern = macroDrift * 0.68f + fineClump * 0.32f;
+    float fineGrain = fineClump * 0.58f + crystalMicro * 0.42f;
     float luma = dot( diffuseColor, float3( 0.2126f, 0.7152f, 0.0722f ) );
-    float grainShade = lerp( 0.89f, 1.05f, duneWave * 0.28f + midNoise * 0.22f + fineClump * 0.26f + crystalMicro * 0.24f );
 
-    // Feather snow edges naturally around roofs & trees without cutting against underlying texture luma.
+    // Feather snow edges crisply around roofs & trees with 5-16 cm world-space powder grain,
+    // without cutting against underlying texture luma.
     float edgeBand = smoothstep( 0.05f, 0.50f, rawExposure ) * (1.0f - smoothstep( 0.50f, 0.95f, rawExposure ));
-    float windFeather = (macroDrift - 0.5f) * 0.26f + (fineClump - 0.5f) * 0.14f;
-    float skyExposure = smoothstep( 0.02f, 0.95f, saturate( rawExposure + windFeather * edgeBand ) );
+    float windFeather = (macroDrift - 0.5f) * 0.16f + (fineGrain - 0.5f) * 0.34f;
+    float skyExposure = smoothstep( 0.04f, 0.92f, saturate( rawExposure + windFeather * edgeBand ) );
     if ( skyExposure <= 0.001f )
         return diffuseColor;
 
@@ -403,17 +403,27 @@ float3 PLS_ApplyWinterSnowCoverWithExposure(
         return baseDiffuse;
 
     // Gentle relief bias + wide feather prevent sharp luma contour rings in partial transitions.
+    float driftPattern = macroDrift * 0.52f + fineGrain * 0.48f;
+    float grainShade = lerp( 0.89f, 1.05f, duneWave * 0.28f + midNoise * 0.22f + fineClump * 0.26f + crystalMicro * 0.24f );
     float surfaceRelief = saturate( luma * 1.35f );
     float creviceBias = (1.0f - surfaceRelief) * 0.09f;
     float vegSettlingBias = max( foliageFactor * 0.11f, grassGreenness * saturate( wsNormal.y * 0.6f + 0.4f ) * 0.09f );
     float snowOrder = surfaceUpward * 0.52f + driftPattern * 0.38f + creviceBias + vegSettlingBias;
     float localSnowWeight = snowWeight * saturate( skyExposure * 1.08f );
-    float snowBuildCurve = pow( localSnowWeight, 1.25f );
-    float threshold = lerp( 1.04f, 0.14f, snowBuildCurve );
+    float snowBuildCurve = pow( localSnowWeight, 1.05f );
+    float threshold = lerp( 0.94f, 0.14f, snowBuildCurve );
 
     float rawCover = smoothstep( threshold - 0.23f, threshold + 0.23f, snowOrder )
-                   * smoothstep( 0.0f, 0.14f, localSnowWeight )
+                   * smoothstep( 0.0f, 0.10f, localSnowWeight )
                    * saturate( surfaceUpward * 1.40f );
+
+    // Early fine snow crystal specks visible right as snowfall starts, before a full snow layer forms.
+    float speckGrain = PLS_SnowValueNoise( wsPosition.xz * 0.34f + float2( 31.7f, 89.2f ) );
+    float speckPeak = crystalMicro * speckGrain + (fineClump - 0.5f) * 0.14f + creviceBias * 0.45f;
+    float speckStart = smoothstep( 0.006f, 0.065f, localSnowWeight );
+    float speckThresh = lerp( 0.68f, 0.30f, saturate( localSnowWeight * 3.2f ) );
+    float earlySpecks = smoothstep( speckThresh, speckThresh + 0.16f, speckPeak )
+                      * speckStart * slopeUp * skyExposure * 0.68f;
 
     // Let raised cobble caps & upright wheat/reed stalks break realistically through snow caps.
     float uprightGrainCap = lerp( 1.0f, lerp( 0.58f, 1.0f, smoothstep( 0.02f, 0.42f, wsNormal.y ) ), foliageFactor );
@@ -421,7 +431,7 @@ float3 PLS_ApplyWinterSnowCoverWithExposure(
                           * lerp( 0.90f, 1.0f, surfaceRelief * (1.0f - snowWeight * 0.65f) )
                           * uprightGrainCap;
     float snowCover = saturate( rawCover * reliefRetention ) * skyExposure;
-    snowCover = max( snowCover, grassBaseSnow );
+    snowCover = max( max( snowCover, earlySpecks ), grassBaseSnow );
 
     // Subtle damp fringe right before snow grains stick solidly on stone and soil.
     float fringe = saturate( snowCover * (1.0f - snowCover) * 4.0f ) * (1.0f - foliageFactor * 0.5f);

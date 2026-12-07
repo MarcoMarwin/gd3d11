@@ -330,9 +330,9 @@ PS_OUTPUT PSMain( PS_INPUT Input )
 	float snowNightBlend = smoothstep(0.0f, 1.0f, saturate(-snowSunHeight * 4.0f));
 	float isLandedFlake = saturate(Input.vDiffuse.x);
 	float3 airSnowColor = lerp(float3(0.84f, 0.87f, 0.92f), float3(0.32f, 0.37f, 0.46f), snowNightBlend);
-	float3 groundSnowColor = lerp(float3(0.74f, 0.79f, 0.87f), float3(0.21f, 0.26f, 0.35f), snowNightBlend);
+	float3 groundSnowColor = lerp(float3(0.81f, 0.85f, 0.92f), float3(0.24f, 0.29f, 0.38f), snowNightBlend);
 	float3 snowColor = lerp(airSnowColor, groundSnowColor, isLandedFlake);
-	directionalLight = float4(snowColor, directionalLight.w * lerp(1.0f, 0.72f, isLandedFlake));
+	directionalLight = float4(snowColor, directionalLight.w * lerp(1.0f, 0.88f, isLandedFlake));
 #endif
     PS_OUTPUT output;
     const float fsr3Rain = saturate(AR_Pad1.y);

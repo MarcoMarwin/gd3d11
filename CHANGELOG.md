@@ -1,3 +1,11 @@
+## Build 324
+- **Ausgewogener Schneeaufbau, frühe Schneekörner & feinere Schneedecken-Kanten (`GothicAPI.cpp`, `Shaders/Include/PointLightShadows.h`):**
+  - `SNOW_BUILD_DAYS` auf `0.68f / 24.0f` (~2,8 Min. bis volle Schneedecke) nachjustiert; `ACTOR_SNOW_BUILD_SECONDS` bleibt direkt gekoppelt.
+  - `PLS_ApplyWinterSnowCoverWithExposure`: ab `localSnowWeight > 0.006f` feine frühe Schneekristall-Punkte (`earlySpecks` aus `crystalMicro * speckGrain`) und frühere Aufbaukurve (`pow(..., 1.05f)`, `threshold` `0.94 -> 0.14`) eingeführt.
+  - `PLS_SampleRainSkyExposureCore` & `windFeather`: 9-Tap-Filter auf `26.0f`/`52.0f` und `68.0f` verengt (`0.028f`/`9.0f` Grid-Dealiasing) und `fineGrain` (`5–16 cm`) für schärfere, aber organische Dach-/Baum-Schneegrenzen ohne Konturschlieren kombiniert; `driftPattern` & `grainShade` hinter Early-Outs verlagert.
+- **Länger liegende, klarer sichtbare Schneepartikel ab Schneebeginn (`Shaders/Globals_VS_ExConstants.h`, `Shaders/VS_ParticlePointShaded.hlsl`, `Shaders/PS_Rain.hlsl`):**
+  - Liegedauer (`dwellDuration`) auf `3.0–6.2 s` verlängert, Höhen-Offset auf `+5.8f` angehoben, sowie `surfaceVisScale` (`1.18 -> 0.62`), `landFade`-Haltephase (`0.62`), `landScale` (`0.78 -> 0.48`), Mindesthelligkeit (`0.55..1.0`), Nahbereich (`15–45 cm`) und `PS_Rain`-Bodenopazität (`0.88f`) gestärkt.
+
 ## Build 323
 - **Sauberer Schneedecken-Übergang, gekoppelter NPC-Schneeaufbau & realistische Schmelzzeiten (`GothicAPI.cpp`, `Shaders/Include/PointLightShadows.h`):**
   - Schneedeckenaufbau verlangsamt (`SNOW_BUILD_DAYS = 1.15f / 24.0f`, Einstiegsgewicht `0.12f` statt `0.35f`) und NPC-Schneeaufbau direkt über `ACTOR_SNOW_BUILD_SECONDS = SNOW_BUILD_DAYS * 6000.0f * 0.75f` daran gekoppelt.
