@@ -3,17 +3,15 @@
 // Merges atmospheric and GodRay effects into a single full-screen pass.
 //--------------------------------------------------------------------------------------
 
-#if COMPOSE_HEIGHTFOG
+#if COMPOSE_HEIGHTFOG || COMPOSE_GODRAYS
 #include <AtmosphericScattering.h>
-#endif
-#if COMPOSE_HEIGHTFOG
 #include "DepthReconstruction.h"
 #endif
 
 //--------------------------------------------------------------------------------------
 // Constant Buffers
 //--------------------------------------------------------------------------------------
-#if COMPOSE_HEIGHTFOG
+#if COMPOSE_HEIGHTFOG || COMPOSE_GODRAYS
 cbuffer PFXBuffer : register( b0 )
 {
     float4 HF_ProjParams;
@@ -55,18 +53,20 @@ Texture2D TX_Backbuffer : register( t0 );
 
 Texture2D TX_GodRays : register( t1 );
 
-#if COMPOSE_HEIGHTFOG
+#if COMPOSE_HEIGHTFOG || COMPOSE_GODRAYS
 Texture2D TX_Depth : register( t2 );
 #endif
 
 //--------------------------------------------------------------------------------------
 // HeightFog helpers (inlined from PS_PFX_Heightfog.hlsl)
 //--------------------------------------------------------------------------------------
-#if COMPOSE_HEIGHTFOG
+#if COMPOSE_HEIGHTFOG || COMPOSE_GODRAYS
 float3 VSPositionFromDepth( float depth, float2 vTexCoord )
 {
     return ReconstructVSPositionFromDepthReverseZInfinite( depth, vTexCoord, HF_ProjParams.xy );
 }
+#endif
+#if COMPOSE_HEIGHTFOG
 
 float ComputeVolumetricFogCandidate(
 float3 cameraToWorldPos,
@@ -286,7 +286,6 @@ float rainVeil = max(rainFogOpacity, effectiveRainVeilBase) * activeWeatherFog;
     [branch] if ( CC_GodRaysEnabled > 0.5f )
     {
         float3 godrays = TX_GodRays.Sample( SS_Linear, Input.vTexcoord ).rgb;
-#if COMPOSE_HEIGHTFOG
         // Smoothly fade godrays to 0 before the engine's hard cutoff at sunset (19:00) and sunrise (06:00).
         // AC_LightPos.y is the world-space sun elevation: <= 0 at night/below horizon, > 0 during daytime.
         float horizonFade = saturate( AC_LightPos.y / 0.08f );
@@ -306,7 +305,6 @@ float rainVeil = max(rainFogOpacity, effectiveRainVeilBase) * activeWeatherFog;
             float sunCone = smoothstep( 0.15f, 0.85f, dot( rayWS, sunDir ) );
             godrays *= prepassSkyMask * lerp( 0.16f, 0.36f, sunCone );
         }
-#endif
         color.rgb += godrays;
         float godrayLuma = dot(max(godrays, 0.0f), float3(0.2126f, 0.7152f, 0.0722f));
         // Keep godray reactive-mask influence subtle so FSR3 keeps temporally anti-aliasing alpha foliage edges in front of light shafts.

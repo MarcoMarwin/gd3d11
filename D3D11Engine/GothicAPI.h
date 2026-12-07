@@ -794,18 +794,26 @@ public:
     /** Returns the smooth precipitation crossfade blend (0 = rain, 1 = snow). */
     float GetSnowWeatherBlend() const { return SnowWeatherBlend; }
 
-    /** Returns the progressive ground snow cover accumulation [0..1]. */
-    float GetSnowAccumulation() const { return SnowAccumulation; }
+    /** Returns the progressive ground snow cover accumulation [0..1] when snow cover is enabled. */
+    float GetSnowAccumulation() const {
+        return RendererState.RendererSettings.GetEffectiveSnowAccumulation() ? SnowAccumulation : 0.0f;
+    }
+
+    /** Returns smooth post-rain/post-snow visibility fade [0..1] for distant low clouds. */
+    float GetDynamicCloudVisibility() const { return DynamicCloudRecoveryFade; }
 
     /** Monotonic serial incremented when console time jumps reset weather state. */
     uint32_t GetWeatherTimeJumpSerial() const { return WeatherTimeJumpSerial; }
 
+    /** Monotonic serial incremented on world/save loads so render caches invalidate cleanly. */
+    uint32_t GetWorldLoadSerial() const { return WorldLoadSerial; }
+
 /** Returns the wetness of the scene. Lasts longer than RainFXWeight */
 float GetSceneWetness();
-/** Returns the slowly accumulated wetness used only for procedural puddle formation. */
+/** Returns the slowly accumulated wetness used only for procedural puddle formation when enabled. */
 float GetPuddleAccumulation() const
 {
-    return PuddleAccumulation;
+    return RendererState.RendererSettings.GetEffectiveRainPuddles() ? PuddleAccumulation : 0.0f;
 }
 
     /** Saves the users settings from the menu */
@@ -1171,7 +1179,7 @@ private:
     std::map<std::string, int> ConfigIntValues;
 
     /** The overall wetness of the current scene */
-    float SceneWetness;
+    float SceneWetness = 0.0f;
 
     /** Slowly accumulated wetness used only for procedural puddle formation. */
     float PuddleAccumulation = 0.0f;
@@ -1185,13 +1193,21 @@ private:
     float SnowAccumulation = 0.0f;
     float SnowMeltDelayElapsed = 0.0f;
     bool SnowThawingActive = false;
-    bool PendingConsoleRainOverride = false;
+    float DynamicCloudRecoveryFade = 1.0f;
+    enum class EConsoleWeatherOverride : uint8_t {
+        None = 0,
+        Rain,
+        Snow
+    };
+    EConsoleWeatherOverride PendingConsoleWeatherOverride = EConsoleWeatherOverride::None;
     bool ForcedWinterSkyWeather = false;
     float PendingConsoleWeatherBridgeSeconds = 0.0f;
     float PendingConsoleWeatherBridgeWeight = 0.0f;
     float PrevGothicPrecipWeight = 0.0f;
     uint32_t WeatherTimeJumpSerial = 0;
+    uint32_t WorldLoadSerial = 0;
     std::string ConsoleInputRing;
+    bool ConsoleTabUsed = false;
 
     struct ActorWeatherState {
         float GpuExposure = 1.0f;

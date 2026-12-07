@@ -78,16 +78,16 @@ struct file_deleter {
     void operator()( std::FILE* fp ) { std::fclose( fp ); }
 };
 
-// Puddles build during half an ingame hour. After rain ends they remain fully
-// visible for one ingame hour and then fade during one ingame hour.
+// Puddles and snow cover share the same post-weather timing: remain 1 ingame hour
+// after precipitation ends, then clear evenly over 1 ingame hour. Low clouds recover
+// gradually over 0.5 ingame hour once both surface wetness and snow have cleared.
 constexpr float PUDDLE_BUILD_DAYS = 0.5f / 24.0f;
-constexpr float PUDDLE_WETNESS_HOLD_DAYS = 1.0f / 24.0f;
-constexpr float PUDDLE_WETNESS_FADE_DAYS = 1.0f / 24.0f;
+constexpr float WEATHER_EFFECT_HOLD_DAYS = 1.0f / 24.0f;
+constexpr float WEATHER_EFFECT_FADE_DAYS = 1.0f / 24.0f;
+constexpr float LOW_CLOUD_RECOVERY_DAYS = 0.5f / 24.0f;
 constexpr float PUDDLE_ACTIVE_RAIN_THRESHOLD = 0.01f;
 
 // Winter precipitation crossfade and snow cover timing.
-// Snow cover buildup and melt use the same ingame-day clock as rain puddles,
-// staying slightly longer after snowfall ends and melting faster in warm rain.
 constexpr float SNOW_CROSSFADE_SECONDS = 5.0f;
 constexpr float SNOW_PRECIP_RISE_SECONDS = 1.5f;
 constexpr float SNOW_PRECIP_FALL_SECONDS = 3.0f;
@@ -97,8 +97,6 @@ constexpr float ACTOR_SNOW_BUILD_SECONDS = SNOW_BUILD_DAYS * 6000.0f * 0.75f;
 constexpr float ACTOR_SNOW_MELT_RAIN_SECONDS = 16.0f;
 constexpr float ACTOR_SNOW_MELT_INDOOR_SECONDS = 40.0f;
 constexpr float ACTOR_SNOW_MELT_OUTDOOR_SECONDS = 60.0f;
-constexpr float SNOW_HOLD_DAYS = 1.25f / 24.0f;
-constexpr float SNOW_MELT_DAYS = 1.50f / 24.0f;
 
 // Draw ghost from back to front of our camera
 auto CompareGhostDistance = []( const TransparencyVobInfo& a, const TransparencyVobInfo& b ) -> bool { return a.distance < b.distance; };
@@ -227,19 +225,28 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
             return false;
         }
         float len = stopRain - startRain;
-        float pos = masterTime - startRain;
         if ( len <= 0.0f ) {
             if ( stopRain < startRain && (startRain - stopRain) < 0.5f ) {
                 // Handle noon wrap (e.g. 11:45 -> 12:30)
                 len = (stopRain + 1.0f) - startRain;
-                pos = (masterTime >= startRain) ? (masterTime - startRain) : (masterTime + 1.0f - startRain);
             } else {
                 return false;
             }
         }
+        if ( len <= 1.0e-6f ) {
+            return false;
+        }
+        float normStart = fmodf( startRain, 1.0f );
+        if ( normStart < 0.0f ) {
+            normStart += 1.0f;
+        }
+        float pos = fmodf( masterTime - normStart, 1.0f );
+        if ( pos < 0.0f ) {
+            pos += 1.0f;
+        }
         outPos = pos;
         outLen = len;
-        return len > 1.0e-6f && pos >= 0.0f && pos <= len;
+        return pos <= len;
     }
 
     float EvaluateScheduledPrecipitationWeight( float masterTime, float startRain, float stopRain ) {
@@ -1955,8 +1962,20 @@ void GothicAPI::ResetVobs() {
     PointlightAnimatedVobCasters.clear();
     ActorWeatherStates.clear();
     ActorWeatherUpdateSerial = 0;
+    PrecipitationStateInitialized = false;
+    SmoothedPrecipitationWeight = 0.0f;
+    SnowWeatherBlend = 0.0f;
+    LiquidRainFXWeight = 0.0f;
+    SnowFXWeight = 0.0f;
+    SceneWetness = 0.0f;
+    PuddleAccumulation = 0.0f;
+    SnowAccumulation = 0.0f;
+    SnowMeltDelayElapsed = 0.0f;
+    SnowThawingActive = false;
     ForcedWinterSkyWeather = false;
-    PendingConsoleRainOverride = false;
+    PendingConsoleWeatherOverride = EConsoleWeatherOverride::None;
+    ConsoleTabUsed = false;
+    DynamicCloudRecoveryFade = 1.0f;
     if ( Engine::GraphicsEngine ) {
         Engine::GraphicsEngine->OnWorldReset();
     }
@@ -2132,16 +2151,18 @@ void GothicAPI::OnWorldLoaded() {
     RendererState.RendererSettings.ApplySkyColorValues( GetSky()->GetDaySkyTexture() == ESkyTexture::ST_OldWorld );
     RendererState.RendererSettings.ApplyWorldNightFogBrightness( LoadedWorldInfo->WorldName == "OLDWORLD" || LoadedWorldInfo->WorldName == "WORLD" );
 
-SceneWetness = GetLiquidRainFXWeight();
-PuddleAccumulation = 0.0f;
 PrecipitationStateInitialized = false;
 SmoothedPrecipitationWeight = 0.0f;
 SnowWeatherBlend = 0.0f;
 LiquidRainFXWeight = 0.0f;
 SnowFXWeight = 0.0f;
+SceneWetness = GetLiquidRainFXWeight();
+PuddleAccumulation = 0.0f;
 SnowAccumulation = 0.0f;
 SnowMeltDelayElapsed = 0.0f;
 SnowThawingActive = false;
+DynamicCloudRecoveryFade = 1.0f;
+++WorldLoadSerial;
 FootprintActors.clear();
 PendingFootprintStamps.clear();
 FootprintUpdateSerial = 0;
@@ -2150,7 +2171,8 @@ FootprintResetPending = true;
 ActorWeatherStates.clear();
 ActorWeatherUpdateSerial = 0;
 ForcedWinterSkyWeather = false;
-PendingConsoleRainOverride = false;
+PendingConsoleWeatherOverride = EConsoleWeatherOverride::None;
+ConsoleTabUsed = false;
 PendingConsoleWeatherBridgeSeconds = 0.0f;
 PendingConsoleWeatherBridgeWeight = 0.0f;
 PrevGothicPrecipWeight = 0.0f;
@@ -5527,23 +5549,26 @@ LRESULT GothicAPI::OnWindowMessage( HWND hWnd, UINT msg, WPARAM wParam, LPARAM l
     Engine::GraphicsEngine->OnWindowMessage( hWnd, msg, wParam, lParam );
 
     // Track Gothic Marvin-console weather commands ("zstartrain" vs "zstartsnow") because
-    // vanilla Gothic 2's zStartRain restarts the rain timer without resetting WeatherType from SNOW,
+    // vanilla Gothic 2 can keep the previous WeatherType active when toggling mid-precipitation,
     // and both commands reset rainFXWeight to 0 even when precipitation was already active.
     if ( msg == WM_CHAR && !Engine::ImGuiHandle->GetIsActive() ) {
         const wchar_t ch = static_cast<wchar_t>(wParam);
         if ( ch == L'\r' || ch == L'\n' ) {
-            const bool startRainCmd = ConsoleInputRing.find( "zstartrain" ) != std::string::npos;
-            const bool startSnowCmd = ConsoleInputRing.find( "zstartsnow" ) != std::string::npos;
-            const bool stopRainCmd = ConsoleInputRing.find( "zstoprain" ) != std::string::npos;
+            const bool startRainCmd = ConsoleInputRing.find( "zstartrain" ) != std::string::npos
+                || (ConsoleTabUsed && ConsoleInputRing.find( "zstartr" ) != std::string::npos);
+            const bool startSnowCmd = ConsoleInputRing.find( "zstartsnow" ) != std::string::npos
+                || (ConsoleTabUsed && ConsoleInputRing.find( "zstarts" ) != std::string::npos);
+            const bool stopRainCmd = ConsoleInputRing.find( "zstoprain" ) != std::string::npos
+                || (ConsoleTabUsed && ConsoleInputRing.find( "zstopr" ) != std::string::npos);
             if ( stopRainCmd ) {
-                PendingConsoleRainOverride = false;
+                PendingConsoleWeatherOverride = EConsoleWeatherOverride::None;
                 PendingConsoleWeatherBridgeSeconds = 0.0f;
                 PendingConsoleWeatherBridgeWeight = 0.0f;
             } else {
-                if ( startRainCmd ) {
-                    PendingConsoleRainOverride = true;
-                } else if ( startSnowCmd ) {
-                    PendingConsoleRainOverride = false;
+                if ( startSnowCmd ) {
+                    PendingConsoleWeatherOverride = EConsoleWeatherOverride::Snow;
+                } else if ( startRainCmd ) {
+                    PendingConsoleWeatherOverride = EConsoleWeatherOverride::Rain;
                 }
                 if ( (startRainCmd || startSnowCmd) && SmoothedPrecipitationWeight > 0.05f ) {
                     PendingConsoleWeatherBridgeSeconds = 6.0f;
@@ -5551,12 +5576,17 @@ LRESULT GothicAPI::OnWindowMessage( HWND hWnd, UINT msg, WPARAM wParam, LPARAM l
                 }
             }
             ConsoleInputRing.clear();
+            ConsoleTabUsed = false;
+        } else if ( ch == L'\t' ) {
+            ConsoleTabUsed = true;
         } else if ( ch == L'\b' ) {
             if ( !ConsoleInputRing.empty() ) {
                 ConsoleInputRing.pop_back();
             }
+            ConsoleTabUsed = false;
         } else if ( ch == 0x1b ) {
             ConsoleInputRing.clear();
+            ConsoleTabUsed = false;
         } else if ( ch >= 32 && ch < 127 ) {
             ConsoleInputRing.push_back( static_cast<char>(std::tolower( static_cast<unsigned char>(ch) )) );
             if ( ConsoleInputRing.size() > 48 ) {
@@ -5568,7 +5598,10 @@ LRESULT GothicAPI::OnWindowMessage( HWND hWnd, UINT msg, WPARAM wParam, LPARAM l
     // Handle renderer-specific hotkeys:
     if ( msg == WM_KEYDOWN ) {
         Engine::GraphicsEngine->OnKeyDown( wParam );
-        if ( wParam == VK_F11 ) {
+        if ( wParam == VK_F2 ) {
+            ConsoleInputRing.clear();
+            ConsoleTabUsed = false;
+        } else if ( wParam == VK_F11 ) {
             Engine::GraphicsEngine->OnUIEvent( BaseGraphicsEngine::EUIEvent::UI_OpenSettings );
             return 0;
         }
@@ -8604,9 +8637,10 @@ void GothicAPI::UpdateFootprints() {
 
     const bool isIndoorWorld = LoadedWorldInfo->BspTree
         && LoadedWorldInfo->BspTree->GetBspTreeMode() == zBSP_MODE_INDOOR;
-    const bool dynamicSnowReady = RendererState.RendererSettings.GetEffectiveRain()
+    const bool snowCoverAllowed = RendererState.RendererSettings.GetEffectiveSnowAccumulation();
+    const bool dynamicSnowReady = snowCoverAllowed
         && !isIndoorWorld
-        && SnowAccumulation >= 0.14f;
+        && GetSnowAccumulation() >= 0.14f;
 
     oCNPC* player = oCGame::GetPlayer();
     bool playerProcessed = false;
@@ -8883,7 +8917,7 @@ void GothicAPI::UpdateFootprints() {
         const float footY = computePlaneY( footX, footZ, centerGroundY );
 
         const float dynStrength = dynamicSnowReady
-            ? std::clamp( (SnowAccumulation - 0.12f) / 0.35f, 0.35f, 1.0f )
+            ? std::clamp( (GetSnowAccumulation() - 0.12f) / 0.35f, 0.35f, 1.0f )
             : 0.0f;
         const float matStrength = isMaterialSoft ? 0.90f : 0.0f;
 
@@ -10025,8 +10059,6 @@ void GothicAPI::UpdatePrecipitationState() {
     };
 
     const bool winterMode = RendererState.RendererSettings.GetEffectiveWinterPrecipitation();
-    const bool allowSnowCover = RendererState.RendererSettings.GetEffectiveSnowAccumulation();
-    const bool allowPuddles = RendererState.RendererSettings.GetEffectiveRainPuddles();
     zCSkyController_Outdoor* skyController = GetActiveOutdoorSkyController();
     if ( !RendererState.RendererSettings.GetEffectiveRain() ) {
         if ( ForcedWinterSkyWeather && skyController && skyController->GetWeatherType() == zTWeather::zTWEATHER_SNOW ) {
@@ -10041,7 +10073,8 @@ void GothicAPI::UpdatePrecipitationState() {
         SnowAccumulation = 0.0f;
         SnowMeltDelayElapsed = 0.0f;
         SnowThawingActive = false;
-        PendingConsoleRainOverride = false;
+        DynamicCloudRecoveryFade = 1.0f;
+        PendingConsoleWeatherOverride = EConsoleWeatherOverride::None;
         PendingConsoleWeatherBridgeSeconds = 0.0f;
         PendingConsoleWeatherBridgeWeight = 0.0f;
         PrevGothicPrecipWeight = 0.0f;
@@ -10060,7 +10093,7 @@ void GothicAPI::UpdatePrecipitationState() {
 
     const float rendererRainWeight = sanitizeWeight( RendererState.RendererSettings.RainSceneWettness );
     if ( winterMode ) {
-        PendingConsoleRainOverride = false;
+        PendingConsoleWeatherOverride = EConsoleWeatherOverride::None;
         if ( skyController && skyController->GetWeatherType() == zTWeather::zTWEATHER_RAIN ) {
             skyController->SetWeatherType( zTWeather::zTWEATHER_SNOW );
             ForcedWinterSkyWeather = true;
@@ -10070,9 +10103,13 @@ void GothicAPI::UpdatePrecipitationState() {
             skyController->SetWeatherType( zTWeather::zTWEATHER_RAIN );
             ForcedWinterSkyWeather = false;
         }
-        if ( PendingConsoleRainOverride && skyController ) {
-            if ( skyController->GetWeatherType() == zTWeather::zTWEATHER_SNOW ) {
+        if ( PendingConsoleWeatherOverride == EConsoleWeatherOverride::Rain && skyController ) {
+            if ( skyController->GetWeatherType() != zTWeather::zTWEATHER_RAIN ) {
                 skyController->SetWeatherType( zTWeather::zTWEATHER_RAIN );
+            }
+        } else if ( PendingConsoleWeatherOverride == EConsoleWeatherOverride::Snow && skyController ) {
+            if ( skyController->GetWeatherType() != zTWeather::zTWEATHER_SNOW ) {
+                skyController->SetWeatherType( zTWeather::zTWEATHER_SNOW );
             }
         }
     }
@@ -10102,30 +10139,30 @@ void GothicAPI::UpdatePrecipitationState() {
         if ( skyController || rendererRainWeight > 0.0f ) {
             if ( winterMode ) {
                 SnowWeatherBlend = (rawPrecipWeight > 0.005f || scheduledWeightAtCurr > 0.005f || weather == zTWeather::zTWEATHER_SNOW) ? 1.0f : 0.0f;
+            } else if ( PendingConsoleWeatherOverride == EConsoleWeatherOverride::Rain ) {
+                SnowWeatherBlend = 0.0f;
+            } else if ( PendingConsoleWeatherOverride == EConsoleWeatherOverride::Snow ) {
+                SnowWeatherBlend = 1.0f;
             } else {
-                SnowWeatherBlend = (rendererRainWeight <= 0.01f && !PendingConsoleRainOverride && (gothicWeight > 0.005f || scheduledWeightAtCurr > 0.005f) && weather == zTWeather::zTWEATHER_SNOW) ? 1.0f : 0.0f;
+                SnowWeatherBlend = (rendererRainWeight <= 0.01f && (gothicWeight > 0.005f || scheduledWeightAtCurr > 0.005f) && weather == zTWeather::zTWEATHER_SNOW) ? 1.0f : 0.0f;
             }
             SmoothedPrecipitationWeight = (std::max)( rawPrecipWeight, scheduledWeightAtCurr );
             LiquidRainFXWeight = SmoothedPrecipitationWeight * (1.0f - SnowWeatherBlend);
             SnowFXWeight = SmoothedPrecipitationWeight * SnowWeatherBlend;
-            if ( allowSnowCover && SnowFXWeight > 0.25f ) {
+            if ( SnowFXWeight > 0.25f ) {
                 SnowAccumulation = std::clamp( SnowFXWeight * 0.12f, 0.0f, 1.0f );
             }
+            // Avoid reading pre-load SkyRenderer->AC_Pad5.x on the first frame before RenderSky() refreshes it;
+            // stepGroundWeather catches any scheduled overcast once RenderSky() runs.
+            DynamicCloudRecoveryFade = (SceneWetness > 1e-6f || SnowAccumulation > 1e-6f || SmoothedPrecipitationWeight >= 0.58f) ? 0.0f : 1.0f;
             PrevGothicPrecipWeight = gothicWeight;
             PrecipitationStateInitialized = true;
         }
         return;
     }
 
-    if ( !allowSnowCover ) {
-        SnowAccumulation = 0.0f;
-        SnowMeltDelayElapsed = 0.0f;
-        SnowThawingActive = false;
-    }
-    if ( !allowPuddles ) {
-        PuddleAccumulation = 0.0f;
-    }
-
+    // Keep underlying snow & puddle accumulation synced to the weather clock even in WEATHER_SIMPLE
+    // so switching Standard -> Simple -> Standard preserves existing snow cover and puddles.
     auto stepGroundWeather = [&]( float stepDays, float stepPrecip, float stepSnowBlend ) {
         if ( stepDays <= 0.0f ) {
             return;
@@ -10133,37 +10170,28 @@ void GothicAPI::UpdatePrecipitationState() {
         const float stepSnowFX = stepPrecip * stepSnowBlend;
         const float stepLiquidRain = std::clamp( stepPrecip * (1.0f - stepSnowBlend), 0.0f, 1.0f );
 
-        // Progressive snow cover accumulation and gradual melting on the same ingame-day clock as puddles.
-        if ( allowSnowCover ) {
-            if ( stepSnowFX > SNOW_ACTIVE_THRESHOLD ) {
-                SnowMeltDelayElapsed = 0.0f;
-                SnowThawingActive = false;
-                const float buildWeight = 0.35f + 0.65f * stepSnowFX;
-                SnowAccumulation = std::clamp( SnowAccumulation + stepDays * buildWeight / SNOW_BUILD_DAYS, 0.0f, 1.0f );
-            } else if ( SnowAccumulation > 0.0f ) {
-                if ( stepLiquidRain > SNOW_ACTIVE_THRESHOLD ) {
-                    SnowMeltDelayElapsed = SNOW_HOLD_DAYS;
-                    SnowThawingActive = true;
-                    const float rainMeltMultiplier = 1.5f + stepLiquidRain * 2.5f;
-                    SnowAccumulation = std::max( 0.0f, SnowAccumulation - stepDays * rainMeltMultiplier / SNOW_MELT_DAYS );
-                } else {
-                    SnowMeltDelayElapsed += stepDays;
-                    if ( SnowMeltDelayElapsed > SNOW_HOLD_DAYS ) {
-                        SnowThawingActive = true;
-                        float sunWarmthFactor = 0.75f;
-                        if ( skyController ) {
-                            // Midday sunshine melts snow faster than freezing night hours.
-                            const XMFLOAT3 sunPos = skyController->GetSunWorldPosition( 1.0f );
-                            const float sunElev = std::clamp( sunPos.y, -0.2f, 1.0f );
-                            sunWarmthFactor = sunElev > 0.0f ? (0.85f + sunElev * 0.55f) : 0.45f;
-                        }
-                        SnowAccumulation = std::max( 0.0f, SnowAccumulation - stepDays * sunWarmthFactor / SNOW_MELT_DAYS );
-                    }
-                }
+        // Progressive snow cover accumulation and unified 1h hold + 1h fade matching puddles.
+        if ( stepSnowFX > SNOW_ACTIVE_THRESHOLD ) {
+            SnowMeltDelayElapsed = 0.0f;
+            SnowThawingActive = false;
+            const float buildWeight = 0.35f + 0.65f * stepSnowFX;
+            SnowAccumulation = std::clamp( SnowAccumulation + stepDays * buildWeight / SNOW_BUILD_DAYS, 0.0f, 1.0f );
+        } else if ( SnowAccumulation > 0.0f ) {
+            if ( stepLiquidRain > SNOW_ACTIVE_THRESHOLD ) {
+                SnowMeltDelayElapsed = WEATHER_EFFECT_HOLD_DAYS;
+                SnowThawingActive = true;
+                const float rainMeltMultiplier = 1.5f + stepLiquidRain * 2.5f;
+                SnowAccumulation = std::max( 0.0f, SnowAccumulation - stepDays * rainMeltMultiplier / WEATHER_EFFECT_FADE_DAYS );
             } else {
-                SnowMeltDelayElapsed = 0.0f;
-                SnowThawingActive = false;
+                SnowMeltDelayElapsed += stepDays;
+                if ( SnowMeltDelayElapsed > WEATHER_EFFECT_HOLD_DAYS ) {
+                    SnowThawingActive = true;
+                    SnowAccumulation = std::max( 0.0f, SnowAccumulation - stepDays / WEATHER_EFFECT_FADE_DAYS );
+                }
             }
+        } else {
+            SnowMeltDelayElapsed = 0.0f;
+            SnowThawingActive = false;
         }
 
         // Persistent surface wetness and puddles driven by liquid rain (with gradual snow freeze & icy thaw runoff).
@@ -10173,37 +10201,43 @@ void GothicAPI::UpdatePrecipitationState() {
             s_puddleReleaseStartWetness = 0.0f;
             s_puddleReleaseStartAccumulation = 0.0f;
 
-            const float thawSlushWetness = (allowSnowCover && SnowAccumulation > 0.02f) ? std::min( 0.68f, SnowAccumulation * 0.85f ) : 0.0f;
+            const float thawSlushWetness = (SnowAccumulation > 0.02f) ? std::min( 0.68f, SnowAccumulation * 0.85f ) : 0.0f;
             SceneWetness = (std::max)( SceneWetness, (std::max)( stepLiquidRain, thawSlushWetness ) );
-            if ( allowPuddles ) {
-                const float rainBuildWeight = 0.35f + stepLiquidRain * 0.65f + (SnowAccumulation > 0.04f ? 0.35f : 0.0f);
-                PuddleAccumulation = std::clamp(
-                    PuddleAccumulation + stepDays * rainBuildWeight / PUDDLE_BUILD_DAYS,
-                    0.0f,
-                    1.0f );
-            }
+            const float rainBuildWeight = 0.35f + stepLiquidRain * 0.65f + (SnowAccumulation > 0.04f ? 0.35f : 0.0f);
+            PuddleAccumulation = std::clamp(
+                PuddleAccumulation + stepDays * rainBuildWeight / PUDDLE_BUILD_DAYS,
+                0.0f,
+                1.0f );
         } else {
-            const bool snowFreezingPuddles = (allowPuddles && allowSnowCover && SnowAccumulation > 0.04f && !SnowThawingActive && PuddleAccumulation > 0.02f);
+            const bool snowFreezingPuddles = (SnowAccumulation > 0.04f && !SnowThawingActive && PuddleAccumulation > 0.02f);
             if ( snowFreezingPuddles ) {
                 // Keep existing puddles frozen -> gradually drifted over by snow without abruptly vanishing.
                 if ( SnowAccumulation > 0.28f ) {
                     PuddleAccumulation = std::max( 0.0f, PuddleAccumulation - stepDays / (PUDDLE_BUILD_DAYS * 1.85f) );
                 }
-                if ( PuddleAccumulation > 0.02f && SnowAccumulation < 0.90f ) {
-                    SceneWetness = (std::max)( SceneWetness, std::min( 0.42f, PuddleAccumulation * 0.85f ) );
-                }
+                const float frozenWetCap = (SnowAccumulation < 0.90f)
+                    ? std::min( 0.42f, PuddleAccumulation * 0.85f )
+                    : 0.0f;
+                SceneWetness = MoveTowardWeight( SceneWetness, frozenWetCap, stepDays * 2.0f / WEATHER_EFFECT_FADE_DAYS );
                 s_puddleWetnessReleasing = false;
                 s_puddleReleaseElapsedDays = 0.0f;
-            } else if ( allowSnowCover && SnowThawingActive && SnowAccumulation > 0.04f ) {
-                // Active snowmelt produces glassy wet ice/slush sheen and meltwater puddles.
-                const float thawWetnessCap = (std::min)( 0.58f, SnowAccumulation * 0.72f );
-                SceneWetness = (std::max)( SceneWetness, thawWetnessCap );
-                if ( allowPuddles ) {
-                    const float thawPuddleCap = (std::min)( 0.48f, SnowAccumulation * 0.52f );
-                    if ( PuddleAccumulation < thawPuddleCap ) {
-                        PuddleAccumulation = (std::min)( thawPuddleCap, PuddleAccumulation + stepDays * 1.45f / SNOW_MELT_DAYS );
-                    }
-                }
+            } else if ( SnowAccumulation > 0.04f && !SnowThawingActive ) {
+                // Freezing winter snow cover with no liquid puddles left: freeze residual wetness out directly.
+                PuddleAccumulation = 0.0f;
+                SceneWetness = std::max( 0.0f, SceneWetness - stepDays * 2.0f / WEATHER_EFFECT_FADE_DAYS );
+                s_puddleWetnessReleasing = false;
+                s_puddleReleaseElapsedDays = 0.0f;
+            } else if ( SnowThawingActive && SnowAccumulation > 0.0f ) {
+                // Active snowmelt produces meltwater sheen & shallow puddles that taper back to 0 right with snow cover.
+                const float thawWetnessCap = (std::min)( 0.58f, SnowAccumulation * 1.15f );
+                SceneWetness = MoveTowardWeight( SceneWetness, thawWetnessCap, stepDays * 2.0f / WEATHER_EFFECT_FADE_DAYS );
+                const float thawPuddleCap = (std::min)( 0.45f, SnowAccumulation * 0.90f );
+                PuddleAccumulation = MoveTowardWeight( PuddleAccumulation, thawPuddleCap, stepDays * 2.0f / WEATHER_EFFECT_FADE_DAYS );
+                s_puddleWetnessReleasing = false;
+                s_puddleReleaseElapsedDays = 0.0f;
+            } else if ( SnowThawingActive ) {
+                SceneWetness = 0.0f;
+                PuddleAccumulation = 0.0f;
                 s_puddleWetnessReleasing = false;
                 s_puddleReleaseElapsedDays = 0.0f;
             } else {
@@ -10221,17 +10255,17 @@ void GothicAPI::UpdatePrecipitationState() {
 
                 if ( s_puddleWetnessReleasing ) {
                     s_puddleReleaseElapsedDays += stepDays;
-                    if ( s_puddleReleaseElapsedDays <= PUDDLE_WETNESS_HOLD_DAYS ) {
+                    if ( s_puddleReleaseElapsedDays <= WEATHER_EFFECT_HOLD_DAYS ) {
                         SceneWetness = s_puddleReleaseStartWetness;
-                        PuddleAccumulation = allowPuddles ? s_puddleReleaseStartAccumulation : 0.0f;
+                        PuddleAccumulation = s_puddleReleaseStartAccumulation;
                     } else {
                         const float fadeProgress = std::clamp(
-                            (s_puddleReleaseElapsedDays - PUDDLE_WETNESS_HOLD_DAYS) / PUDDLE_WETNESS_FADE_DAYS,
+                            (s_puddleReleaseElapsedDays - WEATHER_EFFECT_HOLD_DAYS) / WEATHER_EFFECT_FADE_DAYS,
                             0.0f,
                             1.0f );
                         const float smoothFade = fadeProgress * fadeProgress * (3.0f - 2.0f * fadeProgress);
                         SceneWetness = s_puddleReleaseStartWetness * (1.0f - smoothFade);
-                        PuddleAccumulation = allowPuddles ? (s_puddleReleaseStartAccumulation * (1.0f - smoothFade)) : 0.0f;
+                        PuddleAccumulation = s_puddleReleaseStartAccumulation * (1.0f - smoothFade);
 
                         if ( fadeProgress >= 1.0f ) {
                             SceneWetness = 0.0f;
@@ -10242,6 +10276,16 @@ void GothicAPI::UpdatePrecipitationState() {
                 }
             }
         }
+
+        // Keep dynamic low clouds disabled while rain clouds, puddles or snow remain active;
+        // once completely cleared, slowly fade them back in over 0.5 ingame hour.
+        const float skyOvercast = SkyRenderer ? SkyRenderer->GetAtmosphereCB().AC_Pad5.x : 0.0f;
+        const float effectiveOvercast = (std::max)( stepPrecip, std::clamp( (skyOvercast - 0.30f) / 0.70f, 0.0f, 1.0f ) );
+        if ( SceneWetness > 1e-6f || SnowAccumulation > 1e-6f || effectiveOvercast >= 0.58f ) {
+            DynamicCloudRecoveryFade = 0.0f;
+        } else {
+            DynamicCloudRecoveryFade = std::clamp( DynamicCloudRecoveryFade + stepDays / LOW_CLOUD_RECOVERY_DAYS, 0.0f, 1.0f );
+        }
     };
 
     float targetSnowBlend = SnowWeatherBlend;
@@ -10249,8 +10293,10 @@ void GothicAPI::UpdatePrecipitationState() {
         if ( rawPrecipWeight > 0.005f || scheduledWeightAtCurr > 0.005f || weather == zTWeather::zTWEATHER_SNOW ) {
             targetSnowBlend = 1.0f;
         }
-    } else if ( rendererRainWeight > 0.01f || PendingConsoleRainOverride ) {
+    } else if ( rendererRainWeight > 0.01f || PendingConsoleWeatherOverride == EConsoleWeatherOverride::Rain ) {
         targetSnowBlend = 0.0f;
+    } else if ( PendingConsoleWeatherOverride == EConsoleWeatherOverride::Snow ) {
+        targetSnowBlend = 1.0f;
     } else if ( gothicWeight > 0.005f || scheduledWeightAtCurr > 0.005f ) {
         targetSnowBlend = (weather == zTWeather::zTWEATHER_SNOW) ? 1.0f : 0.0f;
     }
@@ -10261,8 +10307,9 @@ void GothicAPI::UpdatePrecipitationState() {
         PendingConsoleWeatherBridgeWeight = 0.0f;
         const float destPrecipWeight = (std::max)( rawPrecipWeight, scheduledWeightAtCurr );
         SnowWeatherBlend = targetSnowBlend;
-        if ( PendingConsoleRainOverride && SnowWeatherBlend <= 0.02f ) {
-            PendingConsoleRainOverride = false;
+        if ( (PendingConsoleWeatherOverride == EConsoleWeatherOverride::Rain && SnowWeatherBlend <= 0.02f)
+            || (PendingConsoleWeatherOverride == EConsoleWeatherOverride::Snow && SnowWeatherBlend >= 0.98f) ) {
+            PendingConsoleWeatherOverride = EConsoleWeatherOverride::None;
         }
         SmoothedPrecipitationWeight = destPrecipWeight;
         LiquidRainFXWeight = SmoothedPrecipitationWeight * (1.0f - SnowWeatherBlend);
@@ -10274,6 +10321,7 @@ void GothicAPI::UpdatePrecipitationState() {
             SnowAccumulation = 0.0f;
             SnowMeltDelayElapsed = 0.0f;
             SnowThawingActive = false;
+            DynamicCloudRecoveryFade = 1.0f;
             SceneWetness = 0.0f;
             PuddleAccumulation = 0.0f;
             s_puddleWetnessReleasing = false;
@@ -10342,8 +10390,9 @@ void GothicAPI::UpdatePrecipitationState() {
 
     if ( effectiveSnowSeconds > 0.0f ) {
         SnowWeatherBlend = MoveTowardWeight( SnowWeatherBlend, targetSnowBlend, effectiveSnowSeconds / SNOW_CROSSFADE_SECONDS );
-        if ( PendingConsoleRainOverride && SnowWeatherBlend <= 0.02f ) {
-            PendingConsoleRainOverride = false;
+        if ( (PendingConsoleWeatherOverride == EConsoleWeatherOverride::Rain && SnowWeatherBlend <= 0.02f)
+            || (PendingConsoleWeatherOverride == EConsoleWeatherOverride::Snow && SnowWeatherBlend >= 0.98f) ) {
+            PendingConsoleWeatherOverride = EConsoleWeatherOverride::None;
         }
 
         const float precipRate = (bridgedPrecipWeight > SmoothedPrecipitationWeight)

@@ -78,6 +78,7 @@ cbuffer Atmosphere : register( b1 )
 #define AC_FootprintTrackEnabled AC_Pad8
 #define AC_LiquidRainWeight AC_Pad12
 #define AC_SnowAccumulation AC_Pad13
+#define AC_LowCloudVisibility AC_LowCloudPad0
 
 	float3 AC_LowCloudDayColor;
 	float AC_LowCloudDensity;
@@ -290,8 +291,9 @@ float4 ResolveLowCloudLayer(float4 rawClouds, float3 sceneColor)
 {
 	float rainWeight = max(saturate(AC_RainFXWeight), saturate(AC_CloudOvercastWeight - 0.30f) / 0.70f);
 	float nightTimeBlend = smoothstep(0.0f, 1.0f, saturate(-AC_LightPos.y * 4.0f)) * saturate(AC_EnableNightAtmosphere);
-	// Fade out low clouds in lockstep with the rain cloud deck (which reaches full cover by 0.55).
-	float rainCloudVisibility = 1.0f - smoothstep(0.15f, 0.58f, rainWeight);
+	// Fade out low clouds in lockstep with the rain cloud deck (which reaches full cover by 0.55)
+	// and apply post-wetness/post-snow 0.5h recovery visibility fade.
+	float rainCloudVisibility = (1.0f - smoothstep(0.15f, 0.58f, rainWeight)) * saturate(AC_LowCloudVisibility);
 	float rainVeil = rainWeight * lerp(0.050f, 0.22f, nightTimeBlend);
 	float dryNightVeil = (1.0f - rainWeight) * nightTimeBlend * 0.12f;
 	float totalVeil = saturate(rainVeil + dryNightVeil);
@@ -397,28 +399,45 @@ void GetWorldLowCloudLight(out float3 lightDir, out float lightWeight)
 
 float ComputeWorldLowCloudDensity(float3 worldPosition, float baseFogHeight, float skyPixel)
 {
+	if (AC_LowCloudDensity <= 0.001f)
+		return 0.0f;
+
 	float cloudBase = ResolveWorldLowCloudBase(baseFogHeight);
+	float cloudHeightScale = max(0.35f, AC_LowCloudHeightScale);
+	// Early out outside the absolute vertical cloud envelope before evaluating any noise hashes.
+	if (worldPosition.y <= cloudBase - 3050.0f * cloudHeightScale
+		|| worldPosition.y >= cloudBase + 24900.0f * cloudHeightScale)
+	{
+		return 0.0f;
+	}
+
 	float cloudScale = max(0.35f, AC_LowCloudScale);
 	float invCloudScale = 1.0f / cloudScale;
-	float cloudHeightScale = max(0.35f, AC_LowCloudHeightScale);
 	float cloudSpeed = max(0.0f, AC_LowCloudSpeed);
 	float3 wind = float3(AC_Time * 3.8f, AC_Time * 0.04f, -AC_Time * 2.3f) * cloudSpeed;
-	float3 macroP = (worldPosition + wind * 52.0f) * float3(0.000026f, 0.000032f, 0.000026f) * invCloudScale;
-	float3 warpP = (worldPosition + wind * 34.0f) * float3(0.000040f, 0.000047f, 0.000040f) * invCloudScale;
-	float3 warp = float3(
-		LowCloudValueNoise3(warpP + float3(13.1f, 2.7f, 41.9f)),
-		LowCloudValueNoise3(warpP + float3(57.7f, 19.3f, 8.2f)),
-		LowCloudValueNoise3(warpP + float3(4.8f, 63.4f, 27.5f))) * 2.0f - 1.0f;
+	float2 macroXZ = (worldPosition.xz + wind.xz * 52.0f + float2(worldPosition.y * 0.12f, -worldPosition.y * 0.09f)) * (0.000026f * invCloudScale);
+	float2 warpP = (worldPosition.xz + wind.xz * 34.0f) * (0.000040f * invCloudScale);
+	float warpX = LowCloudValueNoise(warpP + float2(13.1f, 41.9f)) * 2.0f - 1.0f;
+	float warpZ = LowCloudValueNoise(warpP + float2(57.7f, 8.2f)) * 2.0f - 1.0f;
+	float3 warp = float3(warpX, (warpX + warpZ) * 0.5f, warpZ);
 	float3 warpedWorld = worldPosition + warp * float3(14800.0f, 3600.0f, 14800.0f) * cloudScale;
 
-	float macro = LowCloudFbm3((warpedWorld + wind * 50.0f) * float3(0.000024f, 0.000030f, 0.000024f) * invCloudScale);
-	float body = LowCloudFbm3((warpedWorld + wind * 30.0f) * float3(0.000104f, 0.000118f, 0.000104f) * invCloudScale + float3(19.3f, 4.7f, 71.1f));
-	float torn = LowCloudFbm3((warpedWorld + wind * 16.0f) * float3(0.000190f, 0.000170f, 0.000190f) * invCloudScale + float3(43.0f, 12.0f, 5.0f));
-	float topNoise = LowCloudValueNoise3(macroP * 1.08f + float3(77.0f, 9.0f, 23.0f));
-	float baseNoise = LowCloudValueNoise3(macroP * 0.82f + float3(12.0f, 51.0f, 6.0f));
+	float macro = LowCloudFbm((warpedWorld.xz + wind.xz * 50.0f + float2(warpedWorld.y * 0.14f, -warpedWorld.y * 0.10f)) * (0.000024f * invCloudScale));
+	// Since body is in [0, 1], islands = smoothstep(0.43, 0.73, macro + body * 0.18) is strictly 0 when macro <= 0.25.
+	if (macro <= 0.249f)
+		return 0.0f;
 
+	float body = LowCloudFbm3((warpedWorld + wind * 30.0f) * float3(0.000104f, 0.000118f, 0.000104f) * invCloudScale + float3(19.3f, 4.7f, 71.1f));
 	float islands = smoothstep(0.43f, 0.73f, macro + body * 0.18f);
-	float broadGaps = smoothstep(0.50f, 0.82f, LowCloudValueNoise3(macroP * 1.72f + float3(31.0f, 7.0f, 91.0f)) + torn * 0.12f);
+	if (islands <= 0.001f)
+		return 0.0f;
+
+	float2 tornCoord = (warpedWorld.xz + wind.xz * 16.0f + float2(warpedWorld.y * 0.24f, -warpedWorld.y * 0.18f)) * (0.000190f * invCloudScale) + float2(43.0f, 5.0f);
+	float torn = LowCloudValueNoise(tornCoord) * 0.68f + LowCloudValueNoise(tornCoord * 2.07f + 19.17f) * 0.32f;
+	float topNoise = LowCloudValueNoise(macroXZ * 1.08f + float2(77.0f, 23.0f));
+	float baseNoise = LowCloudValueNoise(macroXZ * 0.82f + float2(12.0f, 6.0f));
+	float broadGaps = smoothstep(0.50f, 0.82f, LowCloudValueNoise(macroXZ * 1.72f + float2(31.0f, 91.0f)) + torn * 0.12f);
+
 	float bodyCore = smoothstep(0.38f, 0.75f, body * 0.78f + macro * 0.36f - torn * 0.12f);
 	float brokenBody = islands * lerp(bodyCore, bodyCore * 0.30f, broadGaps * 0.68f);
 	float cloudBody = SmootherStep01(brokenBody);
@@ -483,6 +502,8 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
 
     float usableDistance = max(marchDistance - startDistance, 1.0f);
     float dayWeight = saturate(AC_LightPos.y * 2.4f + 0.22f);
+    float overcastCoverage = saturate((AC_CloudOvercastWeight - 0.30f) / 0.70f);
+    float rainCoverWeight = saturate(max(saturate(AC_RainFXWeight), overcastCoverage));
     float overcastDarken = saturate((AC_CloudOvercastWeight - 0.36f) / 0.52f);
     float rainWeight = saturate(max(saturate(AC_RainFXWeight), overcastDarken) * lerp(max(0.0f, AC_DayRainAtmosphereStrength), 1.0f, saturate((-AC_LightPos.y) * 10.0f)));
     float3 dayLitClear = lerp(fogColorMod * 0.70f, float3(0.78f, 0.79f, 0.76f), 0.70f) * max(AC_LowCloudDayColor, float3(0.0f, 0.0f, 0.0f));
@@ -504,6 +525,29 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
     float3 litColor = lerp(nightLit, dayLit, dayWeight);
     float3 shadowColor = lerp(nightShadow, dayShadow, dayWeight);
     float viewSunForward = pow(saturate(dot(rayDir, lightDir) * 0.5f + 0.5f), 4.0f);
+
+    // Clear an organic noise-feathered corridor around the dry sun disk/corona so dawn/sunset
+    // light shafts shine unobstructed while rainy/snowy overcast clouds remain closed.
+    float drySunClear = saturate(AC_SunVisibility)
+        * smoothstep(-0.02f, 0.14f, AC_LightPos.y)
+        * (1.0f - smoothstep(0.18f, 0.62f, rainCoverWeight))
+        * (1.0f - nightTimeBlend)
+        * step(0.5f, skyPixel);
+    float sunClearMul = 1.0f;
+    if (drySunClear > 0.001f)
+    {
+        float sunDot = dot(rayDir, normalize(AC_LightPos));
+        if (sunDot > 0.90f)
+        {
+            float sunEdgeJitter = (LowCloudValueNoise(
+                rayDir.xz * 7.5f + float2(AC_Time * 0.015f, -AC_Time * 0.010f) * max(0.0f, AC_LowCloudSpeed)) - 0.5f) * 0.032f;
+            sunClearMul = 1.0f - smoothstep(0.942f, 0.986f, sunDot + sunEdgeJitter) * drySunClear;
+            if (sunClearMul <= 0.001f)
+            {
+                return float4(0.0f, 0.0f, 0.0f, 0.0f);
+            }
+        }
+    }
 
     float transmittance = 1.0f;
     float3 scattering = 0.0f;
@@ -532,7 +576,8 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
             ComputeWorldLowCloudDensity(cloudSampleWorld, baseFogHeight, skyPixel)
             * distanceFade
             * skyHorizonWeight
-            * nightHorizonClearance;
+            * nightHorizonClearance
+            * sunClearMul;
 
         if (density <= 0.0f)
         {
@@ -577,7 +622,7 @@ float4 ComputeWorldLowCloudVolume(float3 cameraWorld, float3 endWorld, float cam
 {
     return ComputeWorldLowCloudVolumeWithSteps(
         cameraWorld, endWorld, cameraDistance, skyPixel,
-        baseFogHeight, fogColorMod, nightTimeBlend, 8);
+        baseFogHeight, fogColorMod, nightTimeBlend, 6);
 }
 float ComputeWorldLowCloudShadow(float3 worldPosition, float baseFogHeight, float nightTimeBlend)
 {

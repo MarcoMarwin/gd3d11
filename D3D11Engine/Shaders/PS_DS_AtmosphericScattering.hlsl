@@ -213,7 +213,8 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
     }
 
     // Compute specular lighting
-    float3 snowNormalVS = PLS_GetSnowLightingNormalVS(wsPosition, normal, SQ_View, snowCover);
+    float grassSnowCollarMask = PLS_GetGrassSnowCollarMask(snowCover, twoSidedBacklitMaterial, grassBaseProximity);
+    float3 snowNormalVS = PLS_GetGrassSnowLightingNormalVS(wsPosition, normal, SQ_View, snowCover, grassSnowCollarMask);
     if (dot(fpPerturbWS, fpPerturbWS) > 1e-8f)
     {
         snowNormalVS = normalize(snowNormalVS + mul(float4(fpPerturbWS, 0.0f), SQ_View).xyz);
@@ -235,14 +236,16 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
         ? saturate(AC_MoonVisibility)
         : saturate(AC_SunVisibility);
     float3 mainLightDir = normalize(SQ_LightDirectionVS);
-    float directNoL = PLS_ComputeThinBacklitNdl(mainLightDir, snowNormalVS, twoSidedBacklitMaterial * AC_EnableSSS);
+    float backlitFoliageWeight = twoSidedBacklitMaterial * (1.0f - grassSnowCollarMask * 0.92f);
+    float directNoL = PLS_ComputeThinBacklitNdl(mainLightDir, snowNormalVS, backlitFoliageWeight * AC_EnableSSS);
     float frontDirect = PLS_ComputeSnowDirectNdl(mainLightDir, snowNormalVS, saturate(dot(mainLightDir, snowNormalVS)), snowCover * (1.0f - fpSlopeStrength * 0.85f));
-    float backTransmissionDirect = max(directNoL - frontDirect, 0.0f) * saturate(twoSidedBacklitMaterial * AC_EnableSSS);
+    float backTransmissionDirect = max(directNoL - frontDirect, 0.0f) * saturate(backlitFoliageWeight * AC_EnableSSS);
     float sun = saturate((frontDirect + backTransmissionDirect) * shadow) * mainLightVisibility * lerp(1.0f, footprintShadow, 0.30f);
     spec = pow(spec, specPower) * specIntensity * lerp(1.0f, footprintShadow, 0.45f);
 
-    float shadowAO = lerp(1.0f, vertLighting, lerp(SQ_ShadowAOStrength, SQ_ShadowAOStrength * 0.72f, snowCover)) * lerp(1.0f, footprintShadow, 0.22f);
-    float worldAO = lerp(1.0f, vertLighting, lerp(SQ_WorldAOStrength, SQ_WorldAOStrength * 0.72f, snowCover)) * lerp(1.0f, footprintShadow, 0.22f);
+    float snowVertAO = lerp(vertLighting, max(vertLighting, 0.72f), grassSnowCollarMask * 0.78f);
+    float shadowAO = lerp(1.0f, snowVertAO, lerp(SQ_ShadowAOStrength, SQ_ShadowAOStrength * 0.72f, snowCover)) * lerp(1.0f, footprintShadow, 0.22f);
+    float worldAO = lerp(1.0f, snowVertAO, lerp(SQ_WorldAOStrength, SQ_WorldAOStrength * 0.72f, snowCover)) * lerp(1.0f, footprintShadow, 0.22f);
 
     float3 litPixel;
     if (moonLightActive)
@@ -289,7 +292,7 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
 
 	float sssSunWeight = saturate((AC_LightPos.y + 0.08f) * 3.0f) * AC_SunVisibility * GetRainSkyVisibility();
 	float sssMoonWeight = AC_MoonVisibility * 0.12f;
-	float sssLightWeight = max(sssSunWeight, sssMoonWeight);
+	float sssLightWeight = max(sssSunWeight, sssMoonWeight) * (1.0f - grassSnowCollarMask * 0.88f);
 	float3 sssLightColor = moonLightActive ? float3(0.42f, 0.56f, 1.0f) : lightColor.rgb;
 	float materialBacklitMask = max(vegetationMask, twoSidedBacklitMaterial);
 	if (AC_EnableSSS > 0.5f && sssLightWeight > 0.001f && materialBacklitMask > 0.001f) {
@@ -316,7 +319,7 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
 
 	litPixel = PLS_ApplySunlitFoliageSheen(
 		litPixel, diffuse.rgb, normal, V, wsNormal, lightColor.rgb,
-		shadow, vegetationMask, vertLighting,
+		shadow, vegetationMask * (1.0f - grassSnowCollarMask * 0.90f), vertLighting,
 		AC_LightPos.y, AC_SunVisibility, GetRainSkyVisibility(),
 		AC_SSSIntensity, moonLightActive);
 	litPixel = PLS_ApplyRainVegetationWetness(

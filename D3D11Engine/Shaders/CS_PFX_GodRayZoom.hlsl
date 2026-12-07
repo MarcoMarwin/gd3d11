@@ -302,7 +302,6 @@ cbuffer GodRayVolumetricConstantBuffer : register( b0 )
 };
 Texture2D TX_Depth : register( t0 );
 Texture2DArray<float> TX_ShadowmapArray : register( t1 );
-Texture2D TX_LowClouds : register( t2 );
 SamplerComparisonState SS_Shadow : register( s0 );
 SamplerState SS_Clamp : register( s1 );
 RWTexture2D<float4> OutputTexture : register( u0 );
@@ -378,15 +377,6 @@ void CSVolumetric( uint3 DTid : SV_DispatchThreadID )
     float midShaftPhase = GRV_HenyeyGreenstein( cosTheta, 0.74f ) * 1.40f * (isSkyPixel ? 0.62f * skyDiscFactor : 1.0f);
     float coreShaftPhase = GRV_HenyeyGreenstein( cosTheta, 0.87f ) * 0.52f * (isSkyPixel ? skyDiscFactor : 1.0f);
     float forwardPhase = broadPhase * 0.06f + midShaftPhase * 0.46f + coreShaftPhase * 0.48f;
-    float cloudTransmission = 1.0f;
-    uint cloudWidth;
-    uint cloudHeight;
-    TX_LowClouds.GetDimensions( cloudWidth, cloudHeight );
-    if ( isSkyPixel && cloudWidth > 0 && cloudHeight > 0 )
-    {
-        float cloudAlpha = saturate( TX_LowClouds.SampleLevel( SS_Clamp, uv, 0 ).a );
-        cloudTransmission = GR_ComputeCloudTransmission( cloudAlpha );
-    }
     float fogOverride = saturate( GRV_FogOverride );
     float effectiveNear = lerp( min( GRV_WeightZNear, 220.0f ), GRV_WeightZNear, fogOverride );
     float effectiveFar = lerp( min( GRV_WeightZFar, 3000.0f ), GRV_WeightZFar, fogOverride );
@@ -437,7 +427,7 @@ void CSVolumetric( uint3 DTid : SV_DispatchThreadID )
     // GRV_SunVisibility (C++) and PS_PFX_Composition already apply the smooth sunrise/sunset horizon fade.
     float horizonGate = step( 0.0001f, GRV_LightDirectionWS.y );
     float combinedShaftLight = scattering * forwardPhase + obliqueShaftContribution;
-    float3 result = combinedShaftLight * lightColor * goldenWarmTint * GRV_SunVisibility * cloudTransmission * GRV_Strength * horizonGate;
+    float3 result = combinedShaftLight * lightColor * goldenWarmTint * GRV_SunVisibility * GRV_Strength * horizonGate;
     result *= rcp( 1.0f + result * 0.55f );
     OutputTexture[DTid.xy] = float4( result, 1.0f );
 }

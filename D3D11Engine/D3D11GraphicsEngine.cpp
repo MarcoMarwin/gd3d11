@@ -352,6 +352,44 @@ namespace
         return IsGrass( stem ) || IsKorn( stem );
     }
 
+    // Tree & bush foliage cards in RainShadowmap: allow snow and rain to sift through
+    // leaf canopies while keeping opaque trunks, roofs, awnings and walls 100% solid.
+    bool IsRainPermeableFoliage( const MeshVisualInfo* visual, zCTexture* tx, MyDirectDrawSurface7* surface, bool isWindowGlass ) {
+        if ( isWindowGlass ) {
+            return false;
+        }
+        if ( surface && surface->GetTextureType() == ETextureType::TX_LEAF ) {
+            return true;
+        }
+        static constexpr const char* foliageTokens[] = {
+            "TREETOP", "TREES", "_TREE", "TREE_", "BUSH", "LEAF", "LEAVES",
+            "NEEDLE", "FOLIAGE", "PINE", "OAK", "BIRCH", "SPRUCE", "FERN", "IVY"
+        };
+        if ( visual ) {
+            const std::string stem = NormalizeVisualStemForMarker( visual->VisualName );
+            if ( stem.rfind( "TREE", 0 ) == 0 ) {
+                return true;
+            }
+            for ( const char* token : foliageTokens ) {
+                if ( stem.find( token ) != std::string::npos ) {
+                    return true;
+                }
+            }
+        }
+        if ( tx ) {
+            const std::string texStem = NormalizeVisualStemForMarker( std::string( tx->GetNameWithoutExtView() ) );
+            if ( texStem.rfind( "TREE", 0 ) == 0 ) {
+                return true;
+            }
+            for ( const char* token : foliageTokens ) {
+                if ( texStem.find( token ) != std::string::npos ) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     bool IsWindowGlassVisual( const std::string& visualName ) {
         const std::string stem = NormalizeVisualStemForMarker( visualName );
         static constexpr const char* windowVisuals[] = {
@@ -6398,12 +6436,21 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
     const float dynamicCloudRainWeight = rendererState.RendererSettings.GetEffectiveRain()
         ? Engine::GAPI->GetRainFXWeight()
         : 0.0f;
+    const float dynamicCloudSkyOvercast = godRaySky
+        ? std::clamp( (godRaySky->GetAtmosphereCB().AC_Pad5.x - 0.30f) / 0.70f, 0.0f, 1.0f )
+        : 0.0f;
+    const float effectiveLowCloudOvercast = std::max( dynamicCloudRainWeight, dynamicCloudSkyOvercast );
     const float dynamicCloudWorldFog = std::clamp( Engine::GAPI->GetFogOverride(), 0.0f, 1.0f );
-    // The shader fades clouds continuously from fog override 0.08 to 0.55 and liquid rain 0.15 to 0.58.
-    // Once fully hidden, omit the raymarch and every dependent cloud pass.
+    // The shader fades clouds continuously from fog override 0.08 to 0.55 and overcast 0.15 to 0.58,
+    // and keeps low clouds off until rain puddles, surface wetness, and snow cover reach 0.
     const bool dynamicCloudsVisibleThroughWorldFog = dynamicCloudWorldFog < 0.55f;
+    const bool lowCloudsClearOfSurfaceWeather = Engine::GAPI->GetSceneWetness() <= 1e-6f
+        && Engine::GAPI->GetSnowAccumulation() <= 1e-6f
+        && Engine::GAPI->GetDynamicCloudVisibility() > 0.001f;
     bool compositionLowClouds = (!isDragonIsland && rendererState.RendererSettings.GetEffectiveDynamicClouds()
-        && rendererState.RendererSettings.DrawFog && isOutdoor && dynamicCloudRainWeight < 0.60f
+        && rendererState.RendererSettings.DrawFog && isOutdoor
+        && effectiveLowCloudOvercast < 0.58f
+        && lowCloudsClearOfSurfaceWeather
         && dynamicCloudsVisibleThroughWorldFog);
     const bool fsr3UpscalingActive = !FeatureLevel10Compatibility
         && GetDevice()->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_0
@@ -6576,11 +6623,10 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
     const bool renderWaterMask =
         renderRainExclusionMask
         || rendererState.RendererSettings.EnableDoF;
-    // Keep the pass alive for rain impacts even when the Rain effects switch
-    // disables puddles and wet-ground reflections. The shader gates only
-    // those layers; skipping this pass would also remove the impact/ripple
-    // layer.
-    const bool renderWetGroundPass = renderRainExclusionMask;
+    // Skip the expensive full-screen WetGroundSSR raymarching and backbuffer copy in Simple mode;
+    // basic wet sheen remains handled cheaply in the lighting passes.
+    const bool renderWetGroundPass = renderRainExclusionMask
+        && rendererState.RendererSettings.GetEffectiveRainPuddles();
     RGResourceHandle waterMaskResource = RG_INVALID_HANDLE;
     if ( renderWaterMask ) {
         const auto maskSize = GetResolution();
@@ -6638,34 +6684,26 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
         graph.AddPass( RG_PASS_NAME("GodRays Compute"), [&]( RGBuilder& builder, RenderPass& pass ) {
             builder.Read( backBufferHandle );
             builder.Read( waterCoverageResource );
-            if ( compositionLowClouds ) {
-                builder.Read( lowCloudLayerResource );
-            }
 
-            pass.m_executeCallback = [this, backBufferHandle, compositionLowClouds, lowCloudLayerResource, &compositionGodRaysSRV](const RenderGraph& graph) {
+            pass.m_executeCallback = [this, backBufferHandle, &compositionGodRaysSRV](const RenderGraph& graph) {
                 TracyD3D11ZoneCGX( "D3D11GraphicsEngine::Draw GodRays (Compute)" );
 
                 Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> srv;
                 GetContext()->PSSetShaderResources( 5, 1, srv.GetAddressOf() );
 
                 auto backbufferResource = graph.GetPhysicalTexture(backBufferHandle);
-                ID3D11ShaderResourceView* lowCloudLayerSRV = nullptr;
-                if ( compositionLowClouds ) {
-                    auto* lowCloudLayer = graph.GetPhysicalTexture( lowCloudLayerResource );
-                    lowCloudLayerSRV = lowCloudLayer && lowCloudLayer->GetShaderResView().Get() ? lowCloudLayer->GetShaderResView().Get() : nullptr;
-                }
                 const auto godRayMode = Engine::GAPI->GetRendererState().RendererSettings.GodRayMode;
                 if ( godRayMode == GothicRendererSettings::E_GodRayMode::GODRAYS_HIGH ) {
                     PfxRenderer->RenderCombinedGodRaysToTexture(
                         backbufferResource->GetShaderResView().Get(),
                         GetDepthBuffer()->GetShaderResView().Get(),
-                        lowCloudLayerSRV,
+                        nullptr,
                         &compositionGodRaysSRV );
                 } else if ( godRayMode == GothicRendererSettings::E_GodRayMode::GODRAYS_LOW ) {
                     PfxRenderer->RenderGodRaysToTexture(
                         backbufferResource->GetShaderResView().Get(),
                         GetDepthBuffer()->GetShaderResView().Get(),
-                        lowCloudLayerSRV,
+                        nullptr,
                         &compositionGodRaysSRV );
                 }
                 GetContext()->PSSetSamplers( 0, 1, DefaultSamplerState.GetAddressOf() );
@@ -9668,6 +9706,8 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh_Indirect(
         SetActivePixelShader( linearDepth ? PShaderID::PS_LinDepth : PShaderID::PS_DiffuseAlphaTestShadows );
         ActivePS->Apply();
         zCTexture* lastTex = nullptr;
+        const bool isRainShadowWorldPass = !linearDepth && (alphaRef > 0.70f);
+        bool worldLeafPermeable = false;
         Context->PSSetShaderResources( 0, 3, s_nullSRVs );
         Context->IASetIndexBuffer( wrappedWorldMesh->MeshIndexBuffer->GetVertexBuffer().Get(), DXGI_FORMAT_R32_UINT, 0 );
 
@@ -9683,6 +9723,14 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh_Indirect(
                     auto t = engineTex->GetShaderResourceView().Get();
                     Context->PSSetShaderResources( 0, 1, &t );
                     lastTex = tex;
+                    const bool wantLeaf = isRainShadowWorldPass && IsRainPermeableFoliage( nullptr, tex, surface, false );
+                    if ( wantLeaf != worldLeafPermeable ) {
+                        worldLeafPermeable = wantLeaf;
+                        Engine::GAPI->GetRendererState().GraphicsState.ggs_Pad3.x = wantLeaf ? 1.0f : 0.0f;
+                        ActivePS->GetBuffer( "FFPipelineConstantBuffer" )
+                            .Update( &Engine::GAPI->GetRendererState().GraphicsState )
+                            .Bind();
+                    }
                 } else {
                     textureReady = false;
                 }
@@ -9694,6 +9742,12 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh_Indirect(
             DrawVertexBufferIndexedUINT( nullptr, nullptr,
                 entry.IndexCount,
                 entry.Mesh->BaseIndexLocation + entry.IndexOffset );
+        }
+        if ( worldLeafPermeable ) {
+            Engine::GAPI->GetRendererState().GraphicsState.ggs_Pad3.x = 0.0f;
+            ActivePS->GetBuffer( "FFPipelineConstantBuffer" )
+                .Update( &Engine::GAPI->GetRendererState().GraphicsState )
+                .Bind();
         }
     }
     if ( !waterDrawArgs.empty() && wrappedWorldMesh && wrappedWorldMesh->MeshVertexBuffer && wrappedWorldMesh->MeshIndexBuffer ) {
@@ -9820,21 +9874,32 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh(
         SetActivePixelShader( linearDepth ? PShaderID::PS_LinDepth : PShaderID::PS_DiffuseAlphaTestShadows );
         ActivePS->Apply();
         zCTexture* lastTex = nullptr;
+        const bool isRainShadowWorldPass = !linearDepth && (alphaRef > 0.70f);
+        bool worldLeafPermeable = false;
 
         Context->PSSetShaderResources( 0, 3, s_nullSRVs );
         Context->IASetIndexBuffer( wrappedWorldMesh->MeshIndexBuffer->GetVertexBuffer().Get(), DXGI_FORMAT_R32_UINT, 0 );
 
         for ( const auto& [tex, mesh] : alphaMeshes ) {
             bool textureReady = tex == lastTex;
+            MyDirectDrawSurface7* surface = nullptr;
             if ( tex != lastTex ) {
                 textureReady = tex && (tex->GetCacheState() == zRES_CACHED_IN
                     || tex->CacheIn( 0.6f ) == zRES_CACHED_IN);
-                MyDirectDrawSurface7* surface = (textureReady && tex) ? tex->GetSurface() : nullptr;
+                surface = (textureReady && tex) ? tex->GetSurface() : nullptr;
                 D3D11Texture* engineTex = surface ? surface->GetEngineTexture() : nullptr;
                 if ( engineTex ) {
                     auto t = engineTex->GetShaderResourceView().Get();
                     Context->PSSetShaderResources( 0, 1, &t );
                     lastTex = tex;
+                    const bool wantLeaf = isRainShadowWorldPass && IsRainPermeableFoliage( nullptr, tex, surface, false );
+                    if ( wantLeaf != worldLeafPermeable ) {
+                        worldLeafPermeable = wantLeaf;
+                        Engine::GAPI->GetRendererState().GraphicsState.ggs_Pad3.x = wantLeaf ? 1.0f : 0.0f;
+                        ActivePS->GetBuffer( "FFPipelineConstantBuffer" )
+                            .Update( &Engine::GAPI->GetRendererState().GraphicsState )
+                            .Bind();
+                    }
                 } else {
                     textureReady = false;
                 }
@@ -9845,6 +9910,12 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh(
             DrawVertexBufferIndexed( nullptr, nullptr,
                 GetShadowAwareIndexCount( mesh, true ),
                 mesh->BaseIndexLocation );
+        }
+        if ( worldLeafPermeable ) {
+            Engine::GAPI->GetRendererState().GraphicsState.ggs_Pad3.x = 0.0f;
+            ActivePS->GetBuffer( "FFPipelineConstantBuffer" )
+                .Update( &Engine::GAPI->GetRendererState().GraphicsState )
+                .Bind();
         }
     }
     if ( !waterMeshes.empty() ) {
@@ -9908,10 +9979,20 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
     auto defaultPS = ActivePS;
 
     // Set constant buffer
-    Engine::GAPI->GetRendererState().GraphicsState.FF_AlphaRef = 170.0f / 255.0f; // zRnd_D3D uses 0xb0 = 170 as default alpha ref
+    const bool isRainShadowPass = (params.Target != nullptr && params.CascadeIndex == -1);
+    const float prevShadowAlphaRef = Engine::GAPI->GetRendererState().GraphicsState.FF_AlphaRef;
+    const float prevPad3X = Engine::GAPI->GetRendererState().GraphicsState.ggs_Pad3.x;
+    if ( !isRainShadowPass ) {
+        Engine::GAPI->GetRendererState().GraphicsState.FF_AlphaRef = 170.0f / 255.0f; // zRnd_D3D uses 0xb0 = 170 as default alpha ref
+    }
+    Engine::GAPI->GetRendererState().GraphicsState.ggs_Pad3.x = 0.0f;
     ActivePS->GetBuffer( "FFPipelineConstantBuffer" )
         .Update( &Engine::GAPI->GetRendererState().GraphicsState )
         .Bind();
+    if ( !linearDepth ) {
+        MaterialInfo defMaterialInfo = {};
+        BindPerObjectMaterialCB( 2, &defMaterialInfo.buffer, sizeof( defMaterialInfo.buffer ) );
+    }
 
     GSky* sky = Engine::GAPI->GetSky();
     ActivePS->GetBuffer( "Atmosphere" )
@@ -10183,6 +10264,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
 
         if ( windBuffer.GetRawBuffer() ) {
             g_windBuffer.windMetadataEnabled = useWindMetadata ? 1.0f : 0.0f;
+            if ( useWindMetadata ) g_windBuffer.padding1 = 0.0f;
             UpdateCharacterInteractionPositions( g_windBuffer );
             windBuffer.Update( &g_windBuffer ).Bind();
         }
@@ -10247,6 +10329,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
         zCTexture* previousTx = nullptr;
         ID3D11ShaderResourceView* previousShadowSrv = nullptr;
         MeshVisualInfo* lastWindVisual = nullptr;
+        bool currentLeafPermeable = false;
 
         for ( size_t drawIndex = 0; drawIndex < instancedMeshesToDraw.size(); ++drawIndex ) {
             const auto& drawItem = instancedMeshesToDraw[drawIndex];
@@ -10261,6 +10344,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
                 lastWindVisual = staticMeshVisual;
                 g_windBuffer.minHeight = staticMeshVisual->BBox.Min.y;
                 g_windBuffer.maxHeight = staticMeshVisual->BBox.Max.y;
+                g_windBuffer.padding1 = IsGrassWindVisual( staticMeshVisual->VisualName ) ? 1.0f : 0.0f;
                 windBuffer.Update( &g_windBuffer ).Bind();
             }
 
@@ -10312,6 +10396,16 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
                     previousTx = tx;
                     previousShadowSrv = shadowSrv;
                 }
+                const bool wantLeafPermeable = isRainShadowPass
+                    && !linearDepth
+                    && IsRainPermeableFoliage( staticMeshVisual, tx, surface, windowGlassMaterial );
+                if ( wantLeafPermeable != currentLeafPermeable && currPs ) {
+                    currentLeafPermeable = wantLeafPermeable;
+                    Engine::GAPI->GetRendererState().GraphicsState.ggs_Pad3.x = wantLeafPermeable ? 1.0f : 0.0f;
+                    currPs->GetBuffer( "FFPipelineConstantBuffer" )
+                        .Update( &Engine::GAPI->GetRendererState().GraphicsState )
+                        .Bind();
+                }
 
             } else {
                 if ( !linearDepth )  // Only unbind when not rendering linear depth
@@ -10320,6 +10414,8 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
                     if ( currPs != nullptr ) {
                         D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
                         currPs = nullptr;
+                        previousTx = nullptr;
+                        previousShadowSrv = nullptr;
                     }
                 }
             }
@@ -10383,6 +10479,15 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
                 submittedTriangles * numInstances;
 
             Engine::GAPI->GetRendererState().RendererInfo.FrameDrawnVobs += 1;
+        }
+
+        if ( currentLeafPermeable ) {
+            Engine::GAPI->GetRendererState().GraphicsState.ggs_Pad3.x = 0.0f;
+            if ( defaultPS ) {
+                defaultPS->GetBuffer( "FFPipelineConstantBuffer" )
+                    .Update( &Engine::GAPI->GetRendererState().GraphicsState )
+                    .Bind();
+            }
         }
 
         if ( useWindMetadata ) {
@@ -10452,6 +10557,9 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
         DrawSkeletalMeshVobs( animatedSkeletalMeshVobs, FLT_MAX, false, drawAttachments );
     }
 
+    Engine::GAPI->GetRendererState().GraphicsState.FF_AlphaRef = prevShadowAlphaRef;
+    Engine::GAPI->GetRendererState().GraphicsState.ggs_Pad3.x = prevPad3X;
+
     Engine::GAPI->GetRendererState().RasterizerState.DepthClipEnable = oldDepthClipEnable;
     Engine::GAPI->GetRendererState().RasterizerState.SetDirty();
 
@@ -10495,6 +10603,30 @@ bool D3D11GraphicsEngine::PrepareAndBindWindMetadata( const std::vector<MeshVisu
     }
     m_WindMetadataStaging.reserve( instanceCount );
 
+    auto tryBuildGroundPlane = []( const XMFLOAT3& gp0, const XMFLOAT3& gp1, const XMFLOAT3& gp2, XMFLOAT4& outPlane ) -> bool {
+        const XMVECTOR p0 = XMVectorSet( gp0.x, gp0.y, gp0.z, 0.0f );
+        const XMVECTOR p1 = XMVectorSet( gp1.x, gp1.y, gp1.z, 0.0f );
+        const XMVECTOR p2 = XMVectorSet( gp2.x, gp2.y, gp2.z, 0.0f );
+        XMVECTOR normal = XMVector3Cross( XMVectorSubtract( p1, p0 ), XMVectorSubtract( p2, p0 ) );
+        const float lengthSq = XMVectorGetX( XMVector3LengthSq( normal ) );
+        if ( lengthSq <= 1.0e-8f ) {
+            return false;
+        }
+        normal = XMVector3Normalize( normal );
+        if ( XMVectorGetY( normal ) < 0.0f ) {
+            normal = XMVectorNegate( normal );
+        }
+        XMFLOAT3 n;
+        XMStoreFloat3( &n, normal );
+        // Only terrain-like upward slopes are safe wind & snow ground anchors.
+        if ( n.y < 0.45f ) {
+            return false;
+        }
+        outPlane = XMFLOAT4( n.x, n.y, n.z, -XMVectorGetX( XMVector3Dot( normal, p0 ) ) );
+        return true;
+    };
+    size_t remainingGroundTraces = 48;
+
     for ( MeshVisualInfo* visual : activeVisuals ) {
         if ( !visual ) {
             continue;
@@ -10510,38 +10642,62 @@ bool D3D11GraphicsEngine::PrepareAndBindWindMetadata( const std::vector<MeshVisu
                 std::max( (visual->BBox.Max.z - visual->BBox.Min.z) * 0.5f, 0.001f ) );
             metadata.GrassShear = grassShear;
 
-            // Ground polygon vertices are already in world space. Reusing Gothic's
-            // placement result avoids per-frame terrain traces and also handles slopes.
+            // Ground polygon vertices are already in world space. Reuse Gothic's
+            // placement polygon when valid, and fall back once per VOB to a BVH
+            // world-mesh trace when decorative grass has no GroundPoly attached.
             if ( metadata.GrassShear > 0.5f && i < visual->InstanceVobs.size() ) {
                 VobInfo* vobInfo = visual->InstanceVobs[i];
                 if ( vobInfo && !vobInfo->WindGroundPlaneInitialized ) {
                     zCPolygon* ground = vobInfo->Vob ? vobInfo->Vob->GetGroundPoly() : nullptr;
-                    vobInfo->WindGroundPlaneInitialized = true;
                     vobInfo->WindGroundPolygon = ground;
                     vobInfo->WindGroundPlane = {};
+                    bool resolvedPlane = false;
                     zCVertex** vertices = ground ? ground->getVertices() : nullptr;
                     if ( ground && ground->GetNumPolyVertices() >= 3 && vertices
                         && vertices[0] && vertices[1] && vertices[2] ) {
-                        const float3& gp0 = vertices[0]->Position;
-                        const float3& gp1 = vertices[1]->Position;
-                        const float3& gp2 = vertices[2]->Position;
-                        const XMVECTOR p0 = XMVectorSet( gp0.x, gp0.y, gp0.z, 0.0f );
-                        const XMVECTOR p1 = XMVectorSet( gp1.x, gp1.y, gp1.z, 0.0f );
-                        const XMVECTOR p2 = XMVectorSet( gp2.x, gp2.y, gp2.z, 0.0f );
-                        XMVECTOR normal = XMVector3Cross( XMVectorSubtract( p1, p0 ), XMVectorSubtract( p2, p0 ) );
-                        const float lengthSq = XMVectorGetX( XMVector3LengthSq( normal ) );
-                        if ( lengthSq > 1.0e-8f ) {
-                            normal = XMVector3Normalize( normal );
-                            if ( XMVectorGetY( normal ) < 0.0f ) normal = XMVectorNegate( normal );
-                            XMFLOAT3 n;
-                            XMStoreFloat3( &n, normal );
-                            // GetGroundPoly can briefly reference steep contact
-                            // geometry. Only terrain-like planes are safe wind anchors.
-                            if ( n.y >= 0.45f ) {
-                                vobInfo->WindGroundPlane = XMFLOAT4( n.x, n.y, n.z,
-                                    -XMVectorGetX( XMVector3Dot( normal, p0 ) ) );
+                        XMFLOAT4 candidatePlane = {};
+                        if ( tryBuildGroundPlane(
+                            XMFLOAT3( vertices[0]->Position.x, vertices[0]->Position.y, vertices[0]->Position.z ),
+                            XMFLOAT3( vertices[1]->Position.x, vertices[1]->Position.y, vertices[1]->Position.z ),
+                            XMFLOAT3( vertices[2]->Position.x, vertices[2]->Position.y, vertices[2]->Position.z ),
+                            candidatePlane ) && vobInfo->Vob ) {
+                            const XMFLOAT3 vobPos = vobInfo->Vob->GetPositionWorld();
+                            const float signedDist = candidatePlane.x * vobPos.x
+                                + candidatePlane.y * vobPos.y
+                                + candidatePlane.z * vobPos.z
+                                + candidatePlane.w;
+                            if ( std::fabs( signedDist ) <= 200.0f ) {
+                                vobInfo->WindGroundPlane = candidatePlane;
+                                resolvedPlane = true;
                             }
                         }
+                    }
+
+                    if ( !resolvedPlane && Engine::GAPI && vobInfo->Vob ) {
+                        if ( remainingGroundTraces > 0 ) {
+                            --remainingGroundTraces;
+                            const zTBBox3D bbox = vobInfo->Vob->GetBBox();
+                            const XMFLOAT3 vobPos = vobInfo->Vob->GetPositionWorld();
+                            const float startY = (std::min)(
+                                bbox.Max.y + 20.0f,
+                                (std::max)( vobPos.y + 75.0f, 0.5f * (bbox.Min.y + bbox.Max.y) + 45.0f ) );
+                            const XMFLOAT3 traceOrigin(
+                                0.5f * (bbox.Min.x + bbox.Max.x),
+                                startY,
+                                0.5f * (bbox.Min.z + bbox.Max.z) );
+                            XMFLOAT3 worldHit = {};
+                            XMFLOAT3 hitTriangle[3] = {};
+                            const float maxDrop = (std::max)( 220.0f, (bbox.Max.y - bbox.Min.y) + 120.0f );
+                            if ( Engine::GAPI->TraceWorldMesh( traceOrigin, XMFLOAT3( 0.0f, -1.0f, 0.0f ),
+                                    worldHit, nullptr, hitTriangle, nullptr, nullptr, nullptr, true )
+                                && worldHit.y <= traceOrigin.y
+                                && (traceOrigin.y - worldHit.y) <= maxDrop ) {
+                                tryBuildGroundPlane( hitTriangle[0], hitTriangle[1], hitTriangle[2], vobInfo->WindGroundPlane );
+                            }
+                            vobInfo->WindGroundPlaneInitialized = true;
+                        }
+                    } else {
+                        vobInfo->WindGroundPlaneInitialized = true;
                     }
                 }
                 if ( vobInfo ) metadata.GroundPlane = vobInfo->WindGroundPlane;
@@ -10988,6 +11144,7 @@ XRESULT D3D11GraphicsEngine::DrawVOBsInstanced() {
 
             if ( windBuffer.GetRawBuffer() ) {
                 g_windBuffer.windMetadataEnabled = useWindMetadata ? 1.0f : 0.0f;
+                if ( useWindMetadata ) g_windBuffer.padding1 = 0.0f;
                 UpdateCharacterInteractionPositions( g_windBuffer );
                 windBuffer.Update( &g_windBuffer ).Bind();
             }
@@ -11095,6 +11252,7 @@ XRESULT D3D11GraphicsEngine::DrawVOBsInstanced() {
                         lastWindVisual = cachedVisual->Visual;
                         g_windBuffer.minHeight = cachedVisual->Visual->BBox.Min.y;
                         g_windBuffer.maxHeight = cachedVisual->Visual->BBox.Max.y;
+                        g_windBuffer.padding1 = IsGrassWindVisual( cachedVisual->Visual->VisualName ) ? 1.0f : 0.0f;
                         windBuffer.Update( &g_windBuffer ).Bind();
                     }
 
@@ -11391,6 +11549,7 @@ XRESULT D3D11GraphicsEngine::DrawAlphaMeshList(
         windBuffer = ActiveVS->GetBuffer( "WindParams" );
         windBuffer.Bind();
         g_windBuffer.windMetadataEnabled = useWindMetadata ? 1.0f : 0.0f;
+        if ( useWindMetadata ) g_windBuffer.padding1 = 0.0f;
         UpdateCharacterInteractionPositions( g_windBuffer );
         windBuffer.Update( &g_windBuffer ).Bind();
     }
@@ -11620,6 +11779,7 @@ XRESULT D3D11GraphicsEngine::DrawAlphaMeshList(
             g_windBuffer.maxHeight = vi->BBox.Max.y;
 
             if ( !useWindMetadata && windBuffer.GetRawBuffer() ) {
+                g_windBuffer.padding1 = IsGrassWindVisual( vi->VisualName ) ? 1.0f : 0.0f;
                 windBuffer.Update( &g_windBuffer ).Bind();
             }
 
@@ -12613,7 +12773,7 @@ bool D3D11GraphicsEngine::AreRainPuddlesActive() const {
 
     const auto& rendererState = Engine::GAPI->GetRendererState();
     const float puddleAccum = Engine::GAPI->GetPuddleAccumulation();
-    const float puddleThreshold = (Engine::GAPI->GetSnowAccumulation() > 0.04f) ? 0.06f : 0.18f;
+    const float puddleThreshold = (Engine::GAPI->GetSnowAccumulation() > 0.01f) ? 0.06f : 0.18f;
     return ( puddleAccum > puddleThreshold )
         && rendererState.RendererSettings.GetEffectiveRain()
         && rendererState.RendererSettings.GetEffectiveRainPuddles();

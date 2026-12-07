@@ -146,7 +146,7 @@ PS_OUTPUT PSMain( PS_INPUT Input )
             HF_FogHeight,
             HF_FogColorMod,
             nightTimeBlend,
-            16 );
+            12 );
     }
     else
     {
@@ -181,7 +181,7 @@ PS_OUTPUT PSMain( PS_INPUT Input )
             HF_FogHeight,
             HF_FogColorMod,
             nightTimeBlend,
-            16 );
+            12 );
     }
 
     float3 viewDir = normalize( worldPosition - HF_CameraPosition );
@@ -191,13 +191,6 @@ PS_OUTPUT PSMain( PS_INPUT Input )
     float sunHalo = smoothstep( 0.99200f, 0.99860f, sunAlignment ) * sunWeight * skyPixel;
     float moonCore = smoothstep( 0.99935f, 0.99988f, moonAlignment ) * moonDiskWeight * skyPixel;
     float moonHalo = smoothstep( 0.99500f, 0.99900f, moonAlignment ) * moonDiskWeight * skyPixel;
-    float nightFogBrightness = lerp( 1.0f, max( 0.0f, AC_NightFogBrightness ), saturate( AC_EnableNightAtmosphere ) );
-    float3 nightRainVeilColor = float3( 0.12f, 0.18f, 0.27f ) * nightFogBrightness / 2.5f;
-    float rainVeil = saturate( AC_RainFXWeight ) * lerp( 0.045f, 0.30f, nightTimeBlend );
-    float veilDistance = SmootherStep01( saturate( ( cameraDistance - 3500.0f ) / 52000.0f ) );
-    float veilAmount = rainVeil * lerp( 0.45f, 1.0f, skyPixel ) * veilDistance;
-    clouds.rgb = lerp( clouds.rgb, nightRainVeilColor, veilAmount );
-    clouds.a *= 1.0f - veilAmount * 0.34f;
 
     float moonDiskMask = saturate( moonCore + moonHalo * 0.24f );
     float moonCoverAtLight = saturate( clouds.a * 1.90f + globalShadow * 0.86f );
@@ -214,10 +207,6 @@ PS_OUTPUT PSMain( PS_INPUT Input )
 
     float transmittedCloudAlpha = originalCloudAlpha;
     float layerAlpha = saturate( originalCloudAlpha + moonDiskOcclusion * ( 1.0f - originalCloudAlpha ) );
-    float skyVeilDistance = SmootherStep01( saturate( ( skyCameraDistance - 3500.0f ) / 52000.0f ) );
-    float skyVeilAmount = rainVeil * skyVeilDistance;
-    skyClouds.rgb = lerp( skyClouds.rgb, nightRainVeilColor, skyVeilAmount );
-    skyClouds.a *= 1.0f - skyVeilAmount * 0.34f;
     float skyTransmittedCloudAlpha = saturate( skyClouds.a );
     float skyMoonDiskMask = saturate( skyMoonCore + skyMoonHalo * 0.24f );
     float skyMoonCoverAtLight = saturate( skyTransmittedCloudAlpha * 1.90f + globalShadow * 0.86f );

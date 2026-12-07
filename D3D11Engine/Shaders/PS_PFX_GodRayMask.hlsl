@@ -10,7 +10,6 @@ SamplerState SS_Linear : register( s0 );
 SamplerState SS_samMirror : register( s1 );
 Texture2D	TX_Texture0 : register( t0 );
 Texture2D	TX_Depth : register( t1 );
-Texture2D	TX_LowClouds : register( t2 );
 
 //--------------------------------------------------------------------------------------
 // Input / Output structures
@@ -33,7 +32,7 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	float2 subTexelStep = (depthWidth > 0 && depthHeight > 0)
 		? (1.36f / float2(depthWidth, depthHeight))
 		: float2(0.001f, 0.001f);
-	float3 skyMask = GR_EvaluateSoftSkyMask(TX_Texture0, TX_Depth, TX_LowClouds, SS_Linear, Input.vTexcoord, subTexelStep);
+	float3 skyMask = GR_EvaluateSoftSkyMask(TX_Texture0, TX_Depth, SS_Linear, Input.vTexcoord, subTexelStep);
 	return float4(skyMask, (skyMask.r + skyMask.g + skyMask.b > 0.0001f) ? 1.0f : 0.0f);
 }
 

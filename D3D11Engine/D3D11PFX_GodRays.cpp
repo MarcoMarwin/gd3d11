@@ -87,10 +87,11 @@ XRESULT D3D11PFX_GodRays::Render(
     engine->GetContext()->OMGetRenderTargets( 1, oldRTV.GetAddressOf(), oldDSV.GetAddressOf() );
 
     if ( !FeatureLevel10Compatibility ) {
-        auto res = RenderCS( backbuffer, depth, lowClouds );
+        auto res = RenderCS( backbuffer, depth, nullptr );
         engine->GetContext()->OMSetRenderTargets( 1, oldRTV.GetAddressOf(), oldDSV.Get() );
         return res;
     }
+    (void)lowClouds;
 
 	XMVECTOR xmSunPosition = XMLoadFloat3( Engine::GAPI->GetSky()->GetAtmosphereCB().AC_LightPos.toXMFLOAT3() );
 
@@ -142,12 +143,11 @@ XRESULT D3D11PFX_GodRays::Render(
 	// Draw downscaled mask
 	engine->GetContext()->OMSetRenderTargets( 1, tempBuffer->GetRenderTargetView().GetAddressOf(), nullptr );
 
-    ID3D11ShaderResourceView* srvs[3] {
+    ID3D11ShaderResourceView* srvs[2] {
         backbuffer,
         depth,
-        lowClouds,
     };
-    engine->GetContext()->PSSetShaderResources( 0, 3, srvs );
+    engine->GetContext()->PSSetShaderResources( 0, 2, srvs );
 
     engine->SetViewport({ 0,0, INT2(tempBuffer->GetSizeX(), tempBuffer->GetSizeY()) });
 
@@ -171,12 +171,11 @@ XRESULT D3D11PFX_GodRays::Render(
 
     engine->SetViewport({ 0,0, engine->GetResolution() });
 
-    ID3D11ShaderResourceView* nullSRVs[3] {
-        nullptr,
+    ID3D11ShaderResourceView* nullSRVs[2] {
         nullptr,
         nullptr,
     };
-    engine->GetContext()->PSSetShaderResources( 0, 3, nullSRVs );
+    engine->GetContext()->PSSetShaderResources( 0, 2, nullSRVs );
 
 	engine->GetContext()->OMSetRenderTargets( 1, oldRTV.GetAddressOf(), oldDSV.Get() );
 
@@ -259,8 +258,9 @@ XRESULT D3D11PFX_GodRays::RenderCS(
 
     context->CSSetSamplers( 0, 1, &clampSampler );
 
-    ID3D11ShaderResourceView* maskSRVs[3] = { backbuffer, depthCopy, lowClouds };
-    context->CSSetShaderResources( 0, 3, maskSRVs );
+    (void)lowClouds;
+    ID3D11ShaderResourceView* maskSRVs[2] = { backbuffer, depthCopy };
+    context->CSSetShaderResources( 0, 2, maskSRVs );
     context->CSSetUnorderedAccessViews( 0, 1, maskBuffer->GetUnorderedAccessView().GetAddressOf(), nullptr );
 
     context->Dispatch( (ds4Size.x + 7) / 8, (ds4Size.y + 7) / 8, 1 );
@@ -268,8 +268,8 @@ XRESULT D3D11PFX_GodRays::RenderCS(
     // Unbind UAV and SRVs
     ID3D11UnorderedAccessView* nullUAV = nullptr;
     context->CSSetUnorderedAccessViews( 0, 1, &nullUAV, nullptr );
-    ID3D11ShaderResourceView* nullSRVs[3] = { nullptr, nullptr, nullptr };
-    context->CSSetShaderResources( 0, 3, nullSRVs );
+    ID3D11ShaderResourceView* nullSRVs[2] = { nullptr, nullptr };
+    context->CSSetShaderResources( 0, 2, nullSRVs );
 
     // --- Pass 2: Compute Shader Zoom ---
     auto zoomCS = engine->GetShaderManager().GetCShader( CShaderID::CS_PFX_GodRayZoom );
@@ -371,8 +371,9 @@ XRESULT D3D11PFX_GodRays::RenderToTexture(
 
     engine->GetContext()->OMSetRenderTargets( 1, tempBuffer->GetRenderTargetView().GetAddressOf(), nullptr );
 
-    ID3D11ShaderResourceView* srvs[3] { backbuffer, depthCopy, lowClouds };
-    engine->GetContext()->PSSetShaderResources( 0, 3, srvs );
+    (void)lowClouds;
+    ID3D11ShaderResourceView* srvs[2] { backbuffer, depthCopy };
+    engine->GetContext()->PSSetShaderResources( 0, 2, srvs );
     engine->SetViewport({ 0, 0, INT2(tempBuffer->GetSizeX(), tempBuffer->GetSizeY()) });
     FxRenderer->DrawFullScreenQuad();
 
@@ -388,8 +389,8 @@ XRESULT D3D11PFX_GodRays::RenderToTexture(
     m_GodRaysResult = std::move( tempBuffer2 );
     *outGodRaysSRV = m_GodRaysResult->GetShaderResView().Get();
 
-    ID3D11ShaderResourceView* nullSRVs[3] { nullptr, nullptr, nullptr };
-    engine->GetContext()->PSSetShaderResources( 0, 3, nullSRVs );
+    ID3D11ShaderResourceView* nullSRVs[2] { nullptr, nullptr };
+    engine->GetContext()->PSSetShaderResources( 0, 2, nullSRVs );
 
     auto defaultSampler2 = engine->GetDefaultSamplerState();
     engine->GetContext()->PSSetSamplers( 0, 1, &defaultSampler2 );
@@ -460,15 +461,16 @@ XRESULT D3D11PFX_GodRays::RenderToTextureCS(
     maskCS->Apply();
     context->CSSetSamplers( 0, 1, &clampSampler );
 
-    ID3D11ShaderResourceView* maskSRVs[3] = { backbuffer, depthCopy, lowClouds };
-    context->CSSetShaderResources( 0, 3, maskSRVs );
+    (void)lowClouds;
+    ID3D11ShaderResourceView* maskSRVs[2] = { backbuffer, depthCopy };
+    context->CSSetShaderResources( 0, 2, maskSRVs );
     context->CSSetUnorderedAccessViews( 0, 1, maskBuffer->GetUnorderedAccessView().GetAddressOf(), nullptr );
     context->Dispatch( (ds4Size.x + 7) / 8, (ds4Size.y + 7) / 8, 1 );
 
     ID3D11UnorderedAccessView* nullUAV = nullptr;
     context->CSSetUnorderedAccessViews( 0, 1, &nullUAV, nullptr );
-    ID3D11ShaderResourceView* nullSRVs[3] = { nullptr, nullptr, nullptr };
-    context->CSSetShaderResources( 0, 3, nullSRVs );
+    ID3D11ShaderResourceView* nullSRVs[2] = { nullptr, nullptr };
+    context->CSSetShaderResources( 0, 2, nullSRVs );
 
     // --- Pass 2: CS Zoom ---
     auto zoomCS = engine->GetShaderManager().GetCShader( CShaderID::CS_PFX_GodRayZoom );
@@ -598,17 +600,18 @@ XRESULT D3D11PFX_GodRays::RenderVolumetricToTexture(
     cs->Apply();
     cs->GetBuffer( "GodRayVolumetricConstantBuffer" ).Update( &cb ).Bind();
     context->OMSetRenderTargets( 0, nullptr, nullptr );
-    ID3D11ShaderResourceView* resources[3] = { depthCopy, csm->GetShaderResourceView(), lowClouds };
-    context->CSSetShaderResources( 0, 3, resources );
+    (void)lowClouds;
+    ID3D11ShaderResourceView* resources[2] = { depthCopy, csm->GetShaderResourceView() };
+    context->CSSetShaderResources( 0, 2, resources );
     ID3D11SamplerState* samplers[2] = { shadowMaps->GetShadowmapSampler(), engine->GetClampSamplerState() };
     context->CSSetSamplers( 0, 2, samplers );
     context->CSSetUnorderedAccessViews( 0, 1, output->GetUnorderedAccessView().GetAddressOf(), nullptr );
     context->Dispatch( (ds4Size.x + 7) / 8, (ds4Size.y + 7) / 8, 1 );
     ID3D11UnorderedAccessView* nullUAV = nullptr;
-    ID3D11ShaderResourceView* nullSRVs[3] = { nullptr, nullptr, nullptr };
+    ID3D11ShaderResourceView* nullSRVs[2] = { nullptr, nullptr };
     ID3D11SamplerState* nullSamplers[2] = { nullptr, nullptr };
     context->CSSetUnorderedAccessViews( 0, 1, &nullUAV, nullptr );
-    context->CSSetShaderResources( 0, 3, nullSRVs );
+    context->CSSetShaderResources( 0, 2, nullSRVs );
     context->CSSetSamplers( 0, 2, nullSamplers );
     context->CSSetShader( nullptr, nullptr, 0 );
     const float currentTime = std::max( Engine::GAPI->GetTimeSeconds(), 0.0f );

@@ -27,12 +27,7 @@ float3 ReconstructVSPositionFromDepthReverseZInfinite( float depth, uint2 pixelC
     return ReconstructVSPositionFromDepthReverseZInfinite( depth, texcoord, invProjXY );
 }
 
-float GR_ComputeCloudTransmission( float cloudAlpha )
-{
-    return lerp( 0.66f, 1.0f, 1.0f - smoothstep( 0.10f, 0.88f, saturate( cloudAlpha ) ) );
-}
-
-float3 GR_ComputeSkyMaskColor( float3 skyColor, float cloudAlpha )
+float3 GR_ComputeSkyMaskColor( float3 skyColor )
 {
     float3 safeSky = max( skyColor, 0.0f );
     float luma = dot( safeSky, float3( 0.2126f, 0.7152f, 0.0722f ) );
@@ -43,7 +38,7 @@ float3 GR_ComputeSkyMaskColor( float3 skyColor, float cloudAlpha )
     float3 warmNeutralSky = float3( luma, luma * 0.93f, luma * 0.76f );
     float3 sunMaskColor = lerp( safeSky, warmNeutralSky, 0.85f ) * brightSunGate;
     sunMaskColor /= ( 1.0f + sunMaskColor * 0.35f );
-    return sunMaskColor * GR_ComputeCloudTransmission( cloudAlpha );
+    return sunMaskColor;
 }
 
 float GR_LoadSkyPreservingDepth(
@@ -67,7 +62,6 @@ float GR_LoadSkyPreservingDepth(
 float3 GR_EvaluateSoftSkyMask(
     Texture2D texColor,
     Texture2D texDepth,
-    Texture2D texClouds,
     SamplerState ssLinear,
     float2 uv,
     float2 subTexelStep )
@@ -96,7 +90,6 @@ float3 GR_EvaluateSoftSkyMask(
     int2 maxDepthPixel = max( int2( depthWidth, depthHeight ) - 1, int2( 0, 0 ) );
 
     float3 skyColorSum = 0.0f;
-    float cloudAlphaSum = 0.0f;
     float skyWeightSum = 0.0f;
 
     [unroll]
@@ -110,7 +103,6 @@ float3 GR_EvaluateSoftSkyMask(
         if ( !(sampleDepth > 0.0000001f) )
         {
             skyColorSum += max( texColor.SampleLevel( ssLinear, sampleUV, 0 ).rgb, 0.0f ) * weights[i];
-            cloudAlphaSum += saturate( texClouds.SampleLevel( ssLinear, sampleUV, 0 ).a ) * weights[i];
             skyWeightSum += weights[i];
         }
     }
@@ -118,7 +110,7 @@ float3 GR_EvaluateSoftSkyMask(
     if ( skyWeightSum <= 0.001f )
         return 0.0f;
 
-    return GR_ComputeSkyMaskColor( skyColorSum / skyWeightSum, cloudAlphaSum / skyWeightSum ) * skyWeightSum;
+    return GR_ComputeSkyMaskColor( skyColorSum / skyWeightSum ) * skyWeightSum;
 }
 
 #endif

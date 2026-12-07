@@ -1609,11 +1609,13 @@ XRESULT D3D11ShadowMap::DrawRainShadowmap() {
     static bool hasLastUpdatePosition = false;
     static XMFLOAT3 lastUpdatePosition = {};
     static zCWorld* lastWorld = nullptr;
+    static uint32_t lastWorldLoadSerial = 0;
     const bool rainEnabled = Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveRain();
     const float rainWeight = Engine::GAPI->GetRainFXWeight();
     const float sceneWetness = Engine::GAPI->GetSceneWetness();
     const float puddleAccumulation = Engine::GAPI->GetPuddleAccumulation();
     const float snowAccumulation = Engine::GAPI->GetSnowAccumulation();
+    const uint32_t currentWorldLoadSerial = Engine::GAPI->GetWorldLoadSerial();
     zCWorld* currentWorld = nullptr;
     if ( oCGame* game = oCGame::GetGame() ) {
         currentWorld = game->_zCSession_world;
@@ -1622,6 +1624,7 @@ XRESULT D3D11ShadowMap::DrawRainShadowmap() {
         || (rainWeight <= activeThreshold && sceneWetness <= activeThreshold && puddleAccumulation <= activeThreshold && snowAccumulation <= activeThreshold && !Engine::GAPI->HasActiveActorWeather()) ) {
         hasLastUpdatePosition = false;
         lastWorld = currentWorld;
+        lastWorldLoadSerial = currentWorldLoadSerial;
         return XR_SUCCESS;
     }
     const XMFLOAT3 currentPosition = Engine::GAPI->GetCameraPosition();
@@ -1631,6 +1634,7 @@ XRESULT D3D11ShadowMap::DrawRainShadowmap() {
     const float movementDistanceSq = XMVectorGetX( XMVector3LengthSq( movement ));
     const bool updateRequired = !hasLastUpdatePosition
         || currentWorld != lastWorld
+        || currentWorldLoadSerial != lastWorldLoadSerial
         || movementDistanceSq >= updateDistanceSq;
     if ( updateRequired ) {
         auto _ = graphicsEngine->RecordGraphicsEvent( GE_NAME( "DrawRainShadowmap" ) );
@@ -1639,6 +1643,7 @@ XRESULT D3D11ShadowMap::DrawRainShadowmap() {
         lastUpdatePosition = currentPosition;
         hasLastUpdatePosition = true;
         lastWorld = currentWorld;
+        lastWorldLoadSerial = currentWorldLoadSerial;
     }
     graphicsEngine->Effects->UpdateActorRainExposure( graphicsEngine );
     return XR_SUCCESS;

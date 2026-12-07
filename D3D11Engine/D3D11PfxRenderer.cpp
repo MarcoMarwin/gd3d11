@@ -722,8 +722,15 @@ XMStoreFloat3( &FogColorMod, color );
 cb.HF_FogColorMod = FogColorMod;
 cb.HF_RainFogColor = settings.RainFogColor;
 compositionPS->GetBuffer( "PFXBuffer" ).Update( &cb ).Bind();
+    } else if ( godraysSRV && waterScenePrepass ) {
+        HeightfogConstantBuffer cb = {};
+        auto& proj = Engine::GAPI->GetProjectionMatrix();
+        cb.HF_ProjParams = float4( 1.0f / proj._11, 1.0f / proj._22, proj._43, proj._33 );
+        XMStoreFloat4x4( &cb.InvView, XMMatrixInverse( nullptr, Engine::GAPI->GetViewMatrixXM() ) );
+        cb.CameraPosition = Engine::GAPI->GetCameraPosition();
+        compositionPS->GetBuffer( "PFXBuffer" ).Update( &cb ).Bind();
     }
-    if ( compositionHeightFog && sky ) {
+    if ( (compositionHeightFog || godraysSRV) && sky ) {
         compositionPS->GetBuffer( "Atmosphere" ).Update( &sky->GetAtmosphereCB() ).Bind();
     }
 

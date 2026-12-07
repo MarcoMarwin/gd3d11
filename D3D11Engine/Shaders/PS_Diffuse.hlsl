@@ -221,7 +221,7 @@ FORWARD_PLUS_PS_OUTPUT PSMain( PS_INPUT Input )
 
 	float specIntensity = MI_SpecularIntensity * fx.r;
 	float specPower = MI_SpecularPower * fx.g;
-	float vertLighting = Input.vDiffuse.y;
+	float vertLighting = Input.vDiffuse.a;
 	float twoSidedBacklitMaterial = MI_Color.a < -1.5f ? 1.0f : 0.0f;
 	float grassBaseProximity = (twoSidedBacklitMaterial > 0.5f && Input.vDiffuse.z < -0.5f)
 		? saturate(-Input.vDiffuse.z - 1.0f)
@@ -278,7 +278,8 @@ FORWARD_PLUS_PS_OUTPUT PSMain( PS_INPUT Input )
 	float fpMaterialMask = npcMaterial > 0.5f ? 0.0f : MI_MaterialPadding2;
 	float fpSnowCover = 0.0f;
 	float fpFootprintShadow = 1.0f;
-	float3 litPixel = FP_ComputeSunLighting(wsPosition, vsPosition, nrm, color.rgb, specIntensity, specPower, shadow, vertLighting, twoSidedBacklitMaterial, vegetationBacklitMask, npcMaterial, fpMaterialMask, fpSnowCover, fpFootprintShadow, npcSnowCover, npcWetness, grassBaseProximity);
+	float3 fpPerturbWS = float3(0.0f, 0.0f, 0.0f);
+	float3 litPixel = FP_ComputeSunLighting(wsPosition, vsPosition, nrm, color.rgb, specIntensity, specPower, shadow, vertLighting, twoSidedBacklitMaterial, vegetationBacklitMask, npcMaterial, fpMaterialMask, fpSnowCover, fpFootprintShadow, npcSnowCover, npcWetness, grassBaseProximity, alphaTestedMaterial, fpPerturbWS);
 	
 	// Atmospheric scattering affects reflected surface lighting, not light
 	// emitted by the lamp itself.
@@ -293,7 +294,7 @@ FORWARD_PLUS_PS_OUTPUT PSMain( PS_INPUT Input )
 	// Point lights, only when close enough
 	if (pixelDistZ < 6000.0f) 
 	{
-		litPixel += FP_ComputePointLighting(wsPosition, vsPosition, nrm, float4(color.rgb, Input.vDiffuse.a), specIntensity, specPower, Input.vPosition.xy, twoSidedBacklitMaterial, npcMaterial, vegetationBacklitMask, fpSnowCover, fpFootprintShadow, npcMaterial > 0.5f ? 0.0f : saturate(MI_WetGroundSSRStrength), npcWetness);
+		litPixel += FP_ComputePointLighting(wsPosition, vsPosition, nrm, float4(color.rgb, Input.vDiffuse.a), specIntensity, specPower, Input.vPosition.xy, twoSidedBacklitMaterial, npcMaterial, vegetationBacklitMask, fpSnowCover, fpFootprintShadow, npcMaterial > 0.5f ? 0.0f : saturate(MI_WetGroundSSRStrength), fpPerturbWS);
 	}
 
 	output.vColor = float4(litPixel, 1);
@@ -336,6 +337,20 @@ void PSMain( PS_INPUT Input )
 	ClipDistanceEffect(abs(Input.vViewPosition.z), DIST_DrawDistance, color.r * 2 - 1, 500.0f);
 
 	DoAlphaTest(color.a);
+	if (ggs_Pad3.x > 0.5f)
+	{
+		// Deterministic 4x4 Bayer cutout in RainShadowmap space lets snow/rain sift through
+		// stacked tree leaf cards while solid trunks, roofs and overhangs remain watertight.
+		static const float kRainLeafBayer4x4[16] = {
+			 0.0f / 16.0f,  8.0f / 16.0f,  2.0f / 16.0f, 10.0f / 16.0f,
+			12.0f / 16.0f,  4.0f / 16.0f, 14.0f / 16.0f,  6.0f / 16.0f,
+			 3.0f / 16.0f, 11.0f / 16.0f,  1.0f / 16.0f,  9.0f / 16.0f,
+			15.0f / 16.0f,  7.0f / 16.0f, 13.0f / 16.0f,  5.0f / 16.0f
+		};
+		uint2 cell = uint2(Input.vPosition.xy) & 3u;
+		if (kRainLeafBayer4x4[cell.y * 4u + cell.x] < 0.625f)
+			discard;
+	}
 }
 
 

@@ -139,19 +139,7 @@ float4 ComputeRefinedLowClouds( float2 texcoord, float depth )
         * smoothstep( 0.04f, 0.42f, AC_LightPos.y );
     float4 clouds = ComputeWorldLowCloudVolumeWithSteps(
         HF_CameraPosition, worldPosition, cameraDistance, horizonSkyBlend,
-        HF_FogHeight, HF_FogColorMod, nightTimeBlend, 12 );
-    float nightFogBrightness = lerp( 1.0f, max( 0.0f, AC_NightFogBrightness ),
-        saturate( AC_EnableNightAtmosphere ) );
-    float3 nightRainVeilColor = float3( 0.12f, 0.18f, 0.27f )
-        * nightFogBrightness / 2.5f;
-    float compositeOvercast = max( saturate( AC_RainFXWeight ), saturate( AC_CloudOvercastWeight - 0.30f ) / 0.70f );
-    float rainVeil = compositeOvercast
-        * lerp( 0.045f, 0.30f, nightTimeBlend );
-    float veilDistance = SmootherStep01( saturate(
-        ( cameraDistance - 3500.0f ) / 52000.0f ) );
-    float veilAmount = rainVeil * lerp( 0.45f, 1.0f, horizonSkyBlend ) * veilDistance;
-    clouds.rgb = lerp( clouds.rgb, nightRainVeilColor, veilAmount );
-    clouds.a *= 1.0f - veilAmount * 0.34f;
+        HF_FogHeight, HF_FogColorMod, nightTimeBlend, 6 );
     float originalCloudAlpha = saturate( clouds.a ) * worldFogCloudVisibility;
     float3 viewDir = normalize( worldPosition - HF_CameraPosition );
     float3 transmittedSunColor = lerp(
@@ -172,20 +160,6 @@ float4 ComputeRefinedLowClouds( float2 texcoord, float depth )
     return float4( clouds.rgb * originalCloudAlpha, originalCloudAlpha );
 }
 
-float ComputeRefinedSkyLowCloudAlpha( float2 texcoord )
-{
-    float3 viewPosition = ReconstructVSPositionFromDepthReverseZInfinite(
-        0.0f, texcoord, HF_ProjParams.xy );
-    float3 worldPosition = mul( float4( viewPosition, 1.0f ), HF_InvView ).xyz;
-    float cameraDistance = length( worldPosition - HF_CameraPosition );
-    float nightTimeBlend = smoothstep( 0.0f, 1.0f, saturate( -AC_LightPos.y * 4.0f ) )
-        * saturate( AC_EnableNightAtmosphere );
-    float4 refinedClouds = ComputeWorldLowCloudVolumeWithSteps(
-        HF_CameraPosition, worldPosition, cameraDistance, 1.0f,
-        HF_FogHeight, HF_FogColorMod, nightTimeBlend, 4 );
-    return refinedClouds.a;
-}
-
 float4 SampleDepthAwareLowClouds(
     float2 texcoord, float4 pixelPosition )
 {
@@ -203,26 +177,20 @@ float4 SampleDepthAwareLowClouds(
     const float skyDepthEpsilon = 0.00001f;
     if ( targetDepth < skyDepthEpsilon )
     {
-        float4 skyClouds = SampleStableSkyLowClouds( texcoord );
-        float3 skyViewPosition = ReconstructVSPositionFromDepthReverseZInfinite(
-            0.0f, texcoord, HF_ProjParams.xy );
-        float3 skyWorldPosition = mul( float4( skyViewPosition, 1.0f ), HF_InvView ).xyz;
-        float3 skyRayDir = normalize( skyWorldPosition - HF_CameraPosition );
-        float horizonWeight = 1.0f - smoothstep( 0.015f, 0.18f, abs( skyRayDir.y ) );
-        float transitionWeight = smoothstep( 0.001f, 0.04f, skyClouds.a )
-            * ( 1.0f - smoothstep( 0.02f, 0.75f, skyClouds.a ) );
-        float refineWeight = horizonWeight * transitionWeight;
-        if ( refineWeight > 0.01f )
-        {
-            float sampledAlpha = saturate( skyClouds.a );
-            float refinedAlpha = saturate( ComputeRefinedSkyLowCloudAlpha( texcoord ) );
-            float colorScale = sampledAlpha > 0.00001f
-                ? lerp( 1.0f, refinedAlpha / sampledAlpha, refineWeight )
-                : 0.0f;
-            skyClouds.rgb *= colorScale;
-            skyClouds.a = lerp( sampledAlpha, refinedAlpha, refineWeight );
-        }
-        return skyClouds;
+        return SampleStableSkyLowClouds( texcoord );
+    }
+    // Skip 2x2 footprint loads and edge refinement for geometry nearer than the cloud start range (150 m).
+    float worldFogCloudVisibility = 1.0f - smoothstep( 0.08f, 0.55f, saturate( HF_FogOverride ) );
+    if ( worldFogCloudVisibility <= 0.001f )
+    {
+        return float4( 0.0f, 0.0f, 0.0f, 0.0f );
+    }
+    float3 nearCheckVS = ReconstructVSPositionFromDepthReverseZInfinite(
+        targetDepth, texcoord, HF_ProjParams.xy );
+    float cloudNearDist = 15000.0f * max( 0.45f, AC_LowCloudDistanceScale );
+    if ( dot( nearCheckVS, nearCheckVS ) <= cloudNearDist * cloudNearDist )
+    {
+        return float4( 0.0f, 0.0f, 0.0f, 0.0f );
     }
     float2 cloudPosition = texcoord * float2( cloudSize ) - 0.5f;
     int2 baseCloudPixel = int2( floor( cloudPosition ) );
@@ -258,7 +226,7 @@ float4 SampleDepthAwareLowClouds(
     {
         return refinedClouds;
     }
-    float4 localClouds = filteredClouds / confidentFootprintWeight;
+    float4 localClouds = filteredClouds / max( totalWeight, 0.0001f );
     float localTrust = smoothstep(
         refinementStartWeight, confidentFootprintWeight, totalWeight );
     return lerp( refinedClouds, localClouds, localTrust );
@@ -272,6 +240,11 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 
     clouds = ResolveLowCloudLayer( clouds, scene.rgb );
     float effectiveCloudAlpha = saturate( clouds.a );
+    [branch]
+    if ( effectiveCloudAlpha <= 0.001f )
+    {
+        return scene;
+    }
 
     // Add subtle warm forward-scattering glow through clouds around the sun using world-space ray alignment
     // (isotropic regardless of aspect ratio/FOV and immune to screen-space projection mismatches), without

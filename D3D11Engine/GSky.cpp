@@ -399,25 +399,38 @@ XRESULT GSky::RenderSky() {
         const float targetOvercast = std::clamp(
             (std::max)( dailyAmbientClouds, (std::max)( preRainRamp, atmosphericRainWeight ) ),
             0.0f, 1.0f );
+        const uint32_t worldLoadSerial = Engine::GAPI->GetWorldLoadSerial();
+        if ( worldLoadSerial != LastCloudWorldLoadSerial ) {
+            LastCloudWorldLoadSerial = worldLoadSerial;
+            PrevCloudMasterTime = -1.0f;
+            CloudOvercastInitialized = false;
+            LastCloudFilterTimeSec = -1.0f;
+        }
         const uint32_t weatherJumpSerial = Engine::GAPI->GetWeatherTimeJumpSerial();
         if ( weatherJumpSerial != LastWeatherTimeJumpSerial ) {
             LastWeatherTimeJumpSerial = weatherJumpSerial;
             CloudOvercastInitialized = false;
         }
+        const float currentTimeSec = Engine::GAPI->GetTimeSeconds();
         if ( !CloudOvercastInitialized ) {
             SmoothedCloudOvercast = targetOvercast;
             CloudOvercastInitialized = true;
+            LastCloudFilterTimeSec = currentTimeSec;
         } else {
-            const float dt = Engine::GAPI->IsGamePaused()
+            const float dt = (Engine::GAPI->IsGamePaused() || LastCloudFilterTimeSec < 0.0f)
                 ? 0.0f
-                : std::clamp( Engine::GAPI->GetDeltaTime(), 0.0f, 0.25f );
-            const float alpha = 1.0f - std::exp( -dt / 2.5f );
-            SmoothedCloudOvercast += (targetOvercast - SmoothedCloudOvercast) * alpha;
+                : std::clamp( currentTimeSec - LastCloudFilterTimeSec, 0.0f, 0.25f );
+            LastCloudFilterTimeSec = currentTimeSec;
+            if ( dt > 0.0f ) {
+                const float alpha = 1.0f - std::exp( -dt / 2.5f );
+                SmoothedCloudOvercast += (targetOvercast - SmoothedCloudOvercast) * alpha;
+            }
         }
         cloudOvercastWeight = std::clamp( SmoothedCloudOvercast, 0.0f, 1.0f );
     } else {
         SmoothedCloudOvercast = 0.0f;
         CloudOvercastInitialized = false;
+        LastCloudFilterTimeSec = -1.0f;
     }
     XMStoreFloat3( &LightDir, XMVector3Normalize( XMLoadFloat3( &LightDir ) ) );
     if ( XMVectorGetX( XMVector3LengthSq( XMLoadFloat3( &MoonDir ) ) ) < 0.001f ) {
@@ -614,7 +627,7 @@ XRESULT GSky::RenderSky() {
     AtmosphereCB.AC_LowCloudHeightScale = rendererSettings.DynamicCloudHeight;
     AtmosphereCB.AC_LowCloudDistanceScale = rendererSettings.DynamicCloudDistance;
     AtmosphereCB.AC_LowCloudSunLight = rendererSettings.DynamicCloudSunLight;
-    AtmosphereCB.AC_LowCloudPad0 = 0.0f;
+    AtmosphereCB.AC_LowCloudPad0 = Engine::GAPI->GetDynamicCloudVisibility();
 
     //Engine::GraphicsEngine->DrawSky();
 

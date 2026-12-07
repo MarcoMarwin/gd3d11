@@ -233,7 +233,7 @@ float3 CalculateSingleActorInfluence(
     float randomOffset = frac(sin(dot(vertexLocalPos.xz, float2(12.9898f, 78.233f))) * 43758.5453f);
     influence *= 0.9f + 0.1f * randomOffset;
 
-    float3 displaceDirLocal = normalize(mul(displaceDirWorld, (float3x3)instWorldMatrix));
+    float3 displaceDirLocal = normalize(mul(displaceDirWorld, transpose((float3x3)instWorldMatrix)));
     return displaceDirLocal * heroAffectStrength * characterInteractionStrength * influence;
 }
 
@@ -289,6 +289,7 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     float validGroundPlane = 0.0f;
     float grassShearProfile = 0.0f;
     float grassGroundHeightCm = -1.0f;
+    float grassAnchorBaseY = (localMinHeight < -2.0f && localMaxHeight > 2.0f) ? 0.0f : localMinHeight;
 
 #if WIND_META_SRV
     [branch] if (windMetadataEnabled > 0.5f)
@@ -299,6 +300,7 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     localHorizontalExtent = meta.horizontalExtent;
     localGroundPlane = meta.groundPlane;
     grassShearProfile = saturate(meta.grassShear);
+    grassAnchorBaseY = (localMinHeight < -2.0f && localMaxHeight > 2.0f) ? 0.0f : localMinHeight;
 
     validGroundPlane = step(
         1.0e-8f, dot(localGroundPlane.xyz, localGroundPlane.xyz));
@@ -324,28 +326,34 @@ VS_OUTPUT VSMain( VS_INPUT Input )
         float pivotVisibleHeight = dot(
             localGroundPlane.xyz, pivotTopWorldPosition) + localGroundPlane.w;
         float rootVisibleHeight = max(pivotVisibleHeight, meshGroundHeight * 0.35f);
-        // Pin a realistic lower root collar strictly to zero and ramp upward nonlinearly so
-        // grass bends from a rooted stem instead of pivoting linearly (or seesawing below ground).
-        float rigidRootCollar = min(10.0f, rootVisibleHeight * 0.16f);
+        // Pin the soil intersection and lower root collar strictly to zero and ramp upward nonlinearly
+        // so grass stems remain locked at the ground line even across minor slope undulation in heavy gales.
+        float rigidRootCollar = min(14.0f, rootVisibleHeight * 0.24f);
         float normalizedRootHeight = saturate(
             (rootHeightAboveGround - rigidRootCollar)
             / max(rootVisibleHeight - rigidRootCollar, 0.001f));
-        terrainRootWeight = pow(normalizedRootHeight, 1.85f);
+        terrainRootWeight = pow(normalizedRootHeight, 2.25f);
     }
-    else if (grassShearProfile > 0.5f)
+    }
+    else
+    {
+        grassShearProfile = saturate(padding1);
+    }
+#else
+    grassShearProfile = saturate(padding1);
+#endif
+    if (grassGroundHeightCm < 0.0f && grassShearProfile > 0.5f)
     {
         float worldUpScale = max(
             length(mul(float4(0.0f, 1.0f, 0.0f, 0.0f), Input.InstanceWorldMatrix).xyz),
             0.1f);
-        grassGroundHeightCm = max(0.0f, Input.vPosition.y - localMinHeight) * worldUpScale;
+        grassGroundHeightCm = max(0.0f, Input.vPosition.y - grassAnchorBaseY) * worldUpScale;
     }
-    }
-#endif
 
     float grassLocalShear = saturate(
-        (Input.vPosition.y - localMinHeight) / max(localMaxHeight - localMinHeight, 0.001f));
-    float grassLocalBase = saturate((grassLocalShear - 0.14f) / 0.86f);
-    float grassLocalCurve = pow(grassLocalBase, 1.85f);
+        (Input.vPosition.y - grassAnchorBaseY) / max(localMaxHeight - grassAnchorBaseY, 0.001f));
+    float grassLocalBase = saturate((grassLocalShear - 0.22f) / 0.78f);
+    float grassLocalCurve = pow(grassLocalBase, 2.25f);
     // Anchor both terrain-plane and fallback-base grass strictly at the soil with a smooth bend curve.
     float grassShearFactor = lerp(grassLocalCurve, terrainRootWeight, validGroundPlane);
 

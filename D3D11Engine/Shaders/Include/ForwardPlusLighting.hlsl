@@ -130,7 +130,7 @@ float3 FP_ComputePointLighting(
     float3 wsPosition, float3 vsPosition, float3 normal,
     float4 diffuseColor, float specIntensity, float specPower,
     float2 screenPos, float twoSidedBacklitMaterial, float npcMaterial,
-    float vegetationBacklitMask, float snowCover = 0.0f, float footprintShadow = 1.0f, float ssrStrength = 0.0f, float npcWetness = 0.0f )
+    float vegetationBacklitMask, float snowCover = 0.0f, float footprintShadow = 1.0f, float ssrStrength = 0.0f, float3 fpPerturbWS = float3( 0.0f, 0.0f, 0.0f ) )
 {
     float2 unjitteredScreenPos = screenPos - SQ_JitterOffset * FP_ViewportSize;
     uint tileX = min( (uint)max( 0.0f, unjitteredScreenPos.x ) / FP_TILE_SIZE, FP_NumTilesX - 1u );
@@ -156,6 +156,11 @@ float3 FP_ComputePointLighting(
         wsPosition, wsNormal, diffuseColor.a, AC_SceneWettness,
         ssrStrength, snowCover, max( twoSidedBacklitMaterial, vegetationBacklitMask ), npcMaterial,
         diffuseColor.rgb, specIntensity, specPower );
+    if ( dot( fpPerturbWS, fpPerturbWS ) > 1e-8f )
+    {
+        wsNormal = normalize( wsNormal + fpPerturbWS );
+        normal = normalize( normal + mul( float4( fpPerturbWS, 0.0f ), SQ_View ).xyz );
+    }
     float specMod = PLS_ComputeSpecMod( diffuseColor.rgb );
 
     while ( wordMask != 0 )
@@ -233,8 +238,8 @@ float3 FP_ComputeSunLighting(
     inout float3 diffuseColor, inout float specIntensity, inout float specPower,
     float shadow, float vertLighting,
     float twoSidedBacklitMaterial, float vegetationBacklitMask, float npcMaterial, float softSurfaceType,
-    out float outSnowCover, out float outFootprintShadow, float npcSnowCover = 0.0f, float npcWetness = 0.0f,
-    float grassBaseProximity = 0.0f )
+    out float outSnowCover, out float outFootprintShadow, float npcSnowCover, float npcWetness,
+    float grassBaseProximity, float alphaTestedMaterial, out float3 outFootprintPerturbWS )
 {
     float3 wsNormal = normalize( mul( float4( normal, 0.0f ), SQ_InvView ).xyz );
     float3 preSnowDiffuse = diffuseColor;
@@ -254,6 +259,7 @@ float3 FP_ComputeSunLighting(
         snowCover, softSurfaceType, npcMaterial, footprintShadow, fpPerturbWS, wsViewDir );
     outSnowCover = snowCover;
     outFootprintShadow = footprintShadow;
+    outFootprintPerturbWS = fpPerturbWS;
     specIntensity = lerp( specIntensity, 0.22f, snowCover );
     specPower = lerp( specPower, 28.0f, snowCover );
     float fpSlopeStrength = saturate( length( fpPerturbWS ) * 0.75f );
@@ -263,7 +269,8 @@ float3 FP_ComputeSunLighting(
         PLS_ApplyNpcWetness( npcWetness, snowCover, diffuseColor, specIntensity, specPower, wsNormal );
     }
 
-    float3 snowNormalVS = PLS_GetSnowLightingNormalVS( wsPosition, normal, SQ_View, snowCover );
+    float grassSnowCollarMask = PLS_GetGrassSnowCollarMask( snowCover, twoSidedBacklitMaterial, grassBaseProximity );
+    float3 snowNormalVS = PLS_GetGrassSnowLightingNormalVS( wsPosition, normal, SQ_View, snowCover, grassSnowCollarMask );
     if ( dot( fpPerturbWS, fpPerturbWS ) > 1e-8f )
     {
         snowNormalVS = normalize( snowNormalVS + mul( float4( fpPerturbWS, 0.0f ), SQ_View ).xyz );
@@ -279,15 +286,17 @@ float3 FP_ComputeSunLighting(
         ? saturate( AC_MoonVisibility )
         : saturate( AC_SunVisibility );
     float3 mainLightDir = normalize( SQ_LightDirectionVS );
+    float backlitFoliageWeight = twoSidedBacklitMaterial * (1.0f - grassSnowCollarMask * 0.92f);
     float frontDirect = PLS_ComputeSnowDirectNdl( mainLightDir, snowNormalVS, saturate( dot( mainLightDir, snowNormalVS ) ), snowCover * (1.0f - fpSlopeStrength * 0.85f) );
-    float thinDirect = PLS_ComputeThinBacklitNdl( mainLightDir, snowNormalVS, twoSidedBacklitMaterial * AC_EnableSSS );
-    float backTransmissionDirect = max( thinDirect - frontDirect, 0.0f ) * saturate( twoSidedBacklitMaterial * AC_EnableSSS );
+    float thinDirect = PLS_ComputeThinBacklitNdl( mainLightDir, snowNormalVS, backlitFoliageWeight * AC_EnableSSS );
+    float backTransmissionDirect = max( thinDirect - frontDirect, 0.0f ) * saturate( backlitFoliageWeight * AC_EnableSSS );
     float sun = saturate( (frontDirect + backTransmissionDirect) * shadow ) * mainLightVisibility * lerp( 1.0f, footprintShadow, 0.30f );
 
     spec = pow( spec, specPower ) * specIntensity * lerp( 1.0f, footprintShadow, 0.45f );
 
-    float shadowAO = lerp( 1.0f, vertLighting, lerp( SQ_ShadowAOStrength, SQ_ShadowAOStrength * 0.72f, snowCover ) ) * lerp( 1.0f, footprintShadow, 0.22f );
-    float worldAO = lerp( 1.0f, vertLighting, lerp( SQ_WorldAOStrength, SQ_WorldAOStrength * 0.72f, snowCover ) ) * lerp( 1.0f, footprintShadow, 0.22f );
+    float snowVertAO = lerp( vertLighting, max( vertLighting, 0.72f ), grassSnowCollarMask * 0.78f );
+    float shadowAO = lerp( 1.0f, snowVertAO, lerp( SQ_ShadowAOStrength, SQ_ShadowAOStrength * 0.72f, snowCover ) ) * lerp( 1.0f, footprintShadow, 0.22f );
+    float worldAO = lerp( 1.0f, snowVertAO, lerp( SQ_WorldAOStrength, SQ_WorldAOStrength * 0.72f, snowCover ) ) * lerp( 1.0f, footprintShadow, 0.22f );
 
     float3 litPixel;
     if ( moonLightActive )
@@ -297,7 +306,11 @@ float3 FP_ComputeSunLighting(
 
         // Match deferred rendering: preserve a small indirect night floor
         // independently of direct-light shadow visibility.
-        const float3 nightAmbientColor = float3( 0.34f, 0.40f, 0.52f );
+        const float3 coldNightAmbient = float3( 0.34f, 0.40f, 0.52f );
+        const float3 warmTwilightAmbient = float3( 0.52f, 0.40f, 0.32f );
+        const float twilightGlow = smoothstep( -0.18f, -0.02f, AC_LightPos.y )
+            * (1.0f - max( saturate( AC_RainFXWeight ), GetRainCloudTransitionWeight() ));
+        const float3 nightAmbientColor = lerp( coldNightAmbient, warmTwilightAmbient, twilightGlow );
         litPixel += diffuseColor * nightAmbientColor * 0.035f * worldAO;
 
         const float moonLightStrength = 0.14f;
@@ -308,18 +321,23 @@ float3 FP_ComputeSunLighting(
     }
     else
     {
-        float3 specBare = spec * lightColor.rgb * sun;
+        float noonClear = (1.0f - saturate( AC_RainFXWeight * 1.5f )) * saturate( AC_SunVisibility );
+        float noonElev = smoothstep( 0.55f, 0.92f, AC_LightPos.y ) * noonClear;
+        float noonDirectGain = 1.0f + noonElev * 0.16f;
+        float noonSpecGain = 1.0f + noonElev * 0.12f;
+
+        float3 specBare = spec * lightColor.rgb * sun * noonSpecGain;
         float3 specColored = saturate(
             lerp( specBare, specBare * diffuseColor, specMod ) );
         litPixel = lerp(
             diffuseColor * SQ_ShadowStrength * sunStrength * shadowAO,
-            diffuseColor * lightColor.rgb * lightColor.a * worldAO,
+            diffuseColor * lightColor.rgb * lightColor.a * noonDirectGain * worldAO,
             sun ) + specColored;
     }
 
     float sssSunWeight = saturate( (AC_LightPos.y + 0.08f) * 3.0f ) * AC_SunVisibility * GetRainSkyVisibility();
     float sssMoonWeight = AC_MoonVisibility * 0.12f;
-    float sssLightWeight = max( sssSunWeight, sssMoonWeight );
+    float sssLightWeight = max( sssSunWeight, sssMoonWeight ) * (1.0f - grassSnowCollarMask * 0.88f);
     float materialBacklitMask = max( vegetationBacklitMask, twoSidedBacklitMaterial );
     if ( AC_EnableSSS > 0.5f && sssLightWeight > 0.001f && materialBacklitMask > 0.001f ) {
         float sssShadow = lerp( 0.28f, 1.0f, saturate( shadow ) );
@@ -339,13 +357,14 @@ float3 FP_ComputeSunLighting(
     float fresnel = pow( 1.0f - saturate( dot( normal, V ) ), 10.0f );
     litPixel += lerp( fresnel * litPixel * 0.5f, 0.0f, baselineSun );
 
+    float vegetationReceiverMask = max( vegetationBacklitMask, alphaTestedMaterial * twoSidedBacklitMaterial );
     litPixel = PLS_ApplySunlitFoliageSheen(
         litPixel, diffuseColor, normal, V, wsNormal, lightColor.rgb,
-        shadow, vegetationBacklitMask, vertLighting,
+        shadow, vegetationBacklitMask * (1.0f - grassSnowCollarMask * 0.90f), vertLighting,
         AC_LightPos.y, AC_SunVisibility, GetRainSkyVisibility(),
         AC_SSSIntensity, moonLightActive );
     litPixel = PLS_ApplyRainVegetationWetness(
-        litPixel, normal, V, wsNormal, materialBacklitMask,
+        litPixel, normal, V, wsNormal, vegetationReceiverMask,
         AC_SceneWettness, AC_LightPos.y, saturate( vertLighting * 1.4f ) );
     litPixel = PLS_ApplyNpcRainSheen(
         litPixel, preSnowDiffuse, normal, V, wsNormal, wsViewDir, wsPosition,

@@ -259,6 +259,15 @@ XRESULT D3D11Effect::RenderPrecipitationLayers( D3D11GraphicsEngineBase* e, UINT
     return XR_SUCCESS;
 }
 
+namespace {
+    enum class ERainBufferMode : uint8_t {
+        None = 0,
+        StreamOut,
+        Compute
+    };
+    ERainBufferMode g_LastRainBufferMode = ERainBufferMode::None;
+}
+
 /** Draws GPU-based rain. */
 XRESULT D3D11Effect::DrawRain( bool outputResolution, bool useRainExclusionMask ) {
     D3D11GraphicsEngineBase* e = reinterpret_cast<D3D11GraphicsEngineBase*>(Engine::GraphicsEngine);
@@ -287,14 +296,16 @@ XRESULT D3D11Effect::DrawRain( bool outputResolution, bool useRainExclusionMask 
     static UINT lastNumParticles = numParticles;
     static bool firstFrame = true;
 
-    // Create resources if not already done
-    if ( !RainBufferDrawFrom || lastHeight != state.RendererSettings.RainHeightRange
-        || lastRadius != state.RendererSettings.RainRadiusRange ||
-        lastNumParticles != numParticles ) {
-        delete RainBufferStatic;
-        delete RainBufferDrawFrom;
-        delete RainBufferStreamTo;
-        delete RainBufferInitial;
+    // Create resources if not already done or when switching from compute rain buffers
+    if ( !RainBufferDrawFrom || !RainBufferInitial || !RainBufferStreamTo
+        || g_LastRainBufferMode != ERainBufferMode::StreamOut
+        || lastHeight != state.RendererSettings.RainHeightRange
+        || lastRadius != state.RendererSettings.RainRadiusRange
+        || lastNumParticles != numParticles ) {
+        delete RainBufferStatic; RainBufferStatic = nullptr;
+        delete RainBufferDrawFrom; RainBufferDrawFrom = nullptr;
+        delete RainBufferStreamTo; RainBufferStreamTo = nullptr;
+        delete RainBufferInitial; RainBufferInitial = nullptr;
 
         e->CreateVertexBuffer( &RainBufferStatic );
         e->CreateVertexBuffer( &RainBufferDrawFrom );
@@ -317,6 +328,7 @@ XRESULT D3D11Effect::DrawRain( bool outputResolution, bool useRainExclusionMask 
         RainBufferStreamTo->Init( &dynamicParticles[0], dynamicParticles.size() * sizeof( RainParticleDynamic ), (D3D11VertexBuffer::EBindFlags)(D3D11VertexBuffer::B_VERTEXBUFFER | D3D11VertexBuffer::B_STREAM_OUT), D3D11VertexBuffer::U_DEFAULT, D3D11VertexBuffer::CA_NONE, "D3D11Effect::DrawRain::RainBufferStreamTo" );
 
         firstFrame = true;
+        g_LastRainBufferMode = ERainBufferMode::StreamOut;
 
         LoadRainResources();
     }
@@ -400,11 +412,15 @@ XRESULT D3D11Effect::DrawRain_CS( bool outputResolution, bool useRainExclusionMa
     static float lastHeight = state.RendererSettings.RainHeightRange;
     static UINT lastNumParticles = numParticles;
 
-    if ( !RainBufferDrawFrom || lastHeight != state.RendererSettings.RainHeightRange
-        || lastRadius != state.RendererSettings.RainRadiusRange ||
-        (lastNumParticles + 127) / 128 != (numParticles + 127) / 128 ) {
-        delete RainBufferStatic;
-        delete RainBufferDrawFrom;
+    if ( !RainBufferDrawFrom || !RainBufferStatic
+        || g_LastRainBufferMode != ERainBufferMode::Compute
+        || lastHeight != state.RendererSettings.RainHeightRange
+        || lastRadius != state.RendererSettings.RainRadiusRange
+        || (lastNumParticles + 127) / 128 != (numParticles + 127) / 128 ) {
+        delete RainBufferStatic; RainBufferStatic = nullptr;
+        delete RainBufferDrawFrom; RainBufferDrawFrom = nullptr;
+        delete RainBufferStreamTo; RainBufferStreamTo = nullptr;
+        delete RainBufferInitial; RainBufferInitial = nullptr;
 
         e->CreateVertexBuffer( &RainBufferStatic );
         e->CreateVertexBuffer( &RainBufferDrawFrom );
@@ -418,6 +434,7 @@ XRESULT D3D11Effect::DrawRain_CS( bool outputResolution, bool useRainExclusionMa
         RainBufferStatic->Init( &staticParticles[0], staticParticles.size() * sizeof( RainParticleStatic ), D3D11VertexBuffer::B_SHADER_RESOURCE, D3D11VertexBuffer::U_DEFAULT, D3D11VertexBuffer::CA_NONE, "D3D11Effect::DrawRain_CS::RainBufferStatic", sizeof( RainParticleStatic ) );
         RainBufferDrawFrom->Init( &dynamicParticles[0], dynamicParticles.size() * sizeof( RainParticleDynamic ), (D3D11VertexBuffer::EBindFlags)(D3D11VertexBuffer::B_VERTEXBUFFER | D3D11VertexBuffer::B_UNORDERED_ACCESS), D3D11VertexBuffer::U_DEFAULT, D3D11VertexBuffer::CA_NONE, "D3D11Effect::DrawRain_CS::RainBufferDrawFrom", sizeof( float ) );
 
+        g_LastRainBufferMode = ERainBufferMode::Compute;
         LoadRainResources();
     }
 

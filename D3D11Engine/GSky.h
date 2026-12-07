@@ -133,4 +133,6 @@ protected:
     float SmoothedCloudOvercast = 0.0f;
     bool CloudOvercastInitialized = false;
     uint32_t LastWeatherTimeJumpSerial = 0;
+    uint32_t LastCloudWorldLoadSerial = 0;
+    float LastCloudFilterTimeSec = -1.0f;
 };
