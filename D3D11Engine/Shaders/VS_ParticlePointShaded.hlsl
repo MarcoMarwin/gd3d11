@@ -111,9 +111,9 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     if (isSnowPass)
     {
         float sizeRand = frac(sin(float(Input.instanceID) * 12.9898f + staticInfo.randomBrightness * 78.233f) * 43758.5453f);
-        flakeScale = lerp(0.72f, 1.18f, sizeRand);
+        flakeScale = lerp(0.78f, 1.24f, sizeRand);
         float camDist = length(Input.vPosition - CameraPosition);
-        nearCameraFade = smoothstep(55.0f, 155.0f, camDist);
+        nearCameraFade = smoothstep(25.0f, 95.0f, camDist);
     }
 
     if (isLanded)
@@ -165,7 +165,10 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     Output.vWorldPosition = position;
     
     float rand = (staticInfo.drawMode >> 16 & 0xFFFF);
-    if (rand > pow(saturate(PGS_RainFxWeight), 1.65f) * 0.82f * 0xFFFF)
+    float densityFraction = isSnowPass
+        ? pow(saturate(PGS_RainFxWeight), 1.12f) * 0.98f
+        : pow(saturate(PGS_RainFxWeight), 1.65f) * 0.82f;
+    if (rand > densityFraction * 0xFFFF)
         Output.vPosition = float4(0.0f, 0.0f, 0.0f, -1.0f);
     
     return Output;

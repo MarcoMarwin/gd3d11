@@ -209,7 +209,7 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
     specIntensity = lerp(specIntensity, max(specIntensity, 0.34f), saturate(length(fpPerturbWS) * 0.35f));
     if (npcMaterial > 0.5f)
     {
-        PLS_ApplyNpcWetness(npcWet, snowCover, diffuse.rgb, specIntensity, specPower);
+        PLS_ApplyNpcWetness(npcWet, snowCover, diffuse.rgb, specIntensity, specPower, wsNormal);
     }
 
     // Compute specular lighting
@@ -322,6 +322,9 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
 	litPixel = PLS_ApplyRainVegetationWetness(
 		litPixel, normal, V, wsNormal, vegetationReceiverMask,
 		AC_SceneWettness, AC_LightPos.y, saturate(vertLighting * 1.4f));
+	litPixel = PLS_ApplyNpcRainSheen(
+		litPixel, preSnowDiffuse, normal, V, wsNormal, wsViewDir, wsPosition,
+		npcMaterial, npcWet, snowCover, lightColor.rgb, AC_LightPos.y, vertLighting);
 	litPixel = PLS_ApplySnowSparkle(
 		litPixel, wsPosition, length(vsPosition), V, normal, snowCover,
 		sun, moonLightActive ? float3(0.42f, 0.56f, 1.0f) : lightColor.rgb);

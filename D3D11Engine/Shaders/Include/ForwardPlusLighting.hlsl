@@ -260,7 +260,7 @@ float3 FP_ComputeSunLighting(
     specIntensity = lerp( specIntensity, max( specIntensity, 0.34f ), saturate( length( fpPerturbWS ) * 0.35f ) );
     if ( npcMaterial > 0.5f )
     {
-        PLS_ApplyNpcWetness( npcWetness, snowCover, diffuseColor, specIntensity, specPower );
+        PLS_ApplyNpcWetness( npcWetness, snowCover, diffuseColor, specIntensity, specPower, wsNormal );
     }
 
     float3 snowNormalVS = PLS_GetSnowLightingNormalVS( wsPosition, normal, SQ_View, snowCover );
@@ -347,6 +347,9 @@ float3 FP_ComputeSunLighting(
     litPixel = PLS_ApplyRainVegetationWetness(
         litPixel, normal, V, wsNormal, materialBacklitMask,
         AC_SceneWettness, AC_LightPos.y, saturate( vertLighting * 1.4f ) );
+    litPixel = PLS_ApplyNpcRainSheen(
+        litPixel, preSnowDiffuse, normal, V, wsNormal, wsViewDir, wsPosition,
+        npcMaterial, npcWetness, snowCover, lightColor.rgb, AC_LightPos.y, vertLighting );
     litPixel = PLS_ApplySnowSparkle(
         litPixel, wsPosition, length( vsPosition ), V, normal, snowCover,
         sun, moonLightActive ? float3( 0.42f, 0.56f, 1.0f ) : lightColor.rgb );

@@ -1,3 +1,14 @@
+## Build 323
+- **Sauberer Schneedecken-Übergang, gekoppelter NPC-Schneeaufbau & realistische Schmelzzeiten (`GothicAPI.cpp`, `Shaders/Include/PointLightShadows.h`):**
+  - Schneedeckenaufbau verlangsamt (`SNOW_BUILD_DAYS = 1.15f / 24.0f`, Einstiegsgewicht `0.12f` statt `0.35f`) und NPC-Schneeaufbau direkt über `ACTOR_SNOW_BUILD_SECONDS = SNOW_BUILD_DAYS * 6000.0f * 0.75f` daran gekoppelt.
+  - `PLS_SampleRainSkyExposureCore` & `PLS_ApplyWinterSnowCoverWithExposure`: hochfrequentes Domain-Warping, gedrehtes Sampling und `creviceEdgeBias` entfernt sowie Hang-/Kragenschwellen bereinigt, sodass Schneeübergänge unter Dächern und Bäumen weich ohne Damaskus-/Konturartefakte auslaufen.
+  - NPC-Schneeschmelzdauern über `getActorMeltSeconds` für normales Update und `snapToTimeJump` vereinheitlicht und deutlich verlangsamt (`16 s` bei Regen, `40 s` drinnen/überdacht, `60 s` draußen).
+- **Winter-Schneeflocken & Regen-Sichtbarkeit (`D3D11Effect.cpp`, `Shaders/VS_ParticlePointShaded.hlsl`, `Shaders/PS_Rain.hlsl`):**
+  - Schneeflockendichte (`pow(..., 1.12f) * 0.98f`) und Flockengröße (`snowScale = (1.75f, 1.75f)`, `flakeScale` `0.78–1.24`, Nahkamera-Fade `25–95 cm`) angehoben; Regen-Deckkraft in `PS_Rain.hlsl` leicht erhöht (`0.95f`).
+- **Realistische NPC-Regennässe im Deferred- & Forward+-Pfad (`Shaders/Include/PointLightShadows.h`, `Shaders/PS_DS_AtmosphericScattering.hlsl`, `Shaders/Include/ForwardPlusLighting.hlsl`):**
+  - `PLS_ApplyNpcWetness` nutzt `wsNormal` für oberseitenbetonte Porositäts-Abdunkelung (`0.90–0.76`), dezente Stoffsättigung, Hautschutz (`skinChroma`) und topgewichtetes Spekular (`specIntensity` `0.32–0.56`, `specPower` `58–96`).
+  - Neues `PLS_ApplyNpcRainSheen` erzeugt unter bedecktem Himmel feuchte Streifwinkel-Himmelsreflexionen (`reflect(-wsViewDir, wsNormal).y`, Fresnel, Falten-Breakup, AO-/Nacht-/Hautdämpfung) ohne Plastik-Look.
+
 ## Build 322
 - **Schnee-Qualität, Gras-Schneekragen, Wetterübergänge & Tooltips (`D3D11Effect.cpp`, `GothicAPI.h/.cpp`, `GSky.cpp`, `D3D11PFX_GodRays.cpp`, `ImGuiShim.cpp`, `Shaders/AtmosphericScattering.h`, `Shaders/Include/PointLightShadows.h`, `Shaders/Include/ForwardPlusLighting.hlsl`, `Shaders/PS_DS_AtmosphericScattering.hlsl`, `Shaders/PS_Diffuse.hlsl`, `Shaders/VS_ParticlePointShaded.hlsl`, `Shaders/VS_ExInstancedObj.hlsl`, `Shaders/PS_PFX_WetGroundSSR.hlsl`):**
   - Weltkoordinaten-Domain-Warping und gedrehtes `RainShadowmap`-Sampling für organische Schneedecken- und Pfützenränder ohne 8-cm-Rasterkanten, feinere `4–12 cm`-Schneekörnung sowie Schnee-Übergangskragen am Fuß von SSS-Gras/Korn (`grassBaseProximity`).

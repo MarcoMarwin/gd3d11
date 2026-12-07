@@ -230,7 +230,7 @@ void rainResponse(PS_INPUT input, float3 lightVector, float lightIntensity, floa
         float hOpacity2 = lerp(col3, col4, s);
 
         opacity = saturate(lerp(hOpacity1, hOpacity2, t));
-        opacity = saturate(pow(opacity, 0.68f) * saturate(0.60f + 0.38f * lightIntensity) * 0.88f * fallOff);
+        opacity = saturate(pow(opacity, 0.65f) * saturate(0.66f + 0.36f * lightIntensity) * 0.95f * fallOff);
 #else
 		const float v2MaxFactor = 0.032f;
 		
