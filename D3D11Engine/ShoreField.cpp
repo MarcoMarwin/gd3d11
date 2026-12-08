@@ -271,6 +271,7 @@ std::unique_ptr<ShoreField> ShoreField::Bake( const std::map<int, std::map<int, 
     g.Height = std::clamp( static_cast<int>( std::ceil( ( maxZ - g.MinZ ) / g.Cell ) ), 1, kMaxResolution );
 
     std::vector<uint16_t> texels;
+    std::vector<float> surfaceHeights;
     size_t landCount = 0;
     size_t waterCount = 0;
     size_t filteredObstacleCount = 0;
@@ -285,6 +286,12 @@ std::unique_ptr<ShoreField> ShoreField::Bake( const std::map<int, std::map<int, 
             if ( kind != ETriangleKind::Water ) return;
             RasterizeTopDown( g, a, b, c, [&]( size_t i, float y ) { water[i] = std::max( water[i], y ); } );
         } );
+        surfaceHeights.resize( g.Count(), -1.0e9f );
+        for ( size_t i = 0; i < g.Count(); ++i ) {
+            if ( water[i] != kNone ) {
+                surfaceHeights[i] = water[i];
+            }
+        }
         ForEachTriangle( sections, [&]( ETriangleKind kind, const XMFLOAT3& a, const XMFLOAT3& b, const XMFLOAT3& c ) {
             if ( kind != ETriangleKind::Ground ) return;
             RasterizeTopDown( g, a, b, c, [&]( size_t i, float y ) {
@@ -460,6 +467,11 @@ std::unique_ptr<ShoreField> ShoreField::Bake( const std::map<int, std::map<int, 
     if ( field->Texture->Init( INT2( g.Width, g.Height ), D3D11Texture::TF_R16G16B16A16_FLOAT, 1, texels.data(), "ShoreField" ) != XR_SUCCESS ) {
         LogWarn() << "Shore field: texture creation failed (" << g.Width << "x" << g.Height << ")";
         return nullptr;
+    }
+    field->SurfaceHeightTexture = std::make_unique<D3D11Texture>();
+    if ( field->SurfaceHeightTexture->Init( INT2( g.Width, g.Height ), D3D11Texture::TF_R32_FLOAT, 1, surfaceHeights.data(), "WaterSurfaceHeight" ) != XR_SUCCESS ) {
+        LogWarn() << "Shore field: surface height texture creation failed (" << g.Width << "x" << g.Height << ")";
+        field->SurfaceHeightTexture.reset();
     }
     field->Mapping = XMFLOAT4( g.MinX, g.MinZ, 1.0f / ( g.Width * g.Cell ), 1.0f / ( g.Height * g.Cell ) );
 

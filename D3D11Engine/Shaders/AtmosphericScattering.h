@@ -76,6 +76,7 @@ cbuffer Atmosphere : register( b1 )
 #define AC_SnowWeight AC_Pad6
 #define AC_FootprintTrackOriginAndSize AC_Pad7
 #define AC_FootprintTrackEnabled AC_Pad8
+#define AC_WaterSurfaceMapping float4(AC_Pad9.x, AC_Pad9.y, AC_Pad9.z, AC_Pad10)
 #define AC_LiquidRainWeight AC_Pad12
 #define AC_SnowAccumulation AC_Pad13
 #define AC_LowCloudVisibility AC_LowCloudPad0

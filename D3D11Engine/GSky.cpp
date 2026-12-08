@@ -4,6 +4,7 @@
 #include "D3D11Texture.h"
 #include "Engine.h"
 #include "GMesh.h"
+#include "ShoreField.h"
 #include "oCGame.h"
 #include "zCMaterial.h"
 #include "zCTimer.h"
@@ -611,6 +612,11 @@ XRESULT GSky::RenderSky() {
     AtmosphereCB.AC_Pad8 = footprintEnabled;
     AtmosphereCB.AC_Pad9 = XMFLOAT3( 0.0f, 0.0f, 0.0f );
     AtmosphereCB.AC_Pad10 = 0.0f;
+    if ( ShoreField* shoreField = Engine::GAPI->GetShoreField(); shoreField && shoreField->GetSurfaceHeightTexture() ) {
+        const XMFLOAT4& m = shoreField->GetMapping();
+        AtmosphereCB.AC_Pad9 = XMFLOAT3( m.x, m.y, m.z );
+        AtmosphereCB.AC_Pad10 = m.w;
+    }
     // The sky is written directly into the active scene target. Enable the
     // format-aware dither only when that target is the compressed R11 path;
     // full-precision rendering stays bit-identical to the non-compressed path.

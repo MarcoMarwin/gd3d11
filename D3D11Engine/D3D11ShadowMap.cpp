@@ -11,6 +11,7 @@
 #include "D3D11PipelineStateCache.h"
 #include "D3D11ShaderManager.h"
 #include "D3D11GraphicsEngine.h"
+#include "ShoreField.h"
 #include "ThreadPool.h"
 #include "zCCamera.h"
 #include "zCVob.h"
@@ -2159,6 +2160,10 @@ XRESULT D3D11ShadowMap::DrawWorldLights()
     graphicsEngine->GetBlueNoiseTexture()->BindToPixelShader( TX_BlueNoise512 );
     ID3D11ShaderResourceView* footprintSRV = graphicsEngine->GetFootprintTrackSRV();
     m_context->PSSetShaderResources( 18, 1, &footprintSRV );
+    ShoreField* shoreField = Engine::GAPI->GetShoreField();
+    ID3D11ShaderResourceView* waterSurfaceSRV = (shoreField && shoreField->GetSurfaceHeightTexture())
+        ? shoreField->GetSurfaceHeightTexture()->GetShaderResourceView().Get() : nullptr;
+    m_context->PSSetShaderResources( 19, 1, &waterSurfaceSRV );
 
     // CSM: Nur 1x rendern!
     graphicsEngine->GetPfxRenderer()->DrawFullScreenQuad();
@@ -2166,8 +2171,8 @@ XRESULT D3D11ShadowMap::DrawWorldLights()
     // Reset state
     static ID3D11ShaderResourceView* nullSrv[] = { nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr };
     m_context->PSSetShaderResources( 3, std::size( nullSrv ), nullSrv );
-    ID3D11ShaderResourceView* nullFootprintSRV = nullptr;
-    m_context->PSSetShaderResources( 18, 1, &nullFootprintSRV );
+    ID3D11ShaderResourceView* nullPostSRVs[2] = { nullptr, nullptr };
+    m_context->PSSetShaderResources( 18, 2, nullPostSRVs );
 
     return XR_SUCCESS;
 }

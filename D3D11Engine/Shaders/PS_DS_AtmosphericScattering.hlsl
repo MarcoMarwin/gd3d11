@@ -88,6 +88,7 @@ Texture2D TX_RainShadowmap : register(t4);
 Texture2D TX_SI_SP : register(t7);
 Texture2D TX_ShadowBlueNoise : register(t8);
 Texture2D TX_FootprintTrackMap : register(t18);
+Texture2D TX_WaterSurfaceHeight : register(t19);
 
 #include "ShadowSampling.h"
 #include "include/PointLightShadows.h"
@@ -190,10 +191,12 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
         PLS_DecodeNpcWeather(gb3.z, npcSnow, npcWet);
     }
     float3 preSnowDiffuse = diffuse.rgb;
+    float effectiveSnowAccumulation = (npcMaterial <= 0.5f && PLS_IsBelowWorldWaterSurface( TX_WaterSurfaceHeight, AC_WaterSurfaceMapping, wsPosition ))
+        ? 0.0f : AC_SnowAccumulation;
     float snowCover = 0.0f;
     diffuse.rgb = PLS_ApplyWinterSnowCover(
         TX_RainShadowmap, SS_Comp, SQ_RainViewProj,
-        wsPosition, wsNormal, preSnowDiffuse, AC_SnowAccumulation,
+        wsPosition, wsNormal, preSnowDiffuse, effectiveSnowAccumulation,
         vertLighting, vegetationMask, twoSidedBacklitMaterial, npcMaterial, snowCover, npcSnow, grassBaseProximity );
     float footprintShadow = 1.0f;
     float3 fpPerturbWS = float3(0.0f, 0.0f, 0.0f);

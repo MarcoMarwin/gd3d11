@@ -72,6 +72,7 @@ Texture2DArray TX_ShadowmapArray : register( t3 );
 Texture2D TX_ShadowBlueNoise : register( t6 );
 Texture2D TX_RainShadowmap : register( t7 );
 Texture2D TX_FootprintTrackMap : register( t18 );
+Texture2D TX_WaterSurfaceHeight : register( t19 );
 
 // Comparison sampler for shadow maps
 SamplerComparisonState SS_Comp : register( s2 );
@@ -243,10 +244,12 @@ float3 FP_ComputeSunLighting(
 {
     float3 wsNormal = normalize( mul( float4( normal, 0.0f ), SQ_InvView ).xyz );
     float3 preSnowDiffuse = diffuseColor;
+    float effectiveSnowAccumulation = (npcMaterial <= 0.5f && PLS_IsBelowWorldWaterSurface( TX_WaterSurfaceHeight, AC_WaterSurfaceMapping, wsPosition ))
+        ? 0.0f : AC_SnowAccumulation;
     float snowCover = 0.0f;
     diffuseColor = PLS_ApplyWinterSnowCover(
         TX_RainShadowmap, SS_Comp, SQ_RainViewProj,
-        wsPosition, wsNormal, preSnowDiffuse, AC_SnowAccumulation,
+        wsPosition, wsNormal, preSnowDiffuse, effectiveSnowAccumulation,
         vertLighting, vegetationBacklitMask, twoSidedBacklitMaterial, npcMaterial, snowCover, npcSnowCover, grassBaseProximity );
     float footprintShadow = 1.0f;
     float3 fpPerturbWS = float3( 0, 0, 0 );

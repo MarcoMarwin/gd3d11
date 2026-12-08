@@ -17,11 +17,13 @@ public:
     static std::unique_ptr<ShoreField> Bake( const std::map<int, std::map<int, WorldMeshSectionInfo>>& sections );
 
     D3D11Texture* GetTexture() const { return Texture.get(); }
+    D3D11Texture* GetSurfaceHeightTexture() const { return SurfaceHeightTexture.get(); }
 
     /** xy = world xz of the field's corner, zw = 1 / its extent: uv = ( xz - xy ) * zw. */
     const DirectX::XMFLOAT4& GetMapping() const { return Mapping; }
 
 private:
     std::unique_ptr<D3D11Texture> Texture;
+    std::unique_ptr<D3D11Texture> SurfaceHeightTexture;
     DirectX::XMFLOAT4 Mapping = {};
 };

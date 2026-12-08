@@ -89,6 +89,22 @@ float SampleWaterObjectMask(float2 uv)
     return TX_MaterialClass.Load(int3(pixel, 0)).w < 0.0f ? 1.0f : 0.0f;
 }
 
+float SampleWaterNpcMask(float2 uv)
+{
+    uint matW = 1, matH = 1;
+    TX_MaterialClass.GetDimensions(matW, matH);
+    int2 texSize = max(int2((int)matW, (int)matH), int2(1, 1));
+    int2 pixel = clamp(int2(saturate(uv) * float2(texSize)), int2(0, 0), texSize - int2(1, 1));
+    float matX = TX_MaterialClass.Load(int3(pixel, 0)).x;
+    return (matX < -0.5f && matX >= -2.0f) ? 1.0f : 0.0f;
+}
+
+float SampleWaterSkyOpen(float2 uv)
+{
+    float hasGeom = step(0.000001f, LoadWaterSceneDepth(uv));
+    return 1.0f - hasGeom * (1.0f - SampleWaterNpcMask(uv));
+}
+
 float2 KeepWaterRefractionOffObjects(float2 candidateUV, float2 centerUV,
     float centerObjectMask, float centerSceneViewZ, float surfaceViewZ)
 {
@@ -509,11 +525,9 @@ float2 CalculateWaterRainNormalDistortion(
 float2 CalculateWaterActorDisplacement(
     float2 worldXZ,
     float horizontalWaterMask,
-    out float wakeMask,
-    out float wakeFoam)
+    out float wakeMask)
 {
     wakeMask = 0.0f;
-    wakeFoam = 0.0f;
     if ( WD_Params.x <= 0.0f )
         return float2( 0.0f, 0.0f );
 
@@ -593,14 +607,6 @@ float2 CalculateWaterActorDisplacement(
             float treadRipple = exp2( -distance * 0.022f ) * sin( distance * 0.16f - RI_Time * 4.2f );
             distortion += radialDirection * treadRipple * (1.0f - moving) * (1.0f - mode) * strength * 0.28f;
 
-            float chestChurn = exp2( -distSq / (28.0f * 28.0f) );
-            float trailCenterFoam = exp2( -(lateral / 15.0f) * (lateral / 15.0f) )
-                * smoothstep( -6.0f, 10.0f, behind ) * (1.0f - smoothstep( 25.0f, 88.0f, behind ));
-            float localFoam = saturate(
-                (bowMask * 0.62f + chestChurn * 0.42f * moving + trailCenterFoam * 0.48f * speedFactor)
-                * strength * lerp( 1.0f, 0.35f, mode ) * radiusFade );
-            wakeFoam = max( wakeFoam, localFoam );
-
             float localMask = saturate(
                 wakeField * envelope * 1.15f
                 + bowMask * strength * radiusFade * 0.80f
@@ -630,12 +636,6 @@ float2 CalculateWaterActorDisplacement(
             float ringAmp = strength * lifeFade * radiusFade * lerp( lerp( 6.5f, 4.2f, isWade ), 10.5f, isSplash );
             distortion += radialDirection * ringGrad * ringAmp;
 
-            float splashFoam = isSplash * exp2( -(rDiff / 14.0f) * (rDiff / 14.0f) )
-                * (1.0f - smoothstep( 0.0f, 1.15f, age )) * strength * radiusFade * 0.72f;
-            float wakeTrailFoam = (1.0f - isSplash) * (1.0f - isWade * 0.65f)
-                * exp2( -distSq / (22.0f * 22.0f) ) * (1.0f - smoothstep( 0.0f, 1.1f, age )) * strength * 0.28f;
-            wakeFoam = max( wakeFoam, saturate( max( splashFoam, wakeTrailFoam ) ) );
-
             float localRingMask = saturate( ringEnv * strength * lifeFade * radiusFade * lerp( 0.70f, 1.0f, isSplash ) );
             wakeMask = max( wakeMask, localRingMask );
         }
@@ -647,7 +647,6 @@ float2 CalculateWaterActorDisplacement(
     // waterfall faces.
     const float visibility = saturate( horizontalWaterMask );
     wakeMask *= visibility;
-    wakeFoam *= visibility;
     // WD_Params.y remains the engine-provided master strength. The local
     // multiplier scales the gradient clearly against oceanNormalVerticalScale.
     return distortion * visibility * WD_Params.y * 2.25f;
@@ -1110,7 +1109,6 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         waterRainTopSide,
         waterViewDistance);
     float actorWakeMask = 0.0f;
-    float actorWakeFoam = 0.0f;
     // This shader is already executing for a water-surface pixel. Reusing the
     // rain ring's near-horizontal normal gate here can discard the actor wake
     // on ocean meshes whose geometric normal is intentionally animated or
@@ -1119,8 +1117,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float2 actorWakeDistortion = CalculateWaterActorDisplacement(
         Input.vWorldPosition.xz,
         steepWaterSsrFactor,
-        actorWakeMask,
-        actorWakeFoam);
+        actorWakeMask);
     // Preserve the wake in both Cubemap and SSR composition. Night remains
     // restrained, but no longer suppresses the normal disturbance.
     waterRainNormalDistortion += actorWakeDistortion
@@ -1297,6 +1294,11 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             if (rawSceneDepth <= 0.000001f)
                 break;
 
+            // Foreground NPCs / player standing in water must not block sky reflections
+            // around their silhouette and create a dark halo on the water surface.
+            if (SampleWaterNpcMask(u) > 0.5f)
+                continue;
+
             float sceneDepth = abs(LinearizeWaterDepth(rawSceneDepth));
             float depthDiff = q.w - sceneDepth;
             if (sceneDepth >= surfaceViewZ - 350.0f && depthDiff > 40.0f)
@@ -1322,11 +1324,11 @@ PS_OUTPUT PSMain(PS_INPUT Input)
                 skyOnScreenWeight = smoothstep(0.0f, 0.05f, min(edgeDist.x, edgeDist.y));
                 float2 farProbeOffset = 2.5f / max(RI_ViewportSize, float2(1.0f, 1.0f));
                 float farSkySum =
-                    (1.0f - step(0.000001f, LoadWaterSceneDepth(farUV))) * 0.40f
-                    + (1.0f - step(0.000001f, LoadWaterSceneDepth(saturate(farUV + float2( farProbeOffset.x,  farProbeOffset.y))))) * 0.15f
-                    + (1.0f - step(0.000001f, LoadWaterSceneDepth(saturate(farUV + float2(-farProbeOffset.x,  farProbeOffset.y))))) * 0.15f
-                    + (1.0f - step(0.000001f, LoadWaterSceneDepth(saturate(farUV + float2( farProbeOffset.x, -farProbeOffset.y))))) * 0.15f
-                    + (1.0f - step(0.000001f, LoadWaterSceneDepth(saturate(farUV + float2(-farProbeOffset.x, -farProbeOffset.y))))) * 0.15f;
+                    SampleWaterSkyOpen(farUV) * 0.40f
+                    + SampleWaterSkyOpen(saturate(farUV + float2( farProbeOffset.x,  farProbeOffset.y))) * 0.15f
+                    + SampleWaterSkyOpen(saturate(farUV + float2(-farProbeOffset.x,  farProbeOffset.y))) * 0.15f
+                    + SampleWaterSkyOpen(saturate(farUV + float2( farProbeOffset.x, -farProbeOffset.y))) * 0.15f
+                    + SampleWaterSkyOpen(saturate(farUV + float2(-farProbeOffset.x, -farProbeOffset.y))) * 0.15f;
                 farSkyUnoccluded = farSkySum;
                 skyOccluded = max(skyOccluded, (1.0f - farSkySum) * smoothstep(0.04f, 0.18f, skyDir.y));
             }
@@ -1435,7 +1437,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             TX_Depth, TX_MaterialClass,
             Input.vWorldPosition, geoDir, RI_ViewProj, RI_ViewportSize,
             RI_Projection._43, RI_Projection._33,
-            70000.0f, adaptiveWaterSsrSteps, adaptiveWaterRefineSteps, 2.0f, 350.0f, 0.001f, 0.0f, true);
+            70000.0f, adaptiveWaterSsrSteps, adaptiveWaterRefineSteps, 2.0f, 48.0f, 0.001f, 0.0f, true);
 
         if (trace.hit > 0.5f && trace.confidence > 0.0f)
         {
@@ -2288,31 +2290,6 @@ PS_OUTPUT PSMain(PS_INPUT Input)
                 finalColor *= 1.0f - foam.rim * 0.14f * foamFade * shoreEdgeFade;
                 finalColor = lerp(finalColor, foamColor, foam.opacity * foamFade * shoreEdgeFade);
             }
-        }
-    }
-
-    // Subtle bow & splash foam on all water surfaces when an actor swims or jumps in.
-    [branch] if (actorWakeFoam > 0.01f && waterTopSide > 0.5f && waterfallSurfaceMask < 0.5f)
-    {
-        float wakeFoamFade = (1.0f - smoothstep(1800.0f, 3400.0f, waterViewDistance))
-            * smoothstep(0.0f, 10.0f, waterThickness);
-        [branch] if (wakeFoamFade > 0.005f)
-        {
-            WaterFoamSample wFoam = WaterFoamCover(Input.vWorldPosition.xz + ds.xy * 10.0f, actorWakeFoam, RI_Time, waterWorldFootprint, true);
-            float3 wFoamNormal = normalize(float3(-wFoam.slope.x * WATER_FOAM_BUMP, 1.0f, -wFoam.slope.y * WATER_FOAM_BUMP));
-            float3 wSunDir = normalize(AC_LightPos.xyz);
-            float wRelief = lerp(WaterFoamRelief(wFoamNormal, wSunDir), WaterFoamRelief(wFoamNormal, -wSunDir), nightAmount);
-            wRelief = lerp(1.0f, wRelief, lerp(0.9f, 0.35f, rainAmount));
-            float3 wHue = min(finalColor / max(dot(finalColor, WATER_LUMA_WEIGHTS), 0.02f), 2.0f);
-            float3 wBody = lerp(lerp(1.0f, wHue, 0.35f) * 0.82f, lerp(1.0f, wHue, 0.14f), wFoam.thickness);
-            float3 wSunTint = lerp(float3(1.0f, 0.80f, 0.62f), float3(1.0f, 1.0f, 1.0f), max(saturate(AC_LightPos.y * 3.0f), max(rainAmount, GetRainCloudTransitionWeight())));
-            float3 wDayFoam = ApplyAtmosphericScatteringGround(Input.vWorldPosition, WATER_FOAM_ALBEDO * wSunTint * lerp(0.58f, 1.0f, saturate(AC_LightPos.y * 2.0f)));
-            wDayFoam = lerp(wDayFoam, dot(wDayFoam, WATER_LUMA_WEIGHTS).xxx * 0.85f, rainAmount * 0.5f);
-            float3 wNightFoam = WATER_FOAM_ALBEDO * (float3(0.035f, 0.045f, 0.07f) + cube * 0.12f);
-            float3 wFoamColor = lerp(wDayFoam, wNightFoam, nightAmount) * wRelief * wBody;
-            float3 wMilky = lerp(finalColor, wFoamColor, 0.45f);
-            finalColor = lerp(finalColor, wMilky, actorWakeFoam * 0.24f * wakeFoamFade);
-            finalColor = lerp(finalColor, wFoamColor, wFoam.opacity * wakeFoamFade * 0.85f);
         }
     }
 

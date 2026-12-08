@@ -54,16 +54,27 @@ float SSRCore_InterleavedGradientNoise(float2 screenPos) {
     return frac(magic.z * frac(dot(screenPos, magic.xy)));
 }
 
-SSRTraceResult SSRCore_TraceWorldRay(
+bool SSRCore_IsNpcMaterial(Texture2D materialTexture, float2 uv) {
+    uint matW = 1, matH = 1;
+    materialTexture.GetDimensions(matW, matH);
+    int2 texSize = max(int2((int)matW, (int)matH), int2(1, 1));
+    int2 pixel = clamp(int2(saturate(uv) * float2(texSize)), int2(0, 0), texSize - int2(1, 1));
+    float matX = materialTexture.Load(int3(pixel, 0)).x;
+    return (matX < -0.5f && matX >= -2.0f);
+}
+
+SSRTraceResult SSRCore_TraceWorldRayInternal(
     Texture2D depthTexture,
+    Texture2D materialTexture,
     float3 originWS, float3 directionWS,
     float4x4 viewProj, float2 viewportSize,
     float projectionZ, float projectionW,
     float maxDistance, int maxSteps, int refineSteps,
     float startBias, float thickness, float edgeFadeWidth,
-    float jitterStrength = 0.0f,
-    bool quadraticSteps = false,
-    bool stopOnEdgeOcclusion = true)
+    float jitterStrength,
+    bool quadraticSteps,
+    bool stopOnEdgeOcclusion,
+    bool ignoreNpcOccluders)
 {
     SSRTraceResult result = SSRCore_MissResult();
     float3 rayDirection = normalize(directionWS);
@@ -88,6 +99,8 @@ SSRTraceResult SSRCore_TraceWorldRay(
     if (any(previousUV < 0.0f) || any(previousUV > 1.0f)) return result;
 
     float previousSceneZ = SSRCore_LoadSceneZ(depthTexture, previousUV, viewportSize, projectionZ, projectionW);
+    if (ignoreNpcOccluders && previousSceneZ > 0.0f && SSRCore_IsNpcMaterial(materialTexture, previousUV))
+        previousSceneZ = 0.0f;
     float previousDelta = previousSceneZ > 0.0f ? previousClipW - previousSceneZ : -1.0f;
     float travelled = startOffset;
     float stepThickness = max(thickness, stepLength * 0.85f);
@@ -126,7 +139,8 @@ SSRTraceResult SSRCore_TraceWorldRay(
 
         float screenEdgeWeight = SSRCore_CalculateEdgeFade(currentUV, edgeFadeWidth);
         float currentSceneZ = SSRCore_LoadSceneZ(depthTexture, currentUV, viewportSize, projectionZ, projectionW);
-        if (currentSceneZ <= 1e-7f) {
+        bool skipNpc = ignoreNpcOccluders && currentSceneZ > 1e-7f && SSRCore_IsNpcMaterial(materialTexture, currentUV);
+        if (currentSceneZ <= 1e-7f || skipNpc) {
             previousPosition = currentPosition;
             previousDelta = -1.0f;
             previousSceneZ = 0.0f;
@@ -188,8 +202,9 @@ SSRTraceResult SSRCore_TraceWorldRay(
                     }
                 }
 
+            bool refinedIsNpc = ignoreNpcOccluders && SSRCore_IsNpcMaterial(materialTexture, refinedUV);
             float hitThreshold = max(thickness, currentStepSize * 0.35f);
-            if (refinedGap < hitThreshold) {
+            if (!refinedIsNpc && refinedGap < hitThreshold) {
                 float edgeFade = SSRCore_CalculateEdgeFade(refinedUV, edgeFadeWidth);
                 float distanceFade = saturate(1.0f - refinedT / maxDistance);
                 result.hit = 1.0f;
@@ -198,7 +213,7 @@ SSRTraceResult SSRCore_TraceWorldRay(
                 result.rayDistance = max(refinedT, 0.0f);
                 return result;
             }
-            if (result.edgeOcclusionWeight <= 0.001f && previousSceneZ > 1e-7f) {
+            if (!refinedIsNpc && result.edgeOcclusionWeight <= 0.001f && previousSceneZ > 1e-7f) {
                 result.edgeHitUV = refinedUV;
                 result.edgeOcclusionWeight = screenEdgeWeight * saturate(1.0f - travelled / maxDistance);
                 if (stopOnEdgeOcclusion)
@@ -213,6 +228,24 @@ SSRTraceResult SSRCore_TraceWorldRay(
     return result;
 }
 
+SSRTraceResult SSRCore_TraceWorldRay(
+    Texture2D depthTexture,
+    float3 originWS, float3 directionWS,
+    float4x4 viewProj, float2 viewportSize,
+    float projectionZ, float projectionW,
+    float maxDistance, int maxSteps, int refineSteps,
+    float startBias, float thickness, float edgeFadeWidth,
+    float jitterStrength = 0.0f,
+    bool quadraticSteps = false,
+    bool stopOnEdgeOcclusion = true)
+{
+    return SSRCore_TraceWorldRayInternal(
+        depthTexture, depthTexture, originWS, directionWS, viewProj, viewportSize,
+        projectionZ, projectionW, maxDistance, maxSteps, refineSteps,
+        startBias, thickness, edgeFadeWidth, jitterStrength, quadraticSteps,
+        stopOnEdgeOcclusion, false);
+}
+
 SSRTraceResult SSRCore_TraceWorldRayEx(
     Texture2D depthTexture,
     Texture2D materialTexture,
@@ -224,10 +257,10 @@ SSRTraceResult SSRCore_TraceWorldRayEx(
     float jitterStrength = 0.0f,
     bool quadraticSteps = false)
 {
-    return SSRCore_TraceWorldRay(
-        depthTexture, originWS, directionWS, viewProj, viewportSize,
+    return SSRCore_TraceWorldRayInternal(
+        depthTexture, materialTexture, originWS, directionWS, viewProj, viewportSize,
         projectionZ, projectionW, maxDistance, maxSteps, refineSteps,
-        startBias, thickness, edgeFadeWidth, jitterStrength, quadraticSteps, false);
+        startBias, thickness, edgeFadeWidth, jitterStrength, quadraticSteps, false, true);
 }
 
 #endif

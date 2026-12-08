@@ -51,9 +51,7 @@ float PLS_ComputeBacklitVegetationMask(
     float twoSidedBacklitMaterial )
 {
     float greenLeafMask = saturate( diffuseColor.g * 1.25f - diffuseColor.r * 0.45f - diffuseColor.b * 0.25f );
-    float normalizedGreen = saturate( (diffuseColor.g - max( diffuseColor.r, diffuseColor.b ) * 0.97f) / max( diffuseColor.g, 0.06f ) );
-    float darkPineMask = saturate( (normalizedGreen - 0.04f) * 2.5f ) * smoothstep( 0.025f, 0.14f, diffuseColor.g );
-    float greenDominanceMask = max( saturate( (diffuseColor.g - max(diffuseColor.r, diffuseColor.b)) * 1.8f + 0.10f ), darkPineMask );
+    float greenDominanceMask = saturate( (diffuseColor.g - max(diffuseColor.r, diffuseColor.b)) * 1.8f + 0.10f );
     // Include golden/straw wheat and warm dry foliage (high R & G, low B) while excluding stone, bark, and red surfaces.
     float warmYellowFloor = min( diffuseColor.r, diffuseColor.g );
     float blueSuppression = saturate( (warmYellowFloor - diffuseColor.b * 1.04f) * 3.4f );
@@ -284,6 +282,24 @@ float PLS_SampleRainSkyExposureFast(
     return PLS_SampleRainSkyExposureCore( rainShadowmap, compSampler, rainViewProj, wsPosition, ambientSkyGate, true );
 }
 
+bool PLS_IsBelowWorldWaterSurface(
+    Texture2D waterSurfaceMap,
+    float4 waterSurfaceMapping,
+    float3 wsPosition )
+{
+    if ( waterSurfaceMapping.z <= 0.0f || waterSurfaceMapping.w <= 0.0f )
+        return false;
+    float2 uv = (wsPosition.xz - waterSurfaceMapping.xy) * waterSurfaceMapping.zw;
+    if ( uv.x < 0.0f || uv.y < 0.0f || uv.x >= 1.0f || uv.y >= 1.0f )
+        return false;
+    uint w = 1, h = 1;
+    waterSurfaceMap.GetDimensions( w, h );
+    int2 texSize = max( int2( (int)w, (int)h ), int2( 1, 1 ) );
+    int2 texel = clamp( int2( uv * float2( texSize ) ), int2( 0, 0 ), texSize - int2( 1, 1 ) );
+    float waterY = waterSurfaceMap.Load( int3( texel, 0 ) ).r;
+    return (waterY > -1.0e8f) && (wsPosition.y < waterY - 4.0f);
+}
+
 float3 PLS_ApplyWinterSnowCoverWithExposure(
     float rawExposure,
     float3 wsPosition,
@@ -300,15 +316,15 @@ float3 PLS_ApplyWinterSnowCoverWithExposure(
 {
     outSnowCover = 0.0f;
 
-    // NPCs & Monsters: restrained, punctual snowflake dusting strictly on head/shoulders/upper back,
-    // using isotropic 3D spatial grain so flat shoulder plates never show stretched normal streaks.
+    // NPCs & Monsters: figure-stable snow dusting strictly on head/shoulders/upper back,
+    // anchored to surface normal + texture luma/crevices (no world-space noise that swims when moving/turning).
     if ( npcMaterial > 0.5f )
     {
         float actorSnow = saturate( npcSnowCover );
-        if ( actorSnow <= 0.004f || wsNormal.y < 0.40f )
+        if ( actorSnow <= 0.004f || wsNormal.y < 0.45f )
             return diffuseColor;
 
-        float topCatch = smoothstep( 0.48f, 0.92f, wsNormal.y );
+        float topCatch = smoothstep( 0.50f, 0.90f, wsNormal.y );
         if ( topCatch <= 0.001f )
             return diffuseColor;
 
@@ -317,25 +333,15 @@ float3 PLS_ApplyWinterSnowCoverWithExposure(
         float skinChroma = saturate( (diffuseColor.r - diffuseColor.b) * 4.2f ) * smoothstep( 0.14f, 0.36f, luma );
         float catchMaterial = 1.0f - skinChroma * 0.92f;
 
-        float2 pA = wsPosition.xz * 0.22f + float2( wsPosition.y * 0.17f, -wsPosition.y * 0.13f );
-        float2 pB = wsPosition.xz * 0.52f + float2( -wsPosition.y * 0.31f, wsPosition.y * 0.24f );
-        float flakeCluster = PLS_SnowValueNoise( pA + float2( 11.3f, 29.7f ) );
-        float flakeDot     = PLS_SnowValueNoise( pB + float2( 57.1f, 83.4f ) );
-        float fineDust     = PLS_SnowValueNoise( wsPosition.xz * 1.05f + float2( wsPosition.y * 0.65f, 19.2f ) );
-        float grainPattern = flakeCluster * 0.36f + flakeDot * 0.40f + fineDust * 0.24f;
-        float grainShade   = lerp( 0.90f, 1.06f, flakeDot * 0.50f + fineDust * 0.50f );
+        float creviceCatch = smoothstep( 0.58f, 0.08f, luma );
+        float snowOrder = topCatch * 0.62f + creviceCatch * 0.28f + (1.0f - saturate( luma * 1.4f )) * 0.10f;
+        float threshold = lerp( 0.88f, 0.42f, actorSnow );
+        float snowPatch = smoothstep( threshold - 0.06f, threshold + 0.08f, snowOrder )
+                        * smoothstep( 0.0f, 0.20f, actorSnow )
+                        * smoothstep( 0.48f, 0.85f, wsNormal.y );
 
-        float creviceCatch = smoothstep( 0.60f, 0.10f, luma );
-        float snowOrder = topCatch * 0.44f + grainPattern * 0.44f + creviceCatch * 0.12f;
-        float threshold = lerp( 0.95f, 0.56f, actorSnow );
-        float snowPatch = smoothstep( threshold - 0.08f, threshold + 0.10f, snowOrder )
-                        * smoothstep( 0.0f, 0.22f, actorSnow )
-                        * smoothstep( 0.45f, 0.85f, wsNormal.y );
-
-        // Keep snow dusting subtle & patchy (~36-62% in small spots) rather than solid white plaster.
-        float npcCover = snowPatch * lerp( 0.36f, 0.62f, creviceCatch ) * catchMaterial;
-        float reliefShade = lerp( 0.92f, 1.0f, lerp( saturate( luma * 1.35f ), 1.0f, snowPatch * 0.65f ) );
-        float3 npcSnowAlbedo = float3( 0.76f, 0.81f, 0.89f ) * grainShade * reliefShade;
+        float npcCover = snowPatch * lerp( 0.55f, 0.85f, creviceCatch ) * catchMaterial;
+        float3 npcSnowAlbedo = float3( 0.88f, 0.91f, 0.96f ) * lerp( 0.92f, 1.02f, topCatch );
         outSnowCover = npcCover;
         return lerp( diffuseColor, npcSnowAlbedo, npcCover );
     }
@@ -386,33 +392,33 @@ float3 PLS_ApplyWinterSnowCoverWithExposure(
     bool isGrassFoliage = twoSidedBacklitMaterial > 0.5f;
     float baseProx = saturate( grassBaseProximity );
 
-    // Tree/bush foliage (including conifers): smooth over coarse branch-card normals so neighboring facets
-    // snow coherently across outer boughs instead of alternating arbitrarily between pure white and green.
-    float softBranchAngle = smoothstep( -0.55f, 0.45f, wsNormal.y );
-    float crownExposure = smoothstep( 0.06f, 0.44f, vertLighting );
-    float treeLeafCatch = foliageFactor * lerp( 0.42f, 1.0f, softBranchAngle )
-                        * lerp( 0.35f, 1.0f, crownExposure )
-                        * lerp( 0.52f, 1.0f, tipMask );
+    // Vegetation & vertical/slanted crops (Build 325 tree/bush behavior): horizontal leaves catch snow,
+    // while upright stalks/foliage catch irregular caps on sunlit upper surfaces (crownExposure).
+    float flatLeafCatch = smoothstep( -0.08f, 0.58f, wsNormal.y );
+    float crownExposure = smoothstep( 0.12f, 0.48f, vertLighting );
+    float uprightCrownCatch = crownExposure * smoothstep( -0.35f, 0.35f, wsNormal.y + 0.25f ) * tipMask * 0.78f;
+    float leafSnowCatch = foliageFactor * max( flatLeafCatch, uprightCrownCatch ) * lerp( 0.45f, 1.0f, tipMask );
 
     // Grass & crops: keep mid-blades frosted green/straw rather than solid grey snow; only near-flat
-    // leaves catch mid-blade snow, while the lower root collar sinks into ground snow and upper tips get frosted snow caps.
+    // leaves catch mid-blade snow, while the lower root collar rises high enough above embedded terrain
+    // and upper tips get frosted snow caps.
     float flatGrassCatch = smoothstep( 0.34f, 0.74f, wsNormal.y + slopeWarp * 0.5f ) * foliageFactor * lerp( 0.45f, 1.0f, tipMask );
     float surfaceUpward = isGrassFoliage
         ? flatGrassCatch
-        : max( slopeUp, treeLeafCatch * 0.94f );
+        : max( slopeUp, leafSnowCatch * 0.92f );
 
-    // Compact grounded snow collar (~0..11 cm) where grass decals, bushes & crops meet terrain snow.
+    // Grounded snow collar reaching above embedded decal bases (~0..25 cm) where grass meets terrain snow.
     float baseSnowStrength = saturate( foliageFactor * 1.15f );
-    float baseCollarGate = baseSnowStrength * smoothstep( 0.58f, 0.78f, baseProx );
+    float baseCollarGate = baseSnowStrength * smoothstep( 0.38f, 0.64f, baseProx );
     float collarNoise = (fineClump - 0.5f) * 0.14f + (midNoise - 0.5f) * 0.10f;
     float grassBaseSnow = baseSnowStrength
-                        * smoothstep( 0.60f, 0.92f, baseProx + collarNoise )
+                        * smoothstep( 0.40f, 0.78f, baseProx + collarNoise )
                         * smoothstep( 0.06f, 0.36f, snowWeight )
                         * skyExposure;
     grassBaseSnow = max( grassBaseSnow, baseCollarGate * smoothstep( 0.25f, 0.70f, snowWeight ) * skyExposure * 0.95f );
 
-    // Snow-dusted upper tips on grass/wheat (~16+ cm) without blanketing the frosted mid-blade.
-    float grassTipZone = isGrassFoliage ? smoothstep( 0.56f, 0.15f, baseProx ) : 0.0f;
+    // Snow-dusted upper tips on grass/wheat (~25+ cm) without blanketing the frosted mid-blade.
+    float grassTipZone = isGrassFoliage ? smoothstep( 0.42f, 0.10f, baseProx ) : 0.0f;
     float tipNoise = fineClump * 0.52f + crystalMicro * 0.48f + (macroDrift - 0.5f) * 0.20f;
     float grassTipSnow = isGrassFoliage
                        ? baseSnowStrength * grassTipZone
@@ -450,10 +456,9 @@ float3 PLS_ApplyWinterSnowCoverWithExposure(
     float earlySpecks = smoothstep( speckThresh, speckThresh + 0.16f, speckPeak )
                       * speckStart * (isGrassFoliage ? grassTipZone : slopeUp) * skyExposure * 0.68f;
 
-    // Let raised cobble caps & darker inner pine needles break realistically through snow caps.
-    float foliageRetention = isGrassFoliage
-        ? 0.82f
-        : lerp( 1.0f, lerp( 0.68f, 0.96f, smoothstep( -0.35f, 0.45f, wsNormal.y ) ) * lerp( 0.72f, 1.0f, crownExposure ), foliageFactor );
+    // Let raised cobble caps & upright wheat/reed stalks break realistically through snow caps.
+    float uprightGrainCap = lerp( 1.0f, lerp( 0.58f, 1.0f, smoothstep( 0.02f, 0.42f, wsNormal.y ) ), foliageFactor );
+    float foliageRetention = isGrassFoliage ? 0.82f : uprightGrainCap;
     float reliefRetention = lerp( 0.80f, 0.94f, snowWeight )
                           * lerp( 0.90f, 1.0f, surfaceRelief * (1.0f - snowWeight * 0.65f) )
                           * foliageRetention;
@@ -606,7 +611,7 @@ float PLS_GetGrassSnowCollarMask(
     float twoSidedBacklitMaterial,
     float grassBaseProximity )
 {
-    float collarZone = smoothstep( 0.56f, 0.90f, saturate( grassBaseProximity ) );
+    float collarZone = smoothstep( 0.40f, 0.78f, saturate( grassBaseProximity ) );
     return saturate( twoSidedBacklitMaterial ) * collarZone * smoothstep( 0.15f, 0.85f, snowCover );
 }
 

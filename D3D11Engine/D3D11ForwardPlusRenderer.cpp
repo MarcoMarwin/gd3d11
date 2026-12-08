@@ -16,6 +16,7 @@
 #include "D3D11PipelineStateCache.h"
 #include "D3D11_Helpers.h"
 #include "GSky.h"
+#include "ShoreField.h"
 #include "zCTexture.h"
 #include "zCMaterial.h"
 
@@ -334,6 +335,10 @@ void D3D11ForwardPlusRenderer::AddGeometryPasses(
             }
             ID3D11ShaderResourceView* footprintSRV = engine.GetFootprintTrackSRV();
             context->PSSetShaderResources( 18, 1, &footprintSRV );
+            ShoreField* shoreField = Engine::GAPI->GetShoreField();
+            ID3D11ShaderResourceView* waterSurfaceSRV = (shoreField && shoreField->GetSurfaceHeightTexture())
+                ? shoreField->GetSurfaceHeightTexture()->GetShaderResourceView().Get() : nullptr;
+            context->PSSetShaderResources( 19, 1, &waterSurfaceSRV );
 
             // Draw all world geometry with Forward+ shaders
             Engine::GAPI->DrawWorldMeshNaive();
@@ -347,7 +352,7 @@ void D3D11ForwardPlusRenderer::AddGeometryPasses(
             context->PSSetShaderResources( 8, 4, s_nullSRVs );
             context->PSSetShaderResources( 12, 2, s_nullSRVs );
             context->PSSetShaderResources( 14, MAX_CSM_CASCADES, s_nullSRVs );
-            context->PSSetShaderResources( 18, 1, s_nullSRVs );
+            context->PSSetShaderResources( 18, 2, s_nullSRVs );
             context->PSSetShaderResources( 20, 1, s_nullSRVs );
             context->PSSetShaderResources( 21, 1, s_nullSRVs );
 

@@ -14809,6 +14809,13 @@ void D3D11GraphicsEngine::UpdateFootprintTrackMap() {
         return;
     }
 
+    // While paused (e.g. in-game ESC menu), skip GPU scroll/stamp passes and D3D11 state changes
+    // when no new stamps or reset are pending; keep AtmosphereCB synchronized.
+    if ( Engine::GAPI->IsGamePaused() && pendingStamps.empty() ) {
+        syncAtmosphereFootprintCB();
+        return;
+    }
+
     if ( !m_FootprintTrackMaps[0] || !m_FootprintTrackMaps[1] ) {
         for ( int i = 0; i < 2; ++i ) {
             m_FootprintTrackMaps[i] = std::make_unique<RenderToTextureBuffer>(

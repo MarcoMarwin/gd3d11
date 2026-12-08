@@ -14,6 +14,7 @@
 #include "zCVobLight.h"
 #include "GMesh.h"
 #include "GSky.h"
+#include "ShoreField.h"
 
 XRESULT D3D11LegacyDeferredShading::DrawPointlightLights(
     std::vector<VobLightInfo*>& lights,
@@ -97,6 +98,10 @@ XRESULT D3D11LegacyDeferredShading::DrawPointlightLights(
     }
     ID3D11ShaderResourceView* footprintSRV = graphicsEngine->GetFootprintTrackSRV();
     context->PSSetShaderResources( 18, 1, &footprintSRV );
+    ShoreField* shoreField = Engine::GAPI->GetShoreField();
+    ID3D11ShaderResourceView* waterSurfaceSRV = (shoreField && shoreField->GetSurfaceHeightTexture())
+        ? shoreField->GetSurfaceHeightTexture()->GetShaderResourceView().Get() : nullptr;
+    context->PSSetShaderResources( 19, 1, &waterSurfaceSRV );
 
     ID3D11SamplerState* linearSampler = graphicsEngine->GetDefaultSamplerState();
     context->PSSetSamplers( 0, 1, &linearSampler );
@@ -236,6 +241,7 @@ XRESULT D3D11LegacyDeferredShading::DrawPointlightLights(
     ID3D11ShaderResourceView* nullSRV = nullptr;
     context->PSSetShaderResources( 4, 1, &nullSRV );
     context->PSSetShaderResources( 18, 1, &nullSRV );
+    context->PSSetShaderResources( 19, 1, &nullSRV );
 
     return XR_SUCCESS;
 }

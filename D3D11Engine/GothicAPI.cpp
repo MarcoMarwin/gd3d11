@@ -10091,12 +10091,15 @@ void GothicAPI::UpdatePrecipitationState() {
         }
         const float stepSnowFX = stepPrecip * stepSnowBlend;
         const float stepLiquidRain = std::clamp( stepPrecip * (1.0f - stepSnowBlend), 0.0f, 1.0f );
+        auto calcBuildWeight = []( float intensity ) {
+            return 0.35f + 0.65f * intensity;
+        };
 
         // Progressive snow cover accumulation and unified 1h hold + 1h fade matching puddles.
         if ( stepSnowFX > SNOW_ACTIVE_THRESHOLD ) {
             SnowMeltDelayElapsed = 0.0f;
             SnowThawingActive = false;
-            const float buildWeight = 0.35f + 0.65f * stepSnowFX;
+            const float buildWeight = calcBuildWeight( stepSnowFX );
             SnowAccumulation = std::clamp( SnowAccumulation + stepDays * buildWeight / SNOW_BUILD_DAYS, 0.0f, 1.0f );
         } else if ( SnowAccumulation > 0.0f ) {
             if ( stepLiquidRain > SNOW_ACTIVE_THRESHOLD ) {
@@ -10125,7 +10128,7 @@ void GothicAPI::UpdatePrecipitationState() {
 
             const float thawSlushWetness = (SnowAccumulation > 0.02f) ? std::min( 0.68f, SnowAccumulation * 0.85f ) : 0.0f;
             SceneWetness = (std::max)( SceneWetness, (std::max)( stepLiquidRain, thawSlushWetness ) );
-            const float rainBuildWeight = 0.35f + stepLiquidRain * 0.65f + (SnowAccumulation > 0.04f ? 0.35f : 0.0f);
+            const float rainBuildWeight = calcBuildWeight( stepLiquidRain ) + (SnowAccumulation > 0.04f ? 0.35f : 0.0f);
             PuddleAccumulation = std::clamp(
                 PuddleAccumulation + stepDays * rainBuildWeight / PUDDLE_BUILD_DAYS,
                 0.0f,

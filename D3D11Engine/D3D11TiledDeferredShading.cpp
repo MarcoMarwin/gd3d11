@@ -15,6 +15,7 @@
 #include "RenderToTextureBuffer.h"
 #include "zCVobLight.h"
 #include "GSky.h"
+#include "ShoreField.h"
 
 using namespace DirectX;
 using Microsoft::WRL::ComPtr;
@@ -467,6 +468,10 @@ XRESULT D3D11TiledDeferredShading::DrawPointlightLights(
         context->CSSetShaderResources( 7, 1, specular.GetShaderResView().GetAddressOf() );
         ID3D11ShaderResourceView* footprintSRV = graphicsEngine->GetFootprintTrackSRV();
         context->CSSetShaderResources( 18, 1, &footprintSRV );
+        ShoreField* shoreField = Engine::GAPI->GetShoreField();
+        ID3D11ShaderResourceView* waterSurfaceSRV = (shoreField && shoreField->GetSurfaceHeightTexture())
+            ? shoreField->GetSurfaceHeightTexture()->GetShaderResourceView().Get() : nullptr;
+        context->CSSetShaderResources( 19, 1, &waterSurfaceSRV );
         // Bind linear sampler to CS slot 0 (required for GBuffer SampleLevel calls)
         ID3D11SamplerState* linearSampler = graphicsEngine->GetDefaultSamplerState();
         context->CSSetSamplers( 0, 1, &linearSampler );
@@ -501,6 +506,7 @@ XRESULT D3D11TiledDeferredShading::DrawPointlightLights(
         ID3D11ShaderResourceView* nullLowShadow = nullptr;
         context->CSSetShaderResources( 20, 1, &nullLowShadow );
         context->CSSetShaderResources( 18, 1, &nullLowShadow );
+        context->CSSetShaderResources( 19, 1, &nullLowShadow );
         context->CSSetShader( nullptr, nullptr, 0 );
 
         // Restore HDR as RTV
