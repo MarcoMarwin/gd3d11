@@ -1,5 +1,14 @@
-## Build 330 (Korrekturpush für Build 329)
-- **Korrekturpush (`D3D11GraphicsEngine.cpp`):** `RendererSettings.EnableRainEffects` durch `RendererSettings.GetEffectiveRainEffects()` ersetzt (`error C2039` / `error C2737` im `Release_G1_AVX2`-Build behoben).
+## Build 330
+- **Wolken-Sonnenübergang & synchrone Light Shafts (`Shaders/AtmosphericScattering.h`, `D3D11PFX_GodRays.cpp`):**
+  - `cloudBlock = max(saturate(AC_RainFXWeight), GetRainCloudTransitionWeight())` + stärkere Mie-Peak-Kompression (`sunSoften * 3.5f`) verhindern die „kleine weiße Kugel“ beim Zuziehen und Aufklaren von Regen-/Schneewolken.
+  - `GetRainSkyVisibility()` in `D3D11PFX_GodRays.cpp` folgt exakt derselben `smoothstep`-Kurve, sodass radiale GodRays und volumetrische Light Shafts synchron mit der sichtbaren Sonnenscheibe ein-/ausblenden.
+- **Satter Sonnenauf- & -untergangs-Horizont (`Shaders/AtmosphericScattering.h`):**
+  - Entlang der Sonnenrichtung wird blasses Horizontblau über `sunsetBandColor` durch einen tiefen Rot-Orange → Gold-Amber-Verlauf ersetzt (`skyDir.y` bis `0.42f`), während Zenit blau und Gegenhimmel kühl dämmerungsblau bleiben.
+- **Punktueller NPC-Schnee für helle Haare & Schuh-Oberseiten (`Shaders/Include/PointLightShadows.h`):**
+  - `skinChroma` über `wsNormal.y` auf Gesicht/Hände begrenzt (blonder/heller Scheitel fängt jetzt Schnee), doppelte Normalen-Dämpfung für Schuh-Oberseiten entfernt (`topCatch` `0.32f..0.72f`) und figurstabiles `microGrain` (`threshold ± 0.025f`) statt globalem Einfaden ergänzt.
+- **Schneeschmelze ohne Pfützen ohne Regen (`GothicAPI.cpp`):**
+  - Reines Schnee-Abtauen (`SnowThawingActive && SnowAccumulation > 0.0f`) baut `PuddleAccumulation` gegen `0.0f` ab und behält nur den weichen Schmelzwasser-Glanz (`SceneWetness`), während Regen↔Schnee-Übergänge erhalten bleiben.
+- **Korrekturpush für Build 329 (`D3D11GraphicsEngine.cpp`):** `RendererSettings.EnableRainEffects` durch `RendererSettings.GetEffectiveRainEffects()` ersetzt (`error C2039` / `error C2737` im `Release_G1_AVX2`-Build behoben).
 
 ## Build 329
 - **Wetter-, Nebel- & Dämmerungsanpassung für Rauch-, Bodennebel- & Wasserpartikel (`D3D11GraphicsEngine.cpp`, `Shaders/VS_ParticlePoint.hlsl`, `Shaders/PS_ParticleSimple.hlsl`, `Shaders/PS_ParticleDistortion.hlsl`, `Shaders/AtmosphericScattering.h`):**

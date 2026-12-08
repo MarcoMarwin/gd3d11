@@ -10153,11 +10153,11 @@ void GothicAPI::UpdatePrecipitationState() {
                 s_puddleWetnessReleasing = false;
                 s_puddleReleaseElapsedDays = 0.0f;
             } else if ( SnowThawingActive && SnowAccumulation > 0.0f ) {
-                // Active snowmelt produces meltwater sheen & shallow puddles that taper back to 0 right with snow cover.
+                // Active snowmelt produces meltwater sheen that tapers back to 0 right with snow cover,
+                // without spawning new puddles unless actual rain occurred.
                 const float thawWetnessCap = (std::min)( 0.58f, SnowAccumulation * 1.15f );
                 SceneWetness = MoveTowardWeight( SceneWetness, thawWetnessCap, stepDays * 2.0f / WEATHER_EFFECT_FADE_DAYS );
-                const float thawPuddleCap = (std::min)( 0.45f, SnowAccumulation * 0.90f );
-                PuddleAccumulation = MoveTowardWeight( PuddleAccumulation, thawPuddleCap, stepDays * 2.0f / WEATHER_EFFECT_FADE_DAYS );
+                PuddleAccumulation = MoveTowardWeight( PuddleAccumulation, 0.0f, stepDays * 2.0f / WEATHER_EFFECT_FADE_DAYS );
                 s_puddleWetnessReleasing = false;
                 s_puddleReleaseElapsedDays = 0.0f;
             } else if ( SnowThawingActive ) {

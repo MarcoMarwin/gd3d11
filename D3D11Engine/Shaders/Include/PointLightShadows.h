@@ -327,32 +327,36 @@ float3 PLS_ApplyWinterSnowCoverWithExposure(
 {
     outSnowCover = 0.0f;
 
-    // NPCs & Monsters: figure-stable snow dusting on head/shoulders/upper back/shoe tops,
-    // anchored to surface normal + texture luma/crevices (no world-space noise that swims when moving/turning).
+    // NPCs & Monsters: figure-stable, patchy snow accumulation on crown/shoulders/upper back/shoe tops,
+    // anchored to surface normal + texture detail (no world-space noise that swims when moving/turning).
     if ( npcMaterial > 0.5f )
     {
         float actorSnow = saturate( npcSnowCover );
-        if ( actorSnow <= 0.004f || wsNormal.y < 0.36f )
+        if ( actorSnow <= 0.004f || wsNormal.y < 0.30f )
             return diffuseColor;
 
-        float topCatch = smoothstep( 0.40f, 0.82f, wsNormal.y );
+        float topCatch = smoothstep( 0.32f, 0.72f, wsNormal.y );
         if ( topCatch <= 0.001f )
             return diffuseColor;
 
         float luma = dot( diffuseColor, float3( 0.2126f, 0.7152f, 0.0722f ) );
-        // Protect warm bare skin/faces from snow dusting while allowing dark & light hair, hoods, cloth, boots & shoulder plates.
+        // Protect faces/hands while allowing both dark and light/blonde hair on the top of the head (wsNormal.y >= 0.75).
         float skinChroma = smoothstep( 0.08f, 0.24f, diffuseColor.r - diffuseColor.b ) * smoothstep( 0.18f, 0.40f, luma );
+        skinChroma *= (1.0f - smoothstep( 0.62f, 0.85f, wsNormal.y ));
         float catchMaterial = 1.0f - skinChroma * 0.92f;
 
+        // Figure-stable micro-breakup from texture color so snow forms crisp patches that grow together.
+        float texSpread = max( diffuseColor.r, max( diffuseColor.g, diffuseColor.b ) )
+                        - min( diffuseColor.r, min( diffuseColor.g, diffuseColor.b ) );
+        float microGrain = PLS_SnowValueNoise( diffuseColor.rg * 18.0f + float2( diffuseColor.b * 9.0f, luma * 11.0f ) );
         float creviceCatch = smoothstep( 0.72f, 0.12f, luma );
-        float snowOrder = topCatch * 0.68f + creviceCatch * 0.22f + 0.10f;
-        float threshold = lerp( 0.88f, 0.42f, actorSnow );
-        float snowPatch = smoothstep( threshold - 0.06f, threshold + 0.08f, snowOrder )
-                        * smoothstep( 0.0f, 0.20f, actorSnow )
-                        * smoothstep( 0.38f, 0.78f, wsNormal.y );
+        float snowOrder = topCatch * 0.56f + creviceCatch * 0.20f + microGrain * 0.16f + saturate( texSpread * 2.0f ) * 0.08f;
 
-        float npcCover = snowPatch * lerp( 0.50f, 0.82f, creviceCatch ) * catchMaterial;
-        float3 npcSnowAlbedo = float3( 0.88f, 0.91f, 0.96f ) * lerp( 0.92f, 1.02f, topCatch );
+        float threshold = lerp( 0.96f, 0.30f, actorSnow );
+        float snowPatch = smoothstep( threshold - 0.025f, threshold + 0.025f, snowOrder );
+
+        float npcCover = snowPatch * lerp( 0.62f, 0.88f, creviceCatch ) * catchMaterial;
+        float3 npcSnowAlbedo = float3( 0.89f, 0.92f, 0.97f ) * lerp( 0.93f, 1.02f, topCatch );
         outSnowCover = npcCover;
         return lerp( diffuseColor, npcSnowAlbedo, npcCover );
     }

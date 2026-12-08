@@ -24,12 +24,16 @@ namespace {
 			return 1.0f;
 
 		const auto& ac = sky->GetAtmosphereCB();
-		const float rain = std::clamp( ac.AC_RainFXWeight, 0.0f, 1.0f );
-		const float cloudOvercast = std::clamp( (ac.AC_Pad5.x - 0.36f) / 0.52f, 0.0f, 1.0f );
-		const float weather = (std::max)( rain, cloudOvercast );
-		const float transition = std::clamp( (weather - 0.05f) / 0.60f, 0.0f, 1.0f );
-		const float smoothOcclusion = transition * transition * (3.0f - 2.0f * transition);
-		return 1.0f - smoothOcclusion;
+		auto smoothStep01 = []( float edge0, float edge1, float x ) {
+			const float t = std::clamp( (x - edge0) / (edge1 - edge0), 0.0f, 1.0f );
+			return t * t * (3.0f - 2.0f * t);
+		};
+		// Match GetRainCloudTransitionWeight() + solar disc fade so light shafts dissolve
+		// in lockstep as overcast/rain clouds cover the sun and return smoothly when clearing.
+		const float precipClouds = smoothStep01( 0.02f, 0.55f, std::clamp( ac.AC_RainFXWeight, 0.0f, 1.0f ) );
+		const float overcastClouds = smoothStep01( 0.03f, 0.78f, std::clamp( ac.AC_Pad5.x, 0.0f, 1.0f ) );
+		const float cloudBlock = (std::max)( precipClouds, overcastClouds );
+		return 1.0f - smoothStep01( 0.02f, 0.52f, cloudBlock );
 	}
 
 	float GetLowSunGodRayBoost() {

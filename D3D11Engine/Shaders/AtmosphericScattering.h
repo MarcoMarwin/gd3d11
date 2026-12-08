@@ -859,24 +859,26 @@ float3 ApplyAtmosphericScatteringSkyInternal(float3 worldPosition, float include
 
 	float3 rayleighColor = AC_getRayleighPhase(fCos2) * c0;
 	float3 fixedSunProfile = AC_getMiePhase(fCos, fCos2, AC_g, AC_g * AC_g) * c1 * 2.0f;
-	float rainFade = saturate(AC_RainFXWeight);
-	float sunSoften = smoothstep(0.01f, 0.28f, rainFade);
-	float rainSunOpacity = 1.0f - smoothstep(0.02f, 0.44f, rainFade);
-	// Softly compress the HDR Mie peak during rain onset so saturate() fades the solar disc as haze instead of a shrinking hole.
-	float3 softenedSunProfile = fixedSunProfile / (1.0f + fixedSunProfile * (sunSoften * 0.95f));
+	float cloudBlock = max(saturate(AC_RainFXWeight), GetRainCloudTransitionWeight());
+	float sunSoften = smoothstep(0.01f, 0.34f, cloudBlock);
+	float rainSunOpacity = 1.0f - smoothstep(0.02f, 0.48f, cloudBlock);
+	// Strongly compress the HDR Mie center spike during cloud/rain transitions (including pre-HDR *2.0)
+	// so the solar disc dissolves into broad haze instead of punching through clouds as a tiny bright dot.
+	float3 softenedSunProfile = fixedSunProfile / (1.0f + fixedSunProfile * (sunSoften * 3.5f));
 	float3 color = rayleighColor + softenedSunProfile * rainSunOpacity * saturate(effectiveSunProfile);
 
 	// Realistic directional sunrise/sunset sky coloration:
-	// Warm amber-red scatter concentrates toward the rising/setting sun horizon, while the opposite sky
-	// remains cool twilight blue instead of showing a symmetric false red glow behind the camera.
+	// Warm red-orange horizon band transitions through golden amber into deep blue overhead,
+	// while the opposite sky remains cool twilight blue instead of showing false backscatter red.
 	float3 sunDirNorm = normalize(AC_LightPos);
-	float twilightWindow = smoothstep(-0.14f, 0.02f, sunDirNorm.y) * (1.0f - smoothstep(0.08f, 0.34f, sunDirNorm.y));
+	float twilightWindow = smoothstep(-0.14f, 0.01f, sunDirNorm.y) * (1.0f - smoothstep(0.06f, 0.30f, sunDirNorm.y));
 	if (twilightWindow > 0.001f)
 	{
 		float3 skyDir = -vDirection;
 		float sunForward = dot(skyDir, sunDirNorm);
-		float skyHorizMask = 1.0f - smoothstep(-0.02f, 0.46f, max(skyDir.y, 0.0f));
-		float sunSide = smoothstep(-0.15f, 0.72f, sunForward);
+		float skyHorizMask = 1.0f - smoothstep(-0.02f, 0.42f, max(skyDir.y, 0.0f));
+		float lowBand = 1.0f - smoothstep(0.0f, 0.16f, max(skyDir.y, 0.0f));
+		float sunSide = smoothstep(-0.22f, 0.68f, sunForward);
 		float antiSun = smoothstep(0.10f, -0.78f, sunForward);
 		float clearSky = GetRainSkyVisibility();
 
@@ -885,10 +887,16 @@ float3 ApplyAtmosphericScatteringSkyInternal(float3 worldPosition, float include
 		float3 antiSolarCoolTone = float3(skyLuma * 0.56f, skyLuma * 0.78f, max(color.b * 1.15f, skyLuma * 1.28f));
 		color = lerp(color, antiSolarCoolTone, antiSun * twilightWindow * (0.55f + 0.30f * skyHorizMask));
 
-		// Enrich warm golden-red glow specifically along the sun-facing horizon band.
-		float sunsetWarmCore = smoothstep(0.20f, 0.96f, sunForward);
-		float3 warmHorizonGlow = lerp(float3(0.95f, 0.34f, 0.12f), float3(1.05f, 0.52f, 0.18f), sunsetWarmCore);
-		color += warmHorizonGlow * (sunSide * skyHorizMask * twilightWindow * clearSky * 0.17f);
+		// Replace pale horizon blue with a rich deep-red -> golden-amber sunset gradient toward the sun.
+		float sunsetCore = smoothstep(0.10f, 0.94f, sunForward);
+		float3 horizonRed = float3(0.42f, 0.10f, 0.02f);
+		float3 midAmber = float3(0.48f, 0.24f, 0.04f);
+		float3 sunsetBandColor = lerp(midAmber, horizonRed, lowBand);
+		sunsetBandColor = lerp(sunsetBandColor, float3(0.56f, 0.31f, 0.06f), sunsetCore * 0.65f);
+
+		float horizonReplace = saturate(sunSide * skyHorizMask * twilightWindow * clearSky * 0.72f);
+		color = lerp(color, sunsetBandColor, horizonReplace);
+		color += float3(0.28f, 0.14f, 0.03f) * (sunsetCore * skyHorizMask * twilightWindow * clearSky);
 	}
 
 	return color;
