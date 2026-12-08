@@ -1,3 +1,6 @@
+## Build 333 (Korrekturpush für Build 332)
+- **Korrekturpush (`ImGuiShim.cpp`):** `SetMenuTooltipText(...)` im `##WeatherSystem`-Dropdown durch `SetWrappedItemTooltip(...)` ersetzt (`error C3861` im `Release_G1_AVX2`-Build behoben).
+
 ## Build 332
 - **F11 Advanced-Wettersystem, konsistente Preset-Erkennung & bereinigte `Settings.ini` (`GothicGraphicsState.h`, `ImGuiShim.cpp`, `GothicAPI.cpp`, `D3D11GraphicsEngine.cpp`, `D3D11PfxRenderer.cpp`):**
   - Neue Sektion **Wettersystem** im F11-Advanced-Menü (4-sprachig inkl. Tooltips): `Niederschlag` (`Aus`/`Normal`/`Winter`), `LowClouds (3D-Wolken)`, `Regenpfützen`, `Nasse Spiegelungen` (unabhängig von Pfützen) und 3-stufige `Schneedecke` (`Aus`/`An`/`Dauerhaft`).

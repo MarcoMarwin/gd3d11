@@ -2128,8 +2128,8 @@ void ImGuiShim::RenderSettingsWindow()
                     if ( isSelected ) {
                         ImGui::SetItemDefaultFocus();
                     }
-                    if ( ImGui::IsItemHovered() ) {
-                        SetMenuTooltipText( std::get<2>( item ) );
+                    if ( std::get<2>( item ) ) {
+                        SetWrappedItemTooltip( std::get<2>( item ) );
                     }
                 }
                 ImGui::EndCombo();
