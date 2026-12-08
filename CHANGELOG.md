@@ -1,5 +1,11 @@
-## Build 333 (Korrekturpush für Build 332)
-- **Korrekturpush (`ImGuiShim.cpp`):** `SetMenuTooltipText(...)` im `##WeatherSystem`-Dropdown durch `SetWrappedItemTooltip(...)` ersetzt (`error C3861` im `Release_G1_AVX2`-Build behoben).
+## Build 333
+- **Lichtzauber (`ItSc_Light`) stabilisiert (`GothicAPI.cpp`, `Shaders/VS_ParticlePoint.hlsl`):**
+  - `DrawParticleFX` erzwingt `visAlignment = 0` nur noch für `alphaTestParticle` sowie explizite Großflächen-Namen (`snow`, `leaf`, `leaves`, `laub`), statt über die pauschale `1500.0f`-BBox-Heuristik emissive `VELO`-Strahlen (`MFX_LIGHT_ORIGIN`) in einen vertikalen Trichter zu kippen.
+  - `VS_ParticlePoint.hlsl` nutzt für `VELO` und `VELO3D` wieder den stabilen Fallback bei `velSq <= 1.0e-16f` statt Null-Kollaps, sodass keine Partikel mehr wegflimmern.
+- **F11 Advanced-Wettersystem bereinigt (`ImGuiShim.cpp`):**
+  - `FixupSettings` bewahrt im Advanced-Modus nun die individuellen Wettereinstellungen (`PrecipitationMode`, `3D-Wolken`, `Regenpfützen`, `Nasse Spiegelungen`, `Schneedecke`) statt sie beim Tick durch `ApplyWeatherSystemSettings()` zu überschreiben.
+  - Eintrag `LowClouds (3D-Wolken)` in allen Sprachen auf `3D-Wolken` (`3D Clouds` / `Chmury 3D` / `3D-облака`) vereinheitlicht und die Wettersystem-Tooltips gekürzt.
+- **Korrekturpush für Build 332 (`ImGuiShim.cpp`):** `SetMenuTooltipText(...)` im `##WeatherSystem`-Dropdown durch `SetWrappedItemTooltip(...)` ersetzt (`error C3861` im `Release_G1_AVX2`-Build behoben).
 
 ## Build 332
 - **F11 Advanced-Wettersystem, konsistente Preset-Erkennung & bereinigte `Settings.ini` (`GothicGraphicsState.h`, `ImGuiShim.cpp`, `GothicAPI.cpp`, `D3D11GraphicsEngine.cpp`, `D3D11PfxRenderer.cpp`):**

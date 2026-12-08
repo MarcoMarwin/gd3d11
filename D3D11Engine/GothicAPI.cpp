@@ -367,15 +367,17 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
             || name.find( "leaves" ) != std::string::npos
             || name.find( "laub" ) != std::string::npos;
     }
-    bool IsLargeAreaParticleVob( zCVob* source ) {
+    bool IsLargeAreaParticleVob( zCVob* source, bool includeBBoxHeuristic = true ) {
     if ( !source ) return false;
 
-    const zTBBox3D bbox = source->GetBBox();
-    const float dimX = std::abs( bbox.Max.x - bbox.Min.x );
-    const float dimY = std::abs( bbox.Max.y - bbox.Min.y );
-    const float dimZ = std::abs( bbox.Max.z - bbox.Min.z );
-    if ( dimX >= 1500.0f || dimY >= 1500.0f || dimZ >= 1500.0f ) {
-        return true;
+    if ( includeBBoxHeuristic ) {
+        const zTBBox3D bbox = source->GetBBox();
+        const float dimX = std::abs( bbox.Max.x - bbox.Min.x );
+        const float dimY = std::abs( bbox.Max.y - bbox.Min.y );
+        const float dimZ = std::abs( bbox.Max.z - bbox.Min.z );
+        if ( dimX >= 1500.0f || dimY >= 1500.0f || dimZ >= 1500.0f ) {
+            return true;
+        }
     }
 
     std::string name = source->GetName();
@@ -4799,7 +4801,7 @@ void GothicAPI::DrawParticleFX( zCVob* source, zCParticleFX* fx, ParticleFrameDa
 
             // Construct world matrix
             int visAlignment = fx->GetEmitter()->GetVisAlignment();
-            if ( alphaTestParticle || IsLargeAreaParticleVob( source ) ) {
+            if ( alphaTestParticle || (!emissiveParticle && IsLargeAreaParticleVob( source, false )) ) {
                 visAlignment = 0;
             }
             ii.drawMode = visAlignment;

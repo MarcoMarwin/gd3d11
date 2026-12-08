@@ -80,41 +80,25 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     else if (visOrientation == 3)
     {
         float velSq = dot(Input.vVelocity, Input.vVelocity);
-        if (velSq > 1.0e-16f)
-        {
-            float3 velYPos = normalize(Input.vVelocity);
-            float3 velXPos = cross(planeNormal, velYPos);
-            float lenSqX = dot(velXPos, velXPos);
-            velXPos = lenSqX > 1.0e-12f ? normalize(velXPos) : camRightWS;
+        float3 velYPos = velSq > 1.0e-16f ? normalize(Input.vVelocity) : float3(0.0f, 1.0f, 0.0f);
+        float3 velXPos = cross(planeNormal, velYPos);
+        float lenSqX = dot(velXPos, velXPos);
+        velXPos = lenSqX > 1.0e-12f ? normalize(velXPos) : camRightWS;
 
-            rightVector = velXPos * Input.vSize.x * sizeScale;
-            upVector = velYPos * Input.vSize.y * sizeScale;
-        }
-        else
-        {
-            rightVector = float3(0.0f, 0.0f, 0.0f);
-            upVector = float3(0.0f, 0.0f, 0.0f);
-        }
+        rightVector = velXPos * Input.vSize.x * sizeScale;
+        upVector = velYPos * Input.vSize.y * sizeScale;
     }
     else if (visOrientation == 1)
     {
         float velSq = dot(Input.vVelocity, Input.vVelocity);
-        if (velSq > 1.0e-16f)
-        {
-            float3 velYPos = normalize(Input.vVelocity);
-            float3 velXPos = cross(planeNormal, velYPos);
-            float lenSqX = dot(velXPos, velXPos);
-            velXPos = lenSqX > 1.0e-12f ? normalize(velXPos) : camRightWS;
-            velYPos = normalize(cross(planeNormal, velXPos));
+        float3 velYPos = velSq > 1.0e-16f ? normalize(Input.vVelocity) : float3(0.0f, 1.0f, 0.0f);
+        float3 velXPos = cross(planeNormal, velYPos);
+        float lenSqX = dot(velXPos, velXPos);
+        velXPos = lenSqX > 1.0e-12f ? normalize(velXPos) : camRightWS;
+        velYPos = normalize(cross(planeNormal, velXPos));
 
-            rightVector = velXPos * Input.vSize.x * sizeScale;
-            upVector = velYPos * Input.vSize.y * sizeScale;
-        }
-        else
-        {
-            rightVector = float3(0.0f, 0.0f, 0.0f);
-            upVector = float3(0.0f, 0.0f, 0.0f);
-        }
+        rightVector = velXPos * Input.vSize.x * sizeScale;
+        upVector = velYPos * Input.vSize.y * sizeScale;
     }
     else
     {

@@ -1122,7 +1122,17 @@ namespace
 {
     void FixupSettings( GothicRendererSettings& s ) {
         s.FixupUpscalingSettings();
-        s.ApplyWeatherSystemSettings();
+        s.WeatherSystem = GothicRendererSettings::WeatherSystemOrDefault( static_cast<int>(s.WeatherSystem) );
+        if ( !s.AdvancedPerformanceOptions ) {
+            s.ApplyWeatherSystemSettings();
+        } else {
+            s.PrecipitationMode = GothicRendererSettings::PrecipitationModeOrDefault( static_cast<int>(s.PrecipitationMode) );
+            s.WeatherSnowCoverMode = GothicRendererSettings::SnowCoverModeOrDefault( static_cast<int>(s.WeatherSnowCoverMode) );
+            if ( s.WeatherSnowCoverMode == GothicRendererSettings::SNOW_COVER_PERMANENT ) {
+                s.PrecipitationMode = GothicRendererSettings::PRECIP_WINTER;
+            }
+            s.EnableRain = (s.PrecipitationMode != GothicRendererSettings::PRECIP_OFF);
+        }
         s.WindEffectsEnabled = GothicRendererSettings::WindEffectsStateOrDefault(
             static_cast<int>( s.WindEffectsEnabled ) );
         s.AoMode = GothicRendererSettings::AmbientOcclusionModeOrDefault( static_cast<int>( s.AoMode ) );
@@ -1520,18 +1530,18 @@ void ImGuiShim::RenderSettingsWindow()
                 settings.WeatherSnowCoverMode = GothicRendererSettings::SNOW_COVER_ON;
             }
             SetWrappedItemTooltip( Tr(
-                "Selects precipitation mode (Off, Normal rain/game snow, or Winter snowfall).",
-                u8"W\u00E4hlt den Niederschlagsmodus (Aus, Normaler Regen/Spiel-Schnee oder Winter-Schneefall).",
-                u8"Wybiera tryb opad\u00F3w (Wy\u0142., Normalny deszcz/\u015Bnieg z gry lub Zimowy \u015Bnieg).",
-                u8"\u0412\u044B\u0431\u0438\u0440\u0430\u0435\u0442 \u0440\u0435\u0436\u0438\u043C \u043E\u0441\u0430\u0434\u043A\u043E\u0432 (\u0412\u044B\u043A\u043B., \u041E\u0431\u044B\u0447\u043D\u044B\u0439 \u0438\u043B\u0438 \u0417\u0438\u043C\u0430)." ) );
+                "Selects the precipitation mode.",
+                u8"W\u00E4hlt den Niederschlagsmodus.",
+                u8"Wybiera tryb opad\u00F3w.",
+                u8"\u0412\u044B\u0431\u0438\u0440\u0430\u0435\u0442 \u0440\u0435\u0436\u0438\u043C \u043E\u0441\u0430\u0434\u043A\u043E\u0432." ) );
 
-            advancedRow( Tr( "LowClouds (3D Clouds)", u8"LowClouds (3D-Wolken)", u8"LowClouds (Chmury 3D)", u8"LowClouds (3D-\u043E\u0431\u043B\u0430\u043A\u0430)" ) );
+            advancedRow( Tr( "3D Clouds", u8"3D-Wolken", u8"Chmury 3D", u8"3D-\u043E\u0431\u043B\u0430\u043A\u0430" ) );
             MenuCheckbox( "##AdvancedWeatherLowClouds", &settings.EnableDynamicClouds );
             SetWrappedItemTooltip( Tr(
-                "Enables dynamic volumetric 3D low clouds.",
-                u8"Aktiviert dynamische volumetrische 3D-Wolken (LowClouds).",
-                u8"W\u0142\u0105cza dynamiczne wolumetryczne chmury 3D (LowClouds).",
-                u8"\u0412\u043A\u043B\u044E\u0447\u0430\u0435\u0442 \u0434\u0438\u043D\u0430\u043C\u0438\u0447\u0435\u0441\u043A\u0438\u0435 3D-\u043E\u0431\u043B\u0430\u043A\u0430 (LowClouds)." ) );
+                "Enables dynamic volumetric 3D clouds.",
+                u8"Aktiviert dynamische volumetrische 3D-Wolken.",
+                u8"W\u0142\u0105cza dynamiczne wolumetryczne chmury 3D.",
+                u8"\u0412\u043A\u043B\u044E\u0447\u0430\u0435\u0442 \u0434\u0438\u043D\u0430\u043C\u0438\u0447\u0435\u0441\u043A\u0438\u0435 3D-\u043E\u0431\u043B\u0430\u043A\u0430." ) );
 
             advancedRow( Tr( "Rain Puddles", u8"Regenpf\u00FCtzen", u8"Ka\u0142u\u017Ce deszczowe", u8"\u041B\u0443\u0436\u0438 \u043E\u0442 \u0434\u043E\u0436\u0434\u044F" ) );
             MenuCheckbox( "##AdvancedWeatherPuddles", &settings.RainPuddles );
@@ -1565,10 +1575,10 @@ void ImGuiShim::RenderSettingsWindow()
                 settings.EnableRain = true;
             }
             SetWrappedItemTooltip( Tr(
-                "Controls dynamic snow cover on terrain, vegetation, and NPCs (Off, On during snowfall, or Permanent winter ground).",
-                u8"Steuert die Schneedecke auf Boden, Vegetation und NPCs (Aus, An bei Schneefall oder Dauerhaft als Winterlandschaft).",
-                u8"Steruje pokryw\u0105 \u015Bnie\u017Cn\u0105 na terenie, ro\u015Blinno\u015Bci i NPC (Wy\u0142., W\u0142. podczas opad\u00F3w lub Sta\u0142a zima).",
-                u8"\u0423\u043F\u0440\u0430\u0432\u043B\u044F\u0435\u0442 \u0441\u043D\u0435\u0436\u043D\u044B\u043C \u043F\u043E\u043A\u0440\u043E\u0432\u043E\u043C (\u0412\u044B\u043A\u043B., \u0412\u043A\u043B. \u043F\u0440\u0438 \u0441\u043D\u0435\u0433\u043E\u043F\u0430\u0434\u0435 \u0438\u043B\u0438 \u041F\u043E\u0441\u0442\u043E\u044F\u043D\u043D\u043E)." ) );
+                "Controls dynamic snow cover on terrain, vegetation, and NPCs.",
+                u8"Steuert die Schneedecke auf Boden, Vegetation und NPCs.",
+                u8"Steruje pokryw\u0105 \u015Bnie\u017Cn\u0105 na terenie, ro\u015Blinno\u015Bci i NPC.",
+                u8"\u0423\u043F\u0440\u0430\u0432\u043B\u044F\u0435\u0442 \u0441\u043D\u0435\u0436\u043D\u044B\u043C \u043F\u043E\u043A\u0440\u043E\u0432\u043E\u043C \u043D\u0430 \u043B\u0430\u043D\u0434\u0448\u0430\u0444\u0442\u0435, \u0440\u0430\u0441\u0442\u0438\u0442\u0435\u043B\u044C\u043D\u043E\u0441\u0442\u0438 \u0438 NPC." ) );
 
             ImGui::EndTable();
             }
