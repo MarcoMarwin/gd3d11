@@ -313,7 +313,7 @@ PS_OUTPUT PSMain( PS_INPUT Input )
 
 #ifndef SNOW_FEATURE
 	float sunHeight = normalize(AR_LightPosition - AR_CameraPosition).y;
-	float nightRainBlend = smoothstep(0.0f, 1.0f, saturate(-sunHeight * 4.0f));
+	float nightRainBlend = smoothstep(0.14f, -0.14f, sunHeight);
 	float horizontalFade = smoothstep(0.0f, 0.18f, Input.vTexcoord.x)
 		* (1.0f - smoothstep(0.82f, 1.0f, Input.vTexcoord.x));
 	float verticalFade = smoothstep(0.0f, 0.16f, Input.vTexcoord.y)
@@ -327,7 +327,7 @@ PS_OUTPUT PSMain( PS_INPUT Input )
 	// if snow, then softly day/night-lit and matched on-ground to the snow cover albedo
 #ifdef SNOW_FEATURE
 	float snowSunHeight = normalize(AR_LightPosition - AR_CameraPosition).y;
-	float snowNightBlend = smoothstep(0.0f, 1.0f, saturate(-snowSunHeight * 4.0f));
+	float snowNightBlend = smoothstep(0.18f, -0.14f, snowSunHeight);
 	float isLandedFlake = saturate(Input.vDiffuse.x);
 	float3 airSnowColor = lerp(float3(0.84f, 0.87f, 0.92f), float3(0.32f, 0.37f, 0.46f), snowNightBlend);
 	float3 groundSnowColor = lerp(float3(0.81f, 0.85f, 0.92f), float3(0.24f, 0.29f, 0.38f), snowNightBlend);

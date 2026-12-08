@@ -91,7 +91,7 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     else if (visOrientation == 1)
     {
         float velSq = dot(Input.vVelocity, Input.vVelocity);
-        float3 velYPos = velSq > 1.0e-6f ? normalize(Input.vVelocity) : float3(0.0f, 1.0f, 0.0f);
+        float3 velYPos = velSq > 1.0e-16f ? normalize(Input.vVelocity) : float3(0.0f, 1.0f, 0.0f);
         float3 velXPos = cross(planeNormal, velYPos);
         float lenSqX = dot(velXPos, velXPos);
         velXPos = lenSqX > 1.0e-12f ? normalize(velXPos) : camRightWS;

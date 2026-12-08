@@ -1,3 +1,12 @@
+## Build 331
+- **Lichtzauber-Strahlen (`VELO`) korrigiert (`Shaders/VS_ParticlePoint.hlsl`):**
+  - `visOrientation == 1` (`VELO`) nutzt nun ebenfalls `velSq > 1.0e-16f` (wie `visOrientation == 3` / `VELO3D`), sodass `MFX_LIGHT_SINGLERAY`-Strahlen des Lichtzaubers (`velavg = 0.001`) wieder sternförmig in alle Richtungen abstrahlen statt in den `(0, 1, 0)`-Fallback zu einem vertikalen Kegel zusammenzuklappen.
+- **Asymmetrischer, halbgedeckelter NPC-Schnee inkl. Schuh-Oberseiten (`Shaders/VS_ExSkeletal.hlsl`, `Shaders/Include/PointLightShadows.h`):**
+  - `npcUpperBodyGate = 1.0f` hebt die Hüft-Sperre auf, damit auch Schuh-Oberseiten regulär Schnee annehmen können, während Gesicht/Hände weiter über `skinChroma` geschützt bleiben.
+  - Max-Dichte auf ca. die Hälfte begrenzt (`threshold = lerp(0.94f, 0.58f, actorSnow)`, `npcCover` `0.55..0.78`), sodass Rüstung/Kleidung zwischen den Schneeflecken sichtbar bleibt, und Links-/Rechts-Symmetrie durch `windAsym` + `wsNormal.xz` im texturverankerten `microGrain` aufgebrochen.
+- **Dämmerungs-Helligkeit für Schnee- & Regenpartikel (`Shaders/PS_Rain.hlsl`):**
+  - `snowNightBlend` (`smoothstep(0.18f, -0.14f, snowSunHeight)`) und `nightRainBlend` (`smoothstep(0.14f, -0.14f, sunHeight)`) dimmen fallende/liegende Schneeflocken und Regentropfen bereits während der Morgen- und Abenddämmerung weich mit ab.
+
 ## Build 330
 - **Wolken-Sonnenübergang & synchrone Light Shafts (`Shaders/AtmosphericScattering.h`, `D3D11PFX_GodRays.cpp`):**
   - `cloudBlock = max(saturate(AC_RainFXWeight), GetRainCloudTransitionWeight())` + stärkere Mie-Peak-Kompression (`sunSoften * 3.5f`) verhindern die „kleine weiße Kugel“ beim Zuziehen und Aufklaren von Regen-/Schneewolken.
