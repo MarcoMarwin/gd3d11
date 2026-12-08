@@ -14198,7 +14198,7 @@ void D3D11GraphicsEngine::DrawFrameParticles(
         XMFLOAT3 PW_Pad;
     } particleWeatherCB = {};
     const bool hasRainShadowmap = Effects && Effects->GetRainShadowmap()
-        && Engine::GAPI && Engine::GAPI->GetRendererState().RendererSettings.EnableRainEffects;
+        && Engine::GAPI && Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveRainEffects();
     if ( hasRainShadowmap ) {
         const auto& camRepl = Effects->GetRainShadowmapCameraRepl();
         XMStoreFloat4x4( &particleWeatherCB.PW_RainViewProj,

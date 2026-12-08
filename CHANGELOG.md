@@ -1,3 +1,6 @@
+## Build 330 (Korrekturpush für Build 329)
+- **Korrekturpush (`D3D11GraphicsEngine.cpp`):** `RendererSettings.EnableRainEffects` durch `RendererSettings.GetEffectiveRainEffects()` ersetzt (`error C2039` / `error C2737` im `Release_G1_AVX2`-Build behoben).
+
 ## Build 329
 - **Wetter-, Nebel- & Dämmerungsanpassung für Rauch-, Bodennebel- & Wasserpartikel (`D3D11GraphicsEngine.cpp`, `Shaders/VS_ParticlePoint.hlsl`, `Shaders/PS_ParticleSimple.hlsl`, `Shaders/PS_ParticleDistortion.hlsl`, `Shaders/AtmosphericScattering.h`):**
   - Weltposition (`Output.vNormalVS`) sowie `TX_RainShadowmap` (`t4`), `SS_Comp` (`s2`) und `ParticleWeatherShadow` (`b2`) für Partikel gebunden (`USE_FFDATA` sicher ausgeklammert), sodass geschützte Innenräume/Dächer unverändert bleiben.
