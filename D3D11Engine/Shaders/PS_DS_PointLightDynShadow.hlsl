@@ -99,8 +99,8 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	float3 fpPerturbWS = float3(0, 0, 0);
 	float3 V = normalize(-vsPosition);
 	float3 wsViewDir = normalize(mul(float4(V, 0.0f), PL_InvView).xyz);
-	float effectiveSnowAccumulation = (npcMaterial <= 0.5f && PLS_IsBelowWorldWaterSurface( TX_WaterSurfaceHeight, AC_WaterSurfaceMapping, wsPosition ))
-		? 0.0f : AC_SnowAccumulation;
+	float effectiveSnowAccumulation = AC_SnowAccumulation * ((npcMaterial <= 0.5f)
+		? PLS_GetWaterSurfaceSnowFactor( TX_WaterSurfaceHeight, AC_WaterSurfaceMapping, wsPosition ) : 1.0f);
 	PLS_PrepareDeferredPointLightSurfaceEx(
 		TX_RainShadowmap, SS_Comp, PL_RainViewProj,
 		TX_FootprintTrackMap, SS_Linear,

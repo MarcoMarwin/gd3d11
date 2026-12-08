@@ -282,22 +282,33 @@ float PLS_SampleRainSkyExposureFast(
     return PLS_SampleRainSkyExposureCore( rainShadowmap, compSampler, rainViewProj, wsPosition, ambientSkyGate, true );
 }
 
-bool PLS_IsBelowWorldWaterSurface(
+float PLS_GetWaterSurfaceSnowFactor(
     Texture2D waterSurfaceMap,
     float4 waterSurfaceMapping,
     float3 wsPosition )
 {
     if ( waterSurfaceMapping.z <= 0.0f || waterSurfaceMapping.w <= 0.0f )
-        return false;
+        return 1.0f;
     float2 uv = (wsPosition.xz - waterSurfaceMapping.xy) * waterSurfaceMapping.zw;
     if ( uv.x < 0.0f || uv.y < 0.0f || uv.x >= 1.0f || uv.y >= 1.0f )
-        return false;
+        return 1.0f;
     uint w = 1, h = 1;
     waterSurfaceMap.GetDimensions( w, h );
     int2 texSize = max( int2( (int)w, (int)h ), int2( 1, 1 ) );
     int2 texel = clamp( int2( uv * float2( texSize ) ), int2( 0, 0 ), texSize - int2( 1, 1 ) );
     float waterY = waterSurfaceMap.Load( int3( texel, 0 ) ).r;
-    return (waterY > -1.0e8f) && (wsPosition.y < waterY - 4.0f);
+    if ( waterY <= -1.0e8f )
+        return 1.0f;
+
+    float heightAboveWater = wsPosition.y - waterY;
+    if ( heightAboveWater <= -4.0f )
+        return 0.0f;
+    if ( heightAboveWater >= 34.0f )
+        return 1.0f;
+
+    // Soft shoreline splash/wave fade with subtle organic breakup so snow meets waves naturally.
+    float shoreNoise = (PLS_SnowValueNoise( wsPosition.xz * 0.045f + float2( 17.3f, 41.9f ) ) - 0.5f) * 10.0f;
+    return smoothstep( 2.0f, 24.0f, heightAboveWater + shoreNoise );
 }
 
 float3 PLS_ApplyWinterSnowCoverWithExposure(
@@ -316,31 +327,31 @@ float3 PLS_ApplyWinterSnowCoverWithExposure(
 {
     outSnowCover = 0.0f;
 
-    // NPCs & Monsters: figure-stable snow dusting strictly on head/shoulders/upper back,
+    // NPCs & Monsters: figure-stable snow dusting on head/shoulders/upper back/shoe tops,
     // anchored to surface normal + texture luma/crevices (no world-space noise that swims when moving/turning).
     if ( npcMaterial > 0.5f )
     {
         float actorSnow = saturate( npcSnowCover );
-        if ( actorSnow <= 0.004f || wsNormal.y < 0.45f )
+        if ( actorSnow <= 0.004f || wsNormal.y < 0.36f )
             return diffuseColor;
 
-        float topCatch = smoothstep( 0.50f, 0.90f, wsNormal.y );
+        float topCatch = smoothstep( 0.40f, 0.82f, wsNormal.y );
         if ( topCatch <= 0.001f )
             return diffuseColor;
 
         float luma = dot( diffuseColor, float3( 0.2126f, 0.7152f, 0.0722f ) );
-        // Protect warm bare skin/faces from snow dusting while allowing hair, hoods, cloth & shoulder plates.
-        float skinChroma = saturate( (diffuseColor.r - diffuseColor.b) * 4.2f ) * smoothstep( 0.14f, 0.36f, luma );
+        // Protect warm bare skin/faces from snow dusting while allowing dark & light hair, hoods, cloth, boots & shoulder plates.
+        float skinChroma = smoothstep( 0.08f, 0.24f, diffuseColor.r - diffuseColor.b ) * smoothstep( 0.18f, 0.40f, luma );
         float catchMaterial = 1.0f - skinChroma * 0.92f;
 
-        float creviceCatch = smoothstep( 0.58f, 0.08f, luma );
-        float snowOrder = topCatch * 0.62f + creviceCatch * 0.28f + (1.0f - saturate( luma * 1.4f )) * 0.10f;
+        float creviceCatch = smoothstep( 0.72f, 0.12f, luma );
+        float snowOrder = topCatch * 0.68f + creviceCatch * 0.22f + 0.10f;
         float threshold = lerp( 0.88f, 0.42f, actorSnow );
         float snowPatch = smoothstep( threshold - 0.06f, threshold + 0.08f, snowOrder )
                         * smoothstep( 0.0f, 0.20f, actorSnow )
-                        * smoothstep( 0.48f, 0.85f, wsNormal.y );
+                        * smoothstep( 0.38f, 0.78f, wsNormal.y );
 
-        float npcCover = snowPatch * lerp( 0.55f, 0.85f, creviceCatch ) * catchMaterial;
+        float npcCover = snowPatch * lerp( 0.50f, 0.82f, creviceCatch ) * catchMaterial;
         float3 npcSnowAlbedo = float3( 0.88f, 0.91f, 0.96f ) * lerp( 0.92f, 1.02f, topCatch );
         outSnowCover = npcCover;
         return lerp( diffuseColor, npcSnowAlbedo, npcCover );

@@ -93,7 +93,7 @@ constexpr float SNOW_PRECIP_RISE_SECONDS = 1.5f;
 constexpr float SNOW_PRECIP_FALL_SECONDS = 3.0f;
 constexpr float SNOW_ACTIVE_THRESHOLD = 0.02f;
 constexpr float SNOW_BUILD_DAYS = 0.68f / 24.0f;
-constexpr float ACTOR_SNOW_BUILD_SECONDS = SNOW_BUILD_DAYS * 6000.0f * 0.75f;
+constexpr float ACTOR_SNOW_BUILD_SECONDS = 40.0f;
 constexpr float ACTOR_SNOW_MELT_RAIN_SECONDS = 16.0f;
 constexpr float ACTOR_SNOW_MELT_INDOOR_SECONDS = 40.0f;
 constexpr float ACTOR_SNOW_MELT_OUTDOOR_SECONDS = 60.0f;
@@ -10449,9 +10449,8 @@ void GothicAPI::UpdateActorWeatherStates( float dt, bool snapToTimeJump ) {
         if ( snapToTimeJump ) {
             state.NeedsInitialWeatherSeed = false;
             if ( allowSnowCover && isSnowing && exposure > 0.25f ) {
-                const float jumpProgress = std::clamp( (std::max)( SnowAccumulation, dt / ACTOR_SNOW_BUILD_SECONDS ), 0.0f, 1.0f );
-                const float targetSnow = std::clamp( exposure * (0.35f + 0.65f * snowWeight), 0.0f, 1.0f );
-                state.SnowCover = targetSnow * jumpProgress;
+                const float targetSnow = std::clamp( exposure * (0.35f + 0.65f * snowWeight) * SnowAccumulation, 0.0f, 1.0f );
+                state.SnowCover = targetSnow;
                 state.Wetness = std::clamp( std::max( state.Wetness, 0.20f * exposure ), 0.0f, 1.0f );
             } else if ( allowSnowCover && !isRaining && SnowAccumulation > 0.02f && !SnowThawingActive && exposure > 0.25f ) {
                 const float coldFrostCap = std::clamp( exposure * SnowAccumulation * 0.60f, 0.0f, 1.0f );
@@ -10483,8 +10482,8 @@ void GothicAPI::UpdateActorWeatherStates( float dt, bool snapToTimeJump ) {
                 state.NeedsInitialWeatherSeed = false;
                 if ( allowSnowCover && isSnowing && exposure > 0.25f ) {
                     const float seedProgress = std::clamp( SnowAccumulation, 0.0f, 1.0f );
-                    const float targetSnow = std::clamp( exposure * (0.35f + 0.65f * snowWeight), 0.0f, 1.0f );
-                    state.SnowCover = (std::max)( state.SnowCover, targetSnow * seedProgress );
+                    const float targetSnow = std::clamp( exposure * (0.35f + 0.65f * snowWeight) * seedProgress, 0.0f, 1.0f );
+                    state.SnowCover = (std::max)( state.SnowCover, targetSnow );
                     state.Wetness = std::clamp( (std::max)( state.Wetness, 0.20f * exposure * seedProgress ), 0.0f, 1.0f );
                 } else if ( isRaining && exposure > 0.25f ) {
                     state.Wetness = std::clamp( (std::max)( state.Wetness, exposure * liquidRain ), 0.0f, 1.0f );
@@ -10498,8 +10497,8 @@ void GothicAPI::UpdateActorWeatherStates( float dt, bool snapToTimeJump ) {
 
         const float prevSnow = state.SnowCover;
         if ( isSnowing && exposure > 0.25f ) {
-            const float targetSnow = std::clamp( exposure * (0.35f + 0.65f * snowWeight), 0.0f, 1.0f );
-            state.SnowCover = MoveTowardWeight( state.SnowCover, targetSnow, dt * (0.4f + 0.6f * snowWeight) / ACTOR_SNOW_BUILD_SECONDS );
+            const float targetSnow = std::clamp( exposure * (0.35f + 0.65f * snowWeight) * SnowAccumulation, 0.0f, 1.0f );
+            state.SnowCover = MoveTowardWeight( state.SnowCover, targetSnow, dt * (0.15f + 0.85f * snowWeight) / ACTOR_SNOW_BUILD_SECONDS );
             state.Wetness = MoveTowardWeight( state.Wetness, 0.20f * exposure, dt / 30.0f );
         } else if ( allowSnowCover ) {
             // Melt snow noticeably faster on warm NPC/monster bodies than on cold ground (and fastest in rain or indoors).

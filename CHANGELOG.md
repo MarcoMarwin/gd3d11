@@ -1,3 +1,19 @@
+## Build 328
+- **Unterwasser-Schneefreiheit & weicher Ufer-Übergang (`ShoreField.h/.cpp`, `D3D11Texture.h`, `GSky.cpp`, `Shaders/AtmosphericScattering.h`, `Shaders/Include/PointLightShadows.h`, `Shaders/PS_DS_AtmosphericScattering.hlsl`, `Shaders/Include/ForwardPlusLighting.hlsl`, `Shaders/CS_TiledShading.hlsl`, `Shaders/PS_DS_PointLight.hlsl`, `Shaders/PS_DS_PointLightDynShadow.hlsl`):**
+  - `SurfaceHeightTexture` (`TF_R32_FLOAT`, `t19` / `TX_WaterSurfaceHeight`) + `AC_WaterSurfaceMapping` speichern Welt-Wasseroberflächenhöhen, sodass Unterwasser-Geometrie auch in großer Entfernung schneefrei bleibt.
+  - `PLS_GetWaterSurfaceSnowFactor` ersetzt den harten Cutoff durch einen glatten `smoothstep(2.0f, 24.0f, ...)`-Übergang mit leichtem `PLS_SnowValueNoise` entlang der Ufer-/Wellenzone.
+- **Wasser-SSR ohne NPC-Halo & ohne Schwimm-Schaum (`Shaders/PS_Water.hlsl`, `Shaders/SSR.h`):**
+  - `SSRCore_IsNpcMaterial` und `ignoreNpcOccluders` in `SSRCore_TraceWorldRayEx` verhindern Spieler-/NPC-Halos in Wasserreflexionen; `thickness` auf `48.0f` reduziert und Vordergrund-NPCs in `skyOccluded`/`farSkySum` ignoriert.
+  - Schwimm-Schaum (`wakeFoam`/`actorWakeFoam`) in `CalculateWaterActorDisplacement` und `PSMain` entfernt (Wellen-`wakeMask` und Uferbrandung bleiben erhalten).
+- **Gras-Schneekragen & Nadelbaum-Stand (`Shaders/VS_ExInstancedObj.hlsl`, `Shaders/Include/PointLightShadows.h`):**
+  - `grassBaseProximity` auf `42.0f` erweitert und Gras-Schneekragen (`PLS_GetGrassSnowCollarMask`) leicht höher gezogen, damit der Schneeansatz sichtbar über dem Boden liegt.
+  - Nadelbaum-/Busch-Schneeverteilung (`darkPineMask` entfernt) auf den saubereren Build-325-Stand zurückgesetzt.
+- **ESC-Menü-Flackern bei Fußspuren behoben (`D3D11GraphicsEngine.cpp`):**
+  - `UpdateFootprintTrackMap()` überspringt im pausierten Zustand (`IsGamePaused() && pendingStamps.empty()`) die GPU-Scroll-/Stamp-Passes samt D3D11-State-Änderungen und synchronisiert nur `AtmosphereCB`.
+- **Figurstabiler NPC-Schnee, Schuh-Oberseiten & synchronisiertes Wetter-Tempo (`Shaders/Include/PointLightShadows.h`, `GothicAPI.cpp`):**
+  - NPC-Schnee nutzt keine weltkoordinaten-abhängige Noise-Textur mehr (`wsPosition`), sondern bleibt über `wsNormal.y` und `diffuseColor`-Luminanz figurstabil und deckend weiß statt gräulich; erfasst jetzt auch Schuh-Oberseiten und hellere Haare bei weiterem Hautschutz.
+  - NPC-Schneeaufbau (`targetSnow`) an `SnowAccumulation` gekoppelt, `ACTOR_SNOW_BUILD_SECONDS` auf `40.0f` (skaliert mit `0.15f + 0.85f * snowWeight`) gesetzt und Bodenaufbau für Schnee/Pfützen über `calcBuildWeight` vereinheitlicht.
+
 ## Build 326
 - **RainShadowmap-Laubdurchlässigkeit ohne Schraffur (`D3D11GraphicsEngine.cpp`, `Shaders/PS_Diffuse.hlsl`):**
   - 4x4-Bayer-Cutout (`kRainLeafBayer4x4`, `ggs_Pad3.x`) im `ALPHATEST_SHADOWS`-Pfad entfernt und stattdessen schneidurchlässige Laub-Geometrie (`IsRainPermeableFoliage`, `isVegetation`) direkt im `RainShadowmap`-Durchgang übersprungen, während Stämme, Dächer, Brücken und Mauern vollständig blockieren.
