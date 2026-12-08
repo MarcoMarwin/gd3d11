@@ -6445,8 +6445,10 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
     // The shader fades clouds continuously from fog override 0.08 to 0.55 and overcast 0.15 to 0.58,
     // and keeps low clouds off until rain puddles, surface wetness, and snow cover reach 0.
     const bool dynamicCloudsVisibleThroughWorldFog = dynamicCloudWorldFog < 0.55f;
+    const bool blockingSnowCover = !rendererState.RendererSettings.GetEffectivePermanentSnowCover()
+        && Engine::GAPI->GetSnowAccumulation() > 1e-6f;
     const bool lowCloudsClearOfSurfaceWeather = Engine::GAPI->GetSceneWetness() <= 1e-6f
-        && Engine::GAPI->GetSnowAccumulation() <= 1e-6f
+        && !blockingSnowCover
         && Engine::GAPI->GetDynamicCloudVisibility() > 0.001f;
     bool compositionLowClouds = (!isDragonIsland && rendererState.RendererSettings.GetEffectiveDynamicClouds()
         && rendererState.RendererSettings.DrawFog && isOutdoor
@@ -6624,10 +6626,12 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
     const bool renderWaterMask =
         renderRainExclusionMask
         || rendererState.RendererSettings.EnableDoF;
-    // Skip the expensive full-screen WetGroundSSR raymarching and backbuffer copy in Simple mode;
-    // basic wet sheen remains handled cheaply in the lighting passes.
+    // Skip the expensive full-screen WetGroundSSR raymarching and backbuffer copy when both
+    // rain puddles and wet surface reflections are disabled (e.g. Simple mode);
+    // basic rain sheen remains handled cheaply in the lighting passes.
     const bool renderWetGroundPass = renderRainExclusionMask
-        && rendererState.RendererSettings.GetEffectiveRainPuddles();
+        && (rendererState.RendererSettings.GetEffectiveRainPuddles()
+            || rendererState.RendererSettings.GetEffectiveWetReflections());
     RGResourceHandle waterMaskResource = RG_INVALID_HANDLE;
     if ( renderWaterMask ) {
         const auto maskSize = GetResolution();
@@ -12734,9 +12738,12 @@ bool D3D11GraphicsEngine::AreRainPuddlesActive() const {
     const auto& rendererState = Engine::GAPI->GetRendererState();
     const float puddleAccum = Engine::GAPI->GetPuddleAccumulation();
     const float puddleThreshold = (Engine::GAPI->GetSnowAccumulation() > 0.01f) ? 0.06f : 0.18f;
-    return ( puddleAccum > puddleThreshold )
-        && rendererState.RendererSettings.GetEffectiveRain()
+    const bool puddlesReady = ( puddleAccum > puddleThreshold )
         && rendererState.RendererSettings.GetEffectiveRainPuddles();
+    const bool wetReflectionsReady = ( Engine::GAPI->GetSceneWetness() > 0.05f )
+        && rendererState.RendererSettings.GetEffectiveWetReflections();
+    return rendererState.RendererSettings.GetEffectiveRain()
+        && ( puddlesReady || wetReflectionsReady );
 }
 
 /** Renders the amortized 1-face/frame dynamic 3D world geometry cubemap (used strictly for puddles during rain) */

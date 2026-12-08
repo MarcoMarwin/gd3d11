@@ -345,19 +345,18 @@ float3 PLS_ApplyWinterSnowCoverWithExposure(
         skinChroma *= (1.0f - smoothstep( 0.62f, 0.85f, wsNormal.y ));
         float catchMaterial = 1.0f - skinChroma * 0.92f;
 
-        // Break left/right symmetry via directional wind lean + wsNormal.xz inside the texture-anchored noise.
-        float windAsym = dot( wsNormal.xz, float2( 0.78f, 0.46f ) ) * 0.08f;
-        float texSpread = max( diffuseColor.r, max( diffuseColor.g, diffuseColor.b ) )
-                        - min( diffuseColor.r, min( diffuseColor.g, diffuseColor.b ) );
+        // Break left/right symmetry and create fine scattered snowflake dusting so ~50%+ clothing stays visible even at max snow.
+        float windAsym = dot( wsNormal.xz, float2( 0.78f, 0.46f ) ) * 0.06f;
         float microGrain = PLS_SnowValueNoise( diffuseColor.rg * 18.0f + wsNormal.xz * 4.5f + float2( diffuseColor.b * 9.0f, luma * 11.0f ) );
+        float flakeSpeck = PLS_SnowValueNoise( diffuseColor.rg * 52.0f + wsNormal.xz * 14.0f + float2( luma * 23.0f, diffuseColor.b * 17.0f ) );
         float creviceCatch = smoothstep( 0.72f, 0.12f, luma );
-        float snowOrder = topCatch * 0.48f + creviceCatch * 0.20f + microGrain * 0.24f + saturate( texSpread * 2.0f ) * 0.08f + windAsym;
+        float snowOrder = topCatch * 0.32f + creviceCatch * 0.12f + microGrain * 0.34f + flakeSpeck * 0.22f + windAsym;
 
-        // Cap max snow density around half-coverage so clothing/armor always remains visible between snow patches.
-        float threshold = lerp( 0.94f, 0.58f, actorSnow );
-        float snowPatch = smoothstep( threshold - 0.030f, threshold + 0.030f, snowOrder );
+        // Keep max threshold high enough that only ~40-50% of top surfaces catch snow flecks, leaving clothing visible between them.
+        float threshold = lerp( 0.95f, 0.68f, actorSnow );
+        float snowPatch = smoothstep( threshold - 0.035f, threshold + 0.035f, snowOrder );
 
-        float npcCover = snowPatch * lerp( 0.55f, 0.78f, creviceCatch ) * catchMaterial;
+        float npcCover = snowPatch * lerp( 0.50f, 0.76f, creviceCatch ) * catchMaterial;
         float3 npcSnowAlbedo = float3( 0.89f, 0.92f, 0.97f ) * lerp( 0.93f, 1.02f, topCatch );
         outSnowCover = npcCover;
         return lerp( diffuseColor, npcSnowAlbedo, npcCover );

@@ -9020,10 +9020,6 @@ XRESULT GothicAPI::SaveMenuSettings( const std::string& file ) {
     WritePrivateProfileStringA( "Display", "FpsLimit", std::to_string( s.FpsLimit ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Display", "LowLatency", std::to_string( s.LowLatency ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Display", "PausedFpsLimit", std::to_string( s.PausedFpsLimit ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Display", "EnablePortalCulling", std::to_string( s.EnablePortalCulling ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Display", "PortalCullingNearRadius", float_to_string( s.PortalCullingNearRadius, 1 ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Shadows", "EnablePortalShadowSkip", std::to_string( s.EnablePortalShadowSkip ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Shadows", "ThreadedShadowCulling", std::to_string( s.ThreadedShadowCulling ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Display", "Contrast", float_to_string( s.GammaValue, 6 ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Display", "Brightness", float_to_string( s.BrightnessValue, 6 ).c_str(), ini.c_str() );
 
@@ -9042,7 +9038,19 @@ XRESULT GothicAPI::SaveMenuSettings( const std::string& file ) {
     WritePrivateProfileStringA( "Effects", "WaterReflectionsStrength", float_to_string( s.SSRStrength, 2 ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "WaterWaves", std::to_string( s.AdvancedWaterAnimation ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "MotionBlur", std::to_string( s.EnableMotionBlur ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Effects", "WeatherSystem", std::to_string( static_cast<int>(GothicRendererSettings::WeatherSystemOrDefault( static_cast<int>(s.WeatherSystem) )) ).c_str(), ini.c_str() );
+    auto storedWeatherSystem = GothicRendererSettings::WeatherSystemOrDefault( static_cast<int>(s.WeatherSystem) );
+    if ( s.AdvancedPerformanceOptions ) {
+        GothicRendererSettings::E_WeatherSystem matchedPreset = storedWeatherSystem;
+        if ( s.DetectMatchingWeatherSystemPreset( matchedPreset ) ) {
+            storedWeatherSystem = matchedPreset;
+        }
+    }
+    WritePrivateProfileStringA( "Effects", "WeatherSystem", std::to_string( static_cast<int>(storedWeatherSystem) ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "Advanced_WeatherPrecipitation", std::to_string( static_cast<int>(s.GetEffectivePrecipitationMode()) ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "Advanced_WeatherLowClouds", std::to_string( s.EnableDynamicClouds ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "Advanced_WeatherPuddles", std::to_string( s.RainPuddles ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "Advanced_WeatherWetReflections", std::to_string( s.WeatherWetReflections ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "Advanced_WeatherSnowCover", std::to_string( static_cast<int>(s.GetEffectiveSnowCoverMode()) ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "SurfaceDetail", std::to_string( s.AllowNormalmaps ? TRUE : FALSE ).c_str(), ini.c_str() );
 
     // [Shadows]
@@ -9166,11 +9174,6 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
             GetPrivateProfileIntStrictA( "Display", "PausedFpsLimit", ds.PausedFpsLimit, ini ),
             GothicRendererSettings::PausedFpsLimitMin,
             GothicRendererSettings::PausedFpsLimitMax );
-        s.EnablePortalCulling = GetPrivateProfileBoolA( "Display", "EnablePortalCulling", ds.EnablePortalCulling, ini );
-        s.PortalCullingNearRadius = std::clamp(
-            GetPrivateProfileFloatA( "Display", "PortalCullingNearRadius", ds.PortalCullingNearRadius, ini ), 0.0f, 5000.0f );
-        s.EnablePortalShadowSkip = GetPrivateProfileBoolA( "Shadows", "EnablePortalShadowSkip", ds.EnablePortalShadowSkip, ini );
-        s.ThreadedShadowCulling = GetPrivateProfileBoolA( "Shadows", "ThreadedShadowCulling", ds.ThreadedShadowCulling, ini );
         s.GammaValue = GetPrivateProfileFloatA( "Display", "Contrast", ds.GammaValue, ini );
         s.BrightnessValue = GetPrivateProfileFloatA( "Display", "Brightness", ds.BrightnessValue, ini );
 
@@ -9230,6 +9233,21 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
                 "Advanced", "VegetationInteraction", s.HeroAffectsObjects, ini );
             s.EnableFootsteps = GetPrivateProfileBoolA(
                 "Advanced", "Footsteps", s.EnableFootsteps, ini );
+            s.PrecipitationMode = GothicRendererSettings::PrecipitationModeOrDefault(
+                GetPrivateProfileIntStrictA( "Effects", "Advanced_WeatherPrecipitation", static_cast<int>(s.PrecipitationMode), ini ) );
+            s.EnableRain = (s.PrecipitationMode != GothicRendererSettings::PRECIP_OFF);
+            s.EnableDynamicClouds = GetPrivateProfileBoolA(
+                "Effects", "Advanced_WeatherLowClouds", s.EnableDynamicClouds, ini );
+            s.RainPuddles = GetPrivateProfileBoolA(
+                "Effects", "Advanced_WeatherPuddles", s.RainPuddles, ini );
+            s.WeatherWetReflections = GetPrivateProfileBoolA(
+                "Effects", "Advanced_WeatherWetReflections", s.WeatherWetReflections, ini );
+            s.WeatherSnowCoverMode = GothicRendererSettings::SnowCoverModeOrDefault(
+                GetPrivateProfileIntStrictA( "Effects", "Advanced_WeatherSnowCover", static_cast<int>(s.WeatherSnowCoverMode), ini ) );
+            if ( s.WeatherSnowCoverMode == GothicRendererSettings::SNOW_COVER_PERMANENT ) {
+                s.PrecipitationMode = GothicRendererSettings::PRECIP_WINTER;
+                s.EnableRain = true;
+            }
         }
 
         // [Shadows]
@@ -10072,12 +10090,16 @@ void GothicAPI::UpdatePrecipitationState() {
             SmoothedPrecipitationWeight = (std::max)( rawPrecipWeight, scheduledWeightAtCurr );
             LiquidRainFXWeight = SmoothedPrecipitationWeight * (1.0f - SnowWeatherBlend);
             SnowFXWeight = SmoothedPrecipitationWeight * SnowWeatherBlend;
-            if ( SnowFXWeight > 0.25f ) {
+            if ( RendererState.RendererSettings.GetEffectivePermanentSnowCover() ) {
+                SnowAccumulation = 1.0f;
+            } else if ( SnowFXWeight > 0.25f ) {
                 SnowAccumulation = std::clamp( SnowFXWeight * 0.12f, 0.0f, 1.0f );
             }
             // Avoid reading pre-load SkyRenderer->AC_Pad5.x on the first frame before RenderSky() refreshes it;
             // stepGroundWeather catches any scheduled overcast once RenderSky() runs.
-            DynamicCloudRecoveryFade = (SceneWetness > 1e-6f || SnowAccumulation > 1e-6f || SmoothedPrecipitationWeight >= 0.58f) ? 0.0f : 1.0f;
+            const bool blockingSnowCover = !RendererState.RendererSettings.GetEffectivePermanentSnowCover()
+                && SnowAccumulation > 1e-6f;
+            DynamicCloudRecoveryFade = (SceneWetness > 1e-6f || blockingSnowCover || SmoothedPrecipitationWeight >= 0.58f) ? 0.0f : 1.0f;
             PrecipitationStateInitialized = true;
         }
         return;
@@ -10096,7 +10118,11 @@ void GothicAPI::UpdatePrecipitationState() {
         };
 
         // Progressive snow cover accumulation and unified 1h hold + 1h fade matching puddles.
-        if ( stepSnowFX > SNOW_ACTIVE_THRESHOLD ) {
+        if ( RendererState.RendererSettings.GetEffectivePermanentSnowCover() ) {
+            SnowAccumulation = 1.0f;
+            SnowMeltDelayElapsed = 0.0f;
+            SnowThawingActive = false;
+        } else if ( stepSnowFX > SNOW_ACTIVE_THRESHOLD ) {
             SnowMeltDelayElapsed = 0.0f;
             SnowThawingActive = false;
             const float buildWeight = calcBuildWeight( stepSnowFX );
@@ -10206,7 +10232,9 @@ void GothicAPI::UpdatePrecipitationState() {
         // once completely cleared, slowly fade them back in over 0.5 ingame hour.
         const float skyOvercast = SkyRenderer ? SkyRenderer->GetAtmosphereCB().AC_Pad5.x : 0.0f;
         const float effectiveOvercast = (std::max)( stepPrecip, std::clamp( (skyOvercast - 0.30f) / 0.70f, 0.0f, 1.0f ) );
-        if ( SceneWetness > 1e-6f || SnowAccumulation > 1e-6f || effectiveOvercast >= 0.58f ) {
+        const bool blockingSnowCover = !RendererState.RendererSettings.GetEffectivePermanentSnowCover()
+            && SnowAccumulation > 1e-6f;
+        if ( SceneWetness > 1e-6f || blockingSnowCover || effectiveOvercast >= 0.58f ) {
             DynamicCloudRecoveryFade = 0.0f;
         } else {
             DynamicCloudRecoveryFade = std::clamp( DynamicCloudRecoveryFade + stepDays / LOW_CLOUD_RECOVERY_DAYS, 0.0f, 1.0f );
@@ -10273,6 +10301,11 @@ void GothicAPI::UpdatePrecipitationState() {
             actorJumpSeconds = clock.DeltaDays * 24.0f * 100.0f;
         }
 
+        if ( RendererState.RendererSettings.GetEffectivePermanentSnowCover() ) {
+            SnowAccumulation = 1.0f;
+            SnowMeltDelayElapsed = 0.0f;
+            SnowThawingActive = false;
+        }
         UpdateActorWeatherStates( (std::max)( dt, actorJumpSeconds ), true );
         return;
     }
@@ -10293,6 +10326,11 @@ void GothicAPI::UpdatePrecipitationState() {
     SnowFXWeight = SmoothedPrecipitationWeight * SnowWeatherBlend;
 
     stepGroundWeather( deltaDays, SmoothedPrecipitationWeight, SnowWeatherBlend );
+    if ( RendererState.RendererSettings.GetEffectivePermanentSnowCover() ) {
+        SnowAccumulation = 1.0f;
+        SnowMeltDelayElapsed = 0.0f;
+        SnowThawingActive = false;
+    }
     UpdateActorWeatherStates( dt, false );
 }
 

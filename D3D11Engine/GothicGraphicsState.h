@@ -522,6 +522,16 @@ struct GothicRendererSettings {
             ? static_cast<E_PrecipitationMode>(value)
             : PRECIP_NORMAL;
     }
+    enum E_SnowCoverMode : int {
+        SNOW_COVER_OFF = 0,
+        SNOW_COVER_ON = 1,
+        SNOW_COVER_PERMANENT = 2,
+    };
+    static constexpr E_SnowCoverMode SnowCoverModeOrDefault( int value ) {
+        return (value >= SNOW_COVER_OFF && value <= SNOW_COVER_PERMANENT)
+            ? static_cast<E_SnowCoverMode>(value)
+            : SNOW_COVER_ON;
+    }
     enum E_WeatherSystem : int {
         WEATHER_OFF = 0,
         WEATHER_SIMPLE = 1,
@@ -822,6 +832,8 @@ struct GothicRendererSettings {
         NightDarkeningMax = 1.0f;
 
         WeatherSystem = WEATHER_STANDARD;
+        WeatherWetReflections = true;
+        WeatherSnowCoverMode = SNOW_COVER_ON;
         ApplyWeatherSystemSettings();
         EnableFootsteps = true;
 
@@ -1536,6 +1548,8 @@ struct GothicRendererSettings {
     bool EnableFootsteps = true;
     /** Appended at end to keep existing field offsets stable: F11 Weather System (Off/Simple/Standard/Winter). */
     E_WeatherSystem WeatherSystem = WEATHER_STANDARD;
+    bool WeatherWetReflections = true;
+    E_SnowCoverMode WeatherSnowCoverMode = SNOW_COVER_ON;
 
     void ApplyWeatherSystemSettings() {
         WeatherSystem = WeatherSystemOrDefault( static_cast<int>(WeatherSystem) );
@@ -1545,18 +1559,24 @@ struct GothicRendererSettings {
             RainPuddles = false;
             EnableRain = false;
             PrecipitationMode = PRECIP_OFF;
+            WeatherWetReflections = false;
+            WeatherSnowCoverMode = SNOW_COVER_OFF;
             break;
         case WEATHER_SIMPLE:
             EnableDynamicClouds = false;
             RainPuddles = false;
             EnableRain = true;
             PrecipitationMode = PRECIP_NORMAL;
+            WeatherWetReflections = false;
+            WeatherSnowCoverMode = SNOW_COVER_OFF;
             break;
         case WEATHER_WINTER:
             EnableDynamicClouds = true;
             RainPuddles = true;
             EnableRain = true;
             PrecipitationMode = PRECIP_WINTER;
+            WeatherWetReflections = true;
+            WeatherSnowCoverMode = SNOW_COVER_ON;
             break;
         case WEATHER_STANDARD:
         default:
@@ -1564,6 +1584,8 @@ struct GothicRendererSettings {
             RainPuddles = true;
             EnableRain = true;
             PrecipitationMode = PRECIP_NORMAL;
+            WeatherWetReflections = true;
+            WeatherSnowCoverMode = SNOW_COVER_ON;
             break;
         }
     }
@@ -1572,9 +1594,52 @@ struct GothicRendererSettings {
         return WeatherSystemOrDefault( static_cast<int>(WeatherSystem) );
     }
 
+    E_SnowCoverMode GetEffectiveSnowCoverMode() const {
+        return SnowCoverModeOrDefault( static_cast<int>(WeatherSnowCoverMode) );
+    }
+
+    bool MatchesWeatherSystemPreset( E_WeatherSystem preset ) const {
+        const E_PrecipitationMode precip = GetEffectivePrecipitationMode();
+        const E_SnowCoverMode snowCover = GetEffectiveSnowCoverMode();
+        switch ( preset ) {
+        case WEATHER_OFF:
+            return precip == PRECIP_OFF && !EnableDynamicClouds && !RainPuddles
+                && !WeatherWetReflections && snowCover == SNOW_COVER_OFF;
+        case WEATHER_SIMPLE:
+            return precip == PRECIP_NORMAL && !EnableDynamicClouds && !RainPuddles
+                && !WeatherWetReflections && snowCover == SNOW_COVER_OFF;
+        case WEATHER_WINTER:
+            return precip == PRECIP_WINTER && EnableDynamicClouds && RainPuddles
+                && WeatherWetReflections && snowCover == SNOW_COVER_ON;
+        case WEATHER_STANDARD:
+        default:
+            return precip == PRECIP_NORMAL && EnableDynamicClouds && RainPuddles
+                && WeatherWetReflections && snowCover == SNOW_COVER_ON;
+        }
+    }
+
+    bool DetectMatchingWeatherSystemPreset( E_WeatherSystem& outPreset ) const {
+        constexpr E_WeatherSystem presets[] = {
+            WEATHER_OFF,
+            WEATHER_SIMPLE,
+            WEATHER_STANDARD,
+            WEATHER_WINTER,
+        };
+        for ( const auto preset : presets ) {
+            if ( MatchesWeatherSystemPreset( preset ) ) {
+                outPreset = preset;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool WeatherSystemMatchesCurrentSettings() const {
+        return MatchesWeatherSystemPreset( GetEffectiveWeatherSystem() );
+    }
+
     bool GetEffectiveDynamicClouds() const {
-        const auto ws = GetEffectiveWeatherSystem();
-        return ws == WEATHER_STANDARD || ws == WEATHER_WINTER;
+        return EnableDynamicClouds;
     }
 
     bool GetEffectiveWaterAnimation() const {
@@ -1582,17 +1647,23 @@ struct GothicRendererSettings {
     }
 
     bool GetEffectiveRainPuddles() const {
-        const auto ws = GetEffectiveWeatherSystem();
-        return ws == WEATHER_STANDARD || ws == WEATHER_WINTER;
+        return RainPuddles;
+    }
+
+    bool GetEffectiveWetReflections() const {
+        return WeatherWetReflections;
     }
 
     bool GetEffectiveRainEffects() const {
-        return GetEffectiveRainPuddles();
+        return GetEffectiveRain();
     }
 
     bool GetEffectiveSnowAccumulation() const {
-        const auto ws = GetEffectiveWeatherSystem();
-        return ws == WEATHER_STANDARD || ws == WEATHER_WINTER;
+        return GetEffectiveSnowCoverMode() != SNOW_COVER_OFF;
+    }
+
+    bool GetEffectivePermanentSnowCover() const {
+        return GetEffectiveSnowCoverMode() == SNOW_COVER_PERMANENT;
     }
 
     bool GetEffectiveNightEnhance() const {
@@ -1615,15 +1686,11 @@ struct GothicRendererSettings {
     }
 
     E_PrecipitationMode GetEffectivePrecipitationMode() const {
-        switch ( GetEffectiveWeatherSystem() ) {
-        case WEATHER_OFF:    return PRECIP_OFF;
-        case WEATHER_WINTER: return PRECIP_WINTER;
-        default:             return PRECIP_NORMAL;
-        }
+        return PrecipitationModeOrDefault( static_cast<int>(PrecipitationMode) );
     }
 
     bool GetEffectiveWinterPrecipitation() const {
-        return GetEffectiveWeatherSystem() == WEATHER_WINTER;
+        return GetEffectivePrecipitationMode() == PRECIP_WINTER;
     }
 
     bool GetEffectiveFootsteps() const {
@@ -1631,7 +1698,7 @@ struct GothicRendererSettings {
     }
 
     bool GetEffectiveRain() const {
-        return GetEffectiveWeatherSystem() != WEATHER_OFF;
+        return GetEffectivePrecipitationMode() != PRECIP_OFF;
     }
 
     bool GetEffectiveLazyCascadeUpdate() const {

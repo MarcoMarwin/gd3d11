@@ -333,12 +333,13 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
     cb.WG_RainFogDensity = rendererSettings.RainFogDensity;
     cb.WG_FogRange = rendererSettings.FogRange;
     const bool rainPuddlesEnabled = rendererSettings.GetEffectiveRain() && rendererSettings.GetEffectiveRainPuddles();
-    cb.WG_WetMaterialReflectionsStrength = 1.0f;
+    const bool wetReflectionsEnabled = rendererSettings.GetEffectiveRain() && rendererSettings.GetEffectiveWetReflections();
+    cb.WG_WetMaterialReflectionsStrength = wetReflectionsEnabled ? 1.0f : 0.0f;
     cb.WG_ProceduralPuddlesStrength = rainPuddlesEnabled ? 1.0f : 0.0f;
     cb.WG_PuddleReflectionsStrength = rainPuddlesEnabled ? 1.0f : 0.0f;
     cb.WG_WetGroundRainImpactsStrength = 1.0f;
     cb.WG_PuddleAccumulation = rainPuddlesEnabled ? Engine::GAPI->GetPuddleAccumulation() : 0.0f;
-    cb.WG_ReflectionsEnabled = 1.0f;
+    cb.WG_ReflectionsEnabled = (rainPuddlesEnabled || wetReflectionsEnabled) ? 1.0f : 0.0f;
     cb.WG_CubemapCaptureOrigin = engine->GetDynamicWorldCubemapCaptureOrigin();
     cb.WG_CubemapCaptureRadius = 8500.0f;
     cb.WG_JitterOffset = DirectX::XMFLOAT2( projection._13 * 0.5f, -projection._23 * 0.5f );

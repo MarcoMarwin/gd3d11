@@ -1,3 +1,13 @@
+## Build 332
+- **F11 Advanced-Wettersystem, konsistente Preset-Erkennung & bereinigte `Settings.ini` (`GothicGraphicsState.h`, `ImGuiShim.cpp`, `GothicAPI.cpp`, `D3D11GraphicsEngine.cpp`, `D3D11PfxRenderer.cpp`):**
+  - Neue Sektion **Wettersystem** im F11-Advanced-Menü (4-sprachig inkl. Tooltips): `Niederschlag` (`Aus`/`Normal`/`Winter`), `LowClouds (3D-Wolken)`, `Regenpfützen`, `Nasse Spiegelungen` (unabhängig von Pfützen) und 3-stufige `Schneedecke` (`Aus`/`An`/`Dauerhaft`).
+  - Wechselseitige Kopplung: `Schneedecke = Dauerhaft` setzt `Niederschlag` automatisch auf `Winter` (hält Bodenschnee auf `1.0f`, blockiert `LowClouds` bei klarem Wetter nicht, und NPCs schneien weiter nur bei echtem Schneefall ein); Umstellen von `Niederschlag` auf `Aus`/`Normal` setzt `Schneedecke` auf `An` zurück.
+  - Automatische Preset-Erkennung (`DetectMatchingWeatherSystemPreset` & `DetectMatchingShadowQualityPreset`) zeigt exakt passende Presets direkt im F11-Menü statt `Individuell`; `Settings.ini` von internen Engine-Keys (`PortalCulling*`, `PortalShadowSkip`, `ThreadedShadowCulling`) bereinigt und `Advanced_Weather*` unter `[Effects]` abgelegt.
+- **Lichtzauber-Nullvektor-Schutz & feinerer NPC-Schnee (`Shaders/VS_ParticlePoint.hlsl`, `Shaders/Include/PointLightShadows.h`):**
+  - `VELO` / `VELO3D` mit `velSq <= 1.0e-16f` kollabieren sauber auf `0` statt als `(0, 1, 0)`-Kegel nachzuziehen (verhindert das spätere Umkippen der Lichtzauber-Kugel in einen Kegel).
+  - NPC-Schnee über `flakeSpeck`-Rauschen und `threshold = lerp(0.95f, 0.68f, actorSnow)` auf ein lockeres ~40–50 %-Flockenmuster reduziert, sodass zwischen den Flocken Kleidung und Rüstung sichtbar bleiben.
+- **Dokumentation aktualisiert (`README.md`):** Feature-Liste auf aktuellen Renderer-Stand gebracht und Konfigurationspfad auf `system\GD3D11\Settings.ini` korrigiert.
+
 ## Build 331
 - **Lichtzauber-Strahlen (`VELO`) korrigiert (`Shaders/VS_ParticlePoint.hlsl`):**
   - `visOrientation == 1` (`VELO`) nutzt nun ebenfalls `velSq > 1.0e-16f` (wie `visOrientation == 3` / `VELO3D`), sodass `MFX_LIGHT_SINGLERAY`-Strahlen des Lichtzaubers (`velavg = 0.001`) wieder sternförmig in alle Richtungen abstrahlen statt in den `(0, 1, 0)`-Fallback zu einem vertikalen Kegel zusammenzuklappen.

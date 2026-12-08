@@ -797,8 +797,11 @@ namespace {
         return false;
 #endif
     }
-    bool ShadowQualityMatchesProfile( const GothicRendererSettings& settings ) {
+    bool ShadowQualityMatchesGivenProfile(
+        const GothicRendererSettings& settings,
+        GothicRendererSettings::E_ShadowQuality quality ) {
         GothicRendererSettings profile = settings;
+        profile.ShadowQuality = quality;
         profile.ApplyShadowQualitySettings();
 
         return settings.EnableShadows == profile.EnableShadows
@@ -813,6 +816,32 @@ namespace {
             && settings.PointlightShadowMapSize == profile.PointlightShadowMapSize
             && settings.PointlightShadowKernel == profile.PointlightShadowKernel
             && settings.EnablePointlightDynamicCasters == profile.EnablePointlightDynamicCasters;
+    }
+
+    bool DetectMatchingShadowQualityPreset(
+        const GothicRendererSettings& settings,
+        GothicRendererSettings::E_ShadowQuality& outQuality ) {
+        constexpr GothicRendererSettings::E_ShadowQuality presets[] = {
+            GothicRendererSettings::E_ShadowQuality::SHADOW_QUALITY_OFF,
+            GothicRendererSettings::E_ShadowQuality::SHADOW_QUALITY_LOW,
+            GothicRendererSettings::E_ShadowQuality::SHADOW_QUALITY_MEDIUM,
+            GothicRendererSettings::E_ShadowQuality::SHADOW_QUALITY_HIGH,
+            GothicRendererSettings::E_ShadowQuality::SHADOW_QUALITY_VERY_HIGH,
+            GothicRendererSettings::E_ShadowQuality::SHADOW_QUALITY_EXTREME,
+        };
+        for ( const auto preset : presets ) {
+            if ( ShadowQualityMatchesGivenProfile( settings, preset ) ) {
+                outQuality = preset;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool ShadowQualityMatchesProfile( const GothicRendererSettings& settings ) {
+        return ShadowQualityMatchesGivenProfile(
+            settings,
+            GothicRendererSettings::ShadowQualityOrDefault( static_cast<int>(settings.ShadowQuality) ) );
     }
 
     void ResetShadowOverridesToCurrentQuality( GothicRendererSettings& settings ) {
@@ -830,6 +859,7 @@ namespace {
         // value is enabled and is not owned by any graphics preset.
         settings.HeroAffectsObjects = true;
         settings.EnableFootsteps = true;
+        settings.ApplyWeatherSystemSettings();
     }
 
 }
@@ -1469,6 +1499,84 @@ void ImGuiShim::RenderSettingsWindow()
 
             ImGui::Separator();
 
+            if ( ImGui::BeginChild( "##AdvancedWeatherSection", ImVec2( 0.0f, 0.0f ),
+                ImGuiChildFlags_Borders | ImGuiChildFlags_FrameStyle | ImGuiChildFlags_AutoResizeY ) ) {
+            ImGui::SeparatorText( Tr( "Weather System", u8"Wettersystem", u8"System pogody", u8"\u0421\u0438\u0441\u0442\u0435\u043C\u0430 \u043F\u043E\u0433\u043E\u0434\u044B" ) );
+            if ( beginAdvancedTable( "##AdvancedWeatherSettings" ) ) {
+            const std::array<std::pair<const char*, GothicRendererSettings::E_PrecipitationMode>, 3> precipModes = {{
+                { Tr( "Off", u8"Aus", u8"Wy\u0142.", u8"\u0412\u044B\u043A\u043B." ), GothicRendererSettings::PRECIP_OFF },
+                { Tr( "Normal", u8"Normal", u8"Normalny", u8"\u041E\u0431\u044B\u0447\u043D\u044B\u0439" ), GothicRendererSettings::PRECIP_NORMAL },
+                { Tr( "Winter", u8"Winter", u8"Zima", u8"\u0417\u0438\u043C\u0430" ), GothicRendererSettings::PRECIP_WINTER }
+            }};
+            settings.PrecipitationMode = GothicRendererSettings::PrecipitationModeOrDefault(
+                static_cast<int>(settings.PrecipitationMode) );
+            advancedRow( Tr( "Precipitation", u8"Niederschlag", u8"Opady", u8"\u041E\u0441\u0430\u0434\u043A\u0438" ) );
+            if ( ImComboBox( "##AdvancedWeatherPrecipitation", precipModes, &settings.PrecipitationMode ) ) {
+                ImGui::EndCombo();
+            }
+            settings.EnableRain = (settings.PrecipitationMode != GothicRendererSettings::PRECIP_OFF);
+            if ( settings.PrecipitationMode != GothicRendererSettings::PRECIP_WINTER
+                && settings.WeatherSnowCoverMode == GothicRendererSettings::SNOW_COVER_PERMANENT ) {
+                settings.WeatherSnowCoverMode = GothicRendererSettings::SNOW_COVER_ON;
+            }
+            SetWrappedItemTooltip( Tr(
+                "Selects precipitation mode (Off, Normal rain/game snow, or Winter snowfall).",
+                u8"W\u00E4hlt den Niederschlagsmodus (Aus, Normaler Regen/Spiel-Schnee oder Winter-Schneefall).",
+                u8"Wybiera tryb opad\u00F3w (Wy\u0142., Normalny deszcz/\u015Bnieg z gry lub Zimowy \u015Bnieg).",
+                u8"\u0412\u044B\u0431\u0438\u0440\u0430\u0435\u0442 \u0440\u0435\u0436\u0438\u043C \u043E\u0441\u0430\u0434\u043A\u043E\u0432 (\u0412\u044B\u043A\u043B., \u041E\u0431\u044B\u0447\u043D\u044B\u0439 \u0438\u043B\u0438 \u0417\u0438\u043C\u0430)." ) );
+
+            advancedRow( Tr( "LowClouds (3D Clouds)", u8"LowClouds (3D-Wolken)", u8"LowClouds (Chmury 3D)", u8"LowClouds (3D-\u043E\u0431\u043B\u0430\u043A\u0430)" ) );
+            MenuCheckbox( "##AdvancedWeatherLowClouds", &settings.EnableDynamicClouds );
+            SetWrappedItemTooltip( Tr(
+                "Enables dynamic volumetric 3D low clouds.",
+                u8"Aktiviert dynamische volumetrische 3D-Wolken (LowClouds).",
+                u8"W\u0142\u0105cza dynamiczne wolumetryczne chmury 3D (LowClouds).",
+                u8"\u0412\u043A\u043B\u044E\u0447\u0430\u0435\u0442 \u0434\u0438\u043D\u0430\u043C\u0438\u0447\u0435\u0441\u043A\u0438\u0435 3D-\u043E\u0431\u043B\u0430\u043A\u0430 (LowClouds)." ) );
+
+            advancedRow( Tr( "Rain Puddles", u8"Regenpf\u00FCtzen", u8"Ka\u0142u\u017Ce deszczowe", u8"\u041B\u0443\u0436\u0438 \u043E\u0442 \u0434\u043E\u0436\u0434\u044F" ) );
+            MenuCheckbox( "##AdvancedWeatherPuddles", &settings.RainPuddles );
+            SetWrappedItemTooltip( Tr(
+                "Forms procedural puddles on ground surfaces during rain.",
+                u8"Erzeugt bei Regen prozedurale Pf\u00FCtzen auf dem Boden.",
+                u8"Tworzy proceduralne ka\u0142u\u017Ce na powierzchniach podczas deszczu.",
+                u8"\u0421\u043E\u0437\u0434\u0430\u0451\u0442 \u043B\u0443\u0436\u0438 \u043D\u0430 \u0437\u0435\u043C\u043B\u0435 \u0432\u043E \u0432\u0440\u0435\u043C\u044F \u0434\u043E\u0436\u0434\u044F." ) );
+
+            advancedRow( Tr( "Wet Surface Reflections", u8"Nasse Spiegelungen", u8"Mokre odbicia", u8"\u041C\u043E\u043A\u0440\u044B\u0435 \u043E\u0442\u0440\u0430\u0436\u0435\u043D\u0438\u044F" ) );
+            MenuCheckbox( "##AdvancedWeatherWetReflections", &settings.WeatherWetReflections );
+            SetWrappedItemTooltip( Tr(
+                "Enables general wet ground and surface screen-space reflections during rain and snowmelt.",
+                u8"Aktiviert allgemeine nasse Boden- und Oberfl\u00E4chenspiegelungen bei Regen und Schneeschmelze.",
+                u8"W\u0142\u0105cza og\u00F3lne mokre odbicia na pod\u0142o\u017Cu podczas deszczu i odwil\u017Cy.",
+                u8"\u0412\u043A\u043B\u044E\u0447\u0430\u0435\u0442 \u043E\u0442\u0440\u0430\u0436\u0435\u043D\u0438\u044F \u043D\u0430 \u043C\u043E\u043A\u0440\u044B\u0445 \u043F\u043E\u0432\u0435\u0440\u0445\u043D\u043E\u0441\u0442\u044F\u0445 \u043F\u0440\u0438 \u0434\u043E\u0436\u0434\u0435 \u0438 \u0442\u0430\u044F\u043D\u0438\u0438." ) );
+
+            const std::array<std::pair<const char*, GothicRendererSettings::E_SnowCoverMode>, 3> snowCoverModes = {{
+                { Tr( "Off", u8"Aus", u8"Wy\u0142.", u8"\u0412\u044B\u043A\u043B." ), GothicRendererSettings::SNOW_COVER_OFF },
+                { Tr( "On", u8"An", u8"W\u0142.", u8"\u0412\u043A\u043B." ), GothicRendererSettings::SNOW_COVER_ON },
+                { Tr( "Permanent", u8"Dauerhaft", u8"Sta\u0142a", u8"\u041F\u043E\u0441\u0442\u043E\u044F\u043D\u043D\u043E" ), GothicRendererSettings::SNOW_COVER_PERMANENT }
+            }};
+            settings.WeatherSnowCoverMode = GothicRendererSettings::SnowCoverModeOrDefault(
+                static_cast<int>(settings.WeatherSnowCoverMode) );
+            advancedRow( Tr( "Snow Cover", u8"Schneedecke", u8"Pokrywa \u015Bnie\u017Cna", u8"\u0421\u043D\u0435\u0436\u043D\u044B\u0439 \u043F\u043E\u043A\u0440\u043E\u0432" ) );
+            if ( ImComboBox( "##AdvancedWeatherSnowCover", snowCoverModes, &settings.WeatherSnowCoverMode ) ) {
+                ImGui::EndCombo();
+            }
+            if ( settings.WeatherSnowCoverMode == GothicRendererSettings::SNOW_COVER_PERMANENT ) {
+                settings.PrecipitationMode = GothicRendererSettings::PRECIP_WINTER;
+                settings.EnableRain = true;
+            }
+            SetWrappedItemTooltip( Tr(
+                "Controls dynamic snow cover on terrain, vegetation, and NPCs (Off, On during snowfall, or Permanent winter ground).",
+                u8"Steuert die Schneedecke auf Boden, Vegetation und NPCs (Aus, An bei Schneefall oder Dauerhaft als Winterlandschaft).",
+                u8"Steruje pokryw\u0105 \u015Bnie\u017Cn\u0105 na terenie, ro\u015Blinno\u015Bci i NPC (Wy\u0142., W\u0142. podczas opad\u00F3w lub Sta\u0142a zima).",
+                u8"\u0423\u043F\u0440\u0430\u0432\u043B\u044F\u0435\u0442 \u0441\u043D\u0435\u0436\u043D\u044B\u043C \u043F\u043E\u043A\u0440\u043E\u0432\u043E\u043C (\u0412\u044B\u043A\u043B., \u0412\u043A\u043B. \u043F\u0440\u0438 \u0441\u043D\u0435\u0433\u043E\u043F\u0430\u0434\u0435 \u0438\u043B\u0438 \u041F\u043E\u0441\u0442\u043E\u044F\u043D\u043D\u043E)." ) );
+
+            ImGui::EndTable();
+            }
+            }
+            ImGui::EndChild();
+
+            ImGui::Separator();
+
             if ( ImGui::BeginChild( "##AdvancedCSMSection", ImVec2( 0.0f, 0.0f ),
                 ImGuiChildFlags_Borders | ImGuiChildFlags_FrameStyle | ImGuiChildFlags_AutoResizeY ) ) {
             ImGui::SeparatorText( Tr( "World Shadows", u8"Weltschatten", u8"Cienie \u015Bwiata", u8"\u0422\u0435\u043D\u0438 \u043C\u0438\u0440\u0430" ) );
@@ -1993,10 +2101,37 @@ void ImGuiShim::RenderSettingsWindow()
             ImText( Tr( "Weather System", u8"Wettersystem", u8"System pogody", u8"\u0421\u0438\u0441\u0442\u0435\u043C\u0430 \u043F\u043E\u0433\u043E\u0434\u044B" ), buttonWidth ); ImGui::SameLine();
             settings.WeatherSystem = GothicRendererSettings::WeatherSystemOrDefault(
                 static_cast<int>(settings.WeatherSystem) );
+            GothicRendererSettings::E_WeatherSystem matchedWeatherPreset = settings.WeatherSystem;
+            const bool weatherSystemCustom = settings.AdvancedPerformanceOptions
+                && !settings.DetectMatchingWeatherSystemPreset( matchedWeatherPreset );
+            if ( !weatherSystemCustom ) {
+                settings.WeatherSystem = matchedWeatherPreset;
+            }
+            const auto weatherSystemIt = std::find_if(
+                weatherSystems.begin(), weatherSystems.end(),
+                [matchedWeatherPreset]( const auto& item ) {
+                    return std::get<1>( item ) == matchedWeatherPreset;
+                } );
+            const char* weatherSystemPreview = weatherSystemCustom
+                ? Tr( "Custom", u8"Individuell", u8"W\u0142asny", u8"\u0421\u0432\u043E\u0439" )
+                : ( weatherSystemIt != weatherSystems.end()
+                    ? std::get<0>( *weatherSystemIt )
+                    : Tr( "Custom", u8"Individuell", u8"W\u0142asny", u8"\u0421\u0432\u043E\u0439" ) );
             ImGui::SetNextItemWidth( standardComboWidth );
-            if ( ImComboBoxCT( "##WeatherSystem", weatherSystems, &settings.WeatherSystem, [&settings]() {
-                settings.ApplyWeatherSystemSettings();
-            } ) ) {
+            if ( ImGui::BeginCombo( "##WeatherSystem", weatherSystemPreview ) ) {
+                for ( const auto& item : weatherSystems ) {
+                    const bool isSelected = !weatherSystemCustom && matchedWeatherPreset == std::get<1>( item );
+                    if ( ImGui::Selectable( std::get<0>( item ), isSelected ) ) {
+                        settings.WeatherSystem = std::get<1>( item );
+                        settings.ApplyWeatherSystemSettings();
+                    }
+                    if ( isSelected ) {
+                        ImGui::SetItemDefaultFocus();
+                    }
+                    if ( ImGui::IsItemHovered() ) {
+                        SetMenuTooltipText( std::get<2>( item ) );
+                    }
+                }
                 ImGui::EndCombo();
             }
             SetWrappedItemTooltip( Tr(
@@ -2071,9 +2206,14 @@ void ImGuiShim::RenderSettingsWindow()
             }};
 
             ImText( Tr( "Shadow Quality", u8"Schattenqualit\u00E4t", u8"Jako\u015B\u0107 cieni", u8"\u041A\u0430\u0447\u0435\u0441\u0442\u0432\u043E \u0442\u0435\u043D\u0435\u0439" ), buttonWidth ); ImGui::SameLine();
-            const bool shadowQualityCustom = !ShadowQualityMatchesProfile( settings );
-            const auto shadowQualityOrDefault = GothicRendererSettings::ShadowQualityOrDefault(
+            auto matchedShadowQuality = GothicRendererSettings::ShadowQualityOrDefault(
                 static_cast<int>(settings.ShadowQuality) );
+            const bool shadowQualityCustom = settings.AdvancedPerformanceOptions
+                && !DetectMatchingShadowQualityPreset( settings, matchedShadowQuality );
+            if ( !shadowQualityCustom && settings.AdvancedPerformanceOptions ) {
+                settings.ShadowQuality = matchedShadowQuality;
+            }
+            const auto shadowQualityOrDefault = matchedShadowQuality;
             const auto shadowQualityIt = std::find_if(
                 shadowQualities.begin(), shadowQualities.end(),
                 [shadowQualityOrDefault]( const auto& quality ) {

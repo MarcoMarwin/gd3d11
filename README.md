@@ -4,15 +4,16 @@ GD3D11 replaces the original DirectDraw-based rendering path of Gothic and Gothi
 
 ## Main features
 
-- Direct3D 11 rendering for Gothic and Gothic II
-- Dynamic lighting and cascaded shadows
-- Extended object and world draw distances
-- SMAA and FidelityFX Super Resolution 3 anti-aliasing with resolution scaling
-- XeGTAO ambient occlusion and screen-space water reflections
-- Depth of field, HDR tone mapping, and god rays
-- Improved water, rain, fog, dynamic clouds, and atmospheric rendering
-- Normal maps and parallax surface detail
-- In-game renderer configuration through the F11 menu
+- Direct3D 11 rendering for Gothic and Gothic II (including Feature Level 10 compatibility mode)
+- Dynamic lighting, point light shadows, and cascaded sun shadows (CSM)
+- Extended object, vegetation, and world draw distances with portal and frustum culling
+- SMAA and AMD FidelityFX Super Resolution 3 (FSR 3) upscaling/anti-aliasing
+- XeGTAO ambient occlusion, depth of field, volumetric god rays, and HDR tone mapping
+- Screen-space reflections (SSR) on water and wet ground, plus procedural rain puddles
+- Full dynamic weather and atmospheric scattering: sunrise/sunset/night sky, volumetric low clouds, rain and winter snow simulation, snow cover accumulation, roof-aware NPC/vegetation snow & wetness, and dynamic footprints in snow and sand
+- Animated water surfaces with coastal surf, actor wakes, normal maps, and parallax surface detail
+- Interactive vegetation wind physics and actor collision response
+- In-game renderer configuration through the F11 menu (multi-language UI)
 
 ## Supported games
 
@@ -27,7 +28,7 @@ The required 32-bit Microsoft Visual C++ runtime must be installed.
 1. Download the current GD3D11 release archive from the Releases page of this repository.
 2. Extract the archive into the system directory of Gothic or Gothic II.
 3. Start the game and press F11 to open the renderer menu.
-4. Select Save Settings to store the global configuration in system\GD3D11\UserSettings.ini.
+4. Select Save Settings to store the global configuration in `system\GD3D11\Settings.ini`.
 
 Renderer settings apply globally. Resolution, display mode, renderer language, presets, and other F11 options are not stored per world.
 
@@ -49,7 +50,7 @@ without its .INI extension:
     system\GD3D11\ZENResources\<MODNAME>\<WORLD>.INI
 
 The world filename is used without its path and .ZEN extension. These
-overrides are loaded after the global system\GD3D11\UserSettings.ini
+overrides are loaded after the global `system\GD3D11\Settings.ini`
 settings, so they affect only the matching world.
 
 Example:
