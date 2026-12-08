@@ -121,7 +121,7 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     Output.vDiffuse = float4(Input.vDiffuse.rgb, pow(Input.vDiffuse.a, 2.2f));
     float2 baseTexcoord = float2(tu[Input.vertexID], tv[Input.vertexID]);
     Output.vTexcoord = baseTexcoord;
-    Output.vNormalVS = float3(0.0f, 0.0f, 0.0f);
+    Output.vNormalVS = position;
     Output.vTexcoord2 = baseTexcoord;
     Output.vParticleLightingScale = Input.vParticleLightingScale;
 	return Output;

@@ -1,3 +1,9 @@
+## Build 329
+- **Wetter-, Nebel- & Dämmerungsanpassung für Rauch-, Bodennebel- & Wasserpartikel (`D3D11GraphicsEngine.cpp`, `Shaders/VS_ParticlePoint.hlsl`, `Shaders/PS_ParticleSimple.hlsl`, `Shaders/PS_ParticleDistortion.hlsl`, `Shaders/AtmosphericScattering.h`):**
+  - Weltposition (`Output.vNormalVS`) sowie `TX_RainShadowmap` (`t4`), `SS_Comp` (`s2`) und `ParticleWeatherShadow` (`b2`) für Partikel gebunden (`USE_FFDATA` sicher ausgeklammert), sodass geschützte Innenräume/Dächer unverändert bleiben.
+  - Outdoor-Rauch und -Bodennebel bei Regen und Schnee stärker entsättigt (`74 %`), an den grauen Regen-/Schneeschleier inkl. Distanznebel (mit `particleEnergy`-Schutz gegen additive Quad-Ränder) angeglichen und bei beiden Wetterarten einheitlich in der Alpha gedämpft (`0.64f`); Wasserpartikel analog auf `42 %` Entsättigung, `0.70f` Dimming und `0.80f` Alpha angepasst.
+  - `GetParticleTwilightWeight()` / `max(night, twilight * 0.70f)` gibt Rauch, Bodennebel, Wasserpartikeln und Laub bei klarem Sonnenauf-/-untergang das warme Dämmerungslicht.
+
 ## Build 328
 - **Unterwasser-Schneefreiheit & weicher Ufer-Übergang (`ShoreField.h/.cpp`, `D3D11Texture.h`, `GSky.cpp`, `Shaders/AtmosphericScattering.h`, `Shaders/Include/PointLightShadows.h`, `Shaders/PS_DS_AtmosphericScattering.hlsl`, `Shaders/Include/ForwardPlusLighting.hlsl`, `Shaders/CS_TiledShading.hlsl`, `Shaders/PS_DS_PointLight.hlsl`, `Shaders/PS_DS_PointLightDynShadow.hlsl`):**
   - `SurfaceHeightTexture` (`TF_R32_FLOAT`, `t19` / `TX_WaterSurfaceHeight`) + `AC_WaterSurfaceMapping` speichern Welt-Wasseroberflächenhöhen, sodass Unterwasser-Geometrie auch in großer Entfernung schneefrei bleibt.

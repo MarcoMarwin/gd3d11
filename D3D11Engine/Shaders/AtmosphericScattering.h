@@ -173,6 +173,14 @@ float GetRainCloudTransitionWeight()
 	return max(precipClouds, preAndDailyClouds);
 }
 
+float GetParticleTwilightWeight()
+{
+	const float linearDaylight = saturate((AC_LightPos.y + 0.08f) / 0.20f);
+	const float daylight = linearDaylight * linearDaylight * (3.0f - 2.0f * linearDaylight);
+	const float rainMod = 1.0f - max(saturate(AC_RainFXWeight), GetRainCloudTransitionWeight());
+	return 4.0f * daylight * (1.0f - daylight) * rainMod;
+}
+
 float3 ApplyAmbientNightTint(float3 color, float amount)
 {
 	const float luminance = dot(color, float3(0.2126f, 0.7152f, 0.0722f));
@@ -180,16 +188,17 @@ float3 ApplyAmbientNightTint(float3 color, float amount)
 	const float3 warmSunsetColor = luminance * float3(1.05f, 0.72f, 0.42f);
 
 	// Twilight peaks when sun is near horizon (daylight ~ 0.5)
-	const float linearDaylight = saturate((AC_LightPos.y + 0.08f) / 0.20f);
-	const float daylight = linearDaylight * linearDaylight * (3.0f - 2.0f * linearDaylight);
-	const float rainMod = 1.0f - max(saturate(AC_RainFXWeight), GetRainCloudTransitionWeight());
-	const float twilight = 4.0f * daylight * (1.0f - daylight) * rainMod;
+	const float twilight = GetParticleTwilightWeight();
 
 	const float3 nightTarget = lerp(coldNightColor, warmSunsetColor, twilight);
 	return lerp(color, nightTarget, saturate(amount));
 }
 
-float4 ApplySceneParticleLighting(float4 color, float particleLightingScale)
+float4 ApplySceneParticleLightingEx(
+	float4 color,
+	float particleLightingScale,
+	float outdoorExposure,
+	float viewDistance)
 {
 	if (particleLightingScale < 0.0f)
 		return color;
@@ -199,12 +208,10 @@ float4 ApplySceneParticleLighting(float4 color, float particleLightingScale)
 	bool disableParticleRainAlphaReduction = fmod(floor(packedParticleTestFlags / 2.0f), 2.0f) >= 1.0f;
 
 	float night = disableParticleNightDimming ? 0.0f : GetAmbientNightWeight();
+	float twilight = disableParticleNightDimming ? 0.0f : GetParticleTwilightWeight();
 	float overcastWeather = saturate(AC_RainFXWeight);
-	// Rain alpha softening applies strictly to active liquid rainfall (AC_Pad12),
-	// never to snow or lingering ground puddle wetness (AC_SceneWettness).
-	float liquidRain = disableParticleRainAlphaReduction
-		? 0.0f
-		: min(overcastWeather, saturate(AC_Pad12));
+	float outdoorMask = saturate(outdoorExposure);
+	float outdoorWeather = overcastWeather * outdoorMask;
 
 	const bool groundFog = particleLightingScale > 1.5f && particleLightingScale < 2.5f;
 	const bool waterParticle = particleLightingScale >= 2.5f && particleLightingScale < 3.5f;
@@ -216,7 +223,8 @@ float4 ApplySceneParticleLighting(float4 color, float particleLightingScale)
 
 	const float nightFloor = (groundFog || waterParticle) ? 0.10f : 0.25f;
 	const float nightTintStrength = waterParticle ? 1.0f : 0.80f;
-	color.rgb = ApplyAmbientNightTint(color.rgb, night * lightingStrength * nightTintStrength);
+	const float tintWeight = max(night, twilight * 0.70f);
+	color.rgb = ApplyAmbientNightTint(color.rgb, tintWeight * lightingStrength * nightTintStrength);
 	if (waterParticle)
 	{
 		// Water keeps the shared ground-fog night tint, then receives a small
@@ -239,32 +247,51 @@ float4 ApplySceneParticleLighting(float4 color, float particleLightingScale)
 			* waterNightContrast + waterContrastPivot);
 	}
 
-	// Overcast / rain daylight adaptation: desaturate and match the dimmed rainy sky
-	// instead of leaving smoke/fog full-sun bright or washing their alpha away.
-	const float dayRainFactor = overcastWeather * (1.0f - night * 0.70f) * lightingStrength;
+	// Outdoor overcast / rain / snow adaptation: desaturate greenish/warm particle tints,
+	// blend toward the gray rain/snow atmospheric veil, and match distant mist.
+	const float dayRainFactor = outdoorWeather * (1.0f - night * 0.70f) * lightingStrength;
 	if (dayRainFactor > 0.0001f)
 	{
 		float luma = dot(color.rgb, float3(0.2126f, 0.7152f, 0.0722f));
-		float desatAmount = (groundFog || smokeParticle) ? 0.42f : (waterParticle ? 0.20f : 0.30f);
+		float desatAmount = (groundFog || smokeParticle) ? 0.74f : (waterParticle ? 0.42f : 0.30f);
 		color.rgb = lerp(color.rgb, float3(luma, luma, luma), dayRainFactor * desatAmount);
 		color.rgb *= lerp(float3(1.0f, 1.0f, 1.0f), float3(0.91f, 0.94f, 0.99f), dayRainFactor);
-		float rainDimFloor = waterParticle ? 0.74f : ((groundFog || smokeParticle) ? 0.62f : 0.66f);
+		float rainDimFloor = waterParticle ? 0.70f : ((groundFog || smokeParticle) ? 0.62f : 0.66f);
 		color.rgb *= lerp(1.0f, rainDimFloor, dayRainFactor);
+
+		if (groundFog || smokeParticle || waterParticle)
+		{
+			float snowShare = saturate(AC_Pad6);
+			float3 weatherVeil = lerp(float3(0.36f, 0.39f, 0.42f), float3(0.46f, 0.49f, 0.54f), snowShare)
+				* lerp(1.0f, 0.25f, night);
+			float veilBlend = (groundFog || smokeParticle) ? 0.30f : 0.18f;
+			float distMist = (viewDistance > 400.0f)
+				? saturate((viewDistance - 400.0f) / 4500.0f) * 0.48f
+				: 0.0f;
+			float particleEnergy = smoothstep(0.0f, 0.08f, luma);
+			color.rgb = lerp(color.rgb, weatherVeil, saturate(dayRainFactor * (veilBlend + distMist)) * particleEnergy);
+		}
 	}
 
+	const float weatherAlphaWeight = disableParticleRainAlphaReduction ? 0.0f : outdoorWeather;
 	if (groundFog || smokeParticle)
 	{
 		color.a *= 0.35f;
-		float rainAlpha = lerp(1.0f, 0.68f, liquidRain);
+		float rainAlpha = lerp(1.0f, 0.64f, weatherAlphaWeight);
 		color.a *= lerp(1.0f, rainAlpha, enabledStrength);
 	}
 	else if (waterParticle)
 	{
-		float rainAlpha = lerp(1.0f, 0.72f, liquidRain);
-		color.a *= lerp(1.0f, rainAlpha, enabledStrength * 0.35f);
+		float rainAlpha = lerp(1.0f, 0.80f, weatherAlphaWeight);
+		color.a *= lerp(1.0f, rainAlpha, enabledStrength * 0.45f);
 	}
 
 	return color;
+}
+
+float4 ApplySceneParticleLighting(float4 color, float particleLightingScale)
+{
+	return ApplySceneParticleLightingEx(color, particleLightingScale, 1.0f, 0.0f);
 }
 
 float ComputeStructuredRainCloudWeight(float rainCloudWeight, float cloudStructure)

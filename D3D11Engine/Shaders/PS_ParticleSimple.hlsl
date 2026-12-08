@@ -3,7 +3,14 @@
 //--------------------------------------------------------------------------------------
 #include <AtmosphericScattering.h>
 SamplerState SS_Linear : register( s0 );
+SamplerComparisonState SS_Comp : register( s2 );
 Texture2D TX_Texture0 : register( t0 );
+Texture2D TX_RainShadowmap : register( t4 );
+cbuffer ParticleWeatherShadow : register( b2 ) {
+    matrix PW_RainViewProj;
+    float PW_HasRainShadowmap;
+    float3 PW_Pad;
+};
 #ifdef USE_FFDATA
 struct FFData {
     float4 textureFactor;
@@ -37,7 +44,23 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 #ifdef USE_FFDATA
     color *= cbFFData.textureFactor;
 #endif
-    color = ApplySceneParticleLighting(color, Input.vParticleLightingScale);
+    float outdoorExposure = 1.0f;
+#ifndef USE_FFDATA
+    if (PW_HasRainShadowmap > 0.5f && AC_RainFXWeight > 0.001f)
+    {
+        float4 rainPos = mul(float4(Input.vNormalVS, 1.0f), PW_RainViewProj);
+        if (abs(rainPos.w) > 1.0e-5f)
+        {
+            float3 rainNDC = rainPos.xyz / rainPos.w;
+            float2 rainUV = rainNDC.xy * float2(0.5f, -0.5f) + 0.5f;
+            if (rainUV.x > 0.002f && rainUV.x < 0.998f && rainUV.y > 0.002f && rainUV.y < 0.998f && rainNDC.z > 0.0f && rainNDC.z < 1.0f)
+            {
+                outdoorExposure = TX_RainShadowmap.SampleCmpLevelZero(SS_Comp, rainUV, rainNDC.z - 0.0005f);
+            }
+        }
+    }
+#endif
+    color = ApplySceneParticleLightingEx(color, Input.vParticleLightingScale, outdoorExposure, length(Input.vViewPosition));
 
     const bool soapFoam = (Input.vParticleLightingScale >= 5.5f && Input.vParticleLightingScale < 6.5f);
     if (soapFoam)

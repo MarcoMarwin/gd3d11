@@ -14191,12 +14191,40 @@ void D3D11GraphicsEngine::DrawFrameParticles(
 
     SetActivePixelShader( PShaderID::PS_ParticleDistortion );
     ActivePS->Apply();
+
+    struct ParticleWeatherShadowCB {
+        XMFLOAT4X4 PW_RainViewProj;
+        float PW_HasRainShadowmap;
+        XMFLOAT3 PW_Pad;
+    } particleWeatherCB = {};
+    const bool hasRainShadowmap = Effects && Effects->GetRainShadowmap()
+        && Engine::GAPI && Engine::GAPI->GetRendererState().RendererSettings.EnableRainEffects;
+    if ( hasRainShadowmap ) {
+        const auto& camRepl = Effects->GetRainShadowmapCameraRepl();
+        XMStoreFloat4x4( &particleWeatherCB.PW_RainViewProj,
+            XMLoadFloat4x4( &camRepl.ProjectionReplacement ) * XMLoadFloat4x4( &camRepl.ViewReplacement ) );
+        particleWeatherCB.PW_HasRainShadowmap = 1.0f;
+        Effects->GetRainShadowmap()->BindToPixelShader( Context.Get(), 4 );
+        if ( ShadowMaps ) {
+            ShadowMaps->BindSampler( Context.Get(), 2 );
+        }
+    }
+    auto bindParticleWeatherCB = [&]() {
+        if ( ActivePS ) {
+            auto buf = ActivePS->GetBuffer( "ParticleWeatherShadow" );
+            if ( buf.GetRawBuffer() ) {
+                buf.Update( &particleWeatherCB ).Bind();
+            }
+        }
+    };
+
     if ( auto sky = Engine::GAPI->GetSky() ) {
         AtmosphereConstantBuffer atmosphere = sky->GetAtmosphereCB();
         if ( hasWaterfallParticles )
             atmosphere.AC_Pad3 += 4.0f;
         ActivePS->GetBuffer( "Atmosphere" ).Update( &atmosphere ).Bind();
     }
+    bindParticleWeatherCB();
 
     GothicRendererState& state = Engine::GAPI->GetRendererState();
 
@@ -14290,6 +14318,7 @@ void D3D11GraphicsEngine::DrawFrameParticles(
         if ( auto sky = Engine::GAPI->GetSky() ) {
             ActivePS->GetBuffer( "Atmosphere" ).Update( &sky->GetAtmosphereCB() ).Bind();
         }
+        bindParticleWeatherCB();
 
         Context->OMSetRenderTargets( 1, bufferWaterfallColor->GetRenderTargetView().GetAddressOf(),
             DepthStencilBuffer->GetDepthStencilView().Get() );
@@ -14330,6 +14359,7 @@ void D3D11GraphicsEngine::DrawFrameParticles(
     if ( auto sky = Engine::GAPI->GetSky() ) {
         ActivePS->GetBuffer( "Atmosphere" ).Update( &sky->GetAtmosphereCB() ).Bind();
     }
+    bindParticleWeatherCB();
 
     Context->OMSetRenderTargets( 1, HDRBackBuffer->GetRenderTargetView().GetAddressOf(),
         DepthStencilBuffer->GetDepthStencilView().Get() );
