@@ -1,3 +1,8 @@
+## Build 335
+- **GitHub-Workflow auf manuelle Nightlys umgestellt (`.github/workflows/build-and-conditional-release.yml`):**
+  - Pushes auf `master` bauen und prüfen weiterhin alle Konfigurationen, erzeugen aber kein automatisches Nightly-Release mehr.
+  - Nightlys werden nur noch explizit über `workflow_dispatch` mit aktivierter Option `Create/update Nightly release` erstellt; Tag-Pushes (`v*`) aktualisieren weiter regulär das jeweilige Tag-Release.
+
 ## Build 334
 - **Schneedecke `Dauerhaft` ↔ `An` entkoppelt (`GothicAPI.h`, `GothicAPI.cpp`):**
   - `GetSnowAccumulation()` liefert bei aktiver dauerhafter Schneedecke direkt `1.0f`, während `SnowAccumulation` im Hintergrund weiter dem echten Ingame-Wetter folgt – beim Zurückschalten auf `An` bleibt nur noch echter Ingame-Schnee liegen.
