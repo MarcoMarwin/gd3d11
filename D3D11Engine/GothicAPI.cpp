@@ -153,6 +153,9 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
     float s_puddleReleaseElapsedDays = 0.0f;
     float s_puddleReleaseStartWetness = 0.0f;
     float s_puddleReleaseStartAccumulation = 0.0f;
+    bool s_hasLastRainWindow = false;
+    float s_lastRainStart = 0.0f;
+    float s_lastRainStop = 0.0f;
 
     struct WeatherClockStep {
         float DeltaDays = 0.0f;
@@ -2181,6 +2184,7 @@ s_puddleLastMasterTime = 0.0f;
 s_puddleReleaseElapsedDays = 0.0f;
 s_puddleReleaseStartWetness = 0.0f;
 s_puddleReleaseStartAccumulation = 0.0f;
+s_hasLastRainWindow = false;
 
 #ifndef PUBLIC_RELEASE
     // Enable input again, disabled it when loading started
@@ -10043,6 +10047,7 @@ void GothicAPI::UpdatePrecipitationState() {
         s_puddleClockInitialized = false;
         s_puddleWetnessReleasing = false;
         s_puddleReleaseElapsedDays = 0.0f;
+        s_hasLastRainWindow = false;
         if ( hadActiveWeather ) {
             ++WeatherTimeJumpSerial;
         }
@@ -10092,9 +10097,7 @@ void GothicAPI::UpdatePrecipitationState() {
             SmoothedPrecipitationWeight = (std::max)( rawPrecipWeight, scheduledWeightAtCurr );
             LiquidRainFXWeight = SmoothedPrecipitationWeight * (1.0f - SnowWeatherBlend);
             SnowFXWeight = SmoothedPrecipitationWeight * SnowWeatherBlend;
-            if ( RendererState.RendererSettings.GetEffectivePermanentSnowCover() ) {
-                SnowAccumulation = 1.0f;
-            } else if ( SnowFXWeight > 0.25f ) {
+            if ( SnowFXWeight > 0.25f ) {
                 SnowAccumulation = std::clamp( SnowFXWeight * 0.12f, 0.0f, 1.0f );
             }
             // Avoid reading pre-load SkyRenderer->AC_Pad5.x on the first frame before RenderSky() refreshes it;
@@ -10102,6 +10105,11 @@ void GothicAPI::UpdatePrecipitationState() {
             const bool blockingSnowCover = !RendererState.RendererSettings.GetEffectivePermanentSnowCover()
                 && SnowAccumulation > 1e-6f;
             DynamicCloudRecoveryFade = (SceneWetness > 1e-6f || blockingSnowCover || SmoothedPrecipitationWeight >= 0.58f) ? 0.0f : 1.0f;
+            if ( scheduledWeightAtCurr > 0.005f ) {
+                s_hasLastRainWindow = true;
+                s_lastRainStart = startRain;
+                s_lastRainStop = stopRain;
+            }
             PrecipitationStateInitialized = true;
         }
         return;
@@ -10120,11 +10128,9 @@ void GothicAPI::UpdatePrecipitationState() {
         };
 
         // Progressive snow cover accumulation and unified 1h hold + 1h fade matching puddles.
-        if ( RendererState.RendererSettings.GetEffectivePermanentSnowCover() ) {
-            SnowAccumulation = 1.0f;
-            SnowMeltDelayElapsed = 0.0f;
-            SnowThawingActive = false;
-        } else if ( stepSnowFX > SNOW_ACTIVE_THRESHOLD ) {
+        // Keep the underlying simulation running even in Permanent mode so switching back to On
+        // immediately reflects the true in-game snow state.
+        if ( stepSnowFX > SNOW_ACTIVE_THRESHOLD ) {
             SnowMeltDelayElapsed = 0.0f;
             SnowThawingActive = false;
             const float buildWeight = calcBuildWeight( stepSnowFX );
@@ -10273,6 +10279,7 @@ void GothicAPI::UpdatePrecipitationState() {
             PuddleAccumulation = 0.0f;
             s_puddleWetnessReleasing = false;
             s_puddleReleaseElapsedDays = 0.0f;
+            s_hasLastRainWindow = false;
             ActorWeatherStates.clear();
 
             float rainPos = 0.0f;
@@ -10293,23 +10300,36 @@ void GothicAPI::UpdatePrecipitationState() {
             const float stepDays = clock.DeltaDays / static_cast<float>(kJumpSubsteps);
             for ( int i = 0; i < kJumpSubsteps; ++i ) {
                 const float tMid = fmodf( clock.PrevMasterTime + stepDays * (static_cast<float>(i) + 0.5f), 1.0f );
-                const float schedW = skyController
+                float schedW = skyController
                     ? EvaluateScheduledPrecipitationWeight( tMid, startRain, stopRain )
                     : 0.0f;
+                if ( s_hasLastRainWindow ) {
+                    schedW = (std::max)( schedW, EvaluateScheduledPrecipitationWeight( tMid, s_lastRainStart, s_lastRainStop ) );
+                }
                 const float endGothicW = (i == kJumpSubsteps - 1) ? gothicWeight : 0.0f;
                 const float stepPrecip = (std::max)( rendererRainWeight, (std::max)( schedW, endGothicW ) );
                 stepGroundWeather( stepDays, stepPrecip, targetSnowBlend );
             }
+            if ( scheduledWeightAtCurr > 0.005f ) {
+                s_hasLastRainWindow = true;
+                s_lastRainStart = startRain;
+                s_lastRainStop = stopRain;
+            } else if ( gothicWeight <= 0.001f ) {
+                s_hasLastRainWindow = false;
+            }
             actorJumpSeconds = clock.DeltaDays * 24.0f * 100.0f;
         }
 
-        if ( RendererState.RendererSettings.GetEffectivePermanentSnowCover() ) {
-            SnowAccumulation = 1.0f;
-            SnowMeltDelayElapsed = 0.0f;
-            SnowThawingActive = false;
-        }
         UpdateActorWeatherStates( (std::max)( dt, actorJumpSeconds ), true );
         return;
+    }
+
+    if ( scheduledWeightAtCurr > 0.005f ) {
+        s_hasLastRainWindow = true;
+        s_lastRainStart = startRain;
+        s_lastRainStop = stopRain;
+    } else if ( gothicWeight <= 0.001f ) {
+        s_hasLastRainWindow = false;
     }
 
     const float deltaDays = clock.DeltaDays;
@@ -10328,11 +10348,6 @@ void GothicAPI::UpdatePrecipitationState() {
     SnowFXWeight = SmoothedPrecipitationWeight * SnowWeatherBlend;
 
     stepGroundWeather( deltaDays, SmoothedPrecipitationWeight, SnowWeatherBlend );
-    if ( RendererState.RendererSettings.GetEffectivePermanentSnowCover() ) {
-        SnowAccumulation = 1.0f;
-        SnowMeltDelayElapsed = 0.0f;
-        SnowThawingActive = false;
-    }
     UpdateActorWeatherStates( dt, false );
 }
 

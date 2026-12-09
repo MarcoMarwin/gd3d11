@@ -1,3 +1,9 @@
+## Build 334
+- **Schneedecke `Dauerhaft` ↔ `An` entkoppelt (`GothicAPI.h`, `GothicAPI.cpp`):**
+  - `GetSnowAccumulation()` liefert bei aktiver dauerhafter Schneedecke direkt `1.0f`, während `SnowAccumulation` im Hintergrund weiter dem echten Ingame-Wetter folgt – beim Zurückschalten auf `An` bleibt nur noch echter Ingame-Schnee liegen.
+- **Zeitsprung-Replay für Pfützen & Schneedecke korrigiert (`GothicAPI.cpp`):**
+  - Das zuletzt aktive Niederschlagsfenster (`s_lastRainStart`, `s_lastRainStop`) wird zwischengespeichert, sodass bei Vorwärts-Zeitsprüngen (`set time`, Schlafen) über das Regen-/Schnee-Ende hinaus (`zstartrain` / `zstartsnow`) die volle 1h-Liege- und 1h-Abklingphase ab dem tatsächlichen Ende erhalten bleibt.
+
 ## Build 333
 - **Lichtzauber (`ItSc_Light`) stabilisiert (`GothicAPI.cpp`, `Shaders/VS_ParticlePoint.hlsl`):**
   - `DrawParticleFX` erzwingt `visAlignment = 0` nur noch für `alphaTestParticle` sowie explizite Großflächen-Namen (`snow`, `leaf`, `leaves`, `laub`), statt über die pauschale `1500.0f`-BBox-Heuristik emissive `VELO`-Strahlen (`MFX_LIGHT_ORIGIN`) in einen vertikalen Trichter zu kippen.

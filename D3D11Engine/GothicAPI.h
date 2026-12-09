@@ -796,7 +796,10 @@ public:
 
     /** Returns the progressive ground snow cover accumulation [0..1] when snow cover is enabled. */
     float GetSnowAccumulation() const {
-        return RendererState.RendererSettings.GetEffectiveSnowAccumulation() ? SnowAccumulation : 0.0f;
+        if ( !RendererState.RendererSettings.GetEffectiveSnowAccumulation() ) {
+            return 0.0f;
+        }
+        return RendererState.RendererSettings.GetEffectivePermanentSnowCover() ? 1.0f : SnowAccumulation;
     }
 
     /** Returns smooth post-rain/post-snow visibility fade [0..1] for distant low clouds. */
