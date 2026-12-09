@@ -66,7 +66,7 @@ static const float2 kQuadCorners[4] = {
 };
 
 static const float2 kProfileHalfExtents[5] = {
-    float2( 13.5f, 23.0f ), // 0: Humanoid boot sole
+    float2( 9.5f, 18.0f ),  // 0: Humanoid boot sole
     float2( 15.0f, 18.0f ), // 1: Quadruped paw pad + toes
     float2( 22.0f, 26.0f ), // 2: Heavy giant stomp (Troll / Golem / Dragon)
     float2( 16.5f, 23.0f ), // 3: Reptilian / avian 3-toed claw

@@ -731,8 +731,20 @@ float3 PLS_ApplySurfaceFootprintsWithNormal(
     float2 sampleUV = saturate( trackUV + parallaxDirUV * (hMid * 0.0026f) );
     float2 trackRG = footprintTrackMap.SampleLevel( linearSampler, sampleUV, 0 ).rg;
 
-    int2 trackPixel = clamp( int2( sampleUV * 1024.0f ), int2( 0, 0 ), int2( 1023, 1023 ) );
-    float encodedY = footprintTrackMap.Load( int3( trackPixel, 0 ) ).b;
+    uint trackWidth = 2048;
+    uint trackHeight = 2048;
+    footprintTrackMap.GetDimensions( trackWidth, trackHeight );
+    float2 trackDims = max( float2( (float)trackWidth, (float)trackHeight ), float2( 1.0f, 1.0f ) );
+    float2 bilinearCoord = sampleUV * trackDims - 0.5f;
+    int2 basePixel = int2( floor( bilinearCoord ) );
+    int2 maxPixel = int2( trackWidth - 1u, trackHeight - 1u );
+    int2 p00 = clamp( basePixel, int2( 0, 0 ), maxPixel );
+    int2 p10 = clamp( basePixel + int2( 1, 0 ), int2( 0, 0 ), maxPixel );
+    int2 p01 = clamp( basePixel + int2( 0, 1 ), int2( 0, 0 ), maxPixel );
+    int2 p11 = clamp( basePixel + int2( 1, 1 ), int2( 0, 0 ), maxPixel );
+    float encodedY = max(
+        max( footprintTrackMap.Load( int3( p00, 0 ) ).b, footprintTrackMap.Load( int3( p10, 0 ) ).b ),
+        max( footprintTrackMap.Load( int3( p01, 0 ) ).b, footprintTrackMap.Load( int3( p11, 0 ) ).b ) );
     if ( encodedY < 20.0f )
         return currentAlbedo;
 
@@ -747,11 +759,11 @@ float3 PLS_ApplySurfaceFootprintsWithNormal(
         return currentAlbedo;
 
     // Smooth 4-tap bilinear cross gradient (~3cm span at 2cm/texel) for wave-like sculpted bevel normals.
-    const float gradStep = 1.5f / 1024.0f;
-    float2 rgL = footprintTrackMap.SampleLevel( linearSampler, saturate( sampleUV - float2( gradStep, 0.0f ) ), 0 ).rg;
-    float2 rgR = footprintTrackMap.SampleLevel( linearSampler, saturate( sampleUV + float2( gradStep, 0.0f ) ), 0 ).rg;
-    float2 rgD = footprintTrackMap.SampleLevel( linearSampler, saturate( sampleUV - float2( 0.0f, gradStep ) ), 0 ).rg;
-    float2 rgU = footprintTrackMap.SampleLevel( linearSampler, saturate( sampleUV + float2( 0.0f, gradStep ) ), 0 ).rg;
+    const float2 gradStep = 1.5f / trackDims;
+    float2 rgL = footprintTrackMap.SampleLevel( linearSampler, saturate( sampleUV - float2( gradStep.x, 0.0f ) ), 0 ).rg;
+    float2 rgR = footprintTrackMap.SampleLevel( linearSampler, saturate( sampleUV + float2( gradStep.x, 0.0f ) ), 0 ).rg;
+    float2 rgD = footprintTrackMap.SampleLevel( linearSampler, saturate( sampleUV - float2( 0.0f, gradStep.y ) ), 0 ).rg;
+    float2 rgU = footprintTrackMap.SampleLevel( linearSampler, saturate( sampleUV + float2( 0.0f, gradStep.y ) ), 0 ).rg;
 
     float hL = rgL.g * 0.50f - rgL.r * 1.15f;
     float hR = rgR.g * 0.50f - rgR.r * 1.15f;

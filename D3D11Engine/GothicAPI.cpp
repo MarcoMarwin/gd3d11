@@ -8580,7 +8580,7 @@ void GothicAPI::UpdateFootprints() {
 
     ++FootprintUpdateSerial;
     const XMFLOAT3 cameraPosition = GetCameraPosition();
-    constexpr float MaxActorDistance = 1400.0f;
+    constexpr float MaxActorDistance = 2400.0f;
     constexpr float MaxActorDistanceSq = MaxActorDistance * MaxActorDistance;
     constexpr size_t MaxStampsPerFrame = 96;
 
@@ -8643,10 +8643,10 @@ void GothicAPI::UpdateFootprints() {
         state.PrintsEnabled = true;
         state.ProfileType = 0.0f;
         state.PrintScale = 1.0f;
-        state.LateralSpread = 11.0f;
-        state.StepWalk = 48.0f;
-        state.StepSneak = 38.0f;
-        state.StepSprint = 62.0f;
+        state.LateralSpread = 8.0f;
+        state.StepWalk = 66.0f;
+        state.StepSneak = 48.0f;
+        state.StepSprint = 90.0f;
         state.StrengthScale = 1.0f;
 
         auto hasAny = [&]( std::initializer_list<const char*> tokens ) {
@@ -8694,19 +8694,19 @@ void GothicAPI::UpdateFootprints() {
         if ( hasAny( { "DRAGONSNAPPER", "SNAPPER", "RAZOR", "BITER" } ) ) {
             applySpec( { 3.0f, 1.06f, 15.0f, 42.0f, 56.0f, 74.0f, 0.96f } );
         } else if ( hasAny( { "DRACONIAN", "LIZARDMAN", "LIZARD", "ECHSENMENSCH" } ) ) {
-            applySpec( { 3.0f, 1.18f, 16.5f, 42.0f, 54.0f, 70.0f, 0.96f } );
+            applySpec( { 3.0f, 1.18f, 13.0f, 50.0f, 68.0f, 92.0f, 0.96f } );
         } else if ( hasAny( { "DRAGON" } ) ) {
             applySpec( { 2.0f, 2.35f, 42.0f, 88.0f, 110.0f, 132.0f, 1.0f } );
         } else if ( hasAny( { "TROLL" } ) ) {
             applySpec( { 2.0f, 2.15f, 34.0f, 76.0f, 96.0f, 114.0f, 1.0f } );
-        } else if ( hasAny( { "GOLEM" } ) ) {
+        } else if ( hasAny( { "GOLEM", "STONEGUARDIAN", "STONE_GUARDIAN", "STEINWAECHTER" } ) ) {
             applySpec( { 2.0f, 1.75f, 26.0f, 68.0f, 82.0f, 98.0f, 1.0f } );
         } else if ( hasAny( { "SHADOWBEAST" } ) ) {
             applySpec( { 1.0f, 1.55f, 24.0f, 58.0f, 76.0f, 98.0f, 1.0f } );
         } else if ( hasAny( { "GIANTBUG", "GIANT_BUG", "FELDRAEUBER", "MANTIS", "BUG" } ) ) {
-            applySpec( { 4.0f, 0.96f, 22.0f, 32.0f, 40.0f, 52.0f, 0.88f } );
-        } else if ( hasAny( { "MINECRAWLER", "CRAWLER", "SPIDER", "SPINNE" } ) ) {
-            applySpec( { 4.0f, 1.04f, 24.0f, 34.0f, 44.0f, 58.0f, 0.90f } );
+            applySpec( { 4.0f, 0.96f, 33.0f, 34.0f, 44.0f, 58.0f, 0.88f } );
+        } else if ( hasAny( { "MINECRAWLER", "BLATTCRAWLER", "LEAFCRAWLER", "CRAWLER", "SPIDER", "SPINNE" } ) ) {
+            applySpec( { 4.0f, 1.04f, 36.0f, 36.0f, 48.0f, 64.0f, 0.90f } );
         } else if ( hasAny( { "SCAVENGER" } ) ) {
             applySpec( { 3.0f, 0.88f, 12.0f, 36.0f, 46.0f, 60.0f, 0.88f } );
         } else if ( hasAny( { "GOBBO", "GOBLIN", "GOB_BODY" } ) ) {
@@ -8722,9 +8722,9 @@ void GothicAPI::UpdateFootprints() {
         } else if ( hasAny( { "GIANTRAT", "RAT", "RATT" } ) ) {
             applySpec( { 1.0f, 0.58f, 7.5f, 24.0f, 30.0f, 40.0f, 0.74f } );
         } else if ( hasAny( { "ORC" } ) ) {
-            applySpec( { 0.0f, 1.24f, 15.0f, 46.0f, 58.0f, 74.0f, 0.98f } );
+            applySpec( { 0.0f, 1.24f, 12.5f, 52.0f, 72.0f, 96.0f, 0.98f } );
         } else {
-            applySpec( { 0.0f, 1.00f, 11.0f, 38.0f, 48.0f, 62.0f, 1.0f } );
+            applySpec( { 0.0f, 1.00f, 8.0f, 48.0f, 66.0f, 90.0f, 1.0f } );
         }
     };
 

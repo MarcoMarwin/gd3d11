@@ -1,3 +1,9 @@
+## Build 336
+- **Footsteps verfeinert (`Shaders/Include/PointLightShadows.h`, `Shaders/PS_PFX_Footprint.hlsl`, `D3D11GraphicsEngine.cpp`, `GothicAPI.cpp`):**
+  - Harten ungefilterten `encodedY`-Point-Cutoff in `PLS_ApplySurfaceFootprintsWithNormal` durch ein 2×2-Bilinear-Max über `GetDimensions` ersetzt, sodass die Fußabdrücke ohne treppenförmige Pixelkanten weich auslaufen.
+  - Sichtweite und Track-Map-Fläche verdoppelt (`kFootprintTrackWorldSize = 4096.0f`, `kTrackRes = 2048`, `MaxActorDistance = 2400.0f` bei gleicher `2 cm/Texel`-Schärfe).
+  - Schrittweiten, Spurbreiten und Schuhgröße auf realistische Proportionen angepasst: Humanoide (`StepWalk = 66`, `StepSprint = 90`, `Spread = 8`, Stiefel-Halbausdehnung `9.5 × 18.0`), Orks, Echsenmenschen (`DRACONIAN`), Krabbelviecher (`GIANTBUG`, `MINECRAWLER`, `BLATTCRAWLER`) sowie `STONEGUARDIAN` (Addon-Steinwächter) ergänzt.
+
 ## Build 335
 - **GitHub-Workflow auf manuelle Nightlys umgestellt (`.github/workflows/build-and-conditional-release.yml`):**
   - Pushes auf `master` bauen und prüfen weiterhin alle Konfigurationen, erzeugen aber kein automatisches Nightly-Release mehr.
