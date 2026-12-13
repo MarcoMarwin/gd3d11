@@ -1,3 +1,7 @@
+## Build 339 (Korrekturpush)
+- **Compilerfehler in `DrawPolyStrips` behoben (`D3D11GraphicsEngine.cpp`):**
+  - `VS_ExConstantBuffer_PerInstance` nutzt im C++-Struct `World` (`XMFLOAT4X4`) und `Color` (`float4`) statt der HLSL-Namen `M_World`/`M_Color` (`XMStoreFloat4x4(&cbInstance.World, XMMatrixIdentity())`, `cbInstance.Color = float4(1.0f, 1.0f, 1.0f, 1.0f)`).
+
 ## Build 338
 - **Waffen-/Effekt-Trails (`DrawPolyStrips` / `CalcPolyStripMeshes`) grundlegend gefixt (`GothicAPI.h`, `GothicAPI.cpp`, `zCRndD3D.h`, `D3D11GraphicsEngine.cpp`):**
   - Unwirksamen Build-337-Workaround zurückgebaut; `hooked_zCRndD3DDrawPoly` erfasst pro Segment direkt die von `zCPolyStrip::Render` erzeugten Positionen, UVs und `lightStatic`-Farben (`CapturingPolyStripPolys` per RAII-Guard).

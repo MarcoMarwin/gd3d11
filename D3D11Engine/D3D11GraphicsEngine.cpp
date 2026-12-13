@@ -11826,8 +11826,8 @@ XRESULT D3D11GraphicsEngine::DrawPolyStrips( bool noTextures ) {
         .Bind();
 
     VS_ExConstantBuffer_PerInstance cbInstance = {};
-    cbInstance.M_World = XMMatrixIdentity();
-    cbInstance.M_Color = float4( 1.0f, 1.0f, 1.0f, 1.0f );
+    XMStoreFloat4x4( &cbInstance.World, XMMatrixIdentity() );
+    cbInstance.Color = float4( 1.0f, 1.0f, 1.0f, 1.0f );
     ActiveVS->GetBuffer( "Matrices_PerInstances" )
         .Update( &cbInstance, sizeof( cbInstance ) )
         .Bind();
