@@ -114,6 +114,11 @@ VS_OUTPUT VSMain( VS_INPUT Input )
         flakeScale = lerp(0.78f, 1.24f, sizeRand);
         float camDist = length(Input.vPosition - CameraPosition);
         nearCameraFade = isLanded ? smoothstep(15.0f, 45.0f, camDist) : smoothstep(25.0f, 95.0f, camDist);
+        if (!isLanded)
+        {
+            float distBlur = smoothstep(350.0f, 1450.0f, camDist);
+            flakeScale *= lerp(1.0f, 1.80f, distBlur);
+        }
     }
 
     if (isLanded)

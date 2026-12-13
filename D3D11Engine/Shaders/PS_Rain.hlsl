@@ -231,6 +231,12 @@ void rainResponse(PS_INPUT input, float3 lightVector, float lightIntensity, floa
 
         opacity = saturate(lerp(hOpacity1, hOpacity2, t));
         opacity = saturate(pow(opacity, 0.65f) * saturate(0.66f + 0.36f * lightIntensity) * 0.95f * fallOff);
+        float flakeRadial = length(input.vTexcoord - 0.5f) * 2.0f;
+        float softBokehDisc = 1.0f - smoothstep(0.10f, 0.96f, flakeRadial);
+        softBokehDisc *= softBokehDisc;
+        float isAirFlake = 1.0f - saturate(input.vDiffuse.x);
+        float blurBlend = saturate(distMipBias / 4.5f) * isAirFlake;
+        opacity = lerp(opacity, softBokehDisc * saturate(0.62f + 0.30f * lightIntensity) * fallOff, blurBlend * 0.88f);
 #else
 		const float v2MaxFactor = 0.032f;
 		
@@ -311,10 +317,17 @@ PS_OUTPUT PSMain( PS_INPUT Input )
 #endif
     float3 eyeVector = AR_CameraPosition - Input.vWorldPosition;
     float particleDist = length(eyeVector);
+#ifdef SNOW_FEATURE
+    float distSoften = smoothstep(350.0f, 1450.0f, particleDist);
+    float distMipBias = distSoften * 4.5f;
+    rainResponse(Input, lightPos, globalLighting * Input.vDiffuse.a, dropLightColor, eyeVector, false, distMipBias, directionalLight);
+    directionalLight.w *= lerp(1.0f, 0.48f, distSoften);
+#else
     float distSoften = smoothstep(750.0f, 2300.0f, particleDist);
     float distMipBias = distSoften * 2.2f;
     rainResponse(Input, lightPos, globalLighting * Input.vDiffuse.a, dropLightColor, eyeVector, false, distMipBias, directionalLight);
     directionalLight.w *= lerp(1.0f, 0.62f, distSoften);
+#endif
 
 #ifndef SNOW_FEATURE
 	float sunHeight = normalize(AR_LightPosition - AR_CameraPosition).y;

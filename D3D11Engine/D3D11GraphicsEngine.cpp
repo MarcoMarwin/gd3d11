@@ -11819,11 +11819,9 @@ XRESULT D3D11GraphicsEngine::DrawPolyStrips( bool noTextures ) {
     SetupVS_ExConstantBuffer();
     Context->PSSetSamplers( 0, 1, DefaultSamplerState.GetAddressOf() );
 
-    PsSimpleFFdata ffdata = {};
-    ffdata.textureFactor = float4( 1.0f, 1.0f, 1.0f, 1.0f );
-    ActivePS->GetBuffer( "cbFFData" )
-        .Update( &ffdata )
-        .Bind();
+    float lastRgbScale = -1.0f;
+    float lastAlphaScale = -1.0f;
+    auto cbFFDataBuf = ActivePS->GetBuffer( "cbFFData" );
 
     VS_ExConstantBuffer_PerInstance cbInstance = {};
     XMStoreFloat4x4( &cbInstance.World, XMMatrixIdentity() );
@@ -11839,6 +11837,14 @@ XRESULT D3D11GraphicsEngine::DrawPolyStrips( bool noTextures ) {
         const std::vector<ExVertexStruct>& vertices = it->second.vertices;
 
         if ( vertices.empty() || !mat ) continue;
+
+        if ( it->second.rgbScale != lastRgbScale || it->second.alphaScale != lastAlphaScale ) {
+            PsSimpleFFdata ffdata = {};
+            ffdata.textureFactor = float4( it->second.rgbScale, it->second.rgbScale, it->second.rgbScale, it->second.alphaScale );
+            cbFFDataBuf.Update( &ffdata ).Bind();
+            lastRgbScale = it->second.rgbScale;
+            lastAlphaScale = it->second.alphaScale;
+        }
 
         if ( tx && tx->CacheIn( 0.6f ) == zRES_CACHED_IN ) {
             MyDirectDrawSurface7* surface = tx->GetSurface();
@@ -12313,6 +12319,7 @@ void D3D11GraphicsEngine::CreateDynamicWorldCubemapResources() {
     m_WorldCubemapFrameCounter = 0;
     m_LastWorldCubemapCamPos = { 0.0f, 0.0f, 0.0f };
     m_WorldCubemapCaptureOrigin = { 0.0f, 0.0f, 0.0f };
+    m_PrevWorldCubemapCaptureOrigin = { 0.0f, 0.0f, 0.0f };
     m_WorldCubemapOriginInitialized = false;
     m_LastPrimaryHorizontalFace = 4;
     m_LastWorldCubemapSunY = -2.0f;
@@ -12322,7 +12329,12 @@ void D3D11GraphicsEngine::CreateDynamicWorldCubemapResources() {
 
 DirectX::XMFLOAT3 D3D11GraphicsEngine::GetDynamicWorldCubemapCaptureOrigin() const {
     if ( m_WorldCubemapOriginInitialized ) {
-        return m_WorldCubemapCaptureOrigin;
+        const float t = std::clamp( m_WorldCubemapBlend, 0.0f, 1.0f );
+        return {
+            m_PrevWorldCubemapCaptureOrigin.x + (m_WorldCubemapCaptureOrigin.x - m_PrevWorldCubemapCaptureOrigin.x) * t,
+            m_PrevWorldCubemapCaptureOrigin.y + (m_WorldCubemapCaptureOrigin.y - m_PrevWorldCubemapCaptureOrigin.y) * t,
+            m_PrevWorldCubemapCaptureOrigin.z + (m_WorldCubemapCaptureOrigin.z - m_PrevWorldCubemapCaptureOrigin.z) * t
+        };
     }
     return m_LastWorldCubemapCamPos;
 }
@@ -12764,7 +12776,7 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
     m_WorldCubemapFrameCounter++;
     const float dt = Engine::GAPI->IsGamePaused() ? 0.0f : std::clamp( Engine::GAPI->GetDeltaTime(), 0.0f, 0.25f );
     if ( m_WorldCubemapBlend < 1.0f ) {
-        m_WorldCubemapBlend = std::min( 1.0f, m_WorldCubemapBlend + dt / 0.70f );
+        m_WorldCubemapBlend = std::min( 1.0f, m_WorldCubemapBlend + dt / 1.65f );
     }
 
     XMVECTOR rawOrigin = CalculateDynamicWorldCubemapOrigin();
@@ -12792,12 +12804,12 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
         || std::fabs( sunY - m_LastWorldCubemapSunY ) > 0.03f
         || std::fabs( rain - m_LastWorldCubemapRain ) > 0.08f;
 
-    // Trigger 5-face amortized geometry capture (strictly 1 face/frame) at 11 m travel or lighting shift.
+    // Trigger 5-face amortized geometry capture (strictly 1 face/frame) at 14 m travel or lighting shift.
     // Wait until any active crossfade finishes before overwriting PendingWorldCubemap.
     if ( !immediateCapture
         && m_WorldCubemapBlend >= 1.0f
         && ( m_WorldCubemapNeedsFullUpdate
-            || ( !m_WorldCubemapCapturePending && ( distFromCaptureSq > 1100.0f * 1100.0f || lightingChanged ) ) ) ) {
+            || ( !m_WorldCubemapCapturePending && ( distFromCaptureSq > 1400.0f * 1400.0f || lightingChanged ) ) ) ) {
         XMStoreFloat3( &m_PendingWorldCubemapOrigin, rawOrigin );
         m_WorldCubemapCapturePending = true;
         m_PendingWorldCubemapFaceCount = 0;
@@ -12839,6 +12851,7 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
                 Context->GenerateMips( DynamicWorldCubemap->GetShaderResView().Get() );
             }
             XMStoreFloat3( &m_WorldCubemapCaptureOrigin, rawOrigin );
+            m_PrevWorldCubemapCaptureOrigin = m_WorldCubemapCaptureOrigin;
             m_WorldCubemapOriginInitialized = true;
             m_LastWorldCubemapSunY = sunY;
             m_LastWorldCubemapRain = rain;
@@ -12864,6 +12877,7 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
                 Context->GenerateMips( DynamicWorldCubemap->GetShaderResView().Get() );
             }
             m_WorldCubemapBlend = m_WorldCubemapOriginInitialized ? 0.0f : 1.0f;
+            m_PrevWorldCubemapCaptureOrigin = m_WorldCubemapCaptureOrigin;
             m_WorldCubemapCaptureOrigin = m_PendingWorldCubemapOrigin;
             m_WorldCubemapOriginInitialized = true;
             m_WorldCubemapCapturePending = false;

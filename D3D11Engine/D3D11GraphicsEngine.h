@@ -563,6 +563,7 @@ public:
     uint32_t m_WorldCubemapFrameCounter = 0;
     DirectX::XMFLOAT3 m_LastWorldCubemapCamPos = { 0.0f, 0.0f, 0.0f };
     DirectX::XMFLOAT3 m_WorldCubemapCaptureOrigin = { 0.0f, 0.0f, 0.0f };
+    DirectX::XMFLOAT3 m_PrevWorldCubemapCaptureOrigin = { 0.0f, 0.0f, 0.0f };
     bool m_WorldCubemapOriginInitialized = false;
     int m_LastPrimaryHorizontalFace = 4;
     float m_LastWorldCubemapSunY = -2.0f;

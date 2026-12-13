@@ -2644,6 +2644,8 @@ void GothicAPI::CapturePolyStripPoly( zCPolygon* poly ) {
     stripInfo.vertices.reserve( stripInfo.vertices.size() + (numVerts - 2) * 3 );
     WorldConverter::TriangleFanToList( polyFan.data(), numVerts, &stripInfo.vertices );
     stripInfo.material = mat;
+    stripInfo.alphaScale = ActivePolyStripAlphaScale;
+    stripInfo.rgbScale = ActivePolyStripRgbScale;
 }
 
 void GothicAPI::CalcPolyStripMeshes() {
@@ -2652,14 +2654,30 @@ void GothicAPI::CalcPolyStripMeshes() {
 
     struct ScopedPolyStripCapture {
         bool& Flag;
-        ScopedPolyStripCapture( bool& flag ) : Flag( flag ) { Flag = true; }
-        ~ScopedPolyStripCapture() { Flag = false; }
-    } captureGuard( CapturingPolyStripPolys );
+        float& AlphaScale;
+        float& RgbScale;
+        ScopedPolyStripCapture( bool& flag, float& alphaScale, float& rgbScale )
+            : Flag( flag ), AlphaScale( alphaScale ), RgbScale( rgbScale ) {
+            Flag = true;
+            AlphaScale = 1.0f;
+            RgbScale = 1.0f;
+        }
+        ~ScopedPolyStripCapture() {
+            Flag = false;
+            AlphaScale = 1.0f;
+            RgbScale = 1.0f;
+        }
+    } captureGuard( CapturingPolyStripPolys, ActivePolyStripAlphaScale, ActivePolyStripRgbScale );
 
     for ( const auto& pStrip : PolyStripVisuals ) {
         if ( !pStrip ) {
             continue;
         }
+
+        // Attenuate weapon swing trails cleanly without affecting PFX or lightning PolyStrips.
+        const bool isWeaponTrail = WeaponPolyStripVisuals.count( pStrip ) > 0;
+        ActivePolyStripAlphaScale = isWeaponTrail ? 0.32f : 1.0f;
+        ActivePolyStripRgbScale = isWeaponTrail ? 0.72f : 1.0f;
 
         // Gothic's zCPolyStrip::Render computes per-segment geometry, UVs, and vertex colors
         // and submits each segment to zCRnd_D3D::DrawPoly, which we capture directly in the hook.
@@ -3060,7 +3078,9 @@ void GothicAPI::OnVisualDeleted( zCVisual* visual ) {
 
     // This is a poly strip vob
     if ( strcmp( className, "zCPolyStrip" ) == 0 ) {
-        PolyStripVisuals.erase( reinterpret_cast<zCPolyStrip*>(visual) );
+        zCPolyStrip* polyStrip = reinterpret_cast<zCPolyStrip*>(visual);
+        PolyStripVisuals.erase( polyStrip );
+        WeaponPolyStripVisuals.erase( polyStrip );
     }
 
     // Check every extension
@@ -3251,7 +3271,9 @@ void GothicAPI::OnRemovedVob( zCVob* vob, zCWorld* world ) {
         if ( classDef ) {
             const char* className = classDef->className.ToChar();
             if ( className && strcmp( className, "zCPolyStrip" ) == 0 ) {
-                PolyStripVisuals.erase( reinterpret_cast<zCPolyStrip*>(visual) ); //remove it if it exists in polystrips array
+                zCPolyStrip* polyStrip = reinterpret_cast<zCPolyStrip*>(visual);
+                PolyStripVisuals.erase( polyStrip ); //remove it if it exists in polystrips array
+                WeaponPolyStripVisuals.erase( polyStrip );
             }
         }
     }
@@ -3627,7 +3649,9 @@ void GothicAPI::OnAddVob( zCVob* vob, zCWorld* world ) {
     }
 
     if ( strcmp( className, "zCPolyStrip" ) == 0 ) {
-        PolyStripVisuals.insert( reinterpret_cast<zCPolyStrip*>(vob->GetVisual()) );
+        zCPolyStrip* polyStrip = reinterpret_cast<zCPolyStrip*>(vob->GetVisual());
+        PolyStripVisuals.insert( polyStrip );
+        WeaponPolyStripVisuals.insert( polyStrip );
     }
 
     for ( unsigned int i = 0; i < extv.size(); i++ ) {
@@ -8828,9 +8852,10 @@ void GothicAPI::UpdateFootprints() {
         state.NextRightFoot = !state.NextRightFoot;
 
         // Orient footprints along travel direction (90-degree rotation when strafing) and shift curves slightly outward.
+        // rightXZ = (orientZ, -orientX) matches PS_PFX_Footprint.hlsl so NextRightFoot=false (sideSign=-1) stamps on the left.
         const float lateralOffset = sideSign * state.LateralSpread + (walkingBackward ? 0.0f : curveOutwardOffset);
-        const float footX = position.x - orientZ * lateralOffset;
-        const float footZ = position.z + orientX * lateralOffset;
+        const float footX = position.x + orientZ * lateralOffset;
+        const float footZ = position.z - orientX * lateralOffset;
         const float footY = computePlaneY( footX, footZ, centerGroundY );
 
         const float dynStrength = dynamicSnowReady

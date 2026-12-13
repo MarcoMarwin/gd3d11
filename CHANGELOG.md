@@ -1,3 +1,17 @@
+## Build 339
+- **Waffen-Trails abgeschwächt (`GothicAPI.h`, `GothicAPI.cpp`, `D3D11GraphicsEngine.cpp`):**
+  - `WeaponPolyStripVisuals` trennt Schwert-/Waffentrails sauber von PFX-/Blitz-Strips und dämpft sie über `cbFFData.textureFactor` auf `RGB 0.72` / `Alpha 0.32`.
+- **Schnee, Tannen & NPC-Schnee verfeinert (`Shaders/Include/PointLightShadows.h`):**
+  - Schneeaufbau, `earlySpecks` und `fringe` auf den bewährten Build-336-Stand zurückgesetzt; zusätzlich organische Schneezungen (`ledgeGate` + Multi-Scale-`tongueNoise`) an abgeschrägten Fels-/Dachkanten bei sauberen senkrechten Wänden.
+  - Tannenschnee per `needleBreakup` (`fineClump` / `midNoise` / `crownExposure`) aufgebrochen; NPC-Schnee wieder mit feinkörnigem Build-336-Muster ohne schwarze Lochkontraste (`creviceCatch` ab `0.28`, `frostBase`-Aufhellung).
+- **3D-Wolken (`LowClouds`) auf Build 336 zurückgesetzt (`Shaders/AtmosphericScattering.h`):**
+  - `ComputeWorldLowCloudDensity` und `ComputeWorldLowCloudVolumeWithSteps` komplett auf den bewährten Build-336-Stand zurückgesetzt (`overcastHaze` und `rainSunOpacity` bleiben erhalten).
+- **Footsteps Links/Rechts-Start korrigiert (`GothicAPI.cpp`):**
+  - `UpdateFootprints` richtet den seitlichen Versatz (`+orientZ` / `-orientX`) exakt nach `rightXZ` in `PS_PFX_Footprint.hlsl` aus, sodass der erste Schritt (`NextRightFoot = false`) korrekt mit dem linken Fuß startet.
+- **Schneeflocken-Distanzunschärfe & Pfützen-Cubemap Crossfade (`Shaders/VS_ParticlePointShaded.hlsl`, `Shaders/PS_Rain.hlsl`, `D3D11GraphicsEngine.h`, `D3D11GraphicsEngine.cpp`):**
+  - Schneeflocken werden bereits ab `3,5–14,5 m` weicher/größer geblurt (`1.80×` Quad-Größe + `softBokehDisc` + `distMipBias = 4.5` + `0.48×` Alpha).
+  - Pfützen-Cubemap interpoliert `m_PrevWorldCubemapCaptureOrigin` synchron mit `m_WorldCubemapBlend` über `1,65 s` (Trigger `14 m`) und verhindert den Sofortsprung beim Cubemap-Swap.
+
 ## Build 339 (Korrekturpush)
 - **Compilerfehler in `DrawPolyStrips` behoben (`D3D11GraphicsEngine.cpp`):**
   - `VS_ExConstantBuffer_PerInstance` nutzt im C++-Struct `World` (`XMFLOAT4X4`) und `Color` (`float4`) statt der HLSL-Namen `M_World`/`M_Color` (`XMStoreFloat4x4(&cbInstance.World, XMMatrixIdentity())`, `cbInstance.Color = float4(1.0f, 1.0f, 1.0f, 1.0f)`).

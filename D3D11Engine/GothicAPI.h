@@ -261,8 +261,10 @@ struct ParticleFrameData {
 
 struct PolyStripInfo {
     std::vector<ExVertexStruct> vertices;
-    zCMaterial* material;
-    zCVob* vob;
+    zCMaterial* material = nullptr;
+    zCVob* vob = nullptr;
+    float alphaScale = 1.0f;
+    float rgbScale = 1.0f;
 };
 
 /** Class used to communicate between Gothic and the Engine */
@@ -1070,6 +1072,7 @@ private:
 
     /** Poly strip Visuals */
     std::set<zCPolyStrip*> PolyStripVisuals;
+    std::set<zCPolyStrip*> WeaponPolyStripVisuals;
 
     /** Flash Visuals */
     std::unordered_map<zCFlash*, zCVob*> FlashVisuals;
@@ -1087,6 +1090,8 @@ private:
     /** Collection of poly strip infos (includes mesh and material data) */
     std::map<zCTexture*, PolyStripInfo> PolyStripInfos;
     bool CapturingPolyStripPolys = false;
+    float ActivePolyStripAlphaScale = 1.0f;
+    float ActivePolyStripRgbScale = 1.0f;
 
     /** Map for skeletal mesh visuals */
     gtl::flat_hash_map<std::string, SkeletalMeshVisualInfo*> SkeletalMeshVisuals;
