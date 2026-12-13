@@ -6881,77 +6881,6 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
         && Engine::GAPI->GetRainFXWeight() > 0.005f;
     const bool renderRainAfterUpscaling = fsr3ActiveForReactiveMask
         && renderPrecipitationParticles;
-    if ( renderPrecipitationParticles && !renderRainAfterUpscaling ) {
-        if ( FeatureLevel10Compatibility || Engine::GAPI->GetRendererState().RendererSettings.DrawRainThroughTransformFeedback ) {
-            graph.AddPass( RG_PASS_NAME("Draw Rain"), [&]( RGBuilder& builder, RenderPass& pass ) {
-                builder.Read( backBufferHandle );
-                builder.Write( backBufferHandle );
-                if ( renderRainExclusionMask ) {
-                    builder.Read( waterMaskResource );
-                }
-                if ( fsr3ActiveForReactiveMask ) {
-                    builder.Read( reactiveMaskResource );
-                    builder.Write( reactiveMaskResource );
-                }
-
-                pass.m_executeCallback = [this, backBufferHandle, fsr3ActiveForReactiveMask, reactiveMaskResource, renderRainExclusionMask, waterMaskResource](const RenderGraph& graph) {
-                    TracyD3D11ZoneCGX( "D3D11GraphicsEngine::Draw Rain" );
-                    if ( fsr3ActiveForReactiveMask ) {
-                        auto* backBuffer = graph.GetPhysicalTexture( backBufferHandle );
-                        auto* fsr3Mask = graph.GetPhysicalTexture( reactiveMaskResource );
-                        ID3D11RenderTargetView* rtvs[2] = {
-                            backBuffer ? backBuffer->GetRenderTargetView().Get() : nullptr,
-                            fsr3Mask ? fsr3Mask->GetRenderTargetView().Get() : nullptr
-                        };
-                        GetContext()->OMSetRenderTargets( 2, rtvs, DepthStencilBuffer->GetDepthStencilView().Get() );
-                    }
-                    ID3D11ShaderResourceView* rainExclusionSRV = nullptr;
-                    if ( renderRainExclusionMask ) {
-                        auto* rainExclusionMask = graph.GetPhysicalTexture( waterMaskResource );
-                        rainExclusionSRV = rainExclusionMask ? rainExclusionMask->GetShaderResView().Get() : nullptr;
-                        GetContext()->PSSetShaderResources( 2, 1, &rainExclusionSRV );
-                    }
-                    Effects->DrawRain( false, rainExclusionSRV != nullptr );
-                    ID3D11ShaderResourceView* nullRainExclusion = nullptr;
-                    GetContext()->PSSetShaderResources( 2, 1, &nullRainExclusion );
-                };
-            });
-        } else {
-            graph.AddPass( RG_PASS_NAME("Draw Rain CS"), [&]( RGBuilder& builder, RenderPass& pass ) {
-                builder.Read( backBufferHandle );
-                builder.Write( backBufferHandle );
-                if ( renderRainExclusionMask ) {
-                    builder.Read( waterMaskResource );
-                }
-                if ( fsr3ActiveForReactiveMask ) {
-                    builder.Read( reactiveMaskResource );
-                    builder.Write( reactiveMaskResource );
-                }
-
-                pass.m_executeCallback = [this, backBufferHandle, fsr3ActiveForReactiveMask, reactiveMaskResource, renderRainExclusionMask, waterMaskResource](const RenderGraph& graph) {
-                    TracyD3D11ZoneCGX( "D3D11GraphicsEngine::Draw Rain (CS)" );
-                    if ( fsr3ActiveForReactiveMask ) {
-                        auto* backBuffer = graph.GetPhysicalTexture( backBufferHandle );
-                        auto* fsr3Mask = graph.GetPhysicalTexture( reactiveMaskResource );
-                        ID3D11RenderTargetView* rtvs[2] = {
-                            backBuffer ? backBuffer->GetRenderTargetView().Get() : nullptr,
-                            fsr3Mask ? fsr3Mask->GetRenderTargetView().Get() : nullptr
-                        };
-                        GetContext()->OMSetRenderTargets( 2, rtvs, DepthStencilBuffer->GetDepthStencilView().Get() );
-                    }
-                    ID3D11ShaderResourceView* rainExclusionSRV = nullptr;
-                    if ( renderRainExclusionMask ) {
-                        auto* rainExclusionMask = graph.GetPhysicalTexture( waterMaskResource );
-                        rainExclusionSRV = rainExclusionMask ? rainExclusionMask->GetShaderResView().Get() : nullptr;
-                        GetContext()->PSSetShaderResources( 2, 1, &rainExclusionSRV );
-                    }
-                    Effects->DrawRain_CS( false, rainExclusionSRV != nullptr );
-                    ID3D11ShaderResourceView* nullRainExclusion = nullptr;
-                    GetContext()->PSSetShaderResources( 2, 1, &nullRainExclusion );
-                };
-            });
-        }
-    }
 
     graph.AddPass( RG_PASS_NAME("Reset RenderTargets"), [&]( RGBuilder& builder, RenderPass& pass )
     {
@@ -7167,7 +7096,7 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
     }
 
     // Unconditionally restore primary backbuffer and depth buffer for downstream scene-space passes
-    // (ParticlesSimple, PolyStrips, Window Glass) regardless of whether Motion Blur was executed,
+    // (Rain/Snow, ParticlesSimple, PolyStrips, Window Glass) regardless of whether Motion Blur was executed,
     // disabled via settings, skipped during dialog, or aborted due to missing buffers.
     graph.AddPass( RG_PASS_NAME("Restore PostFX RenderTargets"), [&]( RGBuilder& builder, RenderPass& pass ) {
         builder.Write( backBufferHandle );
@@ -7180,6 +7109,78 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
             SetViewport( ViewportInfo( 0, 0, GetResolution() ) );
         };
     } );
+
+    if ( renderPrecipitationParticles && !renderRainAfterUpscaling ) {
+        if ( FeatureLevel10Compatibility || Engine::GAPI->GetRendererState().RendererSettings.DrawRainThroughTransformFeedback ) {
+            graph.AddPass( RG_PASS_NAME("Draw Rain"), [&]( RGBuilder& builder, RenderPass& pass ) {
+                builder.Read( backBufferHandle );
+                builder.Write( backBufferHandle );
+                if ( renderRainExclusionMask ) {
+                    builder.Read( waterMaskResource );
+                }
+                if ( fsr3ActiveForReactiveMask ) {
+                    builder.Read( reactiveMaskResource );
+                    builder.Write( reactiveMaskResource );
+                }
+
+                pass.m_executeCallback = [this, backBufferHandle, fsr3ActiveForReactiveMask, reactiveMaskResource, renderRainExclusionMask, waterMaskResource](const RenderGraph& graph) {
+                    TracyD3D11ZoneCGX( "D3D11GraphicsEngine::Draw Rain" );
+                    if ( fsr3ActiveForReactiveMask ) {
+                        auto* backBuffer = graph.GetPhysicalTexture( backBufferHandle );
+                        auto* fsr3Mask = graph.GetPhysicalTexture( reactiveMaskResource );
+                        ID3D11RenderTargetView* rtvs[2] = {
+                            backBuffer ? backBuffer->GetRenderTargetView().Get() : nullptr,
+                            fsr3Mask ? fsr3Mask->GetRenderTargetView().Get() : nullptr
+                        };
+                        GetContext()->OMSetRenderTargets( 2, rtvs, DepthStencilBuffer->GetDepthStencilView().Get() );
+                    }
+                    ID3D11ShaderResourceView* rainExclusionSRV = nullptr;
+                    if ( renderRainExclusionMask ) {
+                        auto* rainExclusionMask = graph.GetPhysicalTexture( waterMaskResource );
+                        rainExclusionSRV = rainExclusionMask ? rainExclusionMask->GetShaderResView().Get() : nullptr;
+                        GetContext()->PSSetShaderResources( 2, 1, &rainExclusionSRV );
+                    }
+                    Effects->DrawRain( false, rainExclusionSRV != nullptr );
+                    ID3D11ShaderResourceView* nullRainExclusion = nullptr;
+                    GetContext()->PSSetShaderResources( 2, 1, &nullRainExclusion );
+                };
+            });
+        } else {
+            graph.AddPass( RG_PASS_NAME("Draw Rain CS"), [&]( RGBuilder& builder, RenderPass& pass ) {
+                builder.Read( backBufferHandle );
+                builder.Write( backBufferHandle );
+                if ( renderRainExclusionMask ) {
+                    builder.Read( waterMaskResource );
+                }
+                if ( fsr3ActiveForReactiveMask ) {
+                    builder.Read( reactiveMaskResource );
+                    builder.Write( reactiveMaskResource );
+                }
+
+                pass.m_executeCallback = [this, backBufferHandle, fsr3ActiveForReactiveMask, reactiveMaskResource, renderRainExclusionMask, waterMaskResource](const RenderGraph& graph) {
+                    TracyD3D11ZoneCGX( "D3D11GraphicsEngine::Draw Rain (CS)" );
+                    if ( fsr3ActiveForReactiveMask ) {
+                        auto* backBuffer = graph.GetPhysicalTexture( backBufferHandle );
+                        auto* fsr3Mask = graph.GetPhysicalTexture( reactiveMaskResource );
+                        ID3D11RenderTargetView* rtvs[2] = {
+                            backBuffer ? backBuffer->GetRenderTargetView().Get() : nullptr,
+                            fsr3Mask ? fsr3Mask->GetRenderTargetView().Get() : nullptr
+                        };
+                        GetContext()->OMSetRenderTargets( 2, rtvs, DepthStencilBuffer->GetDepthStencilView().Get() );
+                    }
+                    ID3D11ShaderResourceView* rainExclusionSRV = nullptr;
+                    if ( renderRainExclusionMask ) {
+                        auto* rainExclusionMask = graph.GetPhysicalTexture( waterMaskResource );
+                        rainExclusionSRV = rainExclusionMask ? rainExclusionMask->GetShaderResView().Get() : nullptr;
+                        GetContext()->PSSetShaderResources( 2, 1, &rainExclusionSRV );
+                    }
+                    Effects->DrawRain_CS( false, rainExclusionSRV != nullptr );
+                    ID3D11ShaderResourceView* nullRainExclusion = nullptr;
+                    GetContext()->PSSetShaderResources( 2, 1, &nullRainExclusion );
+                };
+            });
+        }
+    }
 
     RGResourceHandle waterfallParticleColorHandle = RG_INVALID_HANDLE;
     graph.AddPass( RG_PASS_NAME("Draw ParticlesSimple"), [&]( RGBuilder& builder, RenderPass& pass ) {
@@ -11811,13 +11812,12 @@ XRESULT D3D11GraphicsEngine::DrawPolyStrips( bool noTextures ) {
     XMMATRIX view = Engine::GAPI->GetViewMatrixXM();
     Engine::GAPI->SetViewTransformXM( view );
 
-    SetActivePixelShader( PShaderID::PS_Simple_FF );
     SetActiveVertexShader( VShaderID::VS_Ex );
+    SetActivePixelShader( PShaderID::PS_Simple_FF );
 
-    //No idea what these do
     SetupVS_ExMeshDrawCall();
     SetupVS_ExConstantBuffer();
-    ActivePS->Apply();
+    Context->PSSetSamplers( 0, 1, DefaultSamplerState.GetAddressOf() );
 
     PsSimpleFFdata ffdata = {};
     ffdata.textureFactor = float4( 1.0f, 1.0f, 1.0f, 1.0f );
@@ -11825,7 +11825,12 @@ XRESULT D3D11GraphicsEngine::DrawPolyStrips( bool noTextures ) {
         .Update( &ffdata )
         .Bind();
 
-    auto vsBufMPI = ActiveVS->GetBuffer( "Matrices_PerInstances" );
+    VS_ExConstantBuffer_PerInstance cbInstance = {};
+    cbInstance.M_World = XMMatrixIdentity();
+    cbInstance.M_Color = float4( 1.0f, 1.0f, 1.0f, 1.0f );
+    ActiveVS->GetBuffer( "Matrices_PerInstances" )
+        .Update( &cbInstance, sizeof( cbInstance ) )
+        .Bind();
 
     for ( auto it = polyStripInfos.begin(); it != polyStripInfos.end(); it++ ) {
         zCMaterial* mat = it->second.material;
@@ -11833,11 +11838,7 @@ XRESULT D3D11GraphicsEngine::DrawPolyStrips( bool noTextures ) {
 
         const std::vector<ExVertexStruct>& vertices = it->second.vertices;
 
-        if ( vertices.empty() ) continue;
-
-        // Set the world transform matrix.
-        const XMMATRIX identityMatrix = XMMatrixIdentity();
-        vsBufMPI.Update( &identityMatrix, sizeof( identityMatrix ) ).Bind();
+        if ( vertices.empty() || !mat ) continue;
 
         if ( tx && tx->CacheIn( 0.6f ) == zRES_CACHED_IN ) {
             MyDirectDrawSurface7* surface = tx->GetSurface();
@@ -11849,19 +11850,37 @@ XRESULT D3D11GraphicsEngine::DrawPolyStrips( bool noTextures ) {
             ID3D11ShaderResourceView* srv0 = engineTex->GetShaderResourceView().Get();
             Context->PSSetShaderResources( 0, 1, &srv0 );
 
-            const int alphaFunc = mat ? mat->GetAlphaFunc() : zMAT_ALPHA_FUNC_BLEND;
-            if ( alphaFunc == zMAT_ALPHA_FUNC_ADD ) {
-                Engine::GAPI->GetRendererState().BlendState.SetAdditiveBlending();
-                Engine::GAPI->GetRendererState().DepthState.DepthWriteEnabled = false;
-            } else if ( alphaFunc == zMAT_ALPHA_FUNC_BLEND ) {
-                Engine::GAPI->GetRendererState().BlendState.SetAlphaBlending();
-                Engine::GAPI->GetRendererState().DepthState.DepthWriteEnabled = false;
-            } else {
-                Engine::GAPI->GetRendererState().BlendState.SetDefault();
-                Engine::GAPI->GetRendererState().DepthState.DepthWriteEnabled = true;
+            int alphaFunc = mat->GetAlphaFunc();
+            if ( alphaFunc == zMAT_ALPHA_FUNC_MAT_DEFAULT ) {
+                alphaFunc = tx->HasAlphaChannel() ? zMAT_ALPHA_FUNC_BLEND : zMAT_ALPHA_FUNC_NONE;
             }
-            Engine::GAPI->GetRendererState().BlendState.SetDirty();
-            Engine::GAPI->GetRendererState().DepthState.SetDirty();
+
+            auto& state = Engine::GAPI->GetRendererState();
+            switch ( alphaFunc ) {
+            case zMAT_ALPHA_FUNC_ADD:
+                state.BlendState.SetAdditiveBlending();
+                state.DepthState.DepthWriteEnabled = false;
+                break;
+            case zMAT_ALPHA_FUNC_BLEND:
+            case zMAT_ALPHA_FUNC_BLEND_TEST:
+                state.BlendState.SetAlphaBlending();
+                state.DepthState.DepthWriteEnabled = false;
+                break;
+            case zMAT_ALPHA_FUNC_MUL:
+                state.BlendState.SetModulateBlending();
+                state.DepthState.DepthWriteEnabled = false;
+                break;
+            case zMAT_ALPHA_FUNC_MUL2:
+                state.BlendState.SetModulate2Blending();
+                state.DepthState.DepthWriteEnabled = false;
+                break;
+            default:
+                state.BlendState.SetDefault();
+                state.DepthState.DepthWriteEnabled = true;
+                break;
+            }
+            state.BlendState.SetDirty();
+            state.DepthState.SetDirty();
             UpdateRenderStates();
         } else {
             //Don't draw if texture is not yet cached (I have no idea how can I preload it in advance)
@@ -12298,6 +12317,7 @@ void D3D11GraphicsEngine::CreateDynamicWorldCubemapResources() {
     m_LastPrimaryHorizontalFace = 4;
     m_LastWorldCubemapSunY = -2.0f;
     m_LastWorldCubemapRain = -1.0f;
+    m_WorldCubemapBlend = 1.0f;
 }
 
 DirectX::XMFLOAT3 D3D11GraphicsEngine::GetDynamicWorldCubemapCaptureOrigin() const {
@@ -12733,6 +12753,7 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
         m_WorldCubemapNeedsFullUpdate = true;
         m_LastWorldCubemapSunY = -2.0f;
         m_LastWorldCubemapRain = -1.0f;
+        m_WorldCubemapBlend = 1.0f;
         return;
     }
 
@@ -12741,6 +12762,10 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
     const float rain = std::clamp( atmo.AC_RainFXWeight, 0.0f, 1.0f );
 
     m_WorldCubemapFrameCounter++;
+    const float dt = Engine::GAPI->IsGamePaused() ? 0.0f : std::clamp( Engine::GAPI->GetDeltaTime(), 0.0f, 0.25f );
+    if ( m_WorldCubemapBlend < 1.0f ) {
+        m_WorldCubemapBlend = std::min( 1.0f, m_WorldCubemapBlend + dt / 0.70f );
+    }
 
     XMVECTOR rawOrigin = CalculateDynamicWorldCubemapOrigin();
     XMVECTOR captureOriginXm = XMLoadFloat3( &m_WorldCubemapCaptureOrigin );
@@ -12759,6 +12784,7 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
         m_PendingWorldCubemapFaceCount = 0;
         m_WorldCubemapNeedsFullUpdate = false;
         m_WorldCubemapOriginInitialized = false;
+        m_WorldCubemapBlend = 1.0f;
         immediateCapture = true;
     }
 
@@ -12766,11 +12792,12 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
         || std::fabs( sunY - m_LastWorldCubemapSunY ) > 0.03f
         || std::fabs( rain - m_LastWorldCubemapRain ) > 0.08f;
 
-    // Trigger 5-face amortized geometry capture (strictly 1 face/frame) at 4.5 m travel or lighting shift.
-    // Idle frames and steady movement within 4.5 m perform zero cubemap draw calls (sky updates live via TX_SkyCube).
+    // Trigger 5-face amortized geometry capture (strictly 1 face/frame) at 11 m travel or lighting shift.
+    // Wait until any active crossfade finishes before overwriting PendingWorldCubemap.
     if ( !immediateCapture
+        && m_WorldCubemapBlend >= 1.0f
         && ( m_WorldCubemapNeedsFullUpdate
-            || ( !m_WorldCubemapCapturePending && ( distFromCaptureSq > 450.0f * 450.0f || lightingChanged ) ) ) ) {
+            || ( !m_WorldCubemapCapturePending && ( distFromCaptureSq > 1100.0f * 1100.0f || lightingChanged ) ) ) ) {
         XMStoreFloat3( &m_PendingWorldCubemapOrigin, rawOrigin );
         m_WorldCubemapCapturePending = true;
         m_PendingWorldCubemapFaceCount = 0;
@@ -12836,6 +12863,7 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
             if ( DynamicWorldCubemap && DynamicWorldCubemap->GetShaderResView() ) {
                 Context->GenerateMips( DynamicWorldCubemap->GetShaderResView().Get() );
             }
+            m_WorldCubemapBlend = m_WorldCubemapOriginInitialized ? 0.0f : 1.0f;
             m_WorldCubemapCaptureOrigin = m_PendingWorldCubemapOrigin;
             m_WorldCubemapOriginInitialized = true;
             m_WorldCubemapCapturePending = false;

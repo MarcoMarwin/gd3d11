@@ -76,6 +76,8 @@ public:
             void* polyStripReturnPointer = reinterpret_cast<void*>(GothicMemoryLocations::zCPolyStrip::RenderDrawPolyReturn);
             if ( _ReturnAddress() != polyStripReturnPointer ) {
                 HookedFunctions::OriginalFunctions.original_zCRnd_D3D_DrawPoly( thisptr, poly );
+            } else if ( Engine::GAPI && Engine::GAPI->IsCapturingPolyStripPolys() ) {
+                Engine::GAPI->CapturePolyStripPoly( poly );
             }
 
         hook_outfunc

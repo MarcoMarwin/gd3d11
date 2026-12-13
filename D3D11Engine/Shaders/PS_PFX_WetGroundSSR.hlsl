@@ -53,6 +53,7 @@ Texture2D TX_WaterMask : register(t5);
 Texture2D TX_Material : register(t6);
 TextureCube TX_ReflectionCube : register(t8);
 TextureCube TX_SkyCube : register(t9);
+TextureCube TX_PrevReflectionCube : register(t10);
 
 struct PS_INPUT
 {
@@ -753,7 +754,7 @@ float3 SamplePuddleWorldCubemap(float3 rayDirection, float3 wsPosition)
     float3 upAxis = abs(cubeRayDir.y) < 0.99f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
     float3 tangentX = normalize(cross(cubeRayDir, upAxis));
     float3 tangentY = cross(tangentX, cubeRayDir);
-    float blurSpread = lerp(0.038f, 0.016f, rainWeight);
+    float blurSpread = lerp(0.038f, 0.026f, rainWeight);
 
     float4 s0 = TX_ReflectionCube.SampleLevel(SS_Cube, cubeRayDir, 0);
     float4 s1 = TX_ReflectionCube.SampleLevel(SS_Cube, normalize(cubeRayDir + tangentX * blurSpread), 0);
@@ -762,6 +763,12 @@ float3 SamplePuddleWorldCubemap(float3 rayDirection, float3 wsPosition)
     float4 s4 = TX_ReflectionCube.SampleLevel(SS_Cube, normalize(cubeRayDir - tangentY * blurSpread), 0);
 
     float4 geomAccum = s0 * 0.36f + (s1 + s2 + s3 + s4) * 0.16f;
+    [branch]
+    if (WG_Padding0 < 0.999f)
+    {
+        float4 prevGeom = TX_PrevReflectionCube.SampleLevel(SS_Cube, cubeRayDir, 1.0f);
+        geomAccum = lerp(prevGeom, geomAccum, saturate(WG_Padding0));
+    }
     float geomAlpha = saturate(geomAccum.a);
     float3 geomColor = geomAlpha > 1e-4f ? max(geomAccum.rgb, 0.0f) / geomAlpha : 0.0f;
     float geomCoverage = smoothstep(0.04f, 0.78f, geomAlpha) * smoothstep(0.025f, 0.080f, cubeRayDir.y);
@@ -819,7 +826,7 @@ struct WetMaterialReflectionTrace
     float3 Color;
     float Weight;
 };
-static const int WETGROUND_MATERIAL_SSR_TRACE_STEPS = 16;
+static const int WETGROUND_MATERIAL_SSR_TRACE_STEPS = 10;
 
 WetMaterialReflectionTrace TraceWetMaterialSSR(
     float activeMask,
@@ -893,7 +900,7 @@ struct PuddleReflectionResult
     float Weight;
 };
 
-static const int PUDDLE_SSR_TRACE_STEPS = 16;
+static const int PUDDLE_SSR_TRACE_STEPS = 12;
 
 // Filter a valid puddle hit without pulling alpha-cutout or actor colors
 // across its silhouette. Antialiases reflected geometry and vegetation edges.
@@ -905,16 +912,15 @@ float3 SamplePuddleHitColor(float2 uv, float2 viewportSize)
     float centerIsObject = centerClass < 0.0f ? 1.0f : 0.0f;
 
     float2 texel = 1.0f / viewportSize;
-    const float2 offsets[4] = {
-        float2(1.0f, 0.0f), float2(-1.0f, 0.0f),
-        float2(0.0f, 1.0f), float2(0.0f, -1.0f)
+    const float2 offsets[2] = {
+        float2(1.0f, 1.0f), float2(-1.0f, -1.0f)
     };
 
     float3 sum = TX_Scene.SampleLevel(SS_Linear, uv, 0).rgb * 2.0f;
     float totalWeight = 2.0f;
 
     [unroll]
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 2; ++i)
     {
         float2 tapUV = uv + offsets[i] * texel * 1.25f;
         if (any(tapUV < 0.0f) || any(tapUV > 1.0f)) continue;
@@ -1057,6 +1063,8 @@ PS_OUTPUT PSMain(PS_INPUT input)
         return MakeWetGroundOutput(sceneColor, 0.0f);
 
     float3 sourceWSNormal = DecodeWorldNormalPixel(receiverPixel);
+    if (sourceWSNormal.y < 0.32f)
+        return MakeWetGroundOutput(sceneColor, 0.0f);
     float3 wsPosition = ReconstructWorldPosition(depth, uv);
     float pixelCameraDist = length(wsPosition - WG_CameraPosition);
 
@@ -1286,9 +1294,9 @@ PS_OUTPUT PSMain(PS_INPUT input)
         * (1.0f - smoothstep(0.70f, 0.98f, footCavityPresence));
     float3 composedColor = surfaceColor;
     [branch]
-    if (reflectionsEnabled > 0.001f && materialTraceMask > 0.001f && pixelCameraDist < 3000.0f)
+    if (reflectionsEnabled > 0.001f && materialTraceMask > 0.001f && pixelCameraDist < 2200.0f)
     {
-        float materialSsrDistWeight = 1.0f - smoothstep(1500.0f, 3000.0f, pixelCameraDist);
+        float materialSsrDistWeight = 1.0f - smoothstep(1200.0f, 2200.0f, pixelCameraDist);
         int adaptiveMaterialSteps = int(round(lerp(0.0f, float(WETGROUND_MATERIAL_SSR_TRACE_STEPS), materialSsrDistWeight)));
         if (adaptiveMaterialSteps > 0)
         {

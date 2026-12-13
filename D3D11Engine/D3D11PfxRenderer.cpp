@@ -344,7 +344,7 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
     cb.WG_CubemapCaptureRadius = 8500.0f;
     cb.WG_JitterOffset = DirectX::XMFLOAT2( projection._13 * 0.5f, -projection._23 * 0.5f );
     cb.WG_IsDetachedCamera = engine->IsDetachedWorldCubemapCamera() ? 1.0f : 0.0f;
-    cb.WG_Padding0 = 0.0f;
+    cb.WG_Padding0 = engine->GetDynamicWorldCubemapBlend();
     ps->GetBuffer( "WetGroundSSRConstantBuffer" ).Update( &cb ).Bind();
 
     if ( GSky* sky = Engine::GAPI->GetSky() )
@@ -385,6 +385,13 @@ XRESULT D3D11PfxRenderer::RenderWetGroundSSR( ID3D11RenderTargetView* outputRTV,
         ? engine->ReflectionCube.Get()
         : nullptr;
     context->PSSetShaderResources( 9, 1, &skyCubeSRV );
+    ID3D11ShaderResourceView* prevReflectionCubeSRV = ( worldCubemapActive
+        && cb.WG_Padding0 < 0.999f
+        && engine->PendingWorldCubemap
+        && engine->PendingWorldCubemap->GetShaderResView() )
+        ? engine->PendingWorldCubemap->GetShaderResView().Get()
+        : nullptr;
+    context->PSSetShaderResources( 10, 1, &prevReflectionCubeSRV );
     ID3D11SamplerState* shadowSampler = shadowMaps ? shadowMaps->GetShadowmapSampler() : engine->GetClampSamplerState();
     ID3D11SamplerState* samplers[3] = { engine->GetClampSamplerState(), shadowSampler, engine->GetCubeSamplerState() };
     context->PSSetSamplers( 0, 3, samplers );

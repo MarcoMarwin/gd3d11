@@ -318,7 +318,8 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
 	float f4 = f2*f2;
 	float f8 = f4*f4;
 	float fresnel = f8*f2;
-    litPixel += lerp(fresnel * litPixel * 0.5f, 0.0f, sun);
+	float snowFresnelDamp = 1.0f - saturate(snowCover);
+    litPixel += lerp(fresnel * litPixel * 0.5f * snowFresnelDamp, 0.0f, sun);
 
 	litPixel = PLS_ApplySunlitFoliageSheen(
 		litPixel, diffuse.rgb, normal, V, wsNormal, lightColor.rgb,

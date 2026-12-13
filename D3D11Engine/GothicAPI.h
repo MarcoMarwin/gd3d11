@@ -598,6 +598,8 @@ public:
     /** Prepares poly strips for feeding into renderer (weapon and effect trails) */
     void CalcPolyStripMeshes();
     void CalcFlashMeshes();
+    void CapturePolyStripPoly( zCPolygon* poly );
+    bool IsCapturingPolyStripPolys() const { return CapturingPolyStripPolys; }
 
     /** Moves the given vob from a BSP-Node to the dynamic vob list */
     void MoveVobFromBspToDynamic( VobInfo* vob );
@@ -1044,12 +1046,17 @@ private:
         std::string CachedVisualKey;
         float ProfileType = 0.0f;
         float PrintScale = 1.0f;
-        float LateralSpread = 11.0f;
+        float LateralSpread = 12.0f;
         float StepWalk = 48.0f;
         float StepSneak = 38.0f;
         float StepSprint = 62.0f;
         float StrengthScale = 1.0f;
         bool PrintsEnabled = true;
+        float PrevDirX = 0.0f;
+        float PrevDirZ = 0.0f;
+        bool HasPrevDir = false;
+        bool WasMoving = false;
+        int LastBodyState = -1;
     };
 
     std::vector<FootprintStamp> PendingFootprintStamps;
@@ -1079,6 +1086,7 @@ private:
 
     /** Collection of poly strip infos (includes mesh and material data) */
     std::map<zCTexture*, PolyStripInfo> PolyStripInfos;
+    bool CapturingPolyStripPolys = false;
 
     /** Map for skeletal mesh visuals */
     gtl::flat_hash_map<std::string, SkeletalMeshVisualInfo*> SkeletalMeshVisuals;

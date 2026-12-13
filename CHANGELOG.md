@@ -1,3 +1,19 @@
+## Build 338
+- **Waffen-/Effekt-Trails (`DrawPolyStrips` / `CalcPolyStripMeshes`) grundlegend gefixt (`GothicAPI.h`, `GothicAPI.cpp`, `zCRndD3D.h`, `D3D11GraphicsEngine.cpp`):**
+  - Unwirksamen Build-337-Workaround zurückgebaut; `hooked_zCRndD3DDrawPoly` erfasst pro Segment direkt die von `zCPolyStrip::Render` erzeugten Positionen, UVs und `lightStatic`-Farben (`CapturingPolyStripPolys` per RAII-Guard).
+  - `DrawPolyStrips` füllt `Matrices_PerInstances` vollständig (`M_Color = (1, 1, 1, 1)` statt `0`), bindet `PS_Simple_FF` + `DefaultSamplerState` (`s0`) und setzt `BlendState`/`DepthWriteEnabled` pro Batch für alle `AlphaFunc`-Modi (`ADD`, `BLEND`, `BLEND_TEST`, `MUL`, `MUL2`, `MAT_DEFAULT`).
+- **Schneedecke verfeinert (`Shaders/Include/PointLightShadows.h`, `Shaders/Include/ForwardPlusLighting.hlsl`, `Shaders/PS_DS_AtmosphericScattering.hlsl`):**
+  - Streifwinkel-Fresnel bei aktivem Schnee/Bewölkung in **beiden** Pfaden (`ForwardPlusLighting.hlsl` und `PS_DS_AtmosphericScattering.hlsl`) auf 100 % Dämpfung (`1.0f - saturate(snowCover)`) erweitert.
+  - Tannenspitzen nicht mehr doppelt gedrosselt, Nadel-Deckkraft auf `0.72..0.84` begrenzt; NPC-Schnee ohne Textur-Konturringe (`wsNormal`-basiert + `±0.11f`); früher Schneeaufbau in klaren weißen Verwehungen (`±0.105f`) statt Grauschleier; abgesicherte Schneezungen (`slopeTongueGate`) an Fels- und Dachkanten ohne Schnee auf senkrechten Wänden/Stämmen.
+- **Footsteps präzisiert (`GothicAPI.h`, `GothicAPI.cpp`):**
+  - 90°-Drehung beim Strafen (`dirX`/`dirZ` statt `faceX`/`faceZ` bei Vorwärts-/Seitwärtsbewegung), Kurvenversatz nach außen, breiteres `LateralSpread` (`12.0f` für Menschen, `14.5f` für Orks) und auf `HumanS.mds` abgestimmte Startphasen beim Anlaufen sowie Gangartwechsel.
+- **3D-Wolken (`LowClouds`), RainClouds-Horizont & DoF/Pfützen (`Shaders/AtmosphericScattering.h`, `Shaders/PS_Atmosphere.hlsl`, `Shaders/PS_SkyCubemap.hlsl`, `Shaders/PS_Rain.hlsl`, `Shaders/PS_PFX_WetGroundSSR.hlsl`, `D3D11GraphicsEngine.cpp`, `D3D11PfxRenderer.cpp`):**
+  - `LowClouds`: `rayDither`-Punktraster entfernt, Himmel auf 6-Layer-Kuppel (Horizont bis Zenit) umgestellt und glatten Berg-Schleier erhalten.
+  - `RainClouds`: `horizonHazeBlend` auf `-0.22..-0.04` abgesenkt, sodass Regenwolken bis in die untere Hemisphäre reichen (bei klarem Himmel weiterhin wolkenfrei).
+  - DoF/Wetter: `Draw Rain` / `Draw Rain CS` (ohne FSR3) hinter `RenderDepthOfField` verschoben; entfernte Flocken/Tropfen per `SampleBias` (`7.5..23 m`) weichgezeichnet.
+  - Pfützen/WetGroundSSR: `DynamicWorldCubemap`-Intervall auf `11 m` erhöht mit weichem `0,7-s`-Crossfade (`PendingWorldCubemap` an `t10`) + `blurSpread = 0.026f`; früher Normalen-Reject (`wsNormal.y < 0.32f`) und reduzierte SSR-Steps (`10`/`12`).
+- **CHANGELOG.md:** Ältere Einträge (`Build 295..308`) sauber absteigend zwischen `Build 309` und `Build 294` einsortiert.
+
 ## Build 337
 - **Schwert-Trails (`DrawPolyStrips`) gefixt (`D3D11GraphicsEngine.cpp`, `GothicAPI.cpp`):**
   - `DrawPolyStrips` bindet nun direkt `PShaderID::PS_Simple_FF` passend zu `VShaderID::VS_Ex` (statt `PS_ParticleSimple_FF` ohne `TEXCOORD8`), setzt `BlendState`/`DepthWriteEnabled` pro Batch explizit und behebt damit das schwarz-weiße Flackern bei aktiven Schatten.
@@ -337,6 +353,144 @@
   - D3D11GraphicsEngine::DrawWaterSurfaces sichert s1/s2 vor den Wasser-Samplern und stellt sie danach exakt wieder her.
 - **Wasser-Shader-Korrektur (VS_ExWater.hlsl, PS_Water.hlsl, SSR.h):**
   - Aufgerissene Kanten bei Wasserwellen behoben und saubere Wasser-Reflexion/Refraction wiederhergestellt.
+## Build 308: 306-Regenwolkendecken-Projektion mit weichem Horizont-Regendunst & Beseitigung des blauen Horizontstreifens (PS_Atmosphere.hlsl, PS_SkyCubemap.hlsl, AtmosphericScattering.h, PS_Water.hlsl):
+  - *Regenwolkendecke in oberer Hemisphaere & Horizontabschluss (PS_Atmosphere.hlsl, PS_SkyCubemap.hlsl):*
+    - **100% Build-306-Optik in oberer Hemisphaere:** Die obere Hemisphaere der Regenwolkendecke (RenderRainCloudDeck) nutzt wieder die exakten sphaerischen Koordinaten aus Build 306 (skyDirection = normalize(worldPosition - AC_SpherePosition) und cloudUV = skyDirection.xz * 1.55f + wind + parallax + float2(0.17f, 0.43f)). Skalierung, Dichte, Struktur und plastische Reliefschattierung der Wolken ueber dem Kopf sind 1:1 identisch zu Build 306.
+    - **Weicher Regendunst am Horizont:** Ab ca. 5 Grad Elevation abwaerts blendet die Texturstruktur sanft in neutralgrauen Regendunst (
+ainHaze) ueber (smoothstep(0.00f, 0.08f, cameraViewDir.y)), sodass Randverzerrungen der Kugelprojektion vollstaendig im Regennebel verschwinden.
+    - **Vollstaendiger Schutz vor blauem Taghimmellicht:** Die Deckkraft (opacity = saturate(0.98f + structure * 0.02f)) bleibt auch am Horizont bei 1.0 erhalten. Dadurch kann darunterliegendes blaues Taghimmellicht bei Regen niemals mehr am Horizont durchscheinen.
+    - **Volle Paritaet fuer Wasserspiegelungen:** PS_SkyCubemap.hlsl spiegelt die Logik identisch wider, inklusive abgestimmter naechtlicher Wolkenaufhellung fuer realistische Pfuetzen- und Wasserreflexionen.
+  - *Atmosphaerischer Tag- und Nachthimmel & Low Clouds (AtmosphericScattering.h):*
+    - **Schoenwetter-Himmel 100% unveraendert:** Das Rendern der Regenwolken bleibt isoliert in [branch] if (rainCloudWeight > 0.001f). Bei klarem Wetter wird die Wolkendecke uebersprungen.
+    - **Low Clouds (dynamische Wolken) 1:1 Stand Build 305:** Low-Cloud-Dichte und Raymarching-Parameter entsprechen exakt dem beliebten Stand aus Build 305.
+    - **Unter-Horizont-Farbkonstanz:** Unterhalb des Horizonts verhindert die kontrollierte Streurichtungs-Fixierung das Zusammenbrechen der Lichtstreuung ins Schwarze bei Tag, sodass der Horizont tagsueber natuerlich himmelblau bleibt.
+  - *Wasser-Shader Bereinigung (PS_Water.hlsl):*
+    - Saubere 7-Bit ASCII-Kodierung aller Umlaute und Beibehaltung der sanften Wellenkamm-Rundung ohne Normalenspruenge.
+
+## Build 307: Distanz-SSR & VOB-Spiegelungen auf Wasser, DoF-Horizont-Sky-Separation & Low-Cloud-Luecken- und Dickendynamik (PS_Water.hlsl, SSR.h, CS_PFX_DoF_Composite.hlsl, DoFSky.h, PS_PFX_DoF_Composite.hlsl, AtmosphericScattering.h):
+  - *Distanz-SSR & VOB-Spiegelungen auf Wasserflaechen (PS_Water.hlsl, SSR.h):*
+    - **Erweitertes Distanz-SSR:** Raymarch-Tiefe auf 70.000 Einheiten skaliert; Vermeidung falscher Actor-Schattenunterdrueckung und Wiederherstellung praeziser VOB-Spiegelungen (Schiffe, Kaimauern, Kisten, Haeuser an Kuesten und Flussufern).
+    - **Distanzabhaengiger Fallback-Uebergang:** Sanfter, kontinuierlicher Uebergang von Screen-Space-Reflections zur Dynamic Sky Cubemap; harmonische Grazing-Angle-Daempfung bei Nacht (`nightCubeDim`).
+  - *Depth of Field (DoF) & Horizont-Sky-Separation (CS_PFX_DoF_Composite.hlsl, DoFSky.h, PS_PFX_DoF_Composite.hlsl):*
+    - **Horizont-Separation:** Praezise Trennung zwischen entfernter Geometrie und Himmelskuppel in den Unschaerfe-Paessen; verhindert fehlerhaftes Auswaschen des Horizonts bei aktiver Tiefenschaerfe.
+  - *AtmosphericScattering & Low Clouds (AtmosphericScattering.h):*
+    - **Aufbrechen des 360-Grad-Horizontbands:** Sanfte Luecken-Ausblendung (`gapFade = saturate(1.0f - broadGaps * 1.25f)`), wodurch zwischen den grossen Wolkenfeldern echter, freier blauer Himmel sichtbar ist.
+    - **Dicken-Dynamik fuer natuerliche Wolkenkoerper:** Nicht-lineare Dichteskalierung (`thickness = lerp(0.60f, 1.75f, ...)`): Wolkenkerne erhalten massiveres Volumen mit vertieften Eigenschatten, waehrend die Raender weich und transparent auslaufen.
+    - **Vollstaendige Artefaktfreiheit:** Stabiler schrittindexbasierter Jitter ohne Richtungsaliasing; restlose Beseitigung jeglicher Zwiebelring-, Scanline- oder Moire-Muster.
+
+## Build 306: Daemmerungswaerme fuer Fensterglas & atmosphaerisches Ambient, Horizont-Fade fuer God Rays, Beseitigung falscher 2D-Lichtstrahlen auf Geometrie & Kuestenschaum-Stabilisierung (D3D11GraphicsEngine.cpp, D3D11PFX_GodRays.cpp, GSky.cpp, GothicAPI.cpp, AtmosphericScattering.h, CS_PFX_GodRayZoom.hlsl, CS_PFX_GodRayMask.hlsl, PS_PFX_Composition.hlsl, PS_PFX_GodRayMask.hlsl, PS_DS_AtmosphericScattering.hlsl, PS_Simple.hlsl, PS_ParticleSimple.hlsl, PS_Water.hlsl):
+  - *Fensterglas & atmosphaerische Daemmerungswaerme (PS_Simple.hlsl, D3D11GraphicsEngine.cpp, AtmosphericScattering.h, PS_DS_AtmosphericScattering.hlsl):*
+    - **Gold-Bernstein-Daemmerungstoenung fuer Fenster:** GetWindowGlassTint moduliert transparente Fensterglaeser bei Sonnenaufgang und Sonnenuntergang mit einer stufenlosen Daemmerungs-Glockenkurve (twilight = 4.0 * daylight * (1.0 - daylight) * rainMod). Fensterglaeser leuchten waehrend des Morgen- und Abendrots warm-golden statt kuehl-grau abzudunkeln.
+    - **Atmosphaerisches Dunst- & Partikel-Ambient:** ApplyAmbientNightTint in AtmosphericScattering.h beruecksichtigt das warme Abendrot, bevor die kalte Nachtdaempfung einsetzt.
+    - **Sanfter Ambient-Uebergang in PS_DS_AtmosphericScattering.hlsl:** Die naechtliche Grundtoenung nightAmbientColor ueberblendet harmonisch von warmem Daemmerungsglimmen (0.52, 0.40, 0.32) zu Nachtblau (0.34, 0.40, 0.52).
+    - **Konsistente Beleuchtungsvektoren:** In D3D11GraphicsEngine.cpp wurde die Vorberechnung der Lichtfarben so angepasst, dass sie den warmen Abendrot-Farbton nahtlos in die Tag-/Nacht-Interpolation einspeist.
+  - *God Rays â€“ Weicher Horizont-Fade bei Sonnenuntergang (19:00) & Sonnenaufgang (05:00) (PS_PFX_Composition.hlsl, CS_PFX_GodRayZoom.hlsl, D3D11PFX_GodRays.cpp, D3D11GraphicsEngine.cpp, GSky.cpp):*
+    - **Polynomieller Horizont-Fade:** Sowohl in der C++-Engine (GetSunHorizonFade) als auch direkt im Pixel-Shader (PS_PFX_Composition.hlsl) und Compute-Shader (CSVolumetric) blendet ein stufenloser polynomieller Fade (smoothFade(LightDir.y / 0.08f)) die God Rays ueber die letzten 20 Minuten vor Horizontberuehrung gleichmaessig ab.
+    - **Beseitigung des 19:00-Uhr-Abrisses:** Um Punkt 19:00:00 Uhr haben die God Rays bereits exakt 0,0000 % Intensitaet erreicht, wodurch der interne C++-Engine-Cutoff voellig unsichtbar und ruckfrei greift.
+    - **Natuerliches morgendliches Einblenden:** Ab 05:00 Uhr morgens (Gothics astronomischer Sonnenaufgang) starten die God Rays bei 0,0000 % und blenden ueber 20 Spielminuten (bis 05:20 Uhr) weich und organisch ein.
+  - *Beseitigung falscher 2D-Radialstrahlen auf Geometrie & Bergen (CS_PFX_GodRayZoom.hlsl, CS_PFX_GodRayMask.hlsl, PS_PFX_GodRayMask.hlsl):*
+    - **Strikte Sky-Maskierung des 2D-Radial-Blurs:** Im CSCombine-Pass wird radialContribution strikt mit fullSky multipliziert (radialContribution * fullSky). Feste Geometrie (Berge, Inseln, Felswaende, Gebaeude, Wasser) erhaelt zu 100 % 0.0 Anteil des 2D-Radial-Blurs. Falsche Sonnenstrahlen ueber schattigen oder fernen Bergen sind unabhaengig von der Kameradistanz vollstaendig beseitigt.
+    - **Reines 3D-Volumetric auf Geometrie:** Feste Oberflaechen erhalten ausschliesslich das echte 3D-schattengefilterte Volumetric-Scattering aus den CSM-Kaskaden.
+    - **Praezise Maskierung:** CS_PFX_GodRayMask.hlsl und PS_PFX_GodRayMask.hlsl nutzen !(depth > 0.0000001f) zur sub-pixel-genauen Himmels- und Kantenabgrenzung.
+  - *Kuestenschaum-Stabilisierung & Seifenblasen-Korrektur (PS_Water.hlsl, PS_ParticleSimple.hlsl, GothicAPI.cpp):*
+    - **Blickwinkelstabile Schaumberechnung:** WaterSurfFoamAmount nutzt vorrangig die vertikale Kuestenfeld-Tiefe (shore.depth) statt blickwinkelabhaengiger G-Buffer-Distanzen.
+    - **Polygon-Schnittkantenschutz an Straenden:** meshCutProtection blendet Schaum an der geometrischen Wasserschnittkante (waterThickness < 14 cm) stufenlos aus und verhindert harte Dreiecksrisse im Sand.
+    - **Natuerliche Wischschaum-Drosselung:** Seifenschaum-Partikel (SOAPFOAM.TGA, Skala 6.0f) werden auf matte 35 % Helligkeit und 35 % Deckkraft gedrosselt, um blendend weisse Blobs in Innenraeumen zu verhindern.
+
+## Build 305: Ballastfreie Original-Modellfarb-Wiedergabe fuer untexturierte Skelett-Materialien & Beseitigung abrupter Schaumabrisskanten an Kuesten (D3D11GraphicsEngine.cpp, ShoreField.cpp, PS_Water.hlsl):
+  - *Generische Behandlung untexturierter Materialien nach Original-Renderer-Vorbild (D3D11GraphicsEngine.cpp):*
+    - **Ursachenanalyse:** Materialien ohne eigene Bitmap (wie Gregs Dreispitz in ARMOR_PIR_H_ADDON.MDM) erhalten von ZenGin die Platzhalter-Textur DEFAULT.TGA zugewiesen. Bisherige Nullzeiger-Pruefungen (tex == nullptr) schlugen fehl, wodurch GD3D11 die rohe Platzhalter-Kacheltextur renderte. Im Original-Renderer (D3D7) wurde DEFAULT.TGA stattdessen direkt mit der nativen Materialfarbe (mat->GetColor()) moduliert.
+    - **Ballastfreier nativer Rueckbau:** Saemtliche modellspezifischen Sonderpruefungen, Namensfilter (PIR, HAT, HUT, KOPFTUCH) sowie Hardcodings und Textursuchpfade wurden vollstaendig entfernt.
+    - **Universelle Materialfarb-Zuweisung:** IsUntexturedOrDefaultTexture faengt DEFAULT.TGA und untexturierte Materialien in allen Skelett-Renderpaessen sauber ab. BindUntexturedSkeletalMaterial liest universell die von Piranha Bytes im Modell hinterlegte Originalfarbe (mat->GetColor() | 0xFF000000) aus. Bei Gregs Hut greift damit exakt das im 3D-Modell definierte Schwarz (0xFF000000), welches ueber Specular-Highlights die dreidimensionale Hutform wie im Originalspiel plastisch abbildet.
+  - *Beseitigung abrupter Schaumabrisskanten, Rasterspruenge & kuenstlicher Totzonen (ShoreField.cpp, PS_Water.hlsl):*
+    - **Tiefenfilterung per normalisierter Faltung (ShoreField.cpp):** BlurDepth glaettet das gebackene Tiefenfeld stufenlos und ueberspringt Sentinel-Tiefseewerte (kNoFloorDepth = 5000), wodurch harte 1-Zellen-Tiefenstufen an Kaimauern, Stegen und Polygonabbruechen vollstaendig eliminiert und Unterwasser-Luecken im Level-Mesh mit Nachbarwerten geschlossen werden.
+    - **Differenzierte Hindernis-Demotierung (ShoreField.cpp):** Kleinstkomponenten (Stege, Pfaehle, Boote) ueberschreiben bei der Demotierung nicht laenger den realen Meeresboden mit kuenstlichen 0-cm-Plateaus (floor = top), sondern behalten ihre echte Wassertiefe.
+    - **Hybride Pixeltiefen-Berechnung (PS_Water.hlsl):** WaterSurfFoamAmount koppelt das Brechen der Brandung (foamBreaking, foamNearBreak) stufenlos an die exakte G-Buffer-Pixeltiefe (localDepth), wenn das Level-Mesh an Steilwaenden Unterwasser-Loecher aufweist.
+    - **Rand-Ausblendung & Schaumkontinuitaet (PS_Water.hlsl):** WaterShoreField fuehrt eine stufenlose 4-%-Randdaempfung an den World-ShoreField-Grenzen ein. In seichtem Wasser (< 45 cm) blendet der Shader ausserhalb der Hauptbrandungszone nahtlos auf den universellen Flachwasserschaum (WaterBandFoamAmount) ueber, sodass an keiner Stelle im Spiel sichtbare Abrisskanten oder schaumfreie Rechteckzonen entstehen koennen.
+
+
+## Build 304: Authentische Texturierung & Obsidianschwarzer Lederfarb-Fallback fuer Gregs Dreispitz (D3D11GraphicsEngine.cpp):
+  - *Gregs Dreispitz - Dynamische Aufloesung der originalen Piratenleder-Textur (D3D11GraphicsEngine.cpp):*
+    - **Ursachenanalyse:** Das 3D-Modell von Gregs Hut (zm_Frill in ARMOR_PIR_H_ADDON.MDM) besitzt 153 saubere UV-Koordinaten, wurde von Piranha Bytes beim Max-Export jedoch ohne Bitmap-Zuweisung exportiert. Der 1x1-Farb-Fallback aus Build 303 stoppte zwar fehlerhafte Fremdtexturen, wirkte aber wie flach lackiertes, monotones Plastik.
+    - **One-Shot-Texturaufloesung:** BindUntexturedSkeletalMaterial prueft beim ersten Rendern einmalig (s_searchedHatTex = true) dynamisch auf dedizierte Texturen (ARMOR_PIR_H_HAT.TGA, PIR_HAT.TGA, ITAR_PIR_H_ADDON.TGA) und greift im Standardspiel automatisch auf die originale, hochaufloesende Piratenleder-Textur (PIRAT3.TGA / PIRAT3-C.TEX aus Gregs Kapitaensmantel) zurueck. Nachfolgende Frames laufen ohne Allokationen in O(1).
+    - **Vollwertiges Shader-Binding:** Die aufgeloeste Textur wird ueber BindTextureNRFX gebunden, wodurch Gregs Dreispitz echte Lederporen, Faltenwurf, Glanz-Highlights und Normalmapping passend zur Ruestung erhaelt.
+    - **Obsidianschwarzer Lederfarb-Fallback (0xFF111010):** Der einfarbige Fallback fuer untexturierte Skelett-Materialien wurde von dem graeulichen Anthrazitton (0xFF242426, ~14 % Helligkeit) auf ein tiefes, elegantes Obsidianschwarz (RGB: 17, 16, 16, ~6.5 % Helligkeit) kalibriert. Der Farbwert wirkt optisch wie sattes schwarzes Leder und behaelt durch sanfte Glanz- und Ambient-Lichtmodulationen volle plastische Tiefenwirkung.
+
+
+## Build 303: Untexturiertes Skeletal-Mesh-Materialbinding fuer Gregs Piratenhut & Topologische Wellen-Hindernisfilterung im ShoreField (D3D11GraphicsEngine.h, D3D11GraphicsEngine.cpp, ShoreField.cpp):
+  - *Gregs Piratenhut – Untexturiertes Skeletal-Mesh Binding (`D3D11GraphicsEngine.h`, `D3D11GraphicsEngine.cpp`):*
+    - **Hintergrund:** Bei untexturierten Skeletal-Meshes wie Gregs Piratenhut (`Armor_Pir_H.MDM` bzw. Item `ItAr_Pir_H_Addon`) fehlte ein aktives Material- und Texturbinding, wodurch veraltete Textur-Slots anderer Objekte oder uninitialisierte Farbwerte dargestellt werden konnten.
+    - **Loesung:** Gezieltes Binding eines soliden Leder-Farbwerts (`0xFF242426`) fuer untexturierte Skeletal-Mesh-Instanzen bei Erkennung der Visual- und Material-Schlagworte (`Armor_Pir_H`, `ItAr_Pir_H`, `PIR`, `HAT`, `HUT`). Veraltete Textur-Slots werden sauber zurueckgesetzt, regulaere texturierte Meshes bleiben zu 100 % unbeeinflusst.
+  - *Wellensystem – Topologische Insel- & Hindernis-Filterung (`ShoreField.cpp`):*
+    - **Hintergrund:** Das Kuesten-Distanzfeld (`DistanceTransform2D`) wertete jeden aus dem Wasser ragenden Felsbrocken als Landzelle (`distance == 0`), wodurch Wellenfronten kreisfoermig in 360° auf isolierte Steine im Flachwasser zuliefen (insbesondere absurd rueckwaerts vom Ufer zum Stein).
+    - **Loesung (Option A):** Implementierung einer 8-Neighbor zusammenhaengenden Komponentenanalyse (`Connected Component Analysis`) direkt im Kuesten-Baker (`ShoreField::Bake`).
+    - **Festland- & Insel-Schutz:** Die dominante Hauptlandmasse (`largestLabel`) ist stets geschuetzt. Echte Inseln bleiben ab `kMinIslandSpan >= 35.0 m` oder `kMinIslandArea >= 800 m²` als eigenstaendige Kuesten voll erhalten.
+    - **Meeresboden-Demotierung fuer Hindernisse:** Kleinere Felsen, Riffe und Pfaehle werden aus dem Kuestendistanzfeld entfernt (`land[i] = 0`, `top[i] = kFar`) und stattdessen als flacher Meeresboden (`floor[i] = top[i]`) verbucht. Die Hauptwellen rollen vollkommen glatt am und ueber den Felsen hinweg, waehrend Wassertiefe, Flachwasser-Refraktion und Gischt am Stein unveraendert erhalten bleiben.
+  - *Atmosphaerischer Regenschleier - Nahbereichs- & Innenraum-Schutz (PS_PFX_Composition.hlsl, PS_PFX_Heightfog.hlsl):*
+    - **Hintergrund:** Bei aktivem Regen legte der Heightfog- und Composition-Pass einen konstanten Grundschleier ueber die gesamte Szene, was auch in Innenraeumen und im Nahbereich zu Kontrastverlust und milchigem Schwarz fuehrte.
+    - **Loesung:** Dynamischer Distanz-Fade (rainVeilDistance = smoothstep(800.0f, 3500.0f, rainDistance)) blendet den Regenschleier im Nahbereich unter 8 Metern auf exakt 0.0 aus. Innenraeume behalten tiefes Schwarz und vollen Kontrast, waehrend der atmosphaerische Regendunst im Aussenbereich und am Horizont ab 35 Metern voll erhalten bleibt.
+
+- Korrekturpush: C2039 Fehler 'objectName' kein Member von 'zCMaterial' in BindUntexturedSkeletalMaterial fuer G1-Builds durch mat->__GetName() behoben (D3D11GraphicsEngine.cpp).
+
+
+## Build 301: Vollstaendige Synchronisation von Geometrie- & Schatten-Culling fuer Vegetation sowie Submesh-uebergreifendes Quad-Pairing (D3D11GraphicsEngine.cpp, WorldObjects.h):
+  - *Ursachenanalyse der verbleibenden Grasschatten (Ghost Shadows):*
+    - **Schattenpass-Diskrepanz:** Im Schattenpass (`RenderMeshVisualBatchesInstancedShadow`, `RenderShadowMap`, `RenderOmniShadowMap`) wurde bei Graesern ohne explizites Alpha-Flag oder bei deaktivierten Farbschreiboperationen (`!isAlpha`) faelschlicherweise auf `MeshShadowIndexBuffer` und `VegetationShadowCardCull` zurueckgegriffen. Da `MeshShadowIndexBuffer` durch Verschmelzung/Reindizierung eine abweichende Dreiecksreihenfolge aufweist und der Pixel-Shader ungebunden war (`currPs = nullptr`), wurden gecullte Quads als solide Opak-Schatten gezeichnet.
+    - **Quads mit getrennter Texturierung pro Polygon (2 Texturen pro Quad):** Besitzt ein Quad zwei unterschiedliche Texturen/Materialien, trennt Gothics Mesh-Konverter die beiden Dreiecke in separate Submeshes (`MeshInfo A` und `MeshInfo B`). Das bisherige isolierte Per-Mesh-Culling konnte Dreiecke ueber Submesh-Grenzen hinweg nicht paaren, wodurch halbe Quads als Einzel-Polygone unberuecksichtigt blieben oder asymmetrisch gecullt wurden.
+    - **Dreiecks-Index-Abhaengigkeit im Hash:** `HashVegetationCardKey` bezog bisher den lokalen Dreiecksindex (`firstTriangle`) in den Hash ein, wodurch identische Quads in unterschiedlichen Submeshes oder Paessen divergierende Selektionsraenge erhielten.
+  - *Umgesetzte Loesung:*
+    - **Submesh-uebergreifendes Quad-Pairing (`AnalyzeVisualVegetationCards`):** Visual-weite Topologie-Analyse fuehrt unzugeordnete Dreiecke aus verschiedenen Submeshes zusammen, wenn sie im 3D-Raum eine gemeinsame Kante teilen und ein planares Quad aufspannen. Beide Dreiecke erhalten den identischen 3D-Mittelpunkt und werden als zusammengehoerige physische Card gefuehrt.
+    - **Globale visuelle Card-Rangierung & Gesamtkarten-Synchronisation (`TotalVisualCards`):** Alle Cards eines Visuals werden ueber einen rein raeumlichen 3D-Positions-Hash global sortiert. Geteilte Quads aus unterschiedlichen Submeshes erhalten exakt denselben globalen `SelectionRank`, sodass beide Dreiecke auf jeder F11-Dichtestufe (Grass Details Level 0–4) garantiert synchronisiert ein- oder ausgeblendet werden.
+    - **100% Schatten-Synchronisation:**
+      - Graeser und Vegetations-Cards erzwingen im Schattenpass nun ausnahmslos Alpha-Testing (`bindTexture = true`, `isAlpha = true`), ungebundene Festkoerper-Silhouetten sind damit restlos ausgeschlossen.
+      - Vegetations-Schatten verwenden direkt den primaeren Indexpuffer (`MeshIndexBuffer`) und dieselbe Culling-Variante (`VegetationCardCull`) wie der Hauptpass, wodurch Geometrie- und Schatten-Culling bitgenau hand in hand gehen.
+      - Ausschluss von Vegetation aus der Kaskaden-LOD-Ersetzung (`useShadowLod && !isVegetation`).
+
+- Korrekturpush: C2665 Konvertierungsfehler 'const float3' nach 'DirectX::XMFLOAT3' in AnalyzeVisualVegetationCards fuer G1-Builds behoben (D3D11GraphicsEngine.cpp).
+
+## Build 300: Vereinheitlichte Single-Source-of-Truth fuer Vegetations-Klassifizierung (Gras & Korn) in Culling, SSS & Wind-Physik (D3D11GraphicsEngine.cpp):
+  - *Zwei zentrale botanische Gruppen (IsGrass & IsKorn):* Die verstreuten und fehleranfaelligen Einzellisten wurden durch zwei praezise Prefix-Whitelists ersetzt:
+    - **IsGrass (Graeser & Bodengestruepp):** `NW_NATURE_GRASSGROUP*`, `OW_NATURE_BUSH_02*`, `OW_NATURE_BUSH_03*`, `OW_GRASS_WINTER*`, `NW_NATURE_WATERGRASS_56P*` und `NW_NATG5*`.
+    - **IsKorn (Getreidefelder):** `NW_KORN*` und `NW_NATURE_PLANT_03*`.
+  - *Konsistente Verdrahtung aller Subsysteme:*
+    - **Grass Details Culling:** Duennt bei F11 ausschliesslich `IsGrass` (Graeser & Bodengestruepp) aus. Kornfelder bleiben auf Farmen (Onar, Sekob etc.) zu 100 % dicht stehen und werden niemals ausgeduennt.
+    - **Subsurface Scattering (SSS / Transluzenz):** Sowohl `IsGrass` als auch `IsKorn` erhalten zweiseitige Gegenlicht-Lichtdurchlaessigkeit im Sonnenlicht (`materialClassMarker = -2.0f`).
+    - **Gras-Wind-Physik:** Sowohl `IsGrass` als auch `IsKorn` erhalten das elastische Boden-Scherungsprofil (`GrassShear = 1.0f`) mit Bodenverankerung am Gothic-Terrainpolygon (`WindGroundPlane`), sofern im Welten-Spacer Wind aktiv ist.
+  - *Artefakt-Schutz & Code-Hygiene:* Lose Teilstring-Suchen wurden restlos entfernt; Bodenpfade (z. B. `NW_SEQ_GRASSPATH_01_XL`), Decals und Steinflaechen sind damit zu 100 % immun gegen versehentliches Culling oder SSS-Fehlfarben. Die 180 Zeilen tiefer isoliert liegende Alt-Funktion zwischen den Wasser-Routinen wurde restlos bereinigt.
+
+## Build 299: Wiederherstellung & Zwei-Pass-Erweiterung des Gras-Cullings fuer Standard- & Low-Poly-Quads (D3D11GraphicsEngine.cpp):
+  - *Behebung des Culling-Ausfalls aus Build 298:* Die in Build 298 eingefuehrte globale Positions-Kanonisierung (PosKey/quantizeCoord) kollabierte bei Standard-Grasbuescheln bodennahe Vertices benachbarter Halme, wodurch die Kanten-Topologie korrumpiert und die Card-Erkennung fuer saemtliche Graeser im Spiel blockiert wurde.
+  - *Zwei-Pass-Quad-Erkennung (Pass 1 Index-basiert, Pass 2 Positions-basiert):*
+    - **Pass 1 (Quads mit durchgehender Textur / shared Index-Edge):** Exakte, bewaehrte Index-Puffer-Kopplung aus Build 297 mit praeziser sharedVertexCount <= 2 Toleranz. Alle Standard-Grasbueschel (NW_NATURE_GRASSGROUP*, OW_NATURE_BUSH*, OW_GRASS_WINTER*, NW_NATURE_WATERGRASS_56P*, NW_NATG5*) werden zu 100 % sofort als Quads erkannt.
+    - **Pass 2 (Quads mit separater Texturierung pro Polygon / separate UV-Wedges):** Fuer unzugeordnete Dreiecke gleicht der Renderer die 3D-Positionen der Kanten ab. Teilen sich zwei Polygone im 3D-Raum genau 2 Vertices (eine gemeinsame Diagonale/Kante) und spannen 4 Eckpunkte auf, werden sie unabhaengig von abweichenden UV- oder Normalenwerten zuverlaessig als ein zusammenhaengendes 2-Dreiecks-Quad gebuendelt und gemeinsam gecullt.
+
+- Korrekturpush: C2440 Konvertierungsfehler 'const float3' nach 'const DirectX::XMFLOAT3&' in AnalyzeVegetationCards fuer G1-Builds behoben durch Verwendung von const auto& und generischem posClose (D3D11GraphicsEngine.cpp).
+
+## Build 298: Topologisches Vegetations-Culling fuer Low-Poly- & Faecher-Graeser, Entflechtung der SSS-Klassifizierung & Aufnahme von NW_NATG5 (D3D11GraphicsEngine.cpp):
+  - *Raeumliche 3D-Kanten-Kanonisierung in AnalyzeVegetationCards:* Vertices mit identischen 3D-Koordinaten werden ueber einen feinen 0.1-mm-Positions-Hash zu kanonischen Raum-IDs zusammengefasst. Dadurch werden auch gefaltete V-Halme und Faecherblaetter mit Split-Normals (Sharp Edges) oder UV-Naehten an der Mittelkante zuverlaessig als 2-Dreiecks-Cards erkannt.
+  - *Unterstuetzung geteilter Wurzel-Vertices (Shared Root):* Die Isolationsbedingung erlaubt nun gezielt geteilte Vertices an der Basis (bis zu 2 Wurzel-Knoten), solange mindestens die Blattspitzen frei im Raum stehen (freeTipCount >= 1). Low-Poly-Grasbueschel (z. B. NW_NATURE_GRASSGROUP_01LP.3DS), bei denen Halme am Boden in einem gemeinsamen Punkt verschmolzen sind, werden nun zuverlaessig vom F11-Dichte-Culling (Grass Details) erfasst, waehrend massives Terrain weiterhin zu 100 % geschuetzt bleibt.
+  - *Entflechtung der Vegetationsgruppen (Bottom-Up Komposition):* IsGrassDetailsCullStem definiert isoliert das fuer das Culling freigegebene Gras/Gestruepp, waehrend IsProtectedBacklitVegetationStem geschuetzte transluzente Pflanzen (NW_KORN, NW_NATURE_PLANT_03) absichert. IsTwoSidedBacklitVegetationVisual kombiniert beide Teilmengen ohne redundante doppelte String-Normalisierungen.
+  - *Aufnahme von NW_NATG5:* Das Praefix NW_NATG5* wurde in die Grasfamilie (Culling & SSS) sowie in die Wind-Physik (IsGrassWindVisual) aufgenommen.
+
+## Build 297: Differenzierte Partikelausrichtung fuer gerichtete Effekte & Erhaltung stabiler Schnee- und Laub-Billboards (VS_ParticlePoint.hlsl, GothicAPI.cpp):
+  - *Gerichtete 3D-Lichtstrahlen (visOrientation == 3, VELO3D):* Feiner Epsilon-Schwellenwert (1.0e-16f) in VS_ParticlePoint.hlsl stellt sicher, dass gerichtete Lichtstreifen (u. a. MONASTERY_LIGHT_PARTICLES, OC_LIGHT_PARTICLES) mit geringer Driftgeschwindigkeit (velavg = 0.001) exakt entlang ihres definierten Raumwinkels ausgerichtet und nicht starr vertikal gezeichnet werden.
+  - *Stabile Ausrichtung von Schnee & Laub (isSolidFlakeParticle, visOrientation == 0):* Feste Schneeflocken und fallende Blaetter (alphaTestParticle sowie Grossflaechen-Vobs) werden strikt als Kamera-Billboards (visOrientation = 0) gefuehrt. Ungewollte Verkippungen, Taumeln oder Rotationen entlang minimaler Wind- und Gravitationsdrifts sind damit restlos ausgeschlossen.
+  - *Singularitaets- & NaN-Schutz beim Blick nach oben:* Bei senkrecht herabfallenden Partikeln faellt das Kreuzprodukt mit der Blickrichtung bei extremem Blickwinkel nach oben/unten sicher auf die Kamera-Querachse (camRightWS) zurueck, wodurch Geometrie-Stacheln oder blickwinkelabhaengiges Verschwinden von Schnee zuverlaessig verhindert werden.
+  - *Geschwindigkeitsausrichtung (visOrientation == 1, VELO):* Behaelt die bewaehrte Schwelle (1.0e-6f), sodass dynamische Spritzer (Blut, Funken) geschwindigkeitskonform ausgerichtet werden, waehrend langsame Umgebungspartikel stabil aufrecht bleiben.
+
+## Build 296: Vollstaendige Beseitigung aller FSR3-DoF-Mittenstreifen (vertikal/horizontal) & Erhaltung weicher Himmelsuebergaenge:
+  - *DoF (Schaerfentiefe) & FSR3:* Durch hardware-bilineares Farb-Sampling (lurTex.SampleLevel()) in DoFSky.h werden jegliche Rundungsdiskrepanzen zwischen Shader-ALU (rac()) und Texture Mapping Unit an ganzzahligen Texelgrenzen eliminiert. Weder vertikale noch horizontale Mittenstreifen bei FSR 3 Upscaling (Performance / Ultra Performance).
+  - *Weiche Silhouetten-Anti-Aliasing am Himmel:* Bilineare Tiefenabtastung (TX_Depth.SampleLevel()) in CS_PFX_DoF_Composite.hlsl und PS_PFX_DoF_Composite.hlsl sowie symmetrische Randueberblendung (lerp(skyColor, blur.geomColor, blur.geomCoverage)) sorgen fuer saubere, stufenfreie Horizontkonturen ohne Zacken oder Farbabrisse.
+
+## Build 295: Horizontale DoF-Mittenlinie behoben, Sonnen-Glints & Ufer-Artefakte beseitigt, Partikel-Deckkraft harmonisiert, CSM-Schatten bereinigt & Ozean-Cubemap optimiert:
+  - *DoF (SchÃ¤rfentiefe) & FSR3:* Horizontale Bildmittenlinie (Y = 0.5) bei DoF mit FSR 3 Upscaling vollstÃ¤ndig beseitigt. Hardware-bilineare Tiefen- und Farbabtastung, direkte Texel-Adressierung (.Load()) und CopyResource-Bypass verhindern jegliche Interpolationsfehler an Texturgrenzen.
+  - *Ufer- & Sonnenglints:* Flimmernde weiÃŸe KÃ¤stchen bei tiefstehender Morgensonne hinter Inseln und Bergen behoben. SSR-Raymarch bricht bei Geometrie-Hinterwanderung sofort ab, verdeckte Himmelsstrahlen fallen sauber auf die lokale Geometriefarbe zurÃ¼ck und die Sonnenscheibe wird im Live-Sky-Raymarcher per Pixel-Distanzmaske zuverlÃ¤ssig ausgeblendet.
+  - *Partikel-Deckkraft:* OpazitÃ¤t fÃ¼r Boden- und Rauchnebel einheitlich auf ca. 35 % harmonisiert (PS_ParticleSimple.hlsl, PS_ParticleDistortion.hlsl).
+  - *CSM-Schatten (Kaskaden-Schatten):* Fehlerhafte 1-Tap-Penumbra-Dissipation und sprunghaften Blocker-Distanz-Kollaps im PCF-Pfad vollstÃ¤ndig entfernt (ShadowSampling.h). Der Filter nutzt nun direkt den stetigen, symmetrischen Kaskadenradius, wodurch die unschÃ¶ne dunkle Doppelkontur nach dem weichen Schattensausfaden restlos beseitigt wird. Gleichzeitig 5 redundante Textursamples pro Pixel eingespart.
+  - *Wasser-Cubemap:* Stetige Abnahme des Cubemap-Schutzes auf 0 bis 250 Meter (25.000 Einheiten) angepasst fÃ¼r einen organischen Ãœbergang vom Nahbereich zur offenen See.
+
+- Korrekturpush: C2065 'context' undeclared identifier in D3D11PFX_DepthOfField.cpp (RenderPS) durch engine->GetContext() behoben.
+
 ## Build 294
 - **Vollstaendige Beseitigung der weissen Quad-Blobs bei Feuerpartikeln durch Rueckkehr zu Gothics nativen PFX-Flammentexturen und additiver Farbueberlagerung (PS_ParticleDistortion.hlsl, GothicAPI.cpp):**
   - *Hintergrund:*
@@ -2887,140 +3041,3 @@
 - Korrekturpush: Blue-Noise Sky-Dithering hinzugefügt, um Farb-Banding am Himmel im R11G11B10-Modus (Non-HDR) zu beseitigen; Ozean-Reflexionen intern auf natürliches Maß gedämpft (F11 Slider bleibt default 1.0); leichtes Aufhellen tiefer Ozeanbereiche; Wasser-Wakes um weiche dritte Welle ergänzt.
 - Korrekturpush: Wasser-Wakes wurden komplett von überlagernden Ringen (Ring-Stacking) befreit. Ein Schwimmer erzeugt stattdessen ein kompaktes analytisches Strömungsfeld mit zwei divergenten V-Armen, was unrealistische Wellen-Artefakte eliminiert; künstliches Restlicht (Wake-Tint bei Nacht) komplett gestrichen. Ozean-Spiegelungen (Cubemap) übernehmen nun weniger Bodentextur. Ufer-Übergang ins tiefe Wasser wurde stark verlängert für organischeres Aussehen. Standard-Schatten (Medium-Preset) zur Performance-Sicherung auf 1024x1024 (inkl. PCSS) umgestellt.
 - Korrekturpush: Wasser-Wakes reagieren bei langsamer Schwimm-Bewegung nun früher; FSR3-Reactive-Mask für Wakes verstärkt (reduziert Ghosting). Legacy-Wasser (Gothic-Standardwasser) erbt nun die physikalisch stabilere Cubemap/SSR-Fallbacks des neuen Ozean-Wassers am fernen Horizont. Himmel, Sonne und Wolken sind nun auch im Legacy-Wasser von unter Wasser sichtbar. SkyCubemap.dds aktualisiert.
-
-- **Build 295: Horizontale DoF-Mittenlinie behoben, Sonnen-Glints & Ufer-Artefakte beseitigt, Partikel-Deckkraft harmonisiert, CSM-Schatten bereinigt & Ozean-Cubemap optimiert:**
-  - *DoF (SchÃ¤rfentiefe) & FSR3:* Horizontale Bildmittenlinie (Y = 0.5) bei DoF mit FSR 3 Upscaling vollstÃ¤ndig beseitigt. Hardware-bilineare Tiefen- und Farbabtastung, direkte Texel-Adressierung (.Load()) und CopyResource-Bypass verhindern jegliche Interpolationsfehler an Texturgrenzen.
-  - *Ufer- & Sonnenglints:* Flimmernde weiÃŸe KÃ¤stchen bei tiefstehender Morgensonne hinter Inseln und Bergen behoben. SSR-Raymarch bricht bei Geometrie-Hinterwanderung sofort ab, verdeckte Himmelsstrahlen fallen sauber auf die lokale Geometriefarbe zurÃ¼ck und die Sonnenscheibe wird im Live-Sky-Raymarcher per Pixel-Distanzmaske zuverlÃ¤ssig ausgeblendet.
-  - *Partikel-Deckkraft:* OpazitÃ¤t fÃ¼r Boden- und Rauchnebel einheitlich auf ca. 35 % harmonisiert (PS_ParticleSimple.hlsl, PS_ParticleDistortion.hlsl).
-  - *CSM-Schatten (Kaskaden-Schatten):* Fehlerhafte 1-Tap-Penumbra-Dissipation und sprunghaften Blocker-Distanz-Kollaps im PCF-Pfad vollstÃ¤ndig entfernt (ShadowSampling.h). Der Filter nutzt nun direkt den stetigen, symmetrischen Kaskadenradius, wodurch die unschÃ¶ne dunkle Doppelkontur nach dem weichen Schattensausfaden restlos beseitigt wird. Gleichzeitig 5 redundante Textursamples pro Pixel eingespart.
-  - *Wasser-Cubemap:* Stetige Abnahme des Cubemap-Schutzes auf 0 bis 250 Meter (25.000 Einheiten) angepasst fÃ¼r einen organischen Ãœbergang vom Nahbereich zur offenen See.
-
-- Korrekturpush: C2065 'context' undeclared identifier in D3D11PFX_DepthOfField.cpp (RenderPS) durch engine->GetContext() behoben.
-
-- **Build 296: Vollstaendige Beseitigung aller FSR3-DoF-Mittenstreifen (vertikal/horizontal) & Erhaltung weicher Himmelsuebergaenge:**
-  - *DoF (Schaerfentiefe) & FSR3:* Durch hardware-bilineares Farb-Sampling (lurTex.SampleLevel()) in DoFSky.h werden jegliche Rundungsdiskrepanzen zwischen Shader-ALU (rac()) und Texture Mapping Unit an ganzzahligen Texelgrenzen eliminiert. Weder vertikale noch horizontale Mittenstreifen bei FSR 3 Upscaling (Performance / Ultra Performance).
-  - *Weiche Silhouetten-Anti-Aliasing am Himmel:* Bilineare Tiefenabtastung (TX_Depth.SampleLevel()) in CS_PFX_DoF_Composite.hlsl und PS_PFX_DoF_Composite.hlsl sowie symmetrische Randueberblendung (lerp(skyColor, blur.geomColor, blur.geomCoverage)) sorgen fuer saubere, stufenfreie Horizontkonturen ohne Zacken oder Farbabrisse.
-
-- **Build 297: Differenzierte Partikelausrichtung fuer gerichtete Effekte & Erhaltung stabiler Schnee- und Laub-Billboards (VS_ParticlePoint.hlsl, GothicAPI.cpp):**
-  - *Gerichtete 3D-Lichtstrahlen (visOrientation == 3, VELO3D):* Feiner Epsilon-Schwellenwert (1.0e-16f) in VS_ParticlePoint.hlsl stellt sicher, dass gerichtete Lichtstreifen (u. a. MONASTERY_LIGHT_PARTICLES, OC_LIGHT_PARTICLES) mit geringer Driftgeschwindigkeit (velavg = 0.001) exakt entlang ihres definierten Raumwinkels ausgerichtet und nicht starr vertikal gezeichnet werden.
-  - *Stabile Ausrichtung von Schnee & Laub (isSolidFlakeParticle, visOrientation == 0):* Feste Schneeflocken und fallende Blaetter (alphaTestParticle sowie Grossflaechen-Vobs) werden strikt als Kamera-Billboards (visOrientation = 0) gefuehrt. Ungewollte Verkippungen, Taumeln oder Rotationen entlang minimaler Wind- und Gravitationsdrifts sind damit restlos ausgeschlossen.
-  - *Singularitaets- & NaN-Schutz beim Blick nach oben:* Bei senkrecht herabfallenden Partikeln faellt das Kreuzprodukt mit der Blickrichtung bei extremem Blickwinkel nach oben/unten sicher auf die Kamera-Querachse (camRightWS) zurueck, wodurch Geometrie-Stacheln oder blickwinkelabhaengiges Verschwinden von Schnee zuverlaessig verhindert werden.
-  - *Geschwindigkeitsausrichtung (visOrientation == 1, VELO):* Behaelt die bewaehrte Schwelle (1.0e-6f), sodass dynamische Spritzer (Blut, Funken) geschwindigkeitskonform ausgerichtet werden, waehrend langsame Umgebungspartikel stabil aufrecht bleiben.
-
-- **Build 298: Topologisches Vegetations-Culling fuer Low-Poly- & Faecher-Graeser, Entflechtung der SSS-Klassifizierung & Aufnahme von NW_NATG5 (D3D11GraphicsEngine.cpp):**
-  - *Raeumliche 3D-Kanten-Kanonisierung in AnalyzeVegetationCards:* Vertices mit identischen 3D-Koordinaten werden ueber einen feinen 0.1-mm-Positions-Hash zu kanonischen Raum-IDs zusammengefasst. Dadurch werden auch gefaltete V-Halme und Faecherblaetter mit Split-Normals (Sharp Edges) oder UV-Naehten an der Mittelkante zuverlaessig als 2-Dreiecks-Cards erkannt.
-  - *Unterstuetzung geteilter Wurzel-Vertices (Shared Root):* Die Isolationsbedingung erlaubt nun gezielt geteilte Vertices an der Basis (bis zu 2 Wurzel-Knoten), solange mindestens die Blattspitzen frei im Raum stehen (freeTipCount >= 1). Low-Poly-Grasbueschel (z. B. NW_NATURE_GRASSGROUP_01LP.3DS), bei denen Halme am Boden in einem gemeinsamen Punkt verschmolzen sind, werden nun zuverlaessig vom F11-Dichte-Culling (Grass Details) erfasst, waehrend massives Terrain weiterhin zu 100 % geschuetzt bleibt.
-  - *Entflechtung der Vegetationsgruppen (Bottom-Up Komposition):* IsGrassDetailsCullStem definiert isoliert das fuer das Culling freigegebene Gras/Gestruepp, waehrend IsProtectedBacklitVegetationStem geschuetzte transluzente Pflanzen (NW_KORN, NW_NATURE_PLANT_03) absichert. IsTwoSidedBacklitVegetationVisual kombiniert beide Teilmengen ohne redundante doppelte String-Normalisierungen.
-  - *Aufnahme von NW_NATG5:* Das Praefix NW_NATG5* wurde in die Grasfamilie (Culling & SSS) sowie in die Wind-Physik (IsGrassWindVisual) aufgenommen.
-
-- **Build 299: Wiederherstellung & Zwei-Pass-Erweiterung des Gras-Cullings fuer Standard- & Low-Poly-Quads (D3D11GraphicsEngine.cpp):**
-  - *Behebung des Culling-Ausfalls aus Build 298:* Die in Build 298 eingefuehrte globale Positions-Kanonisierung (PosKey/quantizeCoord) kollabierte bei Standard-Grasbuescheln bodennahe Vertices benachbarter Halme, wodurch die Kanten-Topologie korrumpiert und die Card-Erkennung fuer saemtliche Graeser im Spiel blockiert wurde.
-  - *Zwei-Pass-Quad-Erkennung (Pass 1 Index-basiert, Pass 2 Positions-basiert):*
-    - **Pass 1 (Quads mit durchgehender Textur / shared Index-Edge):** Exakte, bewaehrte Index-Puffer-Kopplung aus Build 297 mit praeziser sharedVertexCount <= 2 Toleranz. Alle Standard-Grasbueschel (NW_NATURE_GRASSGROUP*, OW_NATURE_BUSH*, OW_GRASS_WINTER*, NW_NATURE_WATERGRASS_56P*, NW_NATG5*) werden zu 100 % sofort als Quads erkannt.
-    - **Pass 2 (Quads mit separater Texturierung pro Polygon / separate UV-Wedges):** Fuer unzugeordnete Dreiecke gleicht der Renderer die 3D-Positionen der Kanten ab. Teilen sich zwei Polygone im 3D-Raum genau 2 Vertices (eine gemeinsame Diagonale/Kante) und spannen 4 Eckpunkte auf, werden sie unabhaengig von abweichenden UV- oder Normalenwerten zuverlaessig als ein zusammenhaengendes 2-Dreiecks-Quad gebuendelt und gemeinsam gecullt.
-
-- Korrekturpush: C2440 Konvertierungsfehler 'const float3' nach 'const DirectX::XMFLOAT3&' in AnalyzeVegetationCards fuer G1-Builds behoben durch Verwendung von const auto& und generischem posClose (D3D11GraphicsEngine.cpp).
-
-- **Build 300: Vereinheitlichte Single-Source-of-Truth fuer Vegetations-Klassifizierung (Gras & Korn) in Culling, SSS & Wind-Physik (D3D11GraphicsEngine.cpp):**
-  - *Zwei zentrale botanische Gruppen (IsGrass & IsKorn):* Die verstreuten und fehleranfaelligen Einzellisten wurden durch zwei praezise Prefix-Whitelists ersetzt:
-    - **IsGrass (Graeser & Bodengestruepp):** `NW_NATURE_GRASSGROUP*`, `OW_NATURE_BUSH_02*`, `OW_NATURE_BUSH_03*`, `OW_GRASS_WINTER*`, `NW_NATURE_WATERGRASS_56P*` und `NW_NATG5*`.
-    - **IsKorn (Getreidefelder):** `NW_KORN*` und `NW_NATURE_PLANT_03*`.
-  - *Konsistente Verdrahtung aller Subsysteme:*
-    - **Grass Details Culling:** Duennt bei F11 ausschliesslich `IsGrass` (Graeser & Bodengestruepp) aus. Kornfelder bleiben auf Farmen (Onar, Sekob etc.) zu 100 % dicht stehen und werden niemals ausgeduennt.
-    - **Subsurface Scattering (SSS / Transluzenz):** Sowohl `IsGrass` als auch `IsKorn` erhalten zweiseitige Gegenlicht-Lichtdurchlaessigkeit im Sonnenlicht (`materialClassMarker = -2.0f`).
-    - **Gras-Wind-Physik:** Sowohl `IsGrass` als auch `IsKorn` erhalten das elastische Boden-Scherungsprofil (`GrassShear = 1.0f`) mit Bodenverankerung am Gothic-Terrainpolygon (`WindGroundPlane`), sofern im Welten-Spacer Wind aktiv ist.
-  - *Artefakt-Schutz & Code-Hygiene:* Lose Teilstring-Suchen wurden restlos entfernt; Bodenpfade (z. B. `NW_SEQ_GRASSPATH_01_XL`), Decals und Steinflaechen sind damit zu 100 % immun gegen versehentliches Culling oder SSS-Fehlfarben. Die 180 Zeilen tiefer isoliert liegende Alt-Funktion zwischen den Wasser-Routinen wurde restlos bereinigt.
-
-- **Build 301: Vollstaendige Synchronisation von Geometrie- & Schatten-Culling fuer Vegetation sowie Submesh-uebergreifendes Quad-Pairing (D3D11GraphicsEngine.cpp, WorldObjects.h):**
-  - *Ursachenanalyse der verbleibenden Grasschatten (Ghost Shadows):*
-    - **Schattenpass-Diskrepanz:** Im Schattenpass (`RenderMeshVisualBatchesInstancedShadow`, `RenderShadowMap`, `RenderOmniShadowMap`) wurde bei Graesern ohne explizites Alpha-Flag oder bei deaktivierten Farbschreiboperationen (`!isAlpha`) faelschlicherweise auf `MeshShadowIndexBuffer` und `VegetationShadowCardCull` zurueckgegriffen. Da `MeshShadowIndexBuffer` durch Verschmelzung/Reindizierung eine abweichende Dreiecksreihenfolge aufweist und der Pixel-Shader ungebunden war (`currPs = nullptr`), wurden gecullte Quads als solide Opak-Schatten gezeichnet.
-    - **Quads mit getrennter Texturierung pro Polygon (2 Texturen pro Quad):** Besitzt ein Quad zwei unterschiedliche Texturen/Materialien, trennt Gothics Mesh-Konverter die beiden Dreiecke in separate Submeshes (`MeshInfo A` und `MeshInfo B`). Das bisherige isolierte Per-Mesh-Culling konnte Dreiecke ueber Submesh-Grenzen hinweg nicht paaren, wodurch halbe Quads als Einzel-Polygone unberuecksichtigt blieben oder asymmetrisch gecullt wurden.
-    - **Dreiecks-Index-Abhaengigkeit im Hash:** `HashVegetationCardKey` bezog bisher den lokalen Dreiecksindex (`firstTriangle`) in den Hash ein, wodurch identische Quads in unterschiedlichen Submeshes oder Paessen divergierende Selektionsraenge erhielten.
-  - *Umgesetzte Loesung:*
-    - **Submesh-uebergreifendes Quad-Pairing (`AnalyzeVisualVegetationCards`):** Visual-weite Topologie-Analyse fuehrt unzugeordnete Dreiecke aus verschiedenen Submeshes zusammen, wenn sie im 3D-Raum eine gemeinsame Kante teilen und ein planares Quad aufspannen. Beide Dreiecke erhalten den identischen 3D-Mittelpunkt und werden als zusammengehoerige physische Card gefuehrt.
-    - **Globale visuelle Card-Rangierung & Gesamtkarten-Synchronisation (`TotalVisualCards`):** Alle Cards eines Visuals werden ueber einen rein raeumlichen 3D-Positions-Hash global sortiert. Geteilte Quads aus unterschiedlichen Submeshes erhalten exakt denselben globalen `SelectionRank`, sodass beide Dreiecke auf jeder F11-Dichtestufe (Grass Details Level 0–4) garantiert synchronisiert ein- oder ausgeblendet werden.
-    - **100% Schatten-Synchronisation:**
-      - Graeser und Vegetations-Cards erzwingen im Schattenpass nun ausnahmslos Alpha-Testing (`bindTexture = true`, `isAlpha = true`), ungebundene Festkoerper-Silhouetten sind damit restlos ausgeschlossen.
-      - Vegetations-Schatten verwenden direkt den primaeren Indexpuffer (`MeshIndexBuffer`) und dieselbe Culling-Variante (`VegetationCardCull`) wie der Hauptpass, wodurch Geometrie- und Schatten-Culling bitgenau hand in hand gehen.
-      - Ausschluss von Vegetation aus der Kaskaden-LOD-Ersetzung (`useShadowLod && !isVegetation`).
-
-- Korrekturpush: C2665 Konvertierungsfehler 'const float3' nach 'DirectX::XMFLOAT3' in AnalyzeVisualVegetationCards fuer G1-Builds behoben (D3D11GraphicsEngine.cpp).
-
-- **Build 303: Untexturiertes Skeletal-Mesh-Materialbinding fuer Gregs Piratenhut & Topologische Wellen-Hindernisfilterung im ShoreField (D3D11GraphicsEngine.h, D3D11GraphicsEngine.cpp, ShoreField.cpp):**
-  - *Gregs Piratenhut – Untexturiertes Skeletal-Mesh Binding (`D3D11GraphicsEngine.h`, `D3D11GraphicsEngine.cpp`):*
-    - **Hintergrund:** Bei untexturierten Skeletal-Meshes wie Gregs Piratenhut (`Armor_Pir_H.MDM` bzw. Item `ItAr_Pir_H_Addon`) fehlte ein aktives Material- und Texturbinding, wodurch veraltete Textur-Slots anderer Objekte oder uninitialisierte Farbwerte dargestellt werden konnten.
-    - **Loesung:** Gezieltes Binding eines soliden Leder-Farbwerts (`0xFF242426`) fuer untexturierte Skeletal-Mesh-Instanzen bei Erkennung der Visual- und Material-Schlagworte (`Armor_Pir_H`, `ItAr_Pir_H`, `PIR`, `HAT`, `HUT`). Veraltete Textur-Slots werden sauber zurueckgesetzt, regulaere texturierte Meshes bleiben zu 100 % unbeeinflusst.
-  - *Wellensystem – Topologische Insel- & Hindernis-Filterung (`ShoreField.cpp`):*
-    - **Hintergrund:** Das Kuesten-Distanzfeld (`DistanceTransform2D`) wertete jeden aus dem Wasser ragenden Felsbrocken als Landzelle (`distance == 0`), wodurch Wellenfronten kreisfoermig in 360° auf isolierte Steine im Flachwasser zuliefen (insbesondere absurd rueckwaerts vom Ufer zum Stein).
-    - **Loesung (Option A):** Implementierung einer 8-Neighbor zusammenhaengenden Komponentenanalyse (`Connected Component Analysis`) direkt im Kuesten-Baker (`ShoreField::Bake`).
-    - **Festland- & Insel-Schutz:** Die dominante Hauptlandmasse (`largestLabel`) ist stets geschuetzt. Echte Inseln bleiben ab `kMinIslandSpan >= 35.0 m` oder `kMinIslandArea >= 800 m²` als eigenstaendige Kuesten voll erhalten.
-    - **Meeresboden-Demotierung fuer Hindernisse:** Kleinere Felsen, Riffe und Pfaehle werden aus dem Kuestendistanzfeld entfernt (`land[i] = 0`, `top[i] = kFar`) und stattdessen als flacher Meeresboden (`floor[i] = top[i]`) verbucht. Die Hauptwellen rollen vollkommen glatt am und ueber den Felsen hinweg, waehrend Wassertiefe, Flachwasser-Refraktion und Gischt am Stein unveraendert erhalten bleiben.
-  - *Atmosphaerischer Regenschleier - Nahbereichs- & Innenraum-Schutz (PS_PFX_Composition.hlsl, PS_PFX_Heightfog.hlsl):*
-    - **Hintergrund:** Bei aktivem Regen legte der Heightfog- und Composition-Pass einen konstanten Grundschleier ueber die gesamte Szene, was auch in Innenraeumen und im Nahbereich zu Kontrastverlust und milchigem Schwarz fuehrte.
-    - **Loesung:** Dynamischer Distanz-Fade (rainVeilDistance = smoothstep(800.0f, 3500.0f, rainDistance)) blendet den Regenschleier im Nahbereich unter 8 Metern auf exakt 0.0 aus. Innenraeume behalten tiefes Schwarz und vollen Kontrast, waehrend der atmosphaerische Regendunst im Aussenbereich und am Horizont ab 35 Metern voll erhalten bleibt.
-
-- Korrekturpush: C2039 Fehler 'objectName' kein Member von 'zCMaterial' in BindUntexturedSkeletalMaterial fuer G1-Builds durch mat->__GetName() behoben (D3D11GraphicsEngine.cpp).
-
-
-- **Build 304: Authentische Texturierung & Obsidianschwarzer Lederfarb-Fallback fuer Gregs Dreispitz (D3D11GraphicsEngine.cpp):**
-  - *Gregs Dreispitz - Dynamische Aufloesung der originalen Piratenleder-Textur (D3D11GraphicsEngine.cpp):*
-    - **Ursachenanalyse:** Das 3D-Modell von Gregs Hut (zm_Frill in ARMOR_PIR_H_ADDON.MDM) besitzt 153 saubere UV-Koordinaten, wurde von Piranha Bytes beim Max-Export jedoch ohne Bitmap-Zuweisung exportiert. Der 1x1-Farb-Fallback aus Build 303 stoppte zwar fehlerhafte Fremdtexturen, wirkte aber wie flach lackiertes, monotones Plastik.
-    - **One-Shot-Texturaufloesung:** BindUntexturedSkeletalMaterial prueft beim ersten Rendern einmalig (s_searchedHatTex = true) dynamisch auf dedizierte Texturen (ARMOR_PIR_H_HAT.TGA, PIR_HAT.TGA, ITAR_PIR_H_ADDON.TGA) und greift im Standardspiel automatisch auf die originale, hochaufloesende Piratenleder-Textur (PIRAT3.TGA / PIRAT3-C.TEX aus Gregs Kapitaensmantel) zurueck. Nachfolgende Frames laufen ohne Allokationen in O(1).
-    - **Vollwertiges Shader-Binding:** Die aufgeloeste Textur wird ueber BindTextureNRFX gebunden, wodurch Gregs Dreispitz echte Lederporen, Faltenwurf, Glanz-Highlights und Normalmapping passend zur Ruestung erhaelt.
-    - **Obsidianschwarzer Lederfarb-Fallback (0xFF111010):** Der einfarbige Fallback fuer untexturierte Skelett-Materialien wurde von dem graeulichen Anthrazitton (0xFF242426, ~14 % Helligkeit) auf ein tiefes, elegantes Obsidianschwarz (RGB: 17, 16, 16, ~6.5 % Helligkeit) kalibriert. Der Farbwert wirkt optisch wie sattes schwarzes Leder und behaelt durch sanfte Glanz- und Ambient-Lichtmodulationen volle plastische Tiefenwirkung.
-
-
-- **Build 305: Ballastfreie Original-Modellfarb-Wiedergabe fuer untexturierte Skelett-Materialien & Beseitigung abrupter Schaumabrisskanten an Kuesten (D3D11GraphicsEngine.cpp, ShoreField.cpp, PS_Water.hlsl):**
-  - *Generische Behandlung untexturierter Materialien nach Original-Renderer-Vorbild (D3D11GraphicsEngine.cpp):*
-    - **Ursachenanalyse:** Materialien ohne eigene Bitmap (wie Gregs Dreispitz in ARMOR_PIR_H_ADDON.MDM) erhalten von ZenGin die Platzhalter-Textur DEFAULT.TGA zugewiesen. Bisherige Nullzeiger-Pruefungen (tex == nullptr) schlugen fehl, wodurch GD3D11 die rohe Platzhalter-Kacheltextur renderte. Im Original-Renderer (D3D7) wurde DEFAULT.TGA stattdessen direkt mit der nativen Materialfarbe (mat->GetColor()) moduliert.
-    - **Ballastfreier nativer Rueckbau:** Saemtliche modellspezifischen Sonderpruefungen, Namensfilter (PIR, HAT, HUT, KOPFTUCH) sowie Hardcodings und Textursuchpfade wurden vollstaendig entfernt.
-    - **Universelle Materialfarb-Zuweisung:** IsUntexturedOrDefaultTexture faengt DEFAULT.TGA und untexturierte Materialien in allen Skelett-Renderpaessen sauber ab. BindUntexturedSkeletalMaterial liest universell die von Piranha Bytes im Modell hinterlegte Originalfarbe (mat->GetColor() | 0xFF000000) aus. Bei Gregs Hut greift damit exakt das im 3D-Modell definierte Schwarz (0xFF000000), welches ueber Specular-Highlights die dreidimensionale Hutform wie im Originalspiel plastisch abbildet.
-  - *Beseitigung abrupter Schaumabrisskanten, Rasterspruenge & kuenstlicher Totzonen (ShoreField.cpp, PS_Water.hlsl):*
-    - **Tiefenfilterung per normalisierter Faltung (ShoreField.cpp):** BlurDepth glaettet das gebackene Tiefenfeld stufenlos und ueberspringt Sentinel-Tiefseewerte (kNoFloorDepth = 5000), wodurch harte 1-Zellen-Tiefenstufen an Kaimauern, Stegen und Polygonabbruechen vollstaendig eliminiert und Unterwasser-Luecken im Level-Mesh mit Nachbarwerten geschlossen werden.
-    - **Differenzierte Hindernis-Demotierung (ShoreField.cpp):** Kleinstkomponenten (Stege, Pfaehle, Boote) ueberschreiben bei der Demotierung nicht laenger den realen Meeresboden mit kuenstlichen 0-cm-Plateaus (floor = top), sondern behalten ihre echte Wassertiefe.
-    - **Hybride Pixeltiefen-Berechnung (PS_Water.hlsl):** WaterSurfFoamAmount koppelt das Brechen der Brandung (foamBreaking, foamNearBreak) stufenlos an die exakte G-Buffer-Pixeltiefe (localDepth), wenn das Level-Mesh an Steilwaenden Unterwasser-Loecher aufweist.
-    - **Rand-Ausblendung & Schaumkontinuitaet (PS_Water.hlsl):** WaterShoreField fuehrt eine stufenlose 4-%-Randdaempfung an den World-ShoreField-Grenzen ein. In seichtem Wasser (< 45 cm) blendet der Shader ausserhalb der Hauptbrandungszone nahtlos auf den universellen Flachwasserschaum (WaterBandFoamAmount) ueber, sodass an keiner Stelle im Spiel sichtbare Abrisskanten oder schaumfreie Rechteckzonen entstehen koennen.
-
-
-- **Build 306: Daemmerungswaerme fuer Fensterglas & atmosphaerisches Ambient, Horizont-Fade fuer God Rays, Beseitigung falscher 2D-Lichtstrahlen auf Geometrie & Kuestenschaum-Stabilisierung (D3D11GraphicsEngine.cpp, D3D11PFX_GodRays.cpp, GSky.cpp, GothicAPI.cpp, AtmosphericScattering.h, CS_PFX_GodRayZoom.hlsl, CS_PFX_GodRayMask.hlsl, PS_PFX_Composition.hlsl, PS_PFX_GodRayMask.hlsl, PS_DS_AtmosphericScattering.hlsl, PS_Simple.hlsl, PS_ParticleSimple.hlsl, PS_Water.hlsl):**
-  - *Fensterglas & atmosphaerische Daemmerungswaerme (PS_Simple.hlsl, D3D11GraphicsEngine.cpp, AtmosphericScattering.h, PS_DS_AtmosphericScattering.hlsl):*
-    - **Gold-Bernstein-Daemmerungstoenung fuer Fenster:** GetWindowGlassTint moduliert transparente Fensterglaeser bei Sonnenaufgang und Sonnenuntergang mit einer stufenlosen Daemmerungs-Glockenkurve (twilight = 4.0 * daylight * (1.0 - daylight) * rainMod). Fensterglaeser leuchten waehrend des Morgen- und Abendrots warm-golden statt kuehl-grau abzudunkeln.
-    - **Atmosphaerisches Dunst- & Partikel-Ambient:** ApplyAmbientNightTint in AtmosphericScattering.h beruecksichtigt das warme Abendrot, bevor die kalte Nachtdaempfung einsetzt.
-    - **Sanfter Ambient-Uebergang in PS_DS_AtmosphericScattering.hlsl:** Die naechtliche Grundtoenung nightAmbientColor ueberblendet harmonisch von warmem Daemmerungsglimmen (0.52, 0.40, 0.32) zu Nachtblau (0.34, 0.40, 0.52).
-    - **Konsistente Beleuchtungsvektoren:** In D3D11GraphicsEngine.cpp wurde die Vorberechnung der Lichtfarben so angepasst, dass sie den warmen Abendrot-Farbton nahtlos in die Tag-/Nacht-Interpolation einspeist.
-  - *God Rays â€“ Weicher Horizont-Fade bei Sonnenuntergang (19:00) & Sonnenaufgang (05:00) (PS_PFX_Composition.hlsl, CS_PFX_GodRayZoom.hlsl, D3D11PFX_GodRays.cpp, D3D11GraphicsEngine.cpp, GSky.cpp):*
-    - **Polynomieller Horizont-Fade:** Sowohl in der C++-Engine (GetSunHorizonFade) als auch direkt im Pixel-Shader (PS_PFX_Composition.hlsl) und Compute-Shader (CSVolumetric) blendet ein stufenloser polynomieller Fade (smoothFade(LightDir.y / 0.08f)) die God Rays ueber die letzten 20 Minuten vor Horizontberuehrung gleichmaessig ab.
-    - **Beseitigung des 19:00-Uhr-Abrisses:** Um Punkt 19:00:00 Uhr haben die God Rays bereits exakt 0,0000 % Intensitaet erreicht, wodurch der interne C++-Engine-Cutoff voellig unsichtbar und ruckfrei greift.
-    - **Natuerliches morgendliches Einblenden:** Ab 05:00 Uhr morgens (Gothics astronomischer Sonnenaufgang) starten die God Rays bei 0,0000 % und blenden ueber 20 Spielminuten (bis 05:20 Uhr) weich und organisch ein.
-  - *Beseitigung falscher 2D-Radialstrahlen auf Geometrie & Bergen (CS_PFX_GodRayZoom.hlsl, CS_PFX_GodRayMask.hlsl, PS_PFX_GodRayMask.hlsl):*
-    - **Strikte Sky-Maskierung des 2D-Radial-Blurs:** Im CSCombine-Pass wird radialContribution strikt mit fullSky multipliziert (radialContribution * fullSky). Feste Geometrie (Berge, Inseln, Felswaende, Gebaeude, Wasser) erhaelt zu 100 % 0.0 Anteil des 2D-Radial-Blurs. Falsche Sonnenstrahlen ueber schattigen oder fernen Bergen sind unabhaengig von der Kameradistanz vollstaendig beseitigt.
-    - **Reines 3D-Volumetric auf Geometrie:** Feste Oberflaechen erhalten ausschliesslich das echte 3D-schattengefilterte Volumetric-Scattering aus den CSM-Kaskaden.
-    - **Praezise Maskierung:** CS_PFX_GodRayMask.hlsl und PS_PFX_GodRayMask.hlsl nutzen !(depth > 0.0000001f) zur sub-pixel-genauen Himmels- und Kantenabgrenzung.
-  - *Kuestenschaum-Stabilisierung & Seifenblasen-Korrektur (PS_Water.hlsl, PS_ParticleSimple.hlsl, GothicAPI.cpp):*
-    - **Blickwinkelstabile Schaumberechnung:** WaterSurfFoamAmount nutzt vorrangig die vertikale Kuestenfeld-Tiefe (shore.depth) statt blickwinkelabhaengiger G-Buffer-Distanzen.
-    - **Polygon-Schnittkantenschutz an Straenden:** meshCutProtection blendet Schaum an der geometrischen Wasserschnittkante (waterThickness < 14 cm) stufenlos aus und verhindert harte Dreiecksrisse im Sand.
-    - **Natuerliche Wischschaum-Drosselung:** Seifenschaum-Partikel (SOAPFOAM.TGA, Skala 6.0f) werden auf matte 35 % Helligkeit und 35 % Deckkraft gedrosselt, um blendend weisse Blobs in Innenraeumen zu verhindern.
-
-- **Build 307: Distanz-SSR & VOB-Spiegelungen auf Wasser, DoF-Horizont-Sky-Separation & Low-Cloud-Luecken- und Dickendynamik (PS_Water.hlsl, SSR.h, CS_PFX_DoF_Composite.hlsl, DoFSky.h, PS_PFX_DoF_Composite.hlsl, AtmosphericScattering.h):**
-  - *Distanz-SSR & VOB-Spiegelungen auf Wasserflaechen (PS_Water.hlsl, SSR.h):*
-    - **Erweitertes Distanz-SSR:** Raymarch-Tiefe auf 70.000 Einheiten skaliert; Vermeidung falscher Actor-Schattenunterdrueckung und Wiederherstellung praeziser VOB-Spiegelungen (Schiffe, Kaimauern, Kisten, Haeuser an Kuesten und Flussufern).
-    - **Distanzabhaengiger Fallback-Uebergang:** Sanfter, kontinuierlicher Uebergang von Screen-Space-Reflections zur Dynamic Sky Cubemap; harmonische Grazing-Angle-Daempfung bei Nacht (`nightCubeDim`).
-  - *Depth of Field (DoF) & Horizont-Sky-Separation (CS_PFX_DoF_Composite.hlsl, DoFSky.h, PS_PFX_DoF_Composite.hlsl):*
-    - **Horizont-Separation:** Praezise Trennung zwischen entfernter Geometrie und Himmelskuppel in den Unschaerfe-Paessen; verhindert fehlerhaftes Auswaschen des Horizonts bei aktiver Tiefenschaerfe.
-  - *AtmosphericScattering & Low Clouds (AtmosphericScattering.h):*
-    - **Aufbrechen des 360-Grad-Horizontbands:** Sanfte Luecken-Ausblendung (`gapFade = saturate(1.0f - broadGaps * 1.25f)`), wodurch zwischen den grossen Wolkenfeldern echter, freier blauer Himmel sichtbar ist.
-    - **Dicken-Dynamik fuer natuerliche Wolkenkoerper:** Nicht-lineare Dichteskalierung (`thickness = lerp(0.60f, 1.75f, ...)`): Wolkenkerne erhalten massiveres Volumen mit vertieften Eigenschatten, waehrend die Raender weich und transparent auslaufen.
-    - **Vollstaendige Artefaktfreiheit:** Stabiler schrittindexbasierter Jitter ohne Richtungsaliasing; restlose Beseitigung jeglicher Zwiebelring-, Scanline- oder Moire-Muster.
-- **Build 308: 306-Regenwolkendecken-Projektion mit weichem Horizont-Regendunst & Beseitigung des blauen Horizontstreifens (PS_Atmosphere.hlsl, PS_SkyCubemap.hlsl, AtmosphericScattering.h, PS_Water.hlsl):**
-  - *Regenwolkendecke in oberer Hemisphaere & Horizontabschluss (PS_Atmosphere.hlsl, PS_SkyCubemap.hlsl):*
-    - **100% Build-306-Optik in oberer Hemisphaere:** Die obere Hemisphaere der Regenwolkendecke (RenderRainCloudDeck) nutzt wieder die exakten sphaerischen Koordinaten aus Build 306 (skyDirection = normalize(worldPosition - AC_SpherePosition) und cloudUV = skyDirection.xz * 1.55f + wind + parallax + float2(0.17f, 0.43f)). Skalierung, Dichte, Struktur und plastische Reliefschattierung der Wolken ueber dem Kopf sind 1:1 identisch zu Build 306.
-    - **Weicher Regendunst am Horizont:** Ab ca. 5 Grad Elevation abwaerts blendet die Texturstruktur sanft in neutralgrauen Regendunst (
-ainHaze) ueber (smoothstep(0.00f, 0.08f, cameraViewDir.y)), sodass Randverzerrungen der Kugelprojektion vollstaendig im Regennebel verschwinden.
-    - **Vollstaendiger Schutz vor blauem Taghimmellicht:** Die Deckkraft (opacity = saturate(0.98f + structure * 0.02f)) bleibt auch am Horizont bei 1.0 erhalten. Dadurch kann darunterliegendes blaues Taghimmellicht bei Regen niemals mehr am Horizont durchscheinen.
-    - **Volle Paritaet fuer Wasserspiegelungen:** PS_SkyCubemap.hlsl spiegelt die Logik identisch wider, inklusive abgestimmter naechtlicher Wolkenaufhellung fuer realistische Pfuetzen- und Wasserreflexionen.
-  - *Atmosphaerischer Tag- und Nachthimmel & Low Clouds (AtmosphericScattering.h):*
-    - **Schoenwetter-Himmel 100% unveraendert:** Das Rendern der Regenwolken bleibt isoliert in [branch] if (rainCloudWeight > 0.001f). Bei klarem Wetter wird die Wolkendecke uebersprungen.
-    - **Low Clouds (dynamische Wolken) 1:1 Stand Build 305:** Low-Cloud-Dichte und Raymarching-Parameter entsprechen exakt dem beliebten Stand aus Build 305.
-    - **Unter-Horizont-Farbkonstanz:** Unterhalb des Horizonts verhindert die kontrollierte Streurichtungs-Fixierung das Zusammenbrechen der Lichtstreuung ins Schwarze bei Tag, sodass der Horizont tagsueber natuerlich himmelblau bleibt.
-  - *Wasser-Shader Bereinigung (PS_Water.hlsl):*
-    - Saubere 7-Bit ASCII-Kodierung aller Umlaute und Beibehaltung der sanften Wellenkamm-Rundung ohne Normalenspruenge.

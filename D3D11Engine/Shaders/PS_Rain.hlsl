@@ -89,7 +89,7 @@ static const float g_rainfactors[370] =
         };
 
 /** Calculates lighting for the raindrops using lookup-textures */
-void rainResponse(PS_INPUT input, float3 lightVector, float lightIntensity, float3 lightColor, float3 eyeVector, bool fallOffFactor, inout float4 rainResponseVal)
+void rainResponse(PS_INPUT input, float3 lightVector, float lightIntensity, float3 lightColor, float3 eyeVector, bool fallOffFactor, float distMipBias, inout float4 rainResponseVal)
 {
     float opacity = 0.0;
 
@@ -221,10 +221,10 @@ void rainResponse(PS_INPUT input, float3 lightVector, float lightIntensity, floa
 #ifdef SNOW_FEATURE
         // Sample snowflake opacity directly without raindrop lookup normalization factors
         // so snowfall reads as solid, soft flakes instead of near-invisible ghosts.
-        float col1 = TX_RainTextureArray.Sample(SS_Anisotropic, tex1).r;
-        float col2 = TX_RainTextureArray.Sample(SS_Anisotropic, tex2).r;
-        float col3 = TX_RainTextureArray.Sample(SS_Anisotropic, tex3).r;
-        float col4 = TX_RainTextureArray.Sample(SS_Anisotropic, tex4).r;
+        float col1 = TX_RainTextureArray.SampleBias(SS_Anisotropic, tex1, distMipBias).r;
+        float col2 = TX_RainTextureArray.SampleBias(SS_Anisotropic, tex2, distMipBias).r;
+        float col3 = TX_RainTextureArray.SampleBias(SS_Anisotropic, tex3, distMipBias).r;
+        float col4 = TX_RainTextureArray.SampleBias(SS_Anisotropic, tex4, distMipBias).r;
 
         float hOpacity1 = lerp(col1, col2, s);
         float hOpacity2 = lerp(col3, col4, s);
@@ -235,10 +235,10 @@ void rainResponse(PS_INPUT input, float3 lightVector, float lightIntensity, floa
 		const float v2MaxFactor = 0.032f;
 		
         // Sample opacity from the textures
-        float col1 = TX_RainTextureArray.Sample(SS_Anisotropic, tex1).r * min(g_rainfactors[texIndicesV1.x], v2MaxFactor);
-        float col2 = TX_RainTextureArray.Sample(SS_Anisotropic, tex2).r * min(g_rainfactors[texIndicesV1.y], v2MaxFactor);
-        float col3 = TX_RainTextureArray.Sample(SS_Anisotropic, tex3).r * min(g_rainfactors[texIndicesV2.x], v2MaxFactor);
-        float col4 = TX_RainTextureArray.Sample(SS_Anisotropic, tex4).r * min(g_rainfactors[texIndicesV2.y], v2MaxFactor);
+        float col1 = TX_RainTextureArray.SampleBias(SS_Anisotropic, tex1, distMipBias).r * min(g_rainfactors[texIndicesV1.x], v2MaxFactor);
+        float col2 = TX_RainTextureArray.SampleBias(SS_Anisotropic, tex2, distMipBias).r * min(g_rainfactors[texIndicesV1.y], v2MaxFactor);
+        float col3 = TX_RainTextureArray.SampleBias(SS_Anisotropic, tex3, distMipBias).r * min(g_rainfactors[texIndicesV2.x], v2MaxFactor);
+        float col4 = TX_RainTextureArray.SampleBias(SS_Anisotropic, tex4, distMipBias).r * min(g_rainfactors[texIndicesV2.y], v2MaxFactor);
 
         // Compute interpolated opacity using the s and t factors
         float hOpacity1 = min(1.0f, lerp(col1,col2,s) * 1.0f);
@@ -309,7 +309,12 @@ PS_OUTPUT PSMain( PS_INPUT Input )
 	// Overcast ambient tint keeps raindrops naturally visible without stark white streaks.
 	float3 dropLightColor = float3(0.68f, 0.73f, 0.80f);
 #endif
-    rainResponse(Input, lightPos, globalLighting * Input.vDiffuse.a, dropLightColor, AR_CameraPosition - Input.vWorldPosition, false, directionalLight);
+    float3 eyeVector = AR_CameraPosition - Input.vWorldPosition;
+    float particleDist = length(eyeVector);
+    float distSoften = smoothstep(750.0f, 2300.0f, particleDist);
+    float distMipBias = distSoften * 2.2f;
+    rainResponse(Input, lightPos, globalLighting * Input.vDiffuse.a, dropLightColor, eyeVector, false, distMipBias, directionalLight);
+    directionalLight.w *= lerp(1.0f, 0.62f, distSoften);
 
 #ifndef SNOW_FEATURE
 	float sunHeight = normalize(AR_LightPosition - AR_CameraPosition).y;

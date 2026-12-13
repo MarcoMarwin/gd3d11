@@ -345,16 +345,16 @@ float3 PLS_ApplyWinterSnowCoverWithExposure(
         skinChroma *= (1.0f - smoothstep( 0.62f, 0.85f, wsNormal.y ));
         float catchMaterial = 1.0f - skinChroma * 0.92f;
 
-        // Break left/right symmetry and create fine scattered snowflake dusting so ~50%+ clothing stays visible even at max snow.
+        // Break left/right symmetry and create soft patchy snowflake dusting without texture-gradient contour rings.
         float windAsym = dot( wsNormal.xz, float2( 0.78f, 0.46f ) ) * 0.06f;
-        float microGrain = PLS_SnowValueNoise( diffuseColor.rg * 18.0f + wsNormal.xz * 4.5f + float2( diffuseColor.b * 9.0f, luma * 11.0f ) );
-        float flakeSpeck = PLS_SnowValueNoise( diffuseColor.rg * 52.0f + wsNormal.xz * 14.0f + float2( luma * 23.0f, diffuseColor.b * 17.0f ) );
+        float microGrain = PLS_SnowValueNoise( wsNormal.xz * 5.5f + float2( wsNormal.y * 2.5f, 3.7f ) );
+        float flakeSpeck = PLS_SnowValueNoise( wsNormal.xz * 12.5f + float2( 11.3f, wsNormal.y * 5.0f ) );
         float creviceCatch = smoothstep( 0.72f, 0.12f, luma );
-        float snowOrder = topCatch * 0.32f + creviceCatch * 0.12f + microGrain * 0.34f + flakeSpeck * 0.22f + windAsym;
+        float snowOrder = topCatch * 0.34f + creviceCatch * 0.18f + microGrain * 0.28f + flakeSpeck * 0.20f + windAsym;
 
         // Keep max threshold high enough that only ~40-50% of top surfaces catch snow flecks, leaving clothing visible between them.
         float threshold = lerp( 0.95f, 0.68f, actorSnow );
-        float snowPatch = smoothstep( threshold - 0.035f, threshold + 0.035f, snowOrder );
+        float snowPatch = smoothstep( threshold - 0.11f, threshold + 0.11f, snowOrder );
 
         float npcCover = snowPatch * lerp( 0.50f, 0.76f, creviceCatch ) * catchMaterial;
         float3 npcSnowAlbedo = float3( 0.89f, 0.92f, 0.97f ) * lerp( 0.93f, 1.02f, topCatch );
@@ -403,9 +403,10 @@ float3 PLS_ApplyWinterSnowCoverWithExposure(
     float3 frostedColor = lerp( coldDesat, diffuseColor * float3( 0.86f, 0.92f, 0.96f ), 0.48f );
     float3 baseDiffuse = lerp( diffuseColor, frostedColor, vegCoolMask * 0.68f );
 
-    // Warped slope threshold breaks straight low-poly triangle transitions without creeping up steep bark.
-    float slopeWarp = (macroNoise - 0.5f) * 0.18f + (midNoise - 0.5f) * 0.10f;
-    float slopeUp = smoothstep( 0.24f, 0.84f, wsNormal.y + slopeWarp );
+    // Warped slope threshold breaks straight low-poly triangle transitions with snow tongues while keeping vertical walls/trunks clean.
+    float slopeTongueGate = smoothstep( 0.08f, 0.22f, wsNormal.y );
+    float slopeWarp = ((macroNoise - 0.5f) * 0.22f + (midNoise - 0.5f) * 0.18f + (fineClump - 0.5f) * 0.12f) * slopeTongueGate;
+    float slopeUp = smoothstep( 0.22f, 0.80f, wsNormal.y + slopeWarp ) * slopeTongueGate;
     float tipMask = lerp( 0.36f, 1.0f, smoothstep( 0.06f, 0.40f, luma ) );
 
     bool isGrassFoliage = twoSidedBacklitMaterial > 0.5f;
@@ -415,9 +416,9 @@ float3 PLS_ApplyWinterSnowCoverWithExposure(
     // and steep crown/tip surfaces even on shaded tree sectors without blanketing tree trunks.
     float leafUp = max( wsNormal.y, -wsNormal.y * 0.65f );
     float flatLeafCatch = smoothstep( -0.08f, 0.58f, leafUp );
-    float crownExposure = lerp( 0.42f, 1.0f, smoothstep( 0.10f, 0.48f, vertLighting ) );
-    float uprightCrownCatch = crownExposure * smoothstep( -0.45f, 0.35f, leafUp + 0.28f ) * tipMask * 0.82f;
-    float leafSnowCatch = foliageFactor * max( flatLeafCatch, uprightCrownCatch ) * lerp( 0.45f, 1.0f, tipMask );
+    float crownExposure = lerp( 0.52f, 1.0f, smoothstep( 0.08f, 0.42f, vertLighting ) );
+    float uprightCrownCatch = crownExposure * smoothstep( -0.45f, 0.28f, leafUp + 0.32f ) * 0.90f;
+    float leafSnowCatch = foliageFactor * max( flatLeafCatch, uprightCrownCatch ) * lerp( 0.68f, 1.0f, tipMask );
 
     // Grass & crops: keep mid-blades frosted green/straw rather than solid grey snow; only near-flat
     // leaves catch mid-blade snow, while the lower root collar rises high enough above embedded terrain
@@ -459,13 +460,13 @@ float3 PLS_ApplyWinterSnowCoverWithExposure(
     float vegSettlingBias = isGrassFoliage
         ? 0.0f
         : max( foliageFactor * 0.11f, grassGreenness * saturate( wsNormal.y * 0.6f + 0.4f ) * 0.09f );
-    float snowOrder = surfaceUpward * 0.52f + driftPattern * 0.38f + creviceBias + vegSettlingBias;
+    float snowOrder = surfaceUpward * 0.44f + driftPattern * 0.44f + creviceBias * 1.25f + vegSettlingBias;
     float localSnowWeight = snowWeight * saturate( skyExposure * 1.08f );
     float snowBuildCurve = pow( localSnowWeight, 1.05f );
-    float threshold = lerp( 0.94f, 0.14f, snowBuildCurve );
+    float threshold = lerp( 0.94f, 0.12f, snowBuildCurve );
 
-    float rawCover = smoothstep( threshold - 0.23f, threshold + 0.23f, snowOrder )
-                   * smoothstep( 0.0f, 0.10f, localSnowWeight )
+    float rawCover = smoothstep( threshold - 0.105f, threshold + 0.105f, snowOrder )
+                   * smoothstep( 0.0f, 0.08f, localSnowWeight )
                    * saturate( surfaceUpward * 1.40f );
 
     // Early fine snow dusting clustered organically in wind drifts and surface crevices (rotated/warped to avoid grid moire).
@@ -474,15 +475,15 @@ float3 PLS_ApplyWinterSnowCoverWithExposure(
         dot( driftCoord, float2( -0.84f, 0.54f ) ) ) * 0.31f + float2( fineClump * 1.7f + 31.7f, midNoise * 1.3f + 89.2f );
     float speckGrain = PLS_SnowValueNoise( speckCoord );
     float speckCluster = saturate( macroDrift * 0.65f + fineClump * 0.35f );
-    float speckPeak = speckCluster * 0.48f + (crystalMicro * 0.5f + speckGrain * 0.5f) * 0.36f + creviceBias * 1.45f;
-    float speckStart = smoothstep( 0.008f, 0.08f, localSnowWeight ) * (1.0f - smoothstep( 0.28f, 0.62f, localSnowWeight ));
-    float speckThresh = lerp( 0.76f, 0.46f, saturate( localSnowWeight * 2.4f ) );
-    float earlySpecks = smoothstep( speckThresh, speckThresh + 0.18f, speckPeak )
-                      * speckStart * (isGrassFoliage ? grassTipZone : slopeUp) * skyExposure * 0.52f;
+    float speckPeak = speckCluster * 0.50f + (crystalMicro * 0.5f + speckGrain * 0.5f) * 0.34f + creviceBias * 1.65f;
+    float speckStart = smoothstep( 0.01f, 0.08f, localSnowWeight ) * (1.0f - smoothstep( 0.28f, 0.58f, localSnowWeight ));
+    float speckThresh = lerp( 0.80f, 0.54f, saturate( localSnowWeight * 2.4f ) );
+    float earlySpecks = smoothstep( speckThresh, speckThresh + 0.11f, speckPeak )
+                      * speckStart * (isGrassFoliage ? grassTipZone : slopeUp) * skyExposure * 0.72f;
 
-    // Let raised cobble caps & upright wheat/reed stalks break realistically through snow caps.
-    float uprightGrainCap = lerp( 1.0f, lerp( 0.58f, 1.0f, smoothstep( 0.02f, 0.42f, wsNormal.y ) ), foliageFactor );
-    float foliageRetention = isGrassFoliage ? 0.82f : uprightGrainCap;
+    // Let raised cobble caps & dark fir/leaf needles break through snow instead of turning trees into solid white cones.
+    float treeNeedleCap = lerp( 0.72f, 0.84f, smoothstep( 0.02f, 0.42f, max( leafUp, crownExposure * 0.55f ) ) );
+    float foliageRetention = isGrassFoliage ? 0.82f : lerp( 1.0f, treeNeedleCap, foliageFactor );
     float reliefRetention = lerp( 0.80f, 0.94f, snowWeight )
                           * lerp( 0.90f, 1.0f, surfaceRelief * (1.0f - snowWeight * 0.65f) )
                           * foliageRetention;
@@ -491,7 +492,7 @@ float3 PLS_ApplyWinterSnowCoverWithExposure(
 
     // Subtle damp fringe right before snow grains stick solidly on stone and soil.
     float fringe = saturate( snowCover * (1.0f - snowCover) * 4.0f ) * (1.0f - foliageFactor * 0.5f);
-    baseDiffuse *= (1.0f - fringe * 0.14f);
+    baseDiffuse *= (1.0f - fringe * 0.06f);
 
     // Sculpted wind-dune & snow-grain relief shading + cool powder albedo matching landed flakes.
     float reliefTint = lerp( 0.90f, 1.0f, lerp( surfaceRelief, 1.0f, snowCover * 0.82f ) );

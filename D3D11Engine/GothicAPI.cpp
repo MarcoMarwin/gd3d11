@@ -2598,93 +2598,72 @@ void GothicAPI::DrawParticlesSimple(
 }
 
 // Converts poly strip visuals to render ready geometry
+void GothicAPI::CapturePolyStripPoly( zCPolygon* poly ) {
+    if ( !poly ) {
+        return;
+    }
+
+    zCMaterial* mat = poly->GetMaterial();
+    if ( !mat ) {
+        return;
+    }
+
+    zCTexture* tx = mat->GetAniTexture();
+    if ( !tx ) {
+        tx = mat->GetTextureSingle();
+    }
+    if ( !tx ) {
+        return;
+    }
+
+    const int numVerts = poly->GetNumPolyVertices();
+    if ( numVerts < 3 ) {
+        return;
+    }
+
+    zCVertex** verts = poly->getVertices();
+    zCVertFeature** feats = poly->getFeatures();
+    if ( !verts || !feats ) {
+        return;
+    }
+
+    static std::vector<ExVertexStruct> polyFan;
+    polyFan.resize( numVerts );
+    for ( int n = 0; n < numVerts; ++n ) {
+        if ( !verts[n] || !feats[n] ) {
+            return;
+        }
+        ExVertexStruct& vert = polyFan[n];
+        vert.Position = verts[n]->Position;
+        vert.TexCoord = feats[n]->texCoord;
+        vert.Normal = feats[n]->normal;
+        vert.Color = feats[n]->lightStatic;
+    }
+
+    auto& stripInfo = PolyStripInfos[tx];
+    stripInfo.vertices.reserve( stripInfo.vertices.size() + (numVerts - 2) * 3 );
+    WorldConverter::TriangleFanToList( polyFan.data(), numVerts, &stripInfo.vertices );
+    stripInfo.material = mat;
+}
+
 void GothicAPI::CalcPolyStripMeshes() {
     ZoneScopedN( "GothicAPI::CalcPolyStripMeshes" );
-    ExVertexStruct polyFan[4];
     PolyStripInfos.clear();
 
+    struct ScopedPolyStripCapture {
+        bool& Flag;
+        ScopedPolyStripCapture( bool& flag ) : Flag( flag ) { Flag = true; }
+        ~ScopedPolyStripCapture() { Flag = false; }
+    } captureGuard( CapturingPolyStripPolys );
+
     for ( const auto& pStrip : PolyStripVisuals ) {
-        if ( !pStrip ) return;
-
-        //Pointer passed is a placeholder, it'll not be used inside the function.
-        //We need gothic engine to only execute relevant calculations inside native Render()
-        //without actually rendering polygons. Inside Render() polygons are rendered
-        //with zCRnd_D3D::DrawPoly(). Hook created inside zCRndD3D.h prevents native rendering.
-        pStrip->Render( pStrip );
-        //////////////////////////////
-
-        zCPolyStripInstance* pStripInst = pStrip->GetInstanceData();
-        zCMaterial* mat = pStripInst->material;
-        zCTexture* tx = mat->GetAniTexture();
-        if ( !tx ) {
-            tx = mat->GetTextureSingle();
-        }
-        if ( !tx ) {
-            // Whoops, why does this have no texture?
-            // TODO: PolyStrips Why is this sometimes null?
+        if ( !pStrip ) {
             continue;
         }
-        //These values go back to 0 after reaching maxSegAmount
-        int firstSeg = pStripInst->firstSeg;
-        int lastSeg = pStripInst->lastSeg;
-        int maxSegAmount = pStripInst->numVert / 2;
 
-        float* alphaList = pStripInst->alphaList;
-        zCVertex* vertList = pStripInst->vertList;
-        zCPolygon* poly = &(pStripInst->polyList[0]);
-
-        //order of vertex indeces that make up a single poly
-        int vertOrder[4] = { 0, 1, 3, 2 };
-
-        //Loop though segment while allowing segment index to overflow maxSegAmount
-        for ( int i = firstSeg; ; i++ ) {
-            int segIndex = i % maxSegAmount;
-
-            if ( segIndex == lastSeg ) {
-                //Triangles for the last segment are created during previous iteration, so break here.
-                break;
-            }
-
-#ifdef BUILD_GOTHIC_1_08k
-            //For G1 vertices are taken from polygons in polyList
-            poly = &pStripInst->polyList[segIndex];
-            zCVertex** polyVertices = poly->getVertices();
-
-            for ( int n = 0; n < 4; n++ ) {
-                ExVertexStruct& vert = polyFan[n];
-                vert.Position = polyVertices[n]->Position;
-                vert.TexCoord = poly->getFeatures()[n]->texCoord;
-                vert.Normal = poly->getFeatures()[n]->normal;
-                vert.Color = poly->getFeatures()[n]->lightStatic;
-            }
-#endif
-#ifdef BUILD_GOTHIC_2_6_fix
-            //For G2 polyList only contains a single polygon (supposed to be kind of a reference it seems) 
-            //and vertices should be taken from vertList, while preserving a correct order making up a
-            //properly winded polygon
-            for ( int n = 0; n < 4; n++ ) {
-                //In similar fashion to segment index - vertex index should overflow numVert.
-                int vInd = ((segIndex << 1) + vertOrder[n]) % pStripInst->numVert;
-                //Segment index of the current vertex (it's not always equals `i` since we loop through next segment's vertices as well).
-                int vSegInd = (((segIndex << 1) + vertOrder[n]) >> 1) % maxSegAmount;
-
-                ExVertexStruct& vert = polyFan[n];
-                vert.Position = vertList[vInd].Position;
-                //Vertex features are hooked up from reference polygon's vertices
-                vert.TexCoord = poly->getFeatures()[n]->texCoord;
-                vert.Normal = poly->getFeatures()[n]->normal;
-                vert.Color = poly->getFeatures()[n]->lightStatic;
-
-                const float alpha = std::clamp( alphaList[vSegInd], 0.0f, 255.0f );
-                reinterpret_cast<uint8_t*>(&vert.Color)[3] = static_cast<uint8_t>( alpha );
-            }
-#endif
-
-            //Convert list of quads to list of triangles
-            PolyStripInfos[tx].vertices.reserve( 4 * 3 );
-            WorldConverter::TriangleFanToList( &polyFan[0], 4, &PolyStripInfos[tx].vertices );
-            PolyStripInfos[tx].material = mat;
-        }
+        // Gothic's zCPolyStrip::Render computes per-segment geometry, UVs, and vertex colors
+        // and submits each segment to zCRnd_D3D::DrawPoly, which we capture directly in the hook.
+        pStrip->Render( pStrip );
     }
 };
 
@@ -2720,85 +2699,17 @@ void GothicAPI::CalcFlashMeshes() {
         FrameThunderPolyStrips.clear();
     }
 
-    ExVertexStruct polyFan[4];
-    for ( const auto& pStrip : polyStrips ) {
-        //Pointer passed is a placeholder, it'll not be used inside the function.
-        //We need gothic engine to only execute relevant calculations inside native Render()
-        //without actually rendering polygons. Inside Render() polygons are rendered
-        //with zCRnd_D3D::DrawPoly(). Hook created inside zCRndD3D.h prevents native rendering.
-        pStrip->Render( pStrip );
+    struct ScopedPolyStripCapture {
+        bool& Flag;
+        ScopedPolyStripCapture( bool& flag ) : Flag( flag ) { Flag = true; }
+        ~ScopedPolyStripCapture() { Flag = false; }
+    } captureGuard( CapturingPolyStripPolys );
 
-        zCPolyStripInstance* pStripInst = pStrip->GetInstanceData();
-        zCMaterial* mat = pStripInst->material;
-        zCTexture* tx = mat->GetAniTexture();
-        if ( !tx ) {
-            tx = mat->GetTextureSingle();
-        }
-        if ( !tx ) {
+    for ( const auto& pStrip : polyStrips ) {
+        if ( !pStrip ) {
             continue;
         }
-
-        //These values go back to 0 after reaching maxSegAmount
-        int firstSeg = pStripInst->firstSeg;
-        int lastSeg = pStripInst->lastSeg;
-        int maxSegAmount = pStripInst->numVert / 2;
-
-        float* alphaList = pStripInst->alphaList;
-        zCVertex* vertList = pStripInst->vertList;
-        zCPolygon* poly = &(pStripInst->polyList[0]);
-
-        //order of vertex indeces that make up a single poly
-        int vertOrder[4] = { 0, 1, 3, 2 };
-
-        //Loop though segment while allowing segment index to overflow maxSegAmount
-        for ( int i = firstSeg; ; i++ ) {
-            int segIndex = i % maxSegAmount;
-
-            if ( segIndex == lastSeg ) {
-                //Triangles for the last segment are created during previous iteration, so break here.
-                break;
-            }
-
-#ifdef BUILD_GOTHIC_1_08k
-            //For G1 vertices are taken from polygons in polyList
-            poly = &pStripInst->polyList[segIndex];
-            zCVertex** polyVertices = poly->getVertices();
-
-            for ( int n = 0; n < 4; n++ ) {
-                ExVertexStruct& vert = polyFan[n];
-                vert.Position = polyVertices[n]->Position;
-                vert.TexCoord = poly->getFeatures()[n]->texCoord;
-                vert.Normal = poly->getFeatures()[n]->normal;
-                vert.Color = poly->getFeatures()[n]->lightStatic;
-            }
-#endif
-#ifdef BUILD_GOTHIC_2_6_fix
-            //For G2 polyList only contains a single polygon (supposed to be kind of a reference it seems) 
-            //and vertices should be taken from vertList, while preserving a correct order making up a
-            //properly winded polygon
-            for ( int n = 0; n < 4; n++ ) {
-                //In similar fashion to segment index - vertex index should overflow numVert.
-                int vInd = ((segIndex << 1) + vertOrder[n]) % pStripInst->numVert;
-                //Segment index of the current vertex (it's not always equals `i` since we loop through next segment's vertices as well).
-                int vSegInd = (((segIndex << 1) + vertOrder[n]) >> 1) % maxSegAmount;
-
-                ExVertexStruct& vert = polyFan[n];
-                vert.Position = vertList[vInd].Position;
-                //Vertex features are hooked up from reference polygon's vertices
-                vert.TexCoord = poly->getFeatures()[n]->texCoord;
-                vert.Normal = poly->getFeatures()[n]->normal;
-                vert.Color = poly->getFeatures()[n]->lightStatic;
-
-                const float alpha = std::clamp( alphaList[vSegInd], 0.0f, 255.0f );
-                reinterpret_cast<uint8_t*>( &vert.Color )[3] = static_cast<uint8_t>( alpha );
-            }
-#endif
-
-            //Convert list of quads to list of triangles
-            PolyStripInfos[tx].vertices.reserve( 4 * 3 );
-            WorldConverter::TriangleFanToList( &polyFan[0], 4, &PolyStripInfos[tx].vertices );
-            PolyStripInfos[tx].material = mat;
-        }
+        pStrip->Render( pStrip );
     }
 }
 
@@ -8725,9 +8636,9 @@ void GothicAPI::UpdateFootprints() {
         } else if ( hasAny( { "GIANTRAT", "RAT", "RATT" } ) ) {
             applySpec( { 1.0f, 0.58f, 7.5f, 24.0f, 30.0f, 40.0f, 0.74f } );
         } else if ( hasAny( { "ORC" } ) ) {
-            applySpec( { 0.0f, 1.24f, 12.5f, 52.0f, 72.0f, 96.0f, 0.98f } );
+            applySpec( { 0.0f, 1.24f, 14.5f, 52.0f, 72.0f, 96.0f, 0.98f } );
         } else {
-            applySpec( { 0.0f, 1.00f, 8.0f, 48.0f, 66.0f, 98.0f, 1.0f } );
+            applySpec( { 0.0f, 1.00f, 12.0f, 48.0f, 66.0f, 98.0f, 1.0f } );
         }
     };
 
@@ -8764,8 +8675,12 @@ void GothicAPI::UpdateFootprints() {
 
         // Ignore teleports/world wraps so they do not smear footprints across the map.
         if ( moveDistance > 300.0f || moveDistance < 0.05f ) {
-            if ( moveDistance > 300.0f ) {
+            if ( moveDistance > 300.0f || state.WasMoving ) {
                 state.StepAccumulated = 0.0f;
+                state.NextRightFoot = false;
+                state.HasPrevDir = false;
+                state.WasMoving = false;
+                state.LastBodyState = -1;
             }
             return;
         }
@@ -8777,6 +8692,11 @@ void GothicAPI::UpdateFootprints() {
         const bool walkingOnFoot = (bodyState == 0)
             || (bodyState >= NPC_BODY_WALK && bodyState <= NPC_BODY_SPRINT);
         if ( !walkingOnFoot ) {
+            state.StepAccumulated = 0.0f;
+            state.NextRightFoot = false;
+            state.HasPrevDir = false;
+            state.WasMoving = false;
+            state.LastBodyState = -1;
             return;
         }
 
@@ -8842,13 +8762,30 @@ void GothicAPI::UpdateFootprints() {
             && (actorBottomY - centerGroundY) > 34.0f ) {
             // Suppress prints while airborne (flying, hovering, jumping, falling), even for unknown mod flyers.
             state.StepAccumulated = 0.0f;
+            state.NextRightFoot = false;
+            state.HasPrevDir = false;
+            state.WasMoving = false;
+            state.LastBodyState = -1;
             return;
         }
 
-        state.StepAccumulated += moveDistance;
         const float stepLength = (bodyState == NPC_BODY_RUN || bodyState == NPC_BODY_SPRINT)
             ? state.StepSprint
             : (bodyState == NPC_BODY_SNEAK ? state.StepSneak : state.StepWalk);
+        if ( !state.WasMoving || state.LastBodyState != bodyState ) {
+            // Match HumanS.mds transition lead-in before the first *eventSFXGrnd footfall:
+            // t_Run_2_RunL (12f) vs s_RunL half-cycle (10f) -> ~1.0 step;
+            // t_Walk_2_WalkL (9f) vs s_WalkL half-cycle (12f) -> ~0.75 step;
+            // t_Sneak_2_SneakL (11f) vs s_SneakL half-cycle (20f) -> ~0.55 step.
+            const float startPhaseFraction = (bodyState == NPC_BODY_RUN || bodyState == NPC_BODY_SPRINT)
+                ? 0.0f
+                : (bodyState == NPC_BODY_SNEAK ? 0.45f : 0.25f);
+            state.StepAccumulated = stepLength * startPhaseFraction;
+            state.NextRightFoot = false;
+            state.LastBodyState = bodyState;
+            state.WasMoving = true;
+        }
+        state.StepAccumulated += moveDistance;
         if ( state.StepAccumulated < stepLength ) {
             return;
         }
@@ -8873,12 +8810,27 @@ void GothicAPI::UpdateFootprints() {
                 faceZ = atZ * invAtLen;
             }
         }
+        const float dotForward = dirX * faceX + dirZ * faceZ;
+        const bool walkingBackward = (dotForward < -0.5f);
+        const float orientX = walkingBackward ? faceX : dirX;
+        const float orientZ = walkingBackward ? faceZ : dirZ;
+
+        float curveOutwardOffset = 0.0f;
+        if ( state.HasPrevDir && !walkingBackward ) {
+            const float turnCross = state.PrevDirX * dirZ - state.PrevDirZ * dirX;
+            curveOutwardOffset = std::clamp( -turnCross * 18.0f, -6.0f, 6.0f );
+        }
+        state.PrevDirX = dirX;
+        state.PrevDirZ = dirZ;
+        state.HasPrevDir = true;
+
         const float sideSign = state.NextRightFoot ? 1.0f : -1.0f;
         state.NextRightFoot = !state.NextRightFoot;
 
-        // Place left/right track alternating perpendicular to character facing so strafing keeps boots forward.
-        const float footX = position.x - faceZ * sideSign * state.LateralSpread;
-        const float footZ = position.z + faceX * sideSign * state.LateralSpread;
+        // Orient footprints along travel direction (90-degree rotation when strafing) and shift curves slightly outward.
+        const float lateralOffset = sideSign * state.LateralSpread + (walkingBackward ? 0.0f : curveOutwardOffset);
+        const float footX = position.x - orientZ * lateralOffset;
+        const float footZ = position.z + orientX * lateralOffset;
         const float footY = computePlaneY( footX, footZ, centerGroundY );
 
         const float dynStrength = dynamicSnowReady
@@ -8888,7 +8840,7 @@ void GothicAPI::UpdateFootprints() {
 
         FootprintStamp stamp;
         stamp.Position = XMFLOAT3( footX, footY, footZ );
-        stamp.HeadingRadians = std::atan2( faceX, faceZ );
+        stamp.HeadingRadians = std::atan2( orientX, orientZ );
         stamp.Scale = state.PrintScale * ((bodyState == NPC_BODY_SPRINT) ? 1.10f : 1.0f);
         stamp.Strength = (std::max)( dynStrength, matStrength ) * state.StrengthScale;
         stamp.IsRightFoot = (sideSign > 0.0f) ? 1.0f : 0.0f;
