@@ -375,7 +375,10 @@ float3 PLS_ApplyWinterSnowCoverWithExposure(
     float macroNoise   = PLS_SnowValueNoise( driftCoord * 0.0042f );
     float midNoise     = PLS_SnowValueNoise( driftCoord * 0.0175f + 17.3f );
     float fineClump    = PLS_SnowValueNoise( driftCoord * 0.0620f + 73.1f );
-    float crystalMicro = PLS_SnowValueNoise( wsPosition.xz * 0.2100f + float2( wsPosition.y * 0.15f, 119.3f ) );
+    float2 crystalCoord = float2(
+        dot( driftCoord, float2( 0.79f, -0.61f ) ),
+        dot( driftCoord, float2( 0.61f,  0.79f ) ) ) * 0.195f + float2( midNoise * 1.4f, 119.3f );
+    float crystalMicro = PLS_SnowValueNoise( crystalCoord );
     float2 duneCoord = float2(
         dot( wsPosition.xz, float2( 0.86f, 0.51f ) ) * 0.015f,
         dot( wsPosition.xz, float2( -0.51f, 0.86f ) ) * 0.0055f ) + wsPosition.y * 0.008f;
@@ -408,11 +411,12 @@ float3 PLS_ApplyWinterSnowCoverWithExposure(
     bool isGrassFoliage = twoSidedBacklitMaterial > 0.5f;
     float baseProx = saturate( grassBaseProximity );
 
-    // Vegetation & vertical/slanted crops (Build 325 tree/bush behavior): horizontal leaves catch snow,
-    // while upright stalks/foliage catch irregular caps on sunlit upper surfaces (crownExposure).
-    float flatLeafCatch = smoothstep( -0.08f, 0.58f, wsNormal.y );
-    float crownExposure = smoothstep( 0.12f, 0.48f, vertLighting );
-    float uprightCrownCatch = crownExposure * smoothstep( -0.35f, 0.35f, wsNormal.y + 0.25f ) * tipMask * 0.78f;
+    // Vegetation & vertical/slanted crops: two-sided foliage/needle cards catch snow on upward
+    // and steep crown/tip surfaces even on shaded tree sectors without blanketing tree trunks.
+    float leafUp = max( wsNormal.y, -wsNormal.y * 0.65f );
+    float flatLeafCatch = smoothstep( -0.08f, 0.58f, leafUp );
+    float crownExposure = lerp( 0.42f, 1.0f, smoothstep( 0.10f, 0.48f, vertLighting ) );
+    float uprightCrownCatch = crownExposure * smoothstep( -0.45f, 0.35f, leafUp + 0.28f ) * tipMask * 0.82f;
     float leafSnowCatch = foliageFactor * max( flatLeafCatch, uprightCrownCatch ) * lerp( 0.45f, 1.0f, tipMask );
 
     // Grass & crops: keep mid-blades frosted green/straw rather than solid grey snow; only near-flat
@@ -464,13 +468,17 @@ float3 PLS_ApplyWinterSnowCoverWithExposure(
                    * smoothstep( 0.0f, 0.10f, localSnowWeight )
                    * saturate( surfaceUpward * 1.40f );
 
-    // Early fine snow crystal specks visible right as snowfall starts, before a full snow layer forms.
-    float speckGrain = PLS_SnowValueNoise( wsPosition.xz * 0.34f + float2( 31.7f, 89.2f ) );
-    float speckPeak = crystalMicro * speckGrain + (fineClump - 0.5f) * 0.14f + creviceBias * 0.45f;
-    float speckStart = smoothstep( 0.006f, 0.065f, localSnowWeight );
-    float speckThresh = lerp( 0.68f, 0.30f, saturate( localSnowWeight * 3.2f ) );
-    float earlySpecks = smoothstep( speckThresh, speckThresh + 0.16f, speckPeak )
-                      * speckStart * (isGrassFoliage ? grassTipZone : slopeUp) * skyExposure * 0.68f;
+    // Early fine snow dusting clustered organically in wind drifts and surface crevices (rotated/warped to avoid grid moire).
+    float2 speckCoord = float2(
+        dot( driftCoord, float2( 0.54f,  0.84f ) ),
+        dot( driftCoord, float2( -0.84f, 0.54f ) ) ) * 0.31f + float2( fineClump * 1.7f + 31.7f, midNoise * 1.3f + 89.2f );
+    float speckGrain = PLS_SnowValueNoise( speckCoord );
+    float speckCluster = saturate( macroDrift * 0.65f + fineClump * 0.35f );
+    float speckPeak = speckCluster * 0.48f + (crystalMicro * 0.5f + speckGrain * 0.5f) * 0.36f + creviceBias * 1.45f;
+    float speckStart = smoothstep( 0.008f, 0.08f, localSnowWeight ) * (1.0f - smoothstep( 0.28f, 0.62f, localSnowWeight ));
+    float speckThresh = lerp( 0.76f, 0.46f, saturate( localSnowWeight * 2.4f ) );
+    float earlySpecks = smoothstep( speckThresh, speckThresh + 0.18f, speckPeak )
+                      * speckStart * (isGrassFoliage ? grassTipZone : slopeUp) * skyExposure * 0.52f;
 
     // Let raised cobble caps & upright wheat/reed stalks break realistically through snow caps.
     float uprightGrainCap = lerp( 1.0f, lerp( 0.58f, 1.0f, smoothstep( 0.02f, 0.42f, wsNormal.y ) ), foliageFactor );

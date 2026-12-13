@@ -46,7 +46,7 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 #endif
     float outdoorExposure = 1.0f;
 #ifndef USE_FFDATA
-    if (PW_HasRainShadowmap > 0.5f && AC_RainFXWeight > 0.001f)
+    if (PW_HasRainShadowmap > 0.5f && (AC_RainFXWeight > 0.001f || AC_SnowAccumulation >= 0.14f))
     {
         float4 rainPos = mul(float4(Input.vNormalVS, 1.0f), PW_RainViewProj);
         if (abs(rainPos.w) > 1.0e-5f)
@@ -60,6 +60,14 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
         }
     }
 #endif
+    const bool dustParticle = (Input.vParticleLightingScale >= 6.5f && Input.vParticleLightingScale < 7.5f);
+    if (dustParticle && AC_SnowAccumulation >= 0.14f && outdoorExposure > 0.25f)
+    {
+        float snowDustWeight = smoothstep(0.14f, 0.45f, AC_SnowAccumulation) * smoothstep(0.25f, 0.75f, outdoorExposure);
+        float dustLuma = dot(color.rgb, float3(0.2126f, 0.7152f, 0.0722f));
+        float3 snowDustColor = float3(0.76f, 0.81f, 0.89f) * lerp(0.75f, 1.10f, saturate(dustLuma * 1.4f));
+        color.rgb = lerp(color.rgb, snowDustColor, snowDustWeight);
+    }
     color = ApplySceneParticleLightingEx(color, Input.vParticleLightingScale, outdoorExposure, length(Input.vViewPosition));
 
     const bool soapFoam = (Input.vParticleLightingScale >= 5.5f && Input.vParticleLightingScale < 6.5f);

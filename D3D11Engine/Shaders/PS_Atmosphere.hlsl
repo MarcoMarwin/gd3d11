@@ -100,13 +100,19 @@ float4 RenderRainCloudDeck(float3 worldPosition, float rainCloudWeight)
 	float2 wind = float2(0.00028f, 0.00014f) * AC_Time;
 	float2 parallax = AC_WorldCameraPos.xz * 0.0000012f;
 	float2 cloudUV = skyDirection.xz * 1.55f + wind + parallax + float2(0.17f, 0.43f);
-	float3 sample0 = TX_RainCloud.Sample(SS_Linear, cloudUV).rgb;
-	float luma = dot(sample0, float3(0.2126f, 0.7152f, 0.0722f));
+	float2 detailUV = float2(
+		dot(cloudUV, float2(0.80f, -0.60f)),
+		dot(cloudUV, float2(0.60f,  0.80f))) * 3.15f + wind * 1.4f + float2(0.37f, 0.71f);
+	float3 detailSample = TX_RainCloud.Sample(SS_Linear, detailUV).rgb;
+	float detailLuma = dot(detailSample, float3(0.2126f, 0.7152f, 0.0722f));
+	float2 smoothUV = cloudUV + (detailSample.rg - 0.5f) * 0.012f;
+	float3 sample0 = TX_RainCloud.Sample(SS_Linear, smoothUV).rgb;
+	float luma = lerp(dot(sample0, float3(0.2126f, 0.7152f, 0.0722f)), detailLuma, 0.20f);
 	float structure = smoothstep(0.18f, 0.62f, luma);
 
 	float2 lightPlane = normalize(AC_LightPos.xz + float2(0.001f, 0.001f));
 	float shiftedLuma = dot(
-		TX_RainCloud.Sample(SS_Linear, cloudUV + lightPlane * 0.030f).rgb,
+		TX_RainCloud.Sample(SS_Linear, smoothUV + lightPlane * 0.030f).rgb,
 		float3(0.2126f, 0.7152f, 0.0722f));
 	float relief = saturate(0.58f + (luma - shiftedLuma) * 2.2f);
 
@@ -115,7 +121,9 @@ float4 RenderRainCloudDeck(float3 worldPosition, float rainCloudWeight)
 	dayCloud += ComputeRainCloudSunScattering(skyDirection, structure, dayWeight);
 	float3 nightCloud = lerp(float3(0.012f, 0.017f, 0.027f), float3(0.070f, 0.088f, 0.120f), structure);
 	float3 cloudColor = lerp(nightCloud, dayCloud, dayWeight);
-	cloudColor += float3(0.10f, 0.13f, 0.19f) * AC_MoonVisibility * structure * 0.035f;
+	float moonAlign = max(0.0f, dot(skyDirection, normalize(AC_MoonPos)));
+	float moonThrough = (pow(moonAlign, 260.0f) * 0.48f + pow(moonAlign, 36.0f) * 0.10f) * lerp(1.15f, 0.45f, structure);
+	cloudColor += float3(0.10f, 0.13f, 0.19f) * AC_MoonVisibility * (structure * 0.035f + moonThrough);
 
 	// Soft transition into neutral grey rain haze towards the horizon:
 	// In the upper hemisphere (cameraViewDir.y > 0.08), the look is 100% pure Build 306.

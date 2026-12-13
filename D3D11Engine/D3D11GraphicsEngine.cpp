@@ -11811,28 +11811,18 @@ XRESULT D3D11GraphicsEngine::DrawPolyStrips( bool noTextures ) {
     XMMATRIX view = Engine::GAPI->GetViewMatrixXM();
     Engine::GAPI->SetViewTransformXM( view );
 
-    SetActivePixelShader( PShaderID::PS_Diffuse );//seems like "PS_Simple" is used anyway thanks to BindShaderForTexture function used below
+    SetActivePixelShader( PShaderID::PS_Simple_FF );
     SetActiveVertexShader( VShaderID::VS_Ex );
 
     //No idea what these do
     SetupVS_ExMeshDrawCall();
     SetupVS_ExConstantBuffer();
+    ActivePS->Apply();
 
-    // Set constant buffer
-    ActivePS->GetBuffer( "FFPipelineConstantBuffer" )
-        .Update( &Engine::GAPI->GetRendererState().GraphicsState )
-        .Bind();
-
-    if ( GSky* sky = Engine::GAPI->GetSky() ) {
-        ActivePS->GetBuffer( "Atmosphere" )
-            .Update( &sky->GetAtmosphereCB() )
-            .Bind();
-    }
-
-    // Use default material info for now
-    MaterialInfo defInfo{};
-    auto materialInfoBuffer = ActivePS->GetBuffer( "MI_MaterialInfo" )
-        .Update( &defInfo.buffer, sizeof(defInfo.buffer) )
+    PsSimpleFFdata ffdata = {};
+    ffdata.textureFactor = float4( 1.0f, 1.0f, 1.0f, 1.0f );
+    ActivePS->GetBuffer( "cbFFData" )
+        .Update( &ffdata )
         .Bind();
 
     auto vsBufMPI = ActiveVS->GetBuffer( "Matrices_PerInstances" );
@@ -11849,55 +11839,30 @@ XRESULT D3D11GraphicsEngine::DrawPolyStrips( bool noTextures ) {
         const XMMATRIX identityMatrix = XMMatrixIdentity();
         vsBufMPI.Update( &identityMatrix, sizeof( identityMatrix ) ).Bind();
 
-        // Check for alphablending on world mesh
-        bool blendAdd = mat->GetAlphaFunc() == zMAT_ALPHA_FUNC_ADD;
-        bool blendBlend = mat->GetAlphaFunc() == zMAT_ALPHA_FUNC_BLEND;
-
-
         if ( tx && tx->CacheIn( 0.6f ) == zRES_CACHED_IN ) {
             MyDirectDrawSurface7* surface = tx->GetSurface();
             D3D11Texture* engineTex = surface ? surface->GetEngineTexture() : nullptr;
             if ( !surface || !engineTex ) {
                 continue;
             }
-            ID3D11ShaderResourceView* srv[4];
 
-            if ( BindShaderForTexture( tx, false, mat->GetAlphaFunc() ) ) {
-                PsSimpleFFdata ffdata = { };
-                ffdata.textureFactor = float4( 1.0f, 1.0f, 1.0f, 1.0f );
-                ActivePS->GetBuffer( "cbFFData" )
-                    .Update( &ffdata )
-                    .Bind();
-            }
+            ID3D11ShaderResourceView* srv0 = engineTex->GetShaderResourceView().Get();
+            Context->PSSetShaderResources( 0, 1, &srv0 );
 
-            // Get diffuse and normalmap
-            srv[0] = engineTex->GetShaderResourceView().Get();
-            MaterialInfo* info = Engine::GAPI->GetMaterialInfoFrom( tx );
-            srv[1] = GetMaterialNormalmapSRV( surface, info );
-            srv[2] = surface->GetFxMap() ? surface->GetFxMap()->GetShaderResourceView().Get() : NULL;
-            srv[3] = GetParallaxDisplacementSRV( surface, info );
-
-            // Bind diffuse/normal/fx like 026; POM displacement uses t13.
-            Context->PSSetShaderResources( 0, 3, srv );
-            Context->PSSetShaderResources( 13, 1, &srv[3] );
-
-            if ( (blendAdd || blendBlend) && !Engine::GAPI->GetRendererState().BlendState.BlendEnabled ) {
-                if ( blendAdd )
-                    Engine::GAPI->GetRendererState().BlendState.SetAdditiveBlending();
-                else if ( blendBlend )
-                    Engine::GAPI->GetRendererState().BlendState.SetAlphaBlending();
-
-                Engine::GAPI->GetRendererState().BlendState.SetDirty();
-
+            const int alphaFunc = mat ? mat->GetAlphaFunc() : zMAT_ALPHA_FUNC_BLEND;
+            if ( alphaFunc == zMAT_ALPHA_FUNC_ADD ) {
+                Engine::GAPI->GetRendererState().BlendState.SetAdditiveBlending();
                 Engine::GAPI->GetRendererState().DepthState.DepthWriteEnabled = false;
-                Engine::GAPI->GetRendererState().DepthState.SetDirty();
-
-                UpdateRenderStates();
+            } else if ( alphaFunc == zMAT_ALPHA_FUNC_BLEND ) {
+                Engine::GAPI->GetRendererState().BlendState.SetAlphaBlending();
+                Engine::GAPI->GetRendererState().DepthState.DepthWriteEnabled = false;
+            } else {
+                Engine::GAPI->GetRendererState().BlendState.SetDefault();
+                Engine::GAPI->GetRendererState().DepthState.DepthWriteEnabled = true;
             }
-
-            auto materialBuffer = GetEffectiveMaterialBuffer( info, surface );
-            materialInfoBuffer.Update( &materialBuffer, sizeof( materialBuffer ) ).Bind();
-
+            Engine::GAPI->GetRendererState().BlendState.SetDirty();
+            Engine::GAPI->GetRendererState().DepthState.SetDirty();
+            UpdateRenderStates();
         } else {
             //Don't draw if texture is not yet cached (I have no idea how can I preload it in advance)
             continue;

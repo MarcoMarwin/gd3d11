@@ -2675,9 +2675,8 @@ void GothicAPI::CalcPolyStripMeshes() {
                 vert.Normal = poly->getFeatures()[n]->normal;
                 vert.Color = poly->getFeatures()[n]->lightStatic;
 
-                float alpha = alphaList[vSegInd];
-                if ( alpha < 0.f ) alpha = 0.f;
-                reinterpret_cast<uint8_t*>(&vert.Color)[3] = alpha;
+                const float alpha = std::clamp( alphaList[vSegInd], 0.0f, 255.0f );
+                reinterpret_cast<uint8_t*>(&vert.Color)[3] = static_cast<uint8_t>( alpha );
             }
 #endif
 
@@ -2790,9 +2789,8 @@ void GothicAPI::CalcFlashMeshes() {
                 vert.Normal = poly->getFeatures()[n]->normal;
                 vert.Color = poly->getFeatures()[n]->lightStatic;
 
-                float alpha = alphaList[vSegInd];
-                if ( alpha < 0.f ) alpha = 0.f;
-                reinterpret_cast<uint8_t*>( &vert.Color )[3] = alpha;
+                const float alpha = std::clamp( alphaList[vSegInd], 0.0f, 255.0f );
+                reinterpret_cast<uint8_t*>( &vert.Color )[3] = static_cast<uint8_t>( alpha );
             }
 #endif
 
@@ -4701,6 +4699,10 @@ void GothicAPI::DrawParticleFX( zCVob* source, zCParticleFX* fx, ParticleFrameDa
         const bool soapFoamParticle =
             HasTextureNamePrefix( texture, "soapfoam" );
 
+        const bool dustParticle =
+            HasTextureNamePrefix( texture, "dust" )
+            || HasTextureNamePrefix( texture, "stomperdust" );
+
         const bool smokeOrFogParticle =
             groundFogParticle
             || IsSmokeParticleVob( source )
@@ -4846,7 +4848,8 @@ void GothicAPI::DrawParticleFX( zCVob* source, zCParticleFX* fx, ParticleFrameDa
                 : (waterfallParticle ? 3.0f
                 : (alphaTestParticle ? 4.0f
                 : (isSmokeParticle ? 5.0f
-                : (soapFoamParticle ? 6.0f : 1.0f)))));
+                : (soapFoamParticle ? 6.0f
+                : (dustParticle ? 7.0f : 1.0f))))));
 
             if ( fx->GetEmitter()->GetVisAlignment() == 2 ) {
                 if ( zCVob* connectedVob = fx->GetConnectedVob() ) {
@@ -8646,7 +8649,7 @@ void GothicAPI::UpdateFootprints() {
         state.LateralSpread = 8.0f;
         state.StepWalk = 66.0f;
         state.StepSneak = 48.0f;
-        state.StepSprint = 90.0f;
+        state.StepSprint = 98.0f;
         state.StrengthScale = 1.0f;
 
         auto hasAny = [&]( std::initializer_list<const char*> tokens ) {
@@ -8724,7 +8727,7 @@ void GothicAPI::UpdateFootprints() {
         } else if ( hasAny( { "ORC" } ) ) {
             applySpec( { 0.0f, 1.24f, 12.5f, 52.0f, 72.0f, 96.0f, 0.98f } );
         } else {
-            applySpec( { 0.0f, 1.00f, 8.0f, 48.0f, 66.0f, 90.0f, 1.0f } );
+            applySpec( { 0.0f, 1.00f, 8.0f, 48.0f, 66.0f, 98.0f, 1.0f } );
         }
     };
 
@@ -8771,7 +8774,8 @@ void GothicAPI::UpdateFootprints() {
 #if !defined(BUILD_SPACER)
         bodyState = npc->GetBodyState() & NPC_BODY_STATE_MASK;
 #endif
-        const bool walkingOnFoot = (bodyState >= NPC_BODY_WALK && bodyState <= NPC_BODY_SPRINT);
+        const bool walkingOnFoot = (bodyState == 0)
+            || (bodyState >= NPC_BODY_WALK && bodyState <= NPC_BODY_SPRINT);
         if ( !walkingOnFoot ) {
             return;
         }
@@ -8842,7 +8846,7 @@ void GothicAPI::UpdateFootprints() {
         }
 
         state.StepAccumulated += moveDistance;
-        const float stepLength = (bodyState == NPC_BODY_SPRINT)
+        const float stepLength = (bodyState == NPC_BODY_RUN || bodyState == NPC_BODY_SPRINT)
             ? state.StepSprint
             : (bodyState == NPC_BODY_SNEAK ? state.StepSneak : state.StepWalk);
         if ( state.StepAccumulated < stepLength ) {
@@ -8857,12 +8861,24 @@ void GothicAPI::UpdateFootprints() {
         const float invDist = 1.0f / moveDistance;
         const float dirX = moveDX * invDist;
         const float dirZ = moveDZ * invDist;
+        float faceX = dirX;
+        float faceZ = dirZ;
+        if ( const XMFLOAT4X4* worldMatrix = npc->GetWorldMatrixPtr() ) {
+            const float atX = worldMatrix->m[0][2];
+            const float atZ = worldMatrix->m[2][2];
+            const float atLenSq = atX * atX + atZ * atZ;
+            if ( atLenSq > 1.0e-5f ) {
+                const float invAtLen = 1.0f / std::sqrt( atLenSq );
+                faceX = atX * invAtLen;
+                faceZ = atZ * invAtLen;
+            }
+        }
         const float sideSign = state.NextRightFoot ? 1.0f : -1.0f;
         state.NextRightFoot = !state.NextRightFoot;
 
-        // Place left/right track alternating perpendicular to travel direction using creature stride width.
-        const float footX = position.x - dirZ * sideSign * state.LateralSpread;
-        const float footZ = position.z + dirX * sideSign * state.LateralSpread;
+        // Place left/right track alternating perpendicular to character facing so strafing keeps boots forward.
+        const float footX = position.x - faceZ * sideSign * state.LateralSpread;
+        const float footZ = position.z + faceX * sideSign * state.LateralSpread;
         const float footY = computePlaneY( footX, footZ, centerGroundY );
 
         const float dynStrength = dynamicSnowReady
@@ -8872,7 +8888,7 @@ void GothicAPI::UpdateFootprints() {
 
         FootprintStamp stamp;
         stamp.Position = XMFLOAT3( footX, footY, footZ );
-        stamp.HeadingRadians = std::atan2( dirX, dirZ );
+        stamp.HeadingRadians = std::atan2( faceX, faceZ );
         stamp.Scale = state.PrintScale * ((bodyState == NPC_BODY_SPRINT) ? 1.10f : 1.0f);
         stamp.Strength = (std::max)( dynStrength, matStrength ) * state.StrengthScale;
         stamp.IsRightFoot = (sideSign > 0.0f) ? 1.0f : 0.0f;

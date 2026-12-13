@@ -107,13 +107,19 @@ float4 RenderRainCloudDeck(float3 worldPosition, float rainCloudWeight)
     float2 wind = float2(0.00028f, 0.00014f) * AC_Time;
     float2 parallax = AC_WorldCameraPos.xz * 0.0000012f;
     float2 cloudUV = skyDirection.xz * 1.55f + wind + parallax + float2(0.17f, 0.43f);
-    float3 sample0 = TX_RainCloud.Sample(SS_Linear, cloudUV).rgb;
-    float luma = dot(sample0, float3(0.2126f, 0.7152f, 0.0722f));
+    float2 detailUV = float2(
+        dot(cloudUV, float2(0.80f, -0.60f)),
+        dot(cloudUV, float2(0.60f,  0.80f))) * 3.15f + wind * 1.4f + float2(0.37f, 0.71f);
+    float3 detailSample = TX_RainCloud.Sample(SS_Linear, detailUV).rgb;
+    float detailLuma = dot(detailSample, float3(0.2126f, 0.7152f, 0.0722f));
+    float2 smoothUV = cloudUV + (detailSample.rg - 0.5f) * 0.012f;
+    float3 sample0 = TX_RainCloud.Sample(SS_Linear, smoothUV).rgb;
+    float luma = lerp(dot(sample0, float3(0.2126f, 0.7152f, 0.0722f)), detailLuma, 0.20f);
     float structure = smoothstep(0.18f, 0.62f, luma);
 
     float2 lightPlane = normalize(AC_LightPos.xz + float2(0.001f, 0.001f));
     float shiftedLuma = dot(
-        TX_RainCloud.Sample(SS_Linear, cloudUV + lightPlane * 0.030f).rgb,
+        TX_RainCloud.Sample(SS_Linear, smoothUV + lightPlane * 0.030f).rgb,
         float3(0.2126f, 0.7152f, 0.0722f));
     float relief = saturate(0.58f + (luma - shiftedLuma) * 2.2f);
 

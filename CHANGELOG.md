@@ -1,3 +1,18 @@
+## Build 337
+- **Schwert-Trails (`DrawPolyStrips`) gefixt (`D3D11GraphicsEngine.cpp`, `GothicAPI.cpp`):**
+  - `DrawPolyStrips` bindet nun direkt `PShaderID::PS_Simple_FF` passend zu `VShaderID::VS_Ex` (statt `PS_ParticleSimple_FF` ohne `TEXCOORD8`), setzt `BlendState`/`DepthWriteEnabled` pro Batch explizit und behebt damit das schwarz-weiße Flackern bei aktiven Schatten.
+  - Vertex-Alpha in `CalcPolyStripMeshes` und `CalcFlashMeshes` sicher auf `0..255` geclampt.
+- **Schneedecke, Tannen, Boden-Fresnel & Schneestaub verfeinert (`Shaders/Include/PointLightShadows.h`, `Shaders/Include/ForwardPlusLighting.hlsl`, `Shaders/PS_ParticleSimple.hlsl`, `GothicAPI.cpp`):**
+  - Zweiseitige Nadel-/Laubkarten (`leafUp`) und angepasste `crownExposure` lassen auch Tannenspitzen und schattigere Baumseiten natürlich Schnee fangen.
+  - Früher Schnee-Aufbau (`earlySpecks` / `crystalMicro`) nutzt gegeneinander rotierte, gewarpte Koordinaten ohne achsenparalleles Punktraster und bündelt sich organisch in Windverwehungen und Bodenvertiefungen.
+  - Streifwinkel-Fresnel (`pow(1 - NoV, 10)`) in `ForwardPlusLighting.hlsl` wird auf verschneiten Flächen um 88 % gedämpft, sodass Wegränder und Böschungen nicht mehr grell aufleuchten.
+  - Landestaub (`dust` / `stomperdust`) färbt sich draußen bei liegender Schneedecke (`AC_SnowAccumulation >= 0.14f` + `RainShadowmap`) weich zu hellem Schneestaub um.
+- **Footsteps beim Laufen & Strafen verbessert (`GothicAPI.cpp`):**
+  - `NPC_BODY_RUN` nutzt nun `StepSprint` (`98 cm`), Strafe (`bodyState == 0` am Boden) wird unterstützt und die Stiefelausrichtung nutzt den `zMAT4`-Vorwärtsvektor der Figur statt nur den Bewegungsvektor.
+- **Himmel, 3D-Wolken & Bewölkungsdunst (`Shaders/AtmosphericScattering.h`, `Shaders/PS_Atmosphere.hlsl`, `Shaders/PS_SkyCubemap.hlsl`):**
+  - Bei zuziehendem Himmel bleibt tagsüber ein neutral-kühlgrauer Ferndunst (~32 % Helligkeit) erhalten; Sonne und Mond scheinen weich durch dünnere Wolken, solange CSM-Schatten aktiv sind (`AC_SunVisibility` / `AC_MoonVisibility`).
+  - `RainCloud.dds` nutzt eine rotierte Detail-Oktave + leichten UV-Warp gegen DXT-Blockbildung; 3D-Wolken (`LowClouds`) nutzen `LowCloudHash21`-Ray-Dither gegen parallele Schnittstreifen und breitere, flachere horizontale Wolkenbänke.
+
 ## Build 336
 - **Footsteps verfeinert (`Shaders/Include/PointLightShadows.h`, `Shaders/PS_PFX_Footprint.hlsl`, `D3D11GraphicsEngine.cpp`, `GothicAPI.cpp`):**
   - Harten ungefilterten `encodedY`-Point-Cutoff in `PLS_ApplySurfaceFootprintsWithNormal` durch ein 2×2-Bilinear-Max über `GetDimensions` ersetzt, sodass die Fußabdrücke ohne treppenförmige Pixelkanten weich auslaufen.
