@@ -8855,15 +8855,9 @@ void GothicAPI::UpdateFootprints() {
 
         // Bone-based footfall detection: uses actual 3D left/right foot bones so stride length,
         // left/right start phase, strafing, and curved turns match the skeletal animation directly.
-        zCModel* model = nullptr;
-        if ( visual ) {
-            if ( zCClassDef* classDef = visual->GetClassDef() ) {
-                const char* cls = classDef->className.ToChar();
-                if ( cls && strcmp( cls, "zCModel" ) == 0 ) {
-                    model = static_cast<zCModel*>(visual);
-                }
-            }
-        }
+        zCModel* model = (visual && visual->GetVisualType() == zCVisual::VT_MODEL)
+            ? static_cast<zCModel*>(visual)
+            : nullptr;
 
         if ( model ) {
             zCArray<zCModelNodeInst*>* nodeList = model->GetNodeList();

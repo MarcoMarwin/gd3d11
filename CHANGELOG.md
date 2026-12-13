@@ -1,3 +1,7 @@
+## Build 341 (Korrekturpush)
+- **Compilerfehler in `UpdateFootprints` behoben (`GothicAPI.cpp`):**
+  - `visual->GetClassDef()` durch `visual->GetVisualType() == zCVisual::VT_MODEL` ersetzt (`zCVisual.h`).
+
 ## Build 340
 - **Waffen-Trails noch dezenter (`GothicAPI.cpp`):**
   - `WeaponPolyStripVisuals` auf `Alpha 0.12` und `RGB 0.55` weiter abgeschwächt; Zauber-/PFX-Strips bleiben unverändert bei `1.0`.
