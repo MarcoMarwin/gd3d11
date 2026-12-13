@@ -324,17 +324,12 @@ float3 FP_ComputeSunLighting(
     }
     else
     {
-        float noonClear = (1.0f - saturate( AC_RainFXWeight * 1.5f )) * saturate( AC_SunVisibility );
-        float noonElev = smoothstep( 0.55f, 0.92f, AC_LightPos.y ) * noonClear;
-        float noonDirectGain = 1.0f + noonElev * 0.16f;
-        float noonSpecGain = 1.0f + noonElev * 0.12f;
-
-        float3 specBare = spec * lightColor.rgb * sun * noonSpecGain;
+        float3 specBare = spec * lightColor.rgb * sun;
         float3 specColored = saturate(
             lerp( specBare, specBare * diffuseColor, specMod ) );
         litPixel = lerp(
             diffuseColor * SQ_ShadowStrength * sunStrength * shadowAO,
-            diffuseColor * lightColor.rgb * lightColor.a * noonDirectGain * worldAO,
+            diffuseColor * lightColor.rgb * lightColor.a * worldAO,
             sun ) + specColored;
     }
 

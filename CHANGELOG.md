@@ -1,3 +1,20 @@
+## Build 340
+- **Waffen-Trails noch dezenter (`GothicAPI.cpp`):**
+  - `WeaponPolyStripVisuals` auf `Alpha 0.12` und `RGB 0.55` weiter abgeschwächt; Zauber-/PFX-Strips bleiben unverändert bei `1.0`.
+- **Bone-basierte Footsteps & weichere Sonnenlicht-Schattierung (`GothicAPI.h`, `GothicAPI.cpp`, `Shaders/Include/PointLightShadows.h`):**
+  - Echte 3D-Fuß-Bone-Erkennung (`L/R FOOT` bzw. `TOE` über `zCModel::GetNodeList()`) setzt Abdrücke exakt beim Aufsetzen an der realen Fußposition — Schrittlänge (Walk, Sneak, Run, Sprint), Links/Rechts-Start, Strafen und Kurvenlaufen sind damit direkt zur Animation synchron (mit Fallback auf `StepWalk = 74.0`, `StepSneak = 56.0`, `StepSprint = 98.0` und `+turnCross * 36.0`).
+  - `PLS_ApplySurfaceFootprintsWithNormal`: Normalen-Gradient (`fpGrad * 1.15f`) und Mulden-Abdunklung (`0.92` / `0.94` Shadow) deutlich sanfter, damit Abdrücke in direkter Mittagssonne nicht schwarz ausreißen.
+- **Tannen-, NPC-Schnee & Mittagssonnen-Boost entschlackt (`Shaders/Include/PointLightShadows.h`, `Shaders/Include/ForwardPlusLighting.hlsl`, `Shaders/PS_DS_AtmosphericScattering.hlsl`):**
+  - Tannenschnee auf eine schlichte Oberseiten-Regel (`treeLeafCatch` + `0.72` Maximaldeckung auf `foliageFactor`) verschlankt; NPC-Schnee auf den schlanken Build-336-Stand zurückgeführt.
+  - Künstlichen `+16 %`-Mittagssonnen-Boost (`noonDirectGain` / `noonSpecGain`) aus beiden Pfaden entfernt (wieder `1.0×` wie vor Build 313), sodass Schnee ohne HDR nicht weiß clippt und HDR-Auto-Exposure bei Mittagssonne ruhig bleibt.
+- **`LowClouds` auf Build 337 mit breitenabhängiger Höhe (`Shaders/AtmosphericScattering.h`):**
+  - `ComputeWorldLowCloudDensity` und `ComputeWorldLowCloudVolumeWithSteps` auf Build 337 zurückgestellt; `widthFactor` lässt breite Wolkenbänke höher aufsteigen, während schmale Wolken flach bleiben.
+- **Großflächen-Partikel & Schneeflocken-Blur (`GothicAPI.cpp`, `Shaders/VS_ParticlePointShaded.hlsl`, `Shaders/PS_Rain.hlsl`):**
+  - `GetVisibleParticleEffectsList`: `keepGroundFogVisible` in den `distSqToBBox`-Check einbezogen und `250-m`-Anlaufschutz für noch nicht expandierte BBoxen (`maxDim < 100.0f`) ergänzt, damit Laub, Schnee-PFX und Groundfog zuverlässig erscheinen.
+  - Schneeflocken-/Regentropfen-Distanzblur entfernt (`Sample(SS_Anisotropic, ...)`), DoF-Pass-Reihenfolge bleibt erhalten.
+- **Pfützen-Cubemap Intervall (`D3D11GraphicsEngine.cpp`):**
+  - Capture-Trigger auf `7 m` (`700.0f`) halbiert und Crossfade auf `0,95 s` verkürzt.
+
 ## Build 339
 - **Waffen-Trails abgeschwächt (`GothicAPI.h`, `GothicAPI.cpp`, `D3D11GraphicsEngine.cpp`):**
   - `WeaponPolyStripVisuals` trennt Schwert-/Waffentrails sauber von PFX-/Blitz-Strips und dämpft sie über `cbFFData.textureFactor` auf `RGB 0.72` / `Alpha 0.32`.

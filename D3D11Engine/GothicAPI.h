@@ -1049,9 +1049,9 @@ private:
         float ProfileType = 0.0f;
         float PrintScale = 1.0f;
         float LateralSpread = 12.0f;
-        float StepWalk = 48.0f;
-        float StepSneak = 38.0f;
-        float StepSprint = 62.0f;
+        float StepWalk = 74.0f;
+        float StepSneak = 56.0f;
+        float StepSprint = 98.0f;
         float StrengthScale = 1.0f;
         bool PrintsEnabled = true;
         float PrevDirX = 0.0f;
@@ -1059,6 +1059,11 @@ private:
         bool HasPrevDir = false;
         bool WasMoving = false;
         int LastBodyState = -1;
+        int LeftFootNodeIndex = -1;
+        int RightFootNodeIndex = -1;
+        bool FootNodesSearched = false;
+        bool LeftFootPlanted = false;
+        bool RightFootPlanted = false;
     };
 
     std::vector<FootprintStamp> PendingFootprintStamps;

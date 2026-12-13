@@ -12776,7 +12776,7 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
     m_WorldCubemapFrameCounter++;
     const float dt = Engine::GAPI->IsGamePaused() ? 0.0f : std::clamp( Engine::GAPI->GetDeltaTime(), 0.0f, 0.25f );
     if ( m_WorldCubemapBlend < 1.0f ) {
-        m_WorldCubemapBlend = std::min( 1.0f, m_WorldCubemapBlend + dt / 1.65f );
+        m_WorldCubemapBlend = std::min( 1.0f, m_WorldCubemapBlend + dt / 0.95f );
     }
 
     XMVECTOR rawOrigin = CalculateDynamicWorldCubemapOrigin();
@@ -12804,12 +12804,12 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
         || std::fabs( sunY - m_LastWorldCubemapSunY ) > 0.03f
         || std::fabs( rain - m_LastWorldCubemapRain ) > 0.08f;
 
-    // Trigger 5-face amortized geometry capture (strictly 1 face/frame) at 14 m travel or lighting shift.
+    // Trigger 5-face amortized geometry capture (strictly 1 face/frame) at 7 m travel or lighting shift.
     // Wait until any active crossfade finishes before overwriting PendingWorldCubemap.
     if ( !immediateCapture
         && m_WorldCubemapBlend >= 1.0f
         && ( m_WorldCubemapNeedsFullUpdate
-            || ( !m_WorldCubemapCapturePending && ( distFromCaptureSq > 1400.0f * 1400.0f || lightingChanged ) ) ) ) {
+            || ( !m_WorldCubemapCapturePending && ( distFromCaptureSq > 700.0f * 700.0f || lightingChanged ) ) ) ) {
         XMStoreFloat3( &m_PendingWorldCubemapOrigin, rawOrigin );
         m_WorldCubemapCapturePending = true;
         m_PendingWorldCubemapFaceCount = 0;

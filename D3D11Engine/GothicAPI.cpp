@@ -2676,8 +2676,8 @@ void GothicAPI::CalcPolyStripMeshes() {
 
         // Attenuate weapon swing trails cleanly without affecting PFX or lightning PolyStrips.
         const bool isWeaponTrail = WeaponPolyStripVisuals.count( pStrip ) > 0;
-        ActivePolyStripAlphaScale = isWeaponTrail ? 0.32f : 1.0f;
-        ActivePolyStripRgbScale = isWeaponTrail ? 0.72f : 1.0f;
+        ActivePolyStripAlphaScale = isWeaponTrail ? 0.12f : 1.0f;
+        ActivePolyStripRgbScale = isWeaponTrail ? 0.55f : 1.0f;
 
         // Gothic's zCPolyStrip::Render computes per-segment geometry, UVs, and vertex colors
         // and submits each segment to zCRnd_D3D::DrawPoly, which we capture directly in the hook.
@@ -2750,14 +2750,21 @@ void GothicAPI::GetVisibleParticleEffectsList( std::vector<zCVob*>& pfxList ) {
         for ( auto const& it : ParticleEffectVobs ) {
             const bool keepGroundFogVisible = IsGroundFogParticleVob( it );
             const bool keepLargeAreaParticleVisible = IsLargeAreaParticleVob( it );
-            if ( !keepLargeAreaParticleVisible ) {
+            const bool keepLargeArea = keepLargeAreaParticleVisible || keepGroundFogVisible;
+            if ( !keepLargeArea ) {
                 if ( XMVector3Greater( XMVector3LengthSq( it->GetPositionWorldXM() - camPos ), vVfxRangeSq ) ) {
                     continue;
                 }
             } else {
-                // For large-area effects (snow, leaves), measure distance to the bounding box volume,
-                // so the complete falling volume reaching the player remains active.
+                // For large-area effects (snow, leaves, groundfog), measure distance to the bounding box volume
+                // so the complete falling/fog volume reaching the player remains active. If the BBox is still
+                // unexpanded (< 1 m) before initial particle spawn, allow up to 250 m so the emitter can seed.
                 const zTBBox3D bbox = it->GetBBox();
+                const float maxDim = (std::max)({
+                    std::abs( bbox.Max.x - bbox.Min.x ),
+                    std::abs( bbox.Max.y - bbox.Min.y ),
+                    std::abs( bbox.Max.z - bbox.Min.z ) });
+                const float effectiveRange = (maxDim < 100.0f) ? (std::max)( visualFxRange, 25000.0f ) : visualFxRange;
                 XMFLOAT3 camPosF;
                 XMStoreFloat3( &camPosF, camPos );
 
@@ -2786,15 +2793,14 @@ void GothicAPI::GetVisibleParticleEffectsList( std::vector<zCVob*>& pfxList ) {
                     distSqToBBox += d * d;
                 }
 
-                if ( distSqToBBox > visualFxRange * visualFxRange ) {
+                if ( distSqToBBox > effectiveRange * effectiveRange ) {
                     continue;
                 }
             }
 
             INT clipFlags = EGothicCullFlags::CullSides;
             if ( sceneCam->BBox3DInFrustum( it->GetBBox(), clipFlags ) == ZTCAM_CLIPTYPE_OUT
-                && !keepGroundFogVisible
-                && !keepLargeAreaParticleVisible ) {
+                && !keepLargeArea ) {
                 if ( auto vis = it->GetVisual() ) {
                     // Do update particle state, even if not in frustum, so that if player turns back to it, it doesn't restart.
                     auto particleFx = reinterpret_cast<zCParticleFX*>(vis);
@@ -2806,7 +2812,7 @@ void GothicAPI::GetVisibleParticleEffectsList( std::vector<zCVob*>& pfxList ) {
                 continue;
             }
 
-            if ( it->GetVisual() && (it->GetShowVisual() || keepLargeAreaParticleVisible) ) {
+            if ( it->GetVisual() && (it->GetShowVisual() || keepLargeArea) ) {
                 pfxList.push_back( it );
             }
     }
@@ -8577,13 +8583,18 @@ void GothicAPI::UpdateFootprints() {
 
         state.CachedVisual = visual;
         state.CachedVisualKey = combinedUpper;
+        state.LeftFootNodeIndex = -1;
+        state.RightFootNodeIndex = -1;
+        state.FootNodesSearched = false;
+        state.LeftFootPlanted = false;
+        state.RightFootPlanted = false;
         state.StepAccumulated = 0.0f;
         state.PrintsEnabled = true;
         state.ProfileType = 0.0f;
         state.PrintScale = 1.0f;
         state.LateralSpread = 8.0f;
-        state.StepWalk = 66.0f;
-        state.StepSneak = 48.0f;
+        state.StepWalk = 74.0f;
+        state.StepSneak = 56.0f;
         state.StepSprint = 98.0f;
         state.StrengthScale = 1.0f;
 
@@ -8705,6 +8716,8 @@ void GothicAPI::UpdateFootprints() {
                 state.HasPrevDir = false;
                 state.WasMoving = false;
                 state.LastBodyState = -1;
+                state.LeftFootPlanted = false;
+                state.RightFootPlanted = false;
             }
             return;
         }
@@ -8721,6 +8734,8 @@ void GothicAPI::UpdateFootprints() {
             state.HasPrevDir = false;
             state.WasMoving = false;
             state.LastBodyState = -1;
+            state.LeftFootPlanted = false;
+            state.RightFootPlanted = false;
             return;
         }
 
@@ -8790,32 +8805,8 @@ void GothicAPI::UpdateFootprints() {
             state.HasPrevDir = false;
             state.WasMoving = false;
             state.LastBodyState = -1;
-            return;
-        }
-
-        const float stepLength = (bodyState == NPC_BODY_RUN || bodyState == NPC_BODY_SPRINT)
-            ? state.StepSprint
-            : (bodyState == NPC_BODY_SNEAK ? state.StepSneak : state.StepWalk);
-        if ( !state.WasMoving || state.LastBodyState != bodyState ) {
-            // Match HumanS.mds transition lead-in before the first *eventSFXGrnd footfall:
-            // t_Run_2_RunL (12f) vs s_RunL half-cycle (10f) -> ~1.0 step;
-            // t_Walk_2_WalkL (9f) vs s_WalkL half-cycle (12f) -> ~0.75 step;
-            // t_Sneak_2_SneakL (11f) vs s_SneakL half-cycle (20f) -> ~0.55 step.
-            const float startPhaseFraction = (bodyState == NPC_BODY_RUN || bodyState == NPC_BODY_SPRINT)
-                ? 0.0f
-                : (bodyState == NPC_BODY_SNEAK ? 0.45f : 0.25f);
-            state.StepAccumulated = stepLength * startPhaseFraction;
-            state.NextRightFoot = false;
-            state.LastBodyState = bodyState;
-            state.WasMoving = true;
-        }
-        state.StepAccumulated += moveDistance;
-        if ( state.StepAccumulated < stepLength ) {
-            return;
-        }
-        state.StepAccumulated = std::fmod( state.StepAccumulated, stepLength );
-
-        if ( PendingFootprintStamps.size() >= MaxStampsPerFrame ) {
+            state.LeftFootPlanted = false;
+            state.RightFootPlanted = false;
             return;
         }
 
@@ -8839,10 +8830,166 @@ void GothicAPI::UpdateFootprints() {
         const float orientX = walkingBackward ? faceX : dirX;
         const float orientZ = walkingBackward ? faceZ : dirZ;
 
+        const float dynStrength = dynamicSnowReady
+            ? std::clamp( (GetSnowAccumulation() - 0.12f) / 0.35f, 0.35f, 1.0f )
+            : 0.0f;
+        const float matStrength = isMaterialSoft ? 0.90f : 0.0f;
+        const float stampStrength = (std::max)( dynStrength, matStrength ) * state.StrengthScale;
+        const float stampHeading = std::atan2( orientX, orientZ );
+        const float stampScale = state.PrintScale * ((bodyState == NPC_BODY_SPRINT) ? 1.10f : 1.0f);
+
+        auto emitFootStamp = [&]( float footX, float footY, float footZ, bool isRightFoot ) {
+            if ( PendingFootprintStamps.size() >= MaxStampsPerFrame ) {
+                return;
+            }
+            FootprintStamp stamp;
+            stamp.Position = XMFLOAT3( footX, footY, footZ );
+            stamp.HeadingRadians = stampHeading;
+            stamp.Scale = stampScale;
+            stamp.Strength = stampStrength;
+            stamp.IsRightFoot = isRightFoot ? 1.0f : 0.0f;
+            stamp.SurfaceY = footY;
+            stamp.ProfileType = state.ProfileType;
+            PendingFootprintStamps.push_back( stamp );
+        };
+
+        // Bone-based footfall detection: uses actual 3D left/right foot bones so stride length,
+        // left/right start phase, strafing, and curved turns match the skeletal animation directly.
+        zCModel* model = nullptr;
+        if ( visual ) {
+            if ( zCClassDef* classDef = visual->GetClassDef() ) {
+                const char* cls = classDef->className.ToChar();
+                if ( cls && strcmp( cls, "zCModel" ) == 0 ) {
+                    model = static_cast<zCModel*>(visual);
+                }
+            }
+        }
+
+        if ( model ) {
+            zCArray<zCModelNodeInst*>* nodeList = model->GetNodeList();
+            if ( nodeList && nodeList->NumInArray > 0 && nodeList->Array ) {
+                if ( !state.FootNodesSearched ) {
+                    state.FootNodesSearched = true;
+                    int leftScore = 0;
+                    int rightScore = 0;
+                    for ( int i = 0; i < nodeList->NumInArray; ++i ) {
+                        zCModelNodeInst* node = nodeList->Array[i];
+                        if ( !node || !node->ProtoNode ) {
+                            continue;
+                        }
+                        const char* rawName = node->ProtoNode->NodeName.ToChar();
+                        if ( !rawName || !rawName[0] ) {
+                            continue;
+                        }
+                        std::string upperName = rawName;
+                        for ( char& c : upperName ) {
+                            c = static_cast<char>(std::toupper( static_cast<unsigned char>(c) ));
+                        }
+                        const bool hasFoot = (upperName.find( "FOOT" ) != std::string::npos);
+                        const bool hasToe = (upperName.find( "TOE" ) != std::string::npos);
+                        if ( !hasFoot && !hasToe ) {
+                            continue;
+                        }
+                        const int score = hasFoot ? 2 : 1;
+                        const bool isLeft = (upperName.find( "L " ) != std::string::npos
+                            || upperName.find( "L_" ) != std::string::npos
+                            || upperName.find( "_L" ) != std::string::npos
+                            || upperName.find( "LEFT" ) != std::string::npos);
+                        const bool isRight = (upperName.find( "R " ) != std::string::npos
+                            || upperName.find( "R_" ) != std::string::npos
+                            || upperName.find( "_R" ) != std::string::npos
+                            || upperName.find( "RIGHT" ) != std::string::npos);
+                        if ( isLeft && !isRight && score > leftScore ) {
+                            state.LeftFootNodeIndex = i;
+                            leftScore = score;
+                        } else if ( isRight && !isLeft && score > rightScore ) {
+                            state.RightFootNodeIndex = i;
+                            rightScore = score;
+                        }
+                    }
+                }
+
+                if ( state.LeftFootNodeIndex >= 0 && state.RightFootNodeIndex >= 0
+                    && state.LeftFootNodeIndex < nodeList->NumInArray
+                    && state.RightFootNodeIndex < nodeList->NumInArray ) {
+                    auto computeNodeWorldPos = [&]( int nodeIdx, const XMMATRIX& xmWorld, XMFLOAT3& outPos ) -> bool {
+                        zCModelNodeInst* node = nodeList->Array[nodeIdx];
+                        if ( !node ) {
+                            return false;
+                        }
+                        const zCModelNodeInst* chain[32];
+                        int depth = 0;
+                        for ( const zCModelNodeInst* cur = node; cur && depth < 32; cur = cur->ParentNode ) {
+                            chain[depth++] = cur;
+                        }
+                        XMMATRIX objMat = XMMatrixIdentity();
+                        for ( int k = depth - 1; k >= 0; --k ) {
+                            objMat = XMMatrixMultiply( objMat, XMLoadFloat4x4( &chain[k]->Trafo ) );
+                        }
+                        XMFLOAT4X4 finalWorld;
+                        XMStoreFloat4x4( &finalWorld, xmWorld * objMat );
+                        outPos = XMFLOAT3( finalWorld.m[0][3], finalWorld.m[1][3], finalWorld.m[2][3] );
+                        return std::isfinite( outPos.x ) && std::isfinite( outPos.y ) && std::isfinite( outPos.z );
+                    };
+
+                    const XMMATRIX xmWorld = npc->GetWorldMatrixXM() * XMMatrixScalingFromVector( model->GetModelScaleXM() );
+                    XMFLOAT3 leftPos, rightPos;
+                    if ( computeNodeWorldPos( state.LeftFootNodeIndex, xmWorld, leftPos )
+                        && computeNodeWorldPos( state.RightFootNodeIndex, xmWorld, rightPos ) ) {
+                        const float leftGroundY = computePlaneY( leftPos.x, leftPos.z, centerGroundY );
+                        const float rightGroundY = computePlaneY( rightPos.x, rightPos.z, centerGroundY );
+                        const float leftRelY = leftPos.y - leftGroundY;
+                        const float rightRelY = rightPos.y - rightGroundY;
+                        const float diff = leftRelY - rightRelY;
+                        const float plantDiff = 2.5f * state.PrintScale;
+
+                        if ( diff < -plantDiff ) {
+                            if ( !state.LeftFootPlanted ) {
+                                emitFootStamp( leftPos.x, leftGroundY, leftPos.z, false );
+                                state.LeftFootPlanted = true;
+                            }
+                            state.RightFootPlanted = false;
+                        } else if ( diff > plantDiff ) {
+                            if ( !state.RightFootPlanted ) {
+                                emitFootStamp( rightPos.x, rightGroundY, rightPos.z, true );
+                                state.RightFootPlanted = true;
+                            }
+                            state.LeftFootPlanted = false;
+                        }
+
+                        state.PrevDirX = dirX;
+                        state.PrevDirZ = dirZ;
+                        state.HasPrevDir = true;
+                        state.WasMoving = true;
+                        state.LastBodyState = bodyState;
+                        return;
+                    }
+                }
+            }
+        }
+
+        const float stepLength = (bodyState == NPC_BODY_RUN || bodyState == NPC_BODY_SPRINT)
+            ? state.StepSprint
+            : (bodyState == NPC_BODY_SNEAK ? state.StepSneak : state.StepWalk);
+        if ( !state.WasMoving || state.LastBodyState != bodyState ) {
+            const float startPhaseFraction = (bodyState == NPC_BODY_RUN || bodyState == NPC_BODY_SPRINT)
+                ? 0.0f
+                : (bodyState == NPC_BODY_SNEAK ? 0.45f : 0.25f);
+            state.StepAccumulated = stepLength * startPhaseFraction;
+            state.NextRightFoot = false;
+            state.LastBodyState = bodyState;
+            state.WasMoving = true;
+        }
+        state.StepAccumulated += moveDistance;
+        if ( state.StepAccumulated < stepLength ) {
+            return;
+        }
+        state.StepAccumulated = std::fmod( state.StepAccumulated, stepLength );
+
         float curveOutwardOffset = 0.0f;
         if ( state.HasPrevDir && !walkingBackward ) {
             const float turnCross = state.PrevDirX * dirZ - state.PrevDirZ * dirX;
-            curveOutwardOffset = std::clamp( -turnCross * 18.0f, -6.0f, 6.0f );
+            curveOutwardOffset = std::clamp( turnCross * 36.0f, -16.0f, 16.0f );
         }
         state.PrevDirX = dirX;
         state.PrevDirZ = dirZ;
@@ -8851,27 +8998,13 @@ void GothicAPI::UpdateFootprints() {
         const float sideSign = state.NextRightFoot ? 1.0f : -1.0f;
         state.NextRightFoot = !state.NextRightFoot;
 
-        // Orient footprints along travel direction (90-degree rotation when strafing) and shift curves slightly outward.
         // rightXZ = (orientZ, -orientX) matches PS_PFX_Footprint.hlsl so NextRightFoot=false (sideSign=-1) stamps on the left.
         const float lateralOffset = sideSign * state.LateralSpread + (walkingBackward ? 0.0f : curveOutwardOffset);
         const float footX = position.x + orientZ * lateralOffset;
         const float footZ = position.z - orientX * lateralOffset;
         const float footY = computePlaneY( footX, footZ, centerGroundY );
 
-        const float dynStrength = dynamicSnowReady
-            ? std::clamp( (GetSnowAccumulation() - 0.12f) / 0.35f, 0.35f, 1.0f )
-            : 0.0f;
-        const float matStrength = isMaterialSoft ? 0.90f : 0.0f;
-
-        FootprintStamp stamp;
-        stamp.Position = XMFLOAT3( footX, footY, footZ );
-        stamp.HeadingRadians = std::atan2( orientX, orientZ );
-        stamp.Scale = state.PrintScale * ((bodyState == NPC_BODY_SPRINT) ? 1.10f : 1.0f);
-        stamp.Strength = (std::max)( dynStrength, matStrength ) * state.StrengthScale;
-        stamp.IsRightFoot = (sideSign > 0.0f) ? 1.0f : 0.0f;
-        stamp.SurfaceY = footY;
-        stamp.ProfileType = state.ProfileType;
-        PendingFootprintStamps.push_back( stamp );
+        emitFootStamp( footX, footY, footZ, (sideSign > 0.0f) );
     };
 
     for ( SkeletalVobInfo* vobInfo : SkeletalMeshVobs ) {
