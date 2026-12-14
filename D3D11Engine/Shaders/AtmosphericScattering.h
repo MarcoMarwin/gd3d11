@@ -94,6 +94,8 @@ cbuffer Atmosphere : register( b1 )
 
 	float4 AC_LightScreenPos;
 	float4 AC_MoonScreenPos;
+	matrix AC_RainViewProjFar;
+	float4 AC_RainFarParams;
 };
 
 // The scale equation calculated by Vernier's Graphical Analysis
@@ -870,44 +872,53 @@ float3 ApplyAtmosphericScatteringSkyInternal(float3 worldPosition, float include
 
 	float3 rayleighColor = AC_getRayleighPhase(fCos2) * c0;
 	float3 fixedSunProfile = AC_getMiePhase(fCos, fCos2, AC_g, AC_g * AC_g) * c1 * 2.0f;
+	float3 sunDirNorm = normalize(AC_LightPos);
+	float clearSky = GetRainSkyVisibility();
 	float cloudBlock = max(saturate(AC_RainFXWeight), GetRainCloudTransitionWeight());
 	float sunSoften = smoothstep(0.22f, 0.78f, cloudBlock);
-	float rainSunOpacity = max(1.0f - smoothstep(0.20f, 0.78f, cloudBlock), saturate(AC_SunVisibility));
+	float horizonDiscFade = smoothstep(-0.045f, 0.01f, sunDirNorm.y);
+	float rainSunOpacity = max(1.0f - smoothstep(0.20f, 0.78f, cloudBlock), saturate(AC_SunVisibility)) * horizonDiscFade;
 	// Compress the HDR Mie center spike only once the cloud deck actually thickens over the sky,
 	// keeping the sun bright while blue sky is visible around it during both cloud onset and retreat.
 	float3 softenedSunProfile = fixedSunProfile / (1.0f + fixedSunProfile * (sunSoften * 2.5f));
+	// Warm the setting solar disc into golden-orange with a deep red-orange rim (Screen 3),
+	// while keeping sunrise softer golden-peach.
+	float eveningSunset = saturate(AC_RainFarParams.y);
+	float lowSunDiscWarmth = smoothstep(-0.06f, 0.01f, sunDirNorm.y) * (1.0f - smoothstep(0.04f, 0.18f, sunDirNorm.y)) * clearSky;
+	softenedSunProfile *= lerp(float3(1.0f, 1.0f, 1.0f), float3(1.0f, 0.36f, 0.06f), lowSunDiscWarmth * lerp(0.45f, 0.94f, eveningSunset));
+	float3 discCompress = lerp(float3(0.02f, 0.20f, 0.55f), float3(0.08f, 0.55f, 1.40f), eveningSunset);
+	softenedSunProfile = softenedSunProfile / (1.0f + softenedSunProfile * discCompress * lowSunDiscWarmth);
 	float3 color = rayleighColor + softenedSunProfile * rainSunOpacity * saturate(effectiveSunProfile);
 
 	// Realistic directional sunrise/sunset sky coloration:
-	// Warm red-orange horizon band transitions through golden amber into deep blue overhead,
+	// Soft golden-peach at sunrise, rich deep red-orange at sunset (Screen 3),
 	// while the opposite sky remains cool twilight blue instead of showing false backscatter red.
-	float3 sunDirNorm = normalize(AC_LightPos);
 	float twilightWindow = smoothstep(-0.14f, 0.01f, sunDirNorm.y) * (1.0f - smoothstep(0.06f, 0.30f, sunDirNorm.y));
 	if (twilightWindow > 0.001f)
 	{
 		float3 skyDir = -vDirection;
 		float sunForward = dot(skyDir, sunDirNorm);
-		float skyHorizMask = 1.0f - smoothstep(-0.02f, 0.42f, max(skyDir.y, 0.0f));
-		float lowBand = 1.0f - smoothstep(0.0f, 0.16f, max(skyDir.y, 0.0f));
-		float sunSide = smoothstep(-0.22f, 0.68f, sunForward);
+		float skyHorizMask = 1.0f - smoothstep(-0.02f, lerp(0.36f, 0.54f, eveningSunset), max(skyDir.y, 0.0f));
+		float lowBand = 1.0f - smoothstep(0.0f, 0.18f, max(skyDir.y, 0.0f));
+		float sunSide = smoothstep(-0.32f, 0.65f, sunForward);
 		float antiSun = smoothstep(0.10f, -0.78f, sunForward);
-		float clearSky = GetRainSkyVisibility();
 
 		// Cool down symmetric red backscatter on the anti-solar side into slate-blue twilight.
 		float skyLuma = dot(color, float3(0.2126f, 0.7152f, 0.0722f));
 		float3 antiSolarCoolTone = float3(skyLuma * 0.56f, skyLuma * 0.78f, max(color.b * 1.15f, skyLuma * 1.28f));
 		color = lerp(color, antiSolarCoolTone, antiSun * twilightWindow * (0.55f + 0.30f * skyHorizMask));
 
-		// Replace pale horizon blue with a rich deep-red -> golden-amber sunset gradient toward the sun.
+		// Replace pale horizon blue with soft peach-gold at sunrise and deep red-orange at sunset.
 		float sunsetCore = smoothstep(0.10f, 0.94f, sunForward);
-		float3 horizonRed = float3(0.42f, 0.10f, 0.02f);
-		float3 midAmber = float3(0.48f, 0.24f, 0.04f);
+		float3 horizonRed = lerp(float3(0.40f, 0.16f, 0.05f), float3(0.44f, 0.055f, 0.008f), eveningSunset);
+		float3 midAmber = lerp(float3(0.42f, 0.26f, 0.10f), float3(0.46f, 0.145f, 0.018f), eveningSunset);
+		float3 coreTint = lerp(float3(0.48f, 0.32f, 0.12f), float3(0.54f, 0.19f, 0.024f), eveningSunset);
 		float3 sunsetBandColor = lerp(midAmber, horizonRed, lowBand);
-		sunsetBandColor = lerp(sunsetBandColor, float3(0.56f, 0.31f, 0.06f), sunsetCore * 0.65f);
+		sunsetBandColor = lerp(sunsetBandColor, coreTint, sunsetCore * 0.65f);
 
-		float horizonReplace = saturate(sunSide * skyHorizMask * twilightWindow * clearSky * 0.72f);
+		float horizonReplace = saturate(sunSide * skyHorizMask * twilightWindow * clearSky * lerp(0.56f, 0.84f, eveningSunset));
 		color = lerp(color, sunsetBandColor, horizonReplace);
-		color += float3(0.28f, 0.14f, 0.03f) * (sunsetCore * skyHorizMask * twilightWindow * clearSky);
+		color += lerp(float3(0.16f, 0.10f, 0.03f), float3(0.32f, 0.085f, 0.010f), eveningSunset) * (sunsetCore * skyHorizMask * twilightWindow * clearSky);
 	}
 
 	return color;

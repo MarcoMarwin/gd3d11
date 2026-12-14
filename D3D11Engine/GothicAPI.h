@@ -1070,10 +1070,7 @@ private:
         bool RightDescending = false;
         bool HasFootSample = false;
         bool WasStrafing = false;
-        bool WasAirborne = false;
         int LastStampedFoot = -1;
-        int LandSettleFrames = 0;
-        float MoveDistanceAccum = 0.0f;
     };
 
     std::vector<FootprintStamp> PendingFootprintStamps;

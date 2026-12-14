@@ -87,5 +87,17 @@ if (center.x >= 0.0f && center.x <= 1.0f && center.y >= 0.0f && center.y <= 1.0f
 
 float sunVisibility = saturate(LensFlareLuma(sunSample / 5.0f) * 3.0f); float3 lensFlare = BuildLensFlare(Input.vTexcoord, center, aspect, sunVisibility);
 
-return float4(color * GR_ColorMod + lensFlare, 1.0f);
+float3 godRayOut = max(color * GR_ColorMod + lensFlare, 0.0f);
+if (max(godRayOut.r, max(godRayOut.g, godRayOut.b)) > 1.0e-4f)
+{
+	float3 ditherNoise = float3(
+		InterleavedGradientNoise(Input.vPosition.xy),
+		InterleavedGradientNoise(Input.vPosition.xy + float2(13.0f, 37.0f)),
+		InterleavedGradientNoise(Input.vPosition.xy + float2(41.0f, 19.0f))
+	) * 2.0f - 1.0f;
+	float3 valueForExponent = max(godRayOut, float3(1.0e-4f, 1.0e-4f, 1.0e-4f));
+	float3 quantum = exp2(floor(log2(valueForExponent)) - float3(6.0f, 6.0f, 5.0f));
+	godRayOut = max(godRayOut + ditherNoise * quantum * 0.5f, 0.0f);
+}
+return float4(godRayOut, 1.0f);
 }

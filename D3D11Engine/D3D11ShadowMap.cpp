@@ -54,6 +54,14 @@ static DirectionalLightState GetDirectionalLightState() {
     state.Direction = sky->GetMainLightDirection();
     state.Visibility = sky->GetMainLightVisibility();
 
+    // Keep grazing sunset CSM shadows and NdotL clean while the solar disc is still on the horizon.
+    if ( !sky->IsMoonLightActive() && state.Visibility > 0.001f && state.Direction.y < 0.045f ) {
+        XMVECTOR dir = XMLoadFloat3( &state.Direction );
+        dir = XMVectorSetY( dir, 0.045f );
+        dir = XMVector3Normalize( dir );
+        XMStoreFloat3( &state.Direction, dir );
+    }
+
     // Preserve the established sun/night base exactly. The moon direction and
     // visibility drive its shadow map, while moon illumination stays additive
     // in the lighting shaders and never replaces general night brightness.
@@ -1607,8 +1615,12 @@ XRESULT D3D11ShadowMap::DrawRainShadowmap() {
     constexpr float activeThreshold = 0.00001f;
     constexpr float updateDistance = 1000.0f;
     constexpr float updateDistanceSq = updateDistance * updateDistance;
+    constexpr float farUpdateDistance = 5000.0f;
+    constexpr float farUpdateDistanceSq = farUpdateDistance * farUpdateDistance;
     static bool hasLastUpdatePosition = false;
     static XMFLOAT3 lastUpdatePosition = {};
+    static bool hasLastFarUpdatePosition = false;
+    static XMFLOAT3 lastFarUpdatePosition = {};
     static zCWorld* lastWorld = nullptr;
     static uint32_t lastWorldLoadSerial = 0;
     const bool rainEnabled = Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveRain();
@@ -1624,8 +1636,12 @@ XRESULT D3D11ShadowMap::DrawRainShadowmap() {
     if ( !rainEnabled || !IsLoadedWorldOutdoor()
         || (rainWeight <= activeThreshold && sceneWetness <= activeThreshold && puddleAccumulation <= activeThreshold && snowAccumulation <= activeThreshold && !Engine::GAPI->HasActiveActorWeather()) ) {
         hasLastUpdatePosition = false;
+        hasLastFarUpdatePosition = false;
         lastWorld = currentWorld;
         lastWorldLoadSerial = currentWorldLoadSerial;
+        if ( GSky* sky = Engine::GAPI->GetSky() ) {
+            sky->GetAtmosphereCB().AC_RainFarParams.x = 0.0f;
+        }
         return XR_SUCCESS;
     }
     const XMFLOAT3 currentPosition = Engine::GAPI->GetCameraPosition();
@@ -1633,18 +1649,41 @@ XRESULT D3D11ShadowMap::DrawRainShadowmap() {
         XMLoadFloat3( &currentPosition ),
         XMLoadFloat3( &lastUpdatePosition ));
     const float movementDistanceSq = XMVectorGetX( XMVector3LengthSq( movement ));
-    const bool updateRequired = !hasLastUpdatePosition
-        || currentWorld != lastWorld
-        || currentWorldLoadSerial != lastWorldLoadSerial
-        || movementDistanceSq >= updateDistanceSq;
+    const bool worldChanged = (currentWorld != lastWorld) || (currentWorldLoadSerial != lastWorldLoadSerial);
+    const bool updateRequired = !hasLastUpdatePosition || worldChanged || movementDistanceSq >= updateDistanceSq;
+    const XMVECTOR farMovement = XMVectorSubtract(
+        XMLoadFloat3( &currentPosition ),
+        XMLoadFloat3( &lastFarUpdatePosition ));
+    const float farMovementDistanceSq = XMVectorGetX( XMVector3LengthSq( farMovement ));
+    const bool farUpdateRequired = !hasLastFarUpdatePosition || worldChanged || farMovementDistanceSq >= farUpdateDistanceSq;
     if ( updateRequired ) {
         auto _ = graphicsEngine->RecordGraphicsEvent( GE_NAME( "DrawRainShadowmap" ) );
         ZoneScopedN( "DrawRainShadowmap" );
         graphicsEngine->Effects->DrawRainShadowmap();
         lastUpdatePosition = currentPosition;
         hasLastUpdatePosition = true;
+    }
+    if ( farUpdateRequired ) {
+        auto _ = graphicsEngine->RecordGraphicsEvent( GE_NAME( "DrawRainShadowmapFar" ) );
+        ZoneScopedN( "DrawRainShadowmapFar" );
+        graphicsEngine->Effects->DrawRainShadowmapFar();
+        lastFarUpdatePosition = currentPosition;
+        hasLastFarUpdatePosition = true;
+    }
+    if ( updateRequired || farUpdateRequired ) {
         lastWorld = currentWorld;
         lastWorldLoadSerial = currentWorldLoadSerial;
+    }
+    if ( GSky* sky = Engine::GAPI->GetSky() ) {
+        const bool farValid = graphicsEngine->Effects->GetRainShadowmapFar() != nullptr && hasLastFarUpdatePosition;
+        if ( farValid ) {
+            const auto& farCam = graphicsEngine->Effects->GetRainShadowmapFarCameraRepl();
+            XMStoreFloat4x4( &sky->GetAtmosphereCB().AC_RainViewProjFar,
+                XMLoadFloat4x4( &farCam.ProjectionReplacement ) * XMLoadFloat4x4( &farCam.ViewReplacement ) );
+            sky->GetAtmosphereCB().AC_RainFarParams.x = 1.0f;
+        } else {
+            sky->GetAtmosphereCB().AC_RainFarParams.x = 0.0f;
+        }
     }
     graphicsEngine->Effects->UpdateActorRainExposure( graphicsEngine );
     return XR_SUCCESS;
@@ -2164,6 +2203,9 @@ XRESULT D3D11ShadowMap::DrawWorldLights()
     ID3D11ShaderResourceView* waterSurfaceSRV = (shoreField && shoreField->GetSurfaceHeightTexture())
         ? shoreField->GetSurfaceHeightTexture()->GetShaderResourceView().Get() : nullptr;
     m_context->PSSetShaderResources( 19, 1, &waterSurfaceSRV );
+    ID3D11ShaderResourceView* rainShadowFarSRV = graphicsEngine->Effects->GetRainShadowmapFar()
+        ? graphicsEngine->Effects->GetRainShadowmapFar()->GetShaderResView().Get() : nullptr;
+    m_context->PSSetShaderResources( 22, 1, &rainShadowFarSRV );
 
     // CSM: Nur 1x rendern!
     graphicsEngine->GetPfxRenderer()->DrawFullScreenQuad();
@@ -2173,6 +2215,8 @@ XRESULT D3D11ShadowMap::DrawWorldLights()
     m_context->PSSetShaderResources( 3, std::size( nullSrv ), nullSrv );
     ID3D11ShaderResourceView* nullPostSRVs[2] = { nullptr, nullptr };
     m_context->PSSetShaderResources( 18, 2, nullPostSRVs );
+    ID3D11ShaderResourceView* nullFarRainSRV = nullptr;
+    m_context->PSSetShaderResources( 22, 1, &nullFarRainSRV );
 
     return XR_SUCCESS;
 }

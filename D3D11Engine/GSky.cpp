@@ -456,7 +456,7 @@ XRESULT GSky::RenderSky() {
         return value * value * (3.0f - 2.0f * value);
     };
 
-    float sunTimeFade = smoothFade( LightDir.y / 0.12f );
+    float sunTimeFade = smoothFade( (LightDir.y + 0.035f) / 0.155f );
     float moonTimeFade = smoothFade( MoonDir.y / 0.12f );
     if ( masterTime >= 0.0f ) {
         constexpr float dawnMoonFadeStart = 4.25f; // 04:15
@@ -495,12 +495,18 @@ XRESULT GSky::RenderSky() {
     const float rainLightFade = 1.0f - std::max(
         std::clamp( atmosphericRainWeight * 2.0f, 0.0f, 1.0f ),
         cloudLightFade );
-    // Ensure sun visibility is strictly modulated by physical sun elevation
-    // so it smoothly touches zero right at the horizon without any abrupt cutoff.
-    sunTimeFade *= smoothFade( LightDir.y / 0.08f );
+    // Keep sun visibility alive while the solar disc is still visible on the horizon
+    // and smoothly touch zero as the full disc sinks below it.
+    sunTimeFade *= smoothFade( (LightDir.y + 0.035f) / 0.115f );
 
     AtmosphereCB.AC_SunVisibility = sunTimeFade * rainLightFade;
     AtmosphereCB.AC_MoonVisibility = moonTimeFade * rainLightFade;
+    float eveningSunsetWeight = 1.0f;
+    if ( masterTime >= 0.0f ) {
+        const float gameHour = fmodf( masterTime * 24.0f + 12.0f, 24.0f );
+        eveningSunsetWeight = smoothFade( (gameHour - 11.0f) / 2.0f );
+    }
+    AtmosphereCB.AC_RainFarParams.y = eveningSunsetWeight;
 
     const float celestialDistance = std::max( 10000.0f, Engine::GAPI->GetFarPlane() );
     XMFLOAT4X4 celestialProjection = Engine::GAPI->GetProjectionMatrix();

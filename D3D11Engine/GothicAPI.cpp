@@ -8713,8 +8713,6 @@ void GothicAPI::UpdateFootprints() {
         if ( !state.Initialized ) {
             state.Position = position;
             state.StepAccumulated = 0.0f;
-            state.MoveDistanceAccum = 0.0f;
-            state.LandSettleFrames = 0;
             state.Initialized = true;
             return;
         }
@@ -8726,8 +8724,8 @@ void GothicAPI::UpdateFootprints() {
 
         // Ignore teleports/world wraps so they do not smear footprints across the map.
         if ( moveDistance > 300.0f || moveDistance < 0.05f ) {
-            if ( moveDistance < 0.05f && (state.WasMoving || state.WasAirborne) && state.PrintsEnabled ) {
-                const bool stampBoth = state.WasStrafing || state.WasAirborne || (state.LastStampedFoot < 0);
+            if ( moveDistance < 0.05f && state.WasMoving && state.PrintsEnabled ) {
+                const bool stampBoth = state.WasStrafing || (state.LastStampedFoot < 0);
                 const size_t neededStamps = stampBoth ? 2 : 1;
                 if ( zCPolygon* stopPoly = npc->GetGroundPoly() ) {
                     zCMaterial* stopMat = stopPoly->GetMaterial();
@@ -8786,10 +8784,8 @@ void GothicAPI::UpdateFootprints() {
                     }
                 }
             }
-            if ( moveDistance > 300.0f || state.WasMoving || state.WasAirborne ) {
+            if ( moveDistance > 300.0f || state.WasMoving ) {
                 state.StepAccumulated = 0.0f;
-            state.MoveDistanceAccum = 0.0f;
-            state.LandSettleFrames = 0;
                 state.NextRightFoot = false;
                 state.HasPrevDir = false;
                 state.WasMoving = false;
@@ -8800,7 +8796,6 @@ void GothicAPI::UpdateFootprints() {
                 state.RightDescending = false;
                 state.HasFootSample = false;
                 state.WasStrafing = false;
-                state.WasAirborne = false;
                 state.LastStampedFoot = -1;
             }
             return;
@@ -8813,29 +8808,7 @@ void GothicAPI::UpdateFootprints() {
         const bool walkingOnFoot = (bodyState == 0)
             || (bodyState >= NPC_BODY_WALK && bodyState <= NPC_BODY_SPRINT);
         if ( !walkingOnFoot ) {
-            zCPolygon* gp = npc->GetGroundPoly();
-            zCMaterial* gm = gp ? gp->GetMaterial() : nullptr;
-            if ( gp && (!gm || gm->GetMatGroup() != zMAT_GROUP_WATER) && moveDistance > 2.5f ) {
-                const zTPlane& gpPlane = gp->GetPolyPlane();
-                float gpY = position.y - 82.0f;
-                if ( std::abs( gpPlane.Normal.y ) > 0.30f ) {
-                    const float py = (gpPlane.Distance - gpPlane.Normal.x * position.x - gpPlane.Normal.z * position.z) / gpPlane.Normal.y;
-                    if ( std::isfinite( py ) && std::abs( py - position.y ) < 320.0f ) {
-                        gpY = py;
-                    }
-                }
-#if !defined(BUILD_SPACER)
-                const float abY = npc->GetBBox().Min.y;
-#else
-                const float abY = position.y + npc->GetBBoxLocal().Min.y;
-#endif
-                if ( std::isfinite( abY ) && (abY - gpY) > 22.0f ) {
-                    state.WasAirborne = true;
-                }
-            }
             state.StepAccumulated = 0.0f;
-            state.MoveDistanceAccum = 0.0f;
-            state.LandSettleFrames = 0;
             state.NextRightFoot = false;
             state.HasPrevDir = false;
             state.WasMoving = false;
@@ -8909,10 +8882,7 @@ void GothicAPI::UpdateFootprints() {
         if ( actorBox.Max.y > actorBox.Min.y && std::isfinite( actorBottomY )
             && (actorBottomY - centerGroundY) > 34.0f ) {
             // Suppress prints while airborne (flying, hovering, jumping, falling), even for unknown mod flyers.
-            state.WasAirborne = true;
             state.StepAccumulated = 0.0f;
-            state.MoveDistanceAccum = 0.0f;
-            state.LandSettleFrames = 0;
             state.NextRightFoot = false;
             state.HasPrevDir = false;
             state.WasMoving = false;
@@ -9052,41 +9022,11 @@ void GothicAPI::UpdateFootprints() {
                         const float leftRelY = leftPos.y - leftGroundY;
                         const float rightRelY = rightPos.y - rightGroundY;
 
-                        if ( state.WasAirborne ) {
-                            ++state.LandSettleFrames;
-                            if ( moveDistance < 5.0f || state.LandSettleFrames >= 3 ) {
-                                state.WasAirborne = false;
-                                state.LandSettleFrames = 0;
-                                const float landHeading = std::atan2( faceX, faceZ );
-                                auto emitLandBone = [&]( const XMFLOAT3& bp, float gy, bool isRight ) {
-                                    if ( PendingFootprintStamps.size() >= MaxStampsPerFrame ) {
-                                        return;
-                                    }
-                                    FootprintStamp st;
-                                    st.Position = XMFLOAT3( bp.x, gy, bp.z );
-                                    st.HeadingRadians = landHeading;
-                                    st.Scale = stampScale;
-                                    st.Strength = stampStrength;
-                                    st.IsRightFoot = isRight ? 1.0f : 0.0f;
-                                    st.SurfaceY = gy;
-                                    st.ProfileType = state.ProfileType;
-                                    PendingFootprintStamps.push_back( st );
-                                };
-                                emitLandBone( leftPos, leftGroundY, false );
-                                emitLandBone( rightPos, rightGroundY, true );
-                            }
-                            state.PrevLeftRelY = leftRelY;
-                            state.PrevRightRelY = rightRelY;
-                            state.HasFootSample = true;
-                            return;
-                        }
-
                         if ( !state.HasFootSample ) {
                             state.PrevLeftRelY = leftRelY;
                             state.PrevRightRelY = rightRelY;
                             state.HasFootSample = true;
                         } else {
-                            state.MoveDistanceAccum += moveDistance;
                             if ( leftRelY < state.PrevLeftRelY - 0.15f ) {
                                 state.LeftDescending = true;
                             }
@@ -9094,23 +9034,20 @@ void GothicAPI::UpdateFootprints() {
                                 state.RightDescending = true;
                             }
 
-                            // Require at least 14 cm of travel before mid-walk bone stamps so tiny Shift+Forward taps only stamp on stop.
-                            if ( state.MoveDistanceAccum >= 14.0f ) {
-                                // Stamp at actual ground touchdown (local minimum after downward swing), not mid-air.
-                                if ( state.LeftDescending && leftRelY >= state.PrevLeftRelY - 0.05f && leftRelY < rightRelY - 0.5f ) {
-                                    if ( !state.LeftFootPlanted ) {
-                                        emitFootStamp( leftPos.x, leftGroundY, leftPos.z, false );
-                                        state.LeftFootPlanted = true;
-                                    }
-                                    state.LeftDescending = false;
+                            // Stamp at actual ground touchdown (local minimum after downward swing), not mid-air.
+                            if ( state.LeftDescending && leftRelY >= state.PrevLeftRelY - 0.05f && leftRelY < rightRelY - 0.5f ) {
+                                if ( !state.LeftFootPlanted ) {
+                                    emitFootStamp( leftPos.x, leftGroundY, leftPos.z, false );
+                                    state.LeftFootPlanted = true;
                                 }
-                                if ( state.RightDescending && rightRelY >= state.PrevRightRelY - 0.05f && rightRelY < leftRelY - 0.5f ) {
-                                    if ( !state.RightFootPlanted ) {
-                                        emitFootStamp( rightPos.x, rightGroundY, rightPos.z, true );
-                                        state.RightFootPlanted = true;
-                                    }
-                                    state.RightDescending = false;
+                                state.LeftDescending = false;
+                            }
+                            if ( state.RightDescending && rightRelY >= state.PrevRightRelY - 0.05f && rightRelY < leftRelY - 0.5f ) {
+                                if ( !state.RightFootPlanted ) {
+                                    emitFootStamp( rightPos.x, rightGroundY, rightPos.z, true );
+                                    state.RightFootPlanted = true;
                                 }
+                                state.RightDescending = false;
                             }
 
                             if ( leftRelY > rightRelY + 1.5f ) {
@@ -9132,29 +9069,6 @@ void GothicAPI::UpdateFootprints() {
                         return;
                     }
                 }
-            }
-        }
-
-        if ( state.WasAirborne ) {
-            state.WasAirborne = false;
-            const float landHeading = std::atan2( faceX, faceZ );
-            for ( int footIdx = 0; footIdx < 2; ++footIdx ) {
-                if ( PendingFootprintStamps.size() >= MaxStampsPerFrame ) {
-                    break;
-                }
-                const float sgn = (footIdx == 0) ? -1.0f : 1.0f;
-                const float fx = position.x + faceZ * (sgn * state.LateralSpread);
-                const float fz = position.z - faceX * (sgn * state.LateralSpread);
-                const float fy = computePlaneY( fx, fz, centerGroundY );
-                FootprintStamp st;
-                st.Position = XMFLOAT3( fx, fy, fz );
-                st.HeadingRadians = landHeading;
-                st.Scale = stampScale;
-                st.Strength = stampStrength;
-                st.IsRightFoot = (footIdx == 1) ? 1.0f : 0.0f;
-                st.SurfaceY = fy;
-                st.ProfileType = state.ProfileType;
-                PendingFootprintStamps.push_back( st );
             }
         }
 

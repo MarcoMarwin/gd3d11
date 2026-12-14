@@ -339,6 +339,9 @@ void D3D11ForwardPlusRenderer::AddGeometryPasses(
             ID3D11ShaderResourceView* waterSurfaceSRV = (shoreField && shoreField->GetSurfaceHeightTexture())
                 ? shoreField->GetSurfaceHeightTexture()->GetShaderResourceView().Get() : nullptr;
             context->PSSetShaderResources( 19, 1, &waterSurfaceSRV );
+            ID3D11ShaderResourceView* rainShadowFarSRV = (engine.Effects && engine.Effects->GetRainShadowmapFar())
+                ? engine.Effects->GetRainShadowmapFar()->GetShaderResView().Get() : nullptr;
+            context->PSSetShaderResources( 22, 1, &rainShadowFarSRV );
 
             // Draw all world geometry with Forward+ shaders
             Engine::GAPI->DrawWorldMeshNaive();
@@ -355,6 +358,7 @@ void D3D11ForwardPlusRenderer::AddGeometryPasses(
             context->PSSetShaderResources( 18, 2, s_nullSRVs );
             context->PSSetShaderResources( 20, 1, s_nullSRVs );
             context->PSSetShaderResources( 21, 1, s_nullSRVs );
+            context->PSSetShaderResources( 22, 1, s_nullSRVs );
 
             // Restore default depth comparison
             depthState.SetDefault();

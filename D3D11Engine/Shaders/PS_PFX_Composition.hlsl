@@ -305,6 +305,23 @@ float rainVeil = max(rainFogOpacity, effectiveRainVeilBase) * activeWeatherFog;
             float sunCone = smoothstep( 0.15f, 0.85f, dot( rayWS, sunDir ) );
             godrays *= prepassSkyMask * lerp( 0.16f, 0.36f, sunCone );
         }
+        godrays = max( godrays, 0.0f );
+        if ( AC_AtmosphereDitherEnabled > 0.5f && max( godrays.r, max( godrays.g, godrays.b ) ) > 1.0e-4f )
+        {
+            float3 ditherMagic = float3( 0.06711056f, 0.00583715f, 52.9829189f );
+            float2 p0 = Input.vPosition.xy;
+            float2 p1 = p0 + float2( 13.0f, 37.0f );
+            float2 p2 = p0 + float2( 41.0f, 19.0f );
+            float3 ditherNoise = float3(
+                frac( ditherMagic.z * frac( dot( p0, ditherMagic.xy ) ) ),
+                frac( ditherMagic.z * frac( dot( p1, ditherMagic.xy ) ) ),
+                frac( ditherMagic.z * frac( dot( p2, ditherMagic.xy ) ) )
+            ) * 2.0f - 1.0f;
+            float3 valueForExponent = max( godrays, float3( 1.0e-4f, 1.0e-4f, 1.0e-4f ) );
+            float3 godrayQuantum = exp2( floor( log2( valueForExponent ) ) - float3( 6.0f, 6.0f, 5.0f ) );
+            float3 blendQuantum = max( godrayQuantum * 0.5f, min( godrays * 0.35f, float3( 0.0039f, 0.0039f, 0.0078f ) ) );
+            godrays = max( godrays + ditherNoise * blendQuantum, 0.0f );
+        }
         color.rgb += godrays;
         float godrayLuma = dot(max(godrays, 0.0f), float3(0.2126f, 0.7152f, 0.0722f));
         // Keep godray reactive-mask influence subtle so FSR3 keeps temporally anti-aliasing alpha foliage edges in front of light shafts.

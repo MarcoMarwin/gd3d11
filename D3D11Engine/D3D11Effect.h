@@ -21,6 +21,7 @@ public:
 
     /** Renders the rain-shadowmap */
     XRESULT DrawRainShadowmap();
+    XRESULT DrawRainShadowmapFar();
 
     /** Async GPU RainShadowmap exposure query for NPCs & monsters (2-frame staging ring, zero GPU stall) */
     void UpdateActorRainExposure( D3D11GraphicsEngineBase* engine );
@@ -28,9 +29,11 @@ public:
 
     /** Returns the current rain-shadowmap camera replacement */
     CameraReplacement& GetRainShadowmapCameraRepl() { return RainShadowmapCameraRepl; }
+    CameraReplacement& GetRainShadowmapFarCameraRepl() { return RainShadowmapFarCameraRepl; }
 
     /** Returns the rain shadowmap */
     RenderToDepthStencilBuffer* GetRainShadowmap() { return RainShadowmap.get(); }
+    RenderToDepthStencilBuffer* GetRainShadowmapFar() { return RainShadowmapFar.get(); }
 protected:
 
     /** Fills vectors of random raindrop data, split into mutable and immutable parts */
@@ -51,7 +54,9 @@ protected:
     Microsoft::WRL::ComPtr<ID3D11Texture2D> SnowTextureArray;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> SnowTextureArraySRV;
     std::unique_ptr<RenderToDepthStencilBuffer> RainShadowmap;
+    std::unique_ptr<RenderToDepthStencilBuffer> RainShadowmapFar;
     CameraReplacement RainShadowmapCameraRepl;
+    CameraReplacement RainShadowmapFarCameraRepl;
 
     Microsoft::WRL::ComPtr<ID3D11SamplerState> m_RainDropShadowSamplerState;
     Microsoft::WRL::ComPtr<ID3D11SamplerState> m_RainSurfaceDepthSamplerState;

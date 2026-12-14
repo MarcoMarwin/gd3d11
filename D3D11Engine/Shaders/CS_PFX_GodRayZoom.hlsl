@@ -159,6 +159,11 @@ Texture2D TX_VolumetricDepth : register( t2 );
 Texture2D TX_FullDepth : register( t3 );
 SamplerState SS_CombineClamp : register( s0 );
 RWTexture2D<float4> OutputTexture : register( u0 );
+float CombineIGN( float2 uv )
+{
+    float3 magic = float3( 0.06711056f, 0.00583715f, 52.9829189f );
+    return frac( magic.z * frac( dot( uv, magic.xy ) ) );
+}
 [numthreads(8, 8, 1)]
 void CSCombine( uint3 DTid : SV_DispatchThreadID )
 {
@@ -262,9 +267,19 @@ void CSCombine( uint3 DTid : SV_DispatchThreadID )
     float skyEdgeSoftMask = (fullSky > 0.5f)
         ? lerp( 0.62f, 1.0f, crossSkyAvg )
         : (crossSkyAvg * 0.42f);
-    OutputTexture[DTid.xy] = float4(
-        volumetric * volumetricContributionStrength + radialContribution * skyEdgeSoftMask * 0.54f,
-        1.0f );
+    float3 godRayOut = max( volumetric * volumetricContributionStrength + radialContribution * skyEdgeSoftMask * 0.54f, 0.0f );
+    if ( max( godRayOut.r, max( godRayOut.g, godRayOut.b ) ) > 1.0e-4f )
+    {
+        float3 ditherNoise = float3(
+            CombineIGN( float2( DTid.xy ) ),
+            CombineIGN( float2( DTid.xy ) + float2( 13.0f, 37.0f ) ),
+            CombineIGN( float2( DTid.xy ) + float2( 41.0f, 19.0f ) )
+        ) * 2.0f - 1.0f;
+        float3 valueForExponent = max( godRayOut, float3( 1.0e-4f, 1.0e-4f, 1.0e-4f ) );
+        float3 quantum = exp2( floor( log2( valueForExponent ) ) - float3( 6.0f, 6.0f, 5.0f ) );
+        godRayOut = max( godRayOut + ditherNoise * quantum * 0.5f, 0.0f );
+    }
+    OutputTexture[DTid.xy] = float4( godRayOut, 1.0f );
 }
 #elif VOLUMETRIC_GODRAYS
 #include "DepthReconstruction.h"
@@ -479,6 +494,18 @@ void CSMain( uint3 DTid : SV_DispatchThreadID )
         illumDecay *= GR_Decay;
     }
     color /= NUM_SAMPLES;
-    OutputTexture[DTid.xy] = float4( color * GR_ColorMod, 1.0f );
+    float3 godRayOut = max( color * GR_ColorMod, 0.0f );
+    if ( max( godRayOut.r, max( godRayOut.g, godRayOut.b ) ) > 1.0e-4f )
+    {
+        float3 ditherNoise = float3(
+            InterleavedGradientNoise( float2( DTid.xy ) ),
+            InterleavedGradientNoise( float2( DTid.xy ) + float2( 13.0f, 37.0f ) ),
+            InterleavedGradientNoise( float2( DTid.xy ) + float2( 41.0f, 19.0f ) )
+        ) * 2.0f - 1.0f;
+        float3 valueForExponent = max( godRayOut, float3( 1.0e-4f, 1.0e-4f, 1.0e-4f ) );
+        float3 quantum = exp2( floor( log2( valueForExponent ) ) - float3( 6.0f, 6.0f, 5.0f ) );
+        godRayOut = max( godRayOut + ditherNoise * quantum * 0.5f, 0.0f );
+    }
+    OutputTexture[DTid.xy] = float4( godRayOut, 1.0f );
 }
 #endif

@@ -9936,9 +9936,10 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
         Engine::GAPI->GetRendererState().RasterizerState.CullMode =
         GothicRasterizerStateInfo::CM_CULL_NONE;
 
-    // Disable depth clipping for orthographic CSM cascades so upstream casters behind the near plane
-    // depth-clamp ("pancake") onto z = 0 instead of getting hardware-clipped out of Cascade 0/1.
-    Engine::GAPI->GetRendererState().RasterizerState.DepthClipEnable = (params.CascadeIndex < 0);
+    const bool isRainShadowPass = (params.Target != nullptr && params.CascadeIndex == -1);
+    // Disable depth clipping for orthographic CSM cascades and the orthographic RainShadowmap
+    // so tall cliffs/roofs behind the near plane depth-clamp ("pancake") onto z = 0 instead of popping out.
+    Engine::GAPI->GetRendererState().RasterizerState.DepthClipEnable = (params.CascadeIndex < 0 && !isRainShadowPass);
     Engine::GAPI->GetRendererState().RasterizerState.SetDirty();
 
     Engine::GAPI->GetRendererState().DepthState.SetDefault();
@@ -9963,7 +9964,6 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
     auto defaultPS = ActivePS;
 
     // Set constant buffer
-    const bool isRainShadowPass = (params.Target != nullptr && params.CascadeIndex == -1);
     const float prevShadowAlphaRef = Engine::GAPI->GetRendererState().GraphicsState.FF_AlphaRef;
     if ( !isRainShadowPass ) {
         Engine::GAPI->GetRendererState().GraphicsState.FF_AlphaRef = 170.0f / 255.0f; // zRnd_D3D uses 0xb0 = 170 as default alpha ref
@@ -10069,8 +10069,11 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
             ctx.stage = RenderStage::STAGE_DRAW_WORLD;
             ctx.frustum = *currentFrustum;
             const auto& rs = Engine::GAPI->GetRendererState().RendererSettings;
-            ctx.drawDistances.OutdoorVobs = rs.OutdoorVobDrawRadius;
-            ctx.drawDistances.OutdoorVobsSmall = rs.OutdoorSmallVobDrawRadius;
+            const bool isFarRainShadowPass = isRainShadowPass && Effects && (params.Target == Effects->GetRainShadowmapFar());
+            ctx.drawDistances.OutdoorVobs = isFarRainShadowPass
+                ? (std::max)( rs.OutdoorVobDrawRadius, 26000.0f )
+                : (isRainShadowPass ? (std::max)( rs.OutdoorVobDrawRadius, 9000.0f ) : rs.OutdoorVobDrawRadius);
+            ctx.drawDistances.OutdoorVobsSmall = isRainShadowPass ? (std::max)( rs.OutdoorSmallVobDrawRadius, 9000.0f ) : rs.OutdoorSmallVobDrawRadius;
             ctx.drawDistances.IndoorVobs = rs.IndoorVobDrawRadius;
             ctx.drawDistances.VisualFX = rs.GetEffectiveVisualFXDrawRadius();
             ctx.drawDistancesSq.OutdoorVobs = ctx.drawDistances.OutdoorVobs * ctx.drawDistances.OutdoorVobs;
@@ -10078,14 +10081,14 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
             ctx.drawDistancesSq.IndoorVobs = ctx.drawDistances.IndoorVobs * ctx.drawDistances.IndoorVobs;
             ctx.drawDistancesSq.VisualFX = ctx.drawDistances.VisualFX * ctx.drawDistances.VisualFX;
             ctx.drawFlags.DrawVOBs = rs.DrawVOBs;
-            ctx.drawFlags.DrawMobs = rs.DrawMobs;
+            ctx.drawFlags.DrawMobs = !isFarRainShadowPass && rs.DrawMobs;
             ctx.drawFlags.EnableDynamicLighting = rs.EnableDynamicLighting;
             ctx.drawFlags.CullVobs = rs.DebugSettings.Culling.CullVobs;
             ctx.drawFlags.CollectIndoorVobs = true;
             ctx.drawFlags.CollectLargeVobs = true;
-            ctx.drawFlags.CollectSmallVobs = true;
-            ctx.drawFlags.CollectMobs = true;
-            ctx.drawFlags.CollectLights = true;
+            ctx.drawFlags.CollectSmallVobs = !isFarRainShadowPass;
+            ctx.drawFlags.CollectMobs = !isFarRainShadowPass;
+            ctx.drawFlags.CollectLights = !isFarRainShadowPass;
             Engine::GAPI->CollectVisibleVobs( ctx );
         }
 

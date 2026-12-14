@@ -102,6 +102,9 @@ XRESULT D3D11LegacyDeferredShading::DrawPointlightLights(
     ID3D11ShaderResourceView* waterSurfaceSRV = (shoreField && shoreField->GetSurfaceHeightTexture())
         ? shoreField->GetSurfaceHeightTexture()->GetShaderResourceView().Get() : nullptr;
     context->PSSetShaderResources( 19, 1, &waterSurfaceSRV );
+    ID3D11ShaderResourceView* rainShadowFarSRV = (graphicsEngine->Effects && graphicsEngine->Effects->GetRainShadowmapFar())
+        ? graphicsEngine->Effects->GetRainShadowmapFar()->GetShaderResView().Get() : nullptr;
+    context->PSSetShaderResources( 22, 1, &rainShadowFarSRV );
 
     ID3D11SamplerState* linearSampler = graphicsEngine->GetDefaultSamplerState();
     context->PSSetSamplers( 0, 1, &linearSampler );
@@ -242,6 +245,7 @@ XRESULT D3D11LegacyDeferredShading::DrawPointlightLights(
     context->PSSetShaderResources( 4, 1, &nullSRV );
     context->PSSetShaderResources( 18, 1, &nullSRV );
     context->PSSetShaderResources( 19, 1, &nullSRV );
+    context->PSSetShaderResources( 22, 1, &nullSRV );
 
     return XR_SUCCESS;
 }

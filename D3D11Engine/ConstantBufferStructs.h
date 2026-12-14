@@ -593,6 +593,8 @@ struct AtmosphereConstantBuffer {
 
     float4 AC_LightScreenPos;
     float4 AC_MoonScreenPos;
+    XMFLOAT4X4 AC_RainViewProjFar;
+    float4 AC_RainFarParams;
 };
 
 struct CASConstantBuffer {

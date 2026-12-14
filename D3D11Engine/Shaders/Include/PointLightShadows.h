@@ -212,6 +212,37 @@ static const float2 PLS_RAIN_OUTER_4[4] = {
     float2( -0.91588581f,  0.45771432f ), float2(  0.97484398f,  0.75648379f )
 };
 
+Texture2D TX_RainShadowmapFar : register( t22 );
+
+float PLS_SampleRainSkyExposureFar(
+    SamplerComparisonState compSampler,
+    float3 wsPosition )
+{
+    if ( AC_RainFarParams.x <= 0.5f )
+        return 1.0f;
+
+    float4 farClip = mul( float4( wsPosition, 1.0f ), AC_RainViewProjFar );
+    farClip.xyz /= farClip.www;
+    float2 farUV = farClip.xy * float2( 0.5f, -0.5f ) + float2( 0.5f, 0.5f );
+    float farEdgeDist = min( min( farUV.x, 1.0f - farUV.x ), min( farUV.y, 1.0f - farUV.y ) );
+    float inFarMap = smoothstep( 0.015f, 0.085f, farEdgeDist ) * step( 0.0f, farClip.z ) * step( farClip.z, 1.0f );
+    if ( inFarMap <= 0.001f )
+        return 1.0f;
+
+    float farSx = length( float3( AC_RainViewProjFar._11, AC_RainViewProjFar._21, AC_RainViewProjFar._31 ) );
+    float farSy = length( float3( AC_RainViewProjFar._12, AC_RainViewProjFar._22, AC_RainViewProjFar._32 ) );
+    float farSz = length( float3( AC_RainViewProjFar._13, AC_RainViewProjFar._23, AC_RainViewProjFar._33 ) );
+    float farZRef = farClip.z - (0.00025f + 160.0f * farSz);
+    float2 farOffset = float2( farSx, farSy ) * 64.0f;
+
+    float farSum = TX_RainShadowmapFar.SampleCmpLevelZero( compSampler, saturate( farUV ), farZRef );
+    farSum += TX_RainShadowmapFar.SampleCmpLevelZero( compSampler, saturate( farUV + float2(  farOffset.x,  farOffset.y ) ), farZRef );
+    farSum += TX_RainShadowmapFar.SampleCmpLevelZero( compSampler, saturate( farUV + float2( -farOffset.x,  farOffset.y ) ), farZRef );
+    farSum += TX_RainShadowmapFar.SampleCmpLevelZero( compSampler, saturate( farUV + float2(  farOffset.x, -farOffset.y ) ), farZRef );
+    farSum += TX_RainShadowmapFar.SampleCmpLevelZero( compSampler, saturate( farUV + float2( -farOffset.x, -farOffset.y ) ), farZRef );
+    return lerp( 1.0f, saturate( farSum * 0.20f ), inFarMap );
+}
+
 float PLS_SampleRainSkyExposureCore(
     Texture2D rainShadowmap,
     SamplerComparisonState compSampler,
@@ -225,8 +256,9 @@ float PLS_SampleRainSkyExposureCore(
     float2 rainUV = rainClip.xy * float2( 0.5f, -0.5f ) + float2( 0.5f, 0.5f );
     float rainEdgeDist = min( min( rainUV.x, 1.0f - rainUV.x ), min( rainUV.y, 1.0f - rainUV.y ) );
     float inRainMap = smoothstep( 0.015f, 0.085f, rainEdgeDist ) * step( 0.0f, rainClip.z ) * step( rainClip.z, 1.0f );
+    float farExposure = (inRainMap < 0.999f) ? PLS_SampleRainSkyExposureFar( compSampler, wsPosition ) : 1.0f;
     if ( inRainMap <= 0.001f )
-        return ambientSkyGate;
+        return farExposure * ambientSkyGate;
 
     float sx = length( float3( rainViewProj._11, rainViewProj._21, rainViewProj._31 ) );
     float sy = length( float3( rainViewProj._12, rainViewProj._22, rainViewProj._32 ) );
@@ -269,7 +301,7 @@ float PLS_SampleRainSkyExposureCore(
     }
 
     float shadowExposure = saturate( sum / weight );
-    return lerp( 1.0f, shadowExposure, inRainMap ) * ambientSkyGate;
+    return lerp( farExposure, shadowExposure, inRainMap ) * ambientSkyGate;
 }
 
 float PLS_SampleRainSkyExposure(

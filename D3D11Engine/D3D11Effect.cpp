@@ -617,8 +617,8 @@ XRESULT D3D11Effect::DrawRainShadowmap() {
     }
     XMVECTOR dir = XMVector3Normalize( rainVelocity * -1.0f );
 
-    // Set the camera height to the highest point in this section
-    p += dir * 6000.0f;
+    // Set the camera height well above high cliffs and rooftops in this section
+    p += dir * 10000.0f;
 
     XMVECTOR lookAt = p - dir;
 
@@ -638,7 +638,7 @@ XRESULT D3D11Effect::DrawRainShadowmap() {
         size * legacySingleShadowMapScaleFactor,
         size * legacySingleShadowMapScaleFactor,
         1,
-        20000.0f
+        25000.0f
     );
 
     XMStoreFloat4x4( &cr.ViewReplacement, XMMatrixTranspose( crViewReplacement ) );
@@ -650,7 +650,7 @@ XRESULT D3D11Effect::DrawRainShadowmap() {
         size * legacySingleShadowMapScaleFactor,
         size * legacySingleShadowMapScaleFactor,
         1.0f,
-        20000.f );
+        25000.f );
 
     if ( !cr.frustum.IsValid() ) {
         // Keep rain occlusion alive even if a custom rain direction produced a degenerate camera basis.
@@ -661,7 +661,7 @@ XRESULT D3D11Effect::DrawRainShadowmap() {
             size * legacySingleShadowMapScaleFactor,
             size * legacySingleShadowMapScaleFactor,
             1.0f,
-            20000.f );
+            25000.f );
     }
 
     if ( !cr.frustum.IsValid() ) {
@@ -709,6 +709,99 @@ XRESULT D3D11Effect::DrawRainShadowmap() {
     e->SetDefaultStates();
 
     // Restore gothics camera
+    Engine::GAPI->SetCameraReplacementPtr( nullptr );
+
+    return XR_SUCCESS;
+}
+
+XRESULT D3D11Effect::DrawRainShadowmapFar() {
+    D3D11GraphicsEngine* e = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
+    if ( !RainShadowmapFar ) {
+        const int s = 1024;
+        RainShadowmapFar = std::make_unique<RenderToDepthStencilBuffer>( e->GetDevice().Get(), s, s,
+            DXGI_FORMAT_R16_TYPELESS, nullptr, DXGI_FORMAT_D16_UNORM, DXGI_FORMAT_R16_UNORM );
+        SetDebugName( RainShadowmapFar->GetDepthStencilView().Get(), "RainShadowmapFar->DepthStencilView" );
+        SetDebugName( RainShadowmapFar->GetShaderResView().Get(), "RainShadowmapFar->ShaderResView" );
+        SetDebugName( RainShadowmapFar->GetTexture().Get(), "RainShadowmapFar->Texture" );
+    }
+
+    if ( !RainShadowmapFar ) {
+        return XR_SUCCESS;
+    }
+
+    CameraReplacement& cr = RainShadowmapFarCameraRepl;
+
+    XMVECTOR p = Engine::GAPI->GetCameraPositionXM();
+    XMVECTOR rainVelocity = XMLoadFloat3( &Engine::GAPI->GetRendererState().RendererSettings.RainGlobalVelocity );
+    if ( XMVectorGetX( XMVector3LengthSq( rainVelocity ) ) < 0.0001f ) {
+        rainVelocity = XMVectorSet( 0, -1, 0, 0 );
+    }
+    XMVECTOR dir = XMVector3Normalize( rainVelocity * -1.0f );
+
+    p += dir * 10000.0f;
+    XMVECTOR lookAt = p - dir;
+
+    XMVECTOR forward = XMVector3Normalize( lookAt - p );
+    XMVECTOR up = XMVectorSet( 0, 1, 0, 0 );
+    if ( fabsf( XMVectorGetX( XMVector3Dot( forward, up ) ) ) > 0.95f ) {
+        up = XMVectorSet( 0, 0, 1, 0 );
+    }
+
+    XMMATRIX crViewReplacement = XMMatrixLookAtLH( p, lookAt, up );
+
+    constexpr float farRangeWorld = 51200.0f;
+    XMMATRIX crProjectionReplacement = XMMatrixOrthographicLH(
+        farRangeWorld,
+        farRangeWorld,
+        1.0f,
+        25000.0f
+    );
+
+    XMStoreFloat4x4( &cr.ViewReplacement, XMMatrixTranspose( crViewReplacement ) );
+    XMStoreFloat4x4( &cr.ProjectionReplacement, XMMatrixTranspose( crProjectionReplacement ) );
+    XMStoreFloat3( &cr.PositionReplacement, p );
+    XMStoreFloat3( &cr.LookAtReplacement, lookAt );
+
+    cr.frustum.BuildOrthographic( crViewReplacement, farRangeWorld, farRangeWorld, 1.0f, 25000.0f );
+
+    if ( !cr.frustum.IsValid() ) {
+        XMVECTOR fallbackUp = XMVectorSet( 1, 0, 0, 0 );
+        crViewReplacement = XMMatrixLookAtLH( p, lookAt, fallbackUp );
+        XMStoreFloat4x4( &cr.ViewReplacement, XMMatrixTranspose( crViewReplacement ) );
+        cr.frustum.BuildOrthographic( crViewReplacement, farRangeWorld, farRangeWorld, 1.0f, 25000.0f );
+    }
+
+    if ( !cr.frustum.IsValid() ) {
+        return XR_SUCCESS;
+    }
+
+    Engine::GAPI->SetCameraReplacementPtr( &cr );
+
+    float oldAlphaRef = Engine::GAPI->GetRendererState().GraphicsState.FF_AlphaRef;
+    Engine::GAPI->GetRendererState().GraphicsState.FF_AlphaRef = 0.75f;
+
+    auto PS_Diffuse = e->GetShaderManager().GetPShader( PShaderID::PS_Diffuse );
+    if ( PS_Diffuse ) {
+        PS_Diffuse->GetBuffer( "FFPipelineConstantBuffer" ).Update( &Engine::GAPI->GetRendererState().GraphicsState ).Bind();
+    }
+
+    bool oldDrawSkel = Engine::GAPI->GetRendererState().RendererSettings.DrawSkeletalMeshes;
+    Engine::GAPI->GetRendererState().RendererSettings.DrawSkeletalMeshes = false;
+
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> oldRTV;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilView> oldDSV;
+    e->GetContext()->OMGetRenderTargets( 1, oldRTV.GetAddressOf(), oldDSV.GetAddressOf() );
+
+    e->RenderShadowmaps( p, RainShadowmapFar.get(), false, true, nullptr, nullptr, true );
+
+    e->GetContext()->OMSetRenderTargets( 1, oldRTV.GetAddressOf(), oldDSV.Get() );
+    Engine::GAPI->GetRendererState().RendererSettings.DrawSkeletalMeshes = oldDrawSkel;
+    Engine::GAPI->GetRendererState().GraphicsState.FF_AlphaRef = oldAlphaRef;
+    if ( PS_Diffuse ) {
+        PS_Diffuse->GetBuffer( "FFPipelineConstantBuffer" ).Update( &Engine::GAPI->GetRendererState().GraphicsState ).Bind();
+    }
+
+    e->SetDefaultStates();
     Engine::GAPI->SetCameraReplacementPtr( nullptr );
 
     return XR_SUCCESS;
