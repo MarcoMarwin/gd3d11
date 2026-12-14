@@ -253,17 +253,18 @@ float4 ApplySceneParticleLightingEx(
 	if (dayRainFactor > 0.0001f)
 	{
 		float luma = dot(color.rgb, float3(0.2126f, 0.7152f, 0.0722f));
-		float desatAmount = (groundFog || smokeParticle) ? 0.74f : (waterParticle ? 0.42f : 0.30f);
+		float desatAmount = (groundFog || smokeParticle) ? 0.74f : (waterParticle ? 0.88f : 0.30f);
 		color.rgb = lerp(color.rgb, float3(luma, luma, luma), dayRainFactor * desatAmount);
-		color.rgb *= lerp(float3(1.0f, 1.0f, 1.0f), float3(0.91f, 0.94f, 0.99f), dayRainFactor);
-		float rainDimFloor = waterParticle ? 0.24f : ((groundFog || smokeParticle) ? 0.62f : 0.66f);
+		if (!waterParticle)
+			color.rgb *= lerp(float3(1.0f, 1.0f, 1.0f), float3(0.91f, 0.94f, 0.99f), dayRainFactor);
+		float rainDimFloor = waterParticle ? 0.26f : ((groundFog || smokeParticle) ? 0.62f : 0.66f);
 		color.rgb *= lerp(1.0f, rainDimFloor, dayRainFactor);
 
 		if (groundFog || smokeParticle || waterParticle)
 		{
 			float snowShare = saturate(AC_Pad6);
 			float3 weatherVeil = waterParticle
-				? lerp(float3(0.14f, 0.15f, 0.17f), float3(0.19f, 0.21f, 0.24f), snowShare) * lerp(1.0f, 0.25f, night)
+				? lerp(float3(0.17f, 0.175f, 0.175f), float3(0.21f, 0.215f, 0.215f), snowShare) * lerp(1.0f, 0.25f, night)
 				: lerp(float3(0.36f, 0.39f, 0.42f), float3(0.46f, 0.49f, 0.54f), snowShare) * lerp(1.0f, 0.25f, night);
 			float veilBlend = (groundFog || smokeParticle) ? 0.30f : 0.44f;
 			float distMist = (viewDistance > 400.0f)

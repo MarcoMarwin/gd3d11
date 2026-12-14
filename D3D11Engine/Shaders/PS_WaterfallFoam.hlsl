@@ -37,7 +37,7 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
 	float daylight = saturate(AC_LightPos.y * 1.25f + 0.25f);
 	float foamLight = lerp(max(0.18f, daylight * 0.75f), 0.16f, night);
 	foamLight *= lerp(1.0f, 0.22f, weatherOvercast * (1.0f - night));
-	float3 dayTint = lerp(float3(1.0f, 1.0f, 1.0f), float3(0.76f, 0.81f, 0.88f), weatherOvercast);
+	float3 dayTint = lerp(float3(1.0f, 1.0f, 1.0f), float3(0.85f, 0.85f, 0.85f), weatherOvercast);
 	float3 foamTint = lerp(dayTint, float3(0.55f, 0.66f, 0.86f), night);
 	colour *= float4(foamTint * foamLight, 0.80f);
 
@@ -46,7 +46,7 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
 	if (weatherOvercast > 0.001f && viewDist > 400.0f)
 	{
 		float snowShare = saturate(AC_Pad6);
-		float3 weatherVeil = lerp(float3(0.14f, 0.15f, 0.17f), float3(0.19f, 0.21f, 0.24f), snowShare) * lerp(1.0f, 0.25f, night);
+		float3 weatherVeil = lerp(float3(0.17f, 0.175f, 0.175f), float3(0.21f, 0.215f, 0.215f), snowShare) * lerp(1.0f, 0.25f, night);
 		float distMist = saturate((viewDist - 400.0f) / 4500.0f) * 0.58f * weatherOvercast * (1.0f - night * 0.70f);
 		colour.rgb = lerp(colour.rgb, weatherVeil, distMist);
 	}

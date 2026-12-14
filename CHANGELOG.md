@@ -1,3 +1,10 @@
+## Build 349
+- **Wasserfall-Partikel & -Gischt farblich an Wasserfall-Textur angeglichen (`Shaders/AtmosphericScattering.h`, `Shaders/PS_WaterfallFoam.hlsl`):**
+  - `waterParticle` in `ApplySceneParticleLightingEx` entsättigt bei Regen/Schnee auf `0.88f`, lässt die `(0.91, 0.94, 0.99)`-Blautönung weg und nutzt neutralgraues `waterVeil` (`0.17–0.215`, `rainDimFloor = 0.26f`).
+  - `PS_WaterfallFoam.hlsl` nutzt neutrales `dayTint = (0.85, 0.85, 0.85)` und neutrales `weatherVeil`, sodass die Gischt bei Regen und Schnee nicht mehr bläulich vor der Wasserfall-Textur hervorsticht (Sonne und klare Nacht unverändert).
+- **DoF-Sweet-Spot einheitlich für Gameplay & Dialoge (`D3D11PFX_DepthOfField.cpp`):**
+  - Einheitlicher Fern-DoF (`1.35f` ~ `160 m` Start, `2.00f` ~ `160 m` Rampe bis `320 m`, `0.85f` Stärke) ohne Sonderregel im Dialog; Nah-Blur bleibt in Dialogen über `nearBlurBlend = 0.0f` deaktiviert.
+
 ## Build 348
 - **Footsteps-Regression & Präzision behoben (`GothicAPI.h`, `GothicAPI.cpp`):**
   - Blockierendes `leftRelY <= 8.0f && rightRelY <= 8.0f` sowie `<= 6.0f`-BBox-Sperre entfernt, die `WasAirborne` nach einem Sprung dauerhaft gesperrt und normales Laufen blockiert hatten.

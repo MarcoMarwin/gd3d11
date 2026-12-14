@@ -105,15 +105,12 @@ static DepthOfFieldConstantBuffer BuildDepthOfFieldConstants( float adaptiveFocu
     const float strengthScale = std::clamp( settings.DoFBokehRadius / 8.0f, 0.004375f, 4.0f );
     const bool isDialogActive = Engine::GAPI && !Engine::GAPI->DialogFinished();
     const float nearBlurBlend = isDialogActive ? 0.0f : std::clamp( adaptiveFocusBlend, 0.0f, 1.0f );
-    // In free gameplay, push far blur well past mid-ground vistas with a wide, gentle ramp
-    // so distant landscapes stay crisp while dialogues keep cinematic background bokeh.
-    const float focusDistanceScale = isDialogActive ? 1.0f : 1.75f;
-    const float focusRangeScale = isDialogActive ? 1.0f : 3.50f;
-    const float farBlurScale = isDialogActive ? 1.0f : 0.65f;
-    cb.DoF_FocusDistance = std::max( settings.DoFFocusDistance * focusDistanceScale, 0.001f );
-    cb.DoF_FocusRange = std::max( settings.DoFFocusRange * focusRangeScale, 0.001f );
-    cb.DoF_BokehRadius = 8.0f * strengthScale * farBlurScale;
-    cb.DoF_MaxBlur = 12.0f * strengthScale * farBlurScale;
+    // Start far blur around ~160m with a ~160m smooth ramp (160m..320m) uniformly
+    // across gameplay and dialogues; only near blur is suppressed during dialogues.
+    cb.DoF_FocusDistance = std::max( settings.DoFFocusDistance * 1.35f, 0.001f );
+    cb.DoF_FocusRange = std::max( settings.DoFFocusRange * 2.00f, 0.001f );
+    cb.DoF_BokehRadius = 8.0f * strengthScale * 0.85f;
+    cb.DoF_MaxBlur = 12.0f * strengthScale * 0.85f;
     auto& proj = Engine::GAPI->GetProjectionMatrix();
     cb.DoF_ProjParams = float4( 1.0f / proj._11, 1.0f / proj._22, proj._34, proj._33 );
     cb.DoF_NearPlane = std::max( Engine::GAPI->GetRendererState().RendererInfo.NearPlane, 0.001f );
