@@ -330,7 +330,7 @@ PS_OUTPUT PSMain( PS_INPUT Input )
 	float snowSunHeight = normalize(AR_LightPosition - AR_CameraPosition).y;
 	float snowNightBlend = smoothstep(0.18f, -0.14f, snowSunHeight);
 	float isLandedFlake = saturate(Input.vDiffuse.x);
-	float3 airSnowColor = lerp(float3(0.84f, 0.87f, 0.92f), float3(0.32f, 0.37f, 0.46f), snowNightBlend);
+	float3 airSnowColor = lerp(float3(0.74f, 0.78f, 0.84f), float3(0.32f, 0.37f, 0.46f), snowNightBlend);
 	float3 groundSnowColor = lerp(float3(0.81f, 0.85f, 0.92f), float3(0.24f, 0.29f, 0.38f), snowNightBlend);
 	float3 snowColor = lerp(airSnowColor, groundSnowColor, isLandedFlake);
 	directionalLight = float4(snowColor, directionalLight.w * lerp(1.0f, 0.88f, isLandedFlake));

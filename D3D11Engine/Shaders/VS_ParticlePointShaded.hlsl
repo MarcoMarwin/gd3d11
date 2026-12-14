@@ -113,7 +113,7 @@ VS_OUTPUT VSMain( VS_INPUT Input )
         float sizeRand = frac(sin(float(Input.instanceID) * 12.9898f + staticInfo.randomBrightness * 78.233f) * 43758.5453f);
         flakeScale = lerp(0.78f, 1.24f, sizeRand);
         float camDist = length(Input.vPosition - CameraPosition);
-        nearCameraFade = isLanded ? smoothstep(15.0f, 45.0f, camDist) : smoothstep(25.0f, 95.0f, camDist);
+        nearCameraFade = isLanded ? smoothstep(15.0f, 45.0f, camDist) : smoothstep(45.0f, 140.0f, camDist);
     }
 
     if (isLanded)

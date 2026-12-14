@@ -1105,7 +1105,7 @@ PS_OUTPUT PSMain(PS_INPUT input)
         float snowDriftMicro = PuddleValueNoise(wsPosition.xz * 0.0480f + float2(41.7f, 41.7f));
         snowDriftPattern = snowDriftMacro * 0.38f + snowDriftMid * 0.38f + snowDriftMicro * 0.24f;
         materialSnowHide = smoothstep(0.10f, 0.74f, snowAccum + (snowDriftPattern - 0.5f) * 0.34f)
-            * saturate(rainExposure) * (1.0f - snowThawMelt * 0.85f);
+            * saturate(rainExposure) * (1.0f - snowThawMelt * 0.45f);
     }
 
     // Remap authored material wetness curve so typical stone/wood/dock values remain visible.
@@ -1287,10 +1287,10 @@ PS_OUTPUT PSMain(PS_INPUT input)
 
     float3 puddleWetNormal = normalize(
         puddlePlaneNormal + float3(rainNormalDistortion.x + microTensionDistortion.x, 0.0f, rainNormalDistortion.y + microTensionDistortion.y));
-    float thawIceMaterialBoost = snowThawMelt * (1.0f - smoothstep(0.05f, 0.55f, puddleWetMask)) * slopeWaterFade * rainExposure;
+    float thawIceMaterialBoost = snowThawMelt * materialWetStrength * (1.0f - smoothstep(0.05f, 0.55f, puddleWetMask)) * slopeWaterFade * rainExposure;
     float puddleTraceMask = saturate(puddleWetMask * slopeWaterFade);
     float materialTraceMask = (1.0f - smoothstep(0.01f, 0.28f, puddleTraceMask))
-        * saturate(max(materialWetMask, thawIceMaterialBoost * 0.75f * reflectionsEnabled))
+        * saturate(max(materialWetMask, thawIceMaterialBoost * 0.25f * reflectionsEnabled))
         * (1.0f - smoothstep(0.70f, 0.98f, footCavityPresence));
     float3 composedColor = surfaceColor;
     [branch]
@@ -1322,7 +1322,7 @@ PS_OUTPUT PSMain(PS_INPUT input)
                 0.82f);
             float materialFresnelBase = pow(
                 1.0f - saturate(dot(-viewRay, materialWetNormal)), 2.0f);
-            float materialFresnel = lerp(lerp(0.14f, 0.24f, thawIceMaterialBoost), lerp(0.38f, 0.62f, thawIceMaterialBoost), materialFresnelBase);
+            float materialFresnel = lerp(lerp(0.14f, 0.17f, thawIceMaterialBoost), lerp(0.38f, 0.42f, thawIceMaterialBoost), materialFresnelBase);
             float materialLuma = dot(materialReflection.Color, float3(0.2126f, 0.7152f, 0.0722f));
             float materialLightBoost = smoothstep(0.45f, 1.35f, materialLuma);
             float materialReflectionBlend = saturate(

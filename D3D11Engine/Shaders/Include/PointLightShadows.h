@@ -327,32 +327,30 @@ float3 PLS_ApplyWinterSnowCoverWithExposure(
 {
     outSnowCover = 0.0f;
 
-    // NPCs & Monsters: figure-stable, asymmetric, half-capped patchy snow dusting on crown/shoulders/upper back/shoe tops,
-    // anchored to surface normal + texture detail (no world-space position noise that swims when walking).
+    // NPCs & Monsters: figure-stable snow dusting on upper surfaces, anchored to texture detail and wsNormal.y
+    // (no wsNormal.xz or world-position terms that swim when turning or walking).
     if ( npcMaterial > 0.5f )
     {
         float actorSnow = saturate( npcSnowCover );
-        if ( actorSnow <= 0.004f || wsNormal.y < 0.38f )
+        if ( actorSnow <= 0.004f || wsNormal.y < 0.28f )
             return diffuseColor;
 
-        float topCatch = smoothstep( 0.42f, 0.80f, wsNormal.y );
+        float topCatch = smoothstep( 0.30f, 0.78f, wsNormal.y );
         if ( topCatch <= 0.001f )
             return diffuseColor;
 
         float luma = dot( diffuseColor, float3( 0.2126f, 0.7152f, 0.0722f ) );
-        // Protect faces/hands while allowing both dark and light/blonde hair on the top of the head (wsNormal.y >= 0.75).
+        // Protect faces/hands while allowing hair on the top of the head (wsNormal.y >= 0.75) to catch snow.
         float skinChroma = smoothstep( 0.08f, 0.24f, diffuseColor.r - diffuseColor.b ) * smoothstep( 0.18f, 0.40f, luma );
         skinChroma *= (1.0f - smoothstep( 0.62f, 0.85f, wsNormal.y ));
         float catchMaterial = 1.0f - skinChroma * 0.92f;
 
-        // Break left/right symmetry and create fine scattered snowflake dusting so ~50%+ clothing stays visible even at max snow.
-        float windAsym = dot( wsNormal.xz, float2( 0.78f, 0.46f ) ) * 0.06f;
-        float microGrain = PLS_SnowValueNoise( diffuseColor.rg * 18.0f + wsNormal.xz * 4.5f + float2( diffuseColor.b * 9.0f, luma * 11.0f ) );
-        float flakeSpeck = PLS_SnowValueNoise( diffuseColor.rg * 52.0f + wsNormal.xz * 14.0f + float2( luma * 23.0f, diffuseColor.b * 17.0f ) );
+        float microGrain = PLS_SnowValueNoise( diffuseColor.rg * 19.0f + float2( diffuseColor.b * 9.5f, luma * 11.5f ) );
+        float flakeSpeck = PLS_SnowValueNoise( diffuseColor.rg * 54.0f + float2( luma * 23.5f, diffuseColor.b * 17.5f ) );
         float creviceCatch = smoothstep( 0.72f, 0.12f, luma );
-        float snowOrder = topCatch * 0.32f + creviceCatch * 0.12f + microGrain * 0.34f + flakeSpeck * 0.22f + windAsym;
+        float snowOrder = topCatch * 0.32f + creviceCatch * 0.12f + microGrain * 0.34f + flakeSpeck * 0.22f;
 
-        // Keep max threshold high enough that only ~40-50% of top surfaces catch snow flecks, leaving clothing visible between them.
+        // Keep max threshold high enough that ~40-50% of top surfaces catch snow flecks, leaving clothing visible between them.
         float threshold = lerp( 0.95f, 0.68f, actorSnow );
         float snowPatch = smoothstep( threshold - 0.035f, threshold + 0.035f, snowOrder );
 
@@ -410,16 +408,11 @@ float3 PLS_ApplyWinterSnowCoverWithExposure(
     bool isGrassFoliage = twoSidedBacklitMaterial > 0.5f;
     float baseProx = saturate( grassBaseProximity );
 
-    // Trees & bushes: simple upward-normal snow catch so dark needles stay naturally visible without bloated special cases.
-    float treeLeafCatch = foliageFactor * smoothstep( 0.12f, 0.72f, wsNormal.y ) * lerp( 0.55f, 1.0f, tipMask );
-
     // Grass & crops: keep mid-blades frosted green/straw rather than solid grey snow; only near-flat
     // leaves catch mid-blade snow, while the lower root collar rises high enough above embedded terrain
     // and upper tips get frosted snow caps.
     float flatGrassCatch = smoothstep( 0.34f, 0.74f, wsNormal.y + slopeWarp * 0.5f ) * foliageFactor * lerp( 0.45f, 1.0f, tipMask );
-    float surfaceUpward = isGrassFoliage
-        ? flatGrassCatch
-        : max( slopeUp, treeLeafCatch * 0.85f );
+    float surfaceUpward = isGrassFoliage ? flatGrassCatch : slopeUp;
 
     // Grounded snow collar reaching above embedded decal bases (~0..25 cm) where grass meets terrain snow.
     float baseSnowStrength = saturate( foliageFactor * 1.15f );
@@ -470,8 +463,7 @@ float3 PLS_ApplyWinterSnowCoverWithExposure(
     float earlySpecks = smoothstep( speckThresh, speckThresh + 0.16f, speckPeak )
                       * speckStart * (isGrassFoliage ? grassTipZone : slopeUp) * skyExposure * 0.68f;
 
-    // Let raised cobble caps & dark foliage/needles break through snow instead of turning trees into solid white cones.
-    float foliageRetention = isGrassFoliage ? 0.82f : lerp( 1.0f, 0.72f, foliageFactor );
+    float foliageRetention = isGrassFoliage ? 0.82f : 1.0f;
     float reliefRetention = lerp( 0.80f, 0.94f, snowWeight )
                           * lerp( 0.90f, 1.0f, surfaceRelief * (1.0f - snowWeight * 0.65f) )
                           * foliageRetention;
@@ -767,24 +759,24 @@ float3 PLS_ApplySurfaceFootprintsWithNormal(
     float hD = rgD.g * 0.50f - rgD.r * 1.15f;
     float hU = rgU.g * 0.50f - rgU.r * 1.15f;
     float2 fpGrad = float2( hL - hR, hD - hU );
-    outNormalPerturbWS = float3( fpGrad.x * 1.15f, 0.0f, fpGrad.y * 1.15f ) * gate;
+    outNormalPerturbWS = float3( fpGrad.x * 0.65f, 0.0f, fpGrad.y * 0.65f ) * gate;
 
-    float wallSlope = saturate( length( fpGrad ) * 0.90f ) * gate;
+    float wallSlope = saturate( length( fpGrad ) * 0.85f ) * gate;
     // Gentle sky/cavity shadow along indented walls without turning white snow black in direct sun.
     outFootprintShadow = lerp( 1.0f, 0.94f, saturate( footprintDepth * 0.55f + wallSlope * 0.45f ) );
 
     // Compressed ground only peeks faintly through very thin frost/initial snow; deeper snow stays snow-white
     // with cool icy-blue ambient shading in the trough and subtle sunlit crest lift on the displaced rim.
-    float thinSnowGroundLeak = (1.0f - smoothstep( 0.08f, 0.38f, snowCover )) * 0.30f;
-    float3 compressedGround = preSnowDiffuse * float3( 0.89f, 0.92f, 0.96f );
+    float thinSnowGroundLeak = (1.0f - smoothstep( 0.08f, 0.38f, snowCover )) * 0.24f;
+    float3 compressedGround = preSnowDiffuse * float3( 0.89f, 0.92f, 0.97f );
     float3 dynAlbedo = lerp( currentAlbedo, compressedGround, footprintDepth * thinSnowGroundLeak );
-    dynAlbedo *= lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.92f, 0.95f, 0.99f ), footprintDepth * 0.65f );
+    dynAlbedo *= lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.84f, 0.89f, 0.98f ), footprintDepth * 0.72f );
     dynAlbedo *= lerp( 1.0f, 0.96f, wallSlope );
-    dynAlbedo += float3( 0.04f, 0.05f, 0.06f ) * footprintRim * (1.0f - footprintDepth);
+    dynAlbedo += float3( 0.03f, 0.04f, 0.05f ) * footprintRim * (1.0f - footprintDepth);
 
-    float3 staticSnowAlbedo = currentAlbedo * lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.91f, 0.94f, 0.99f ), footprintDepth * 0.68f );
+    float3 staticSnowAlbedo = currentAlbedo * lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.83f, 0.88f, 0.98f ), footprintDepth * 0.74f );
     staticSnowAlbedo *= lerp( 1.0f, 0.96f, wallSlope );
-    staticSnowAlbedo += float3( 0.04f, 0.05f, 0.06f ) * footprintRim * (1.0f - footprintDepth);
+    staticSnowAlbedo += float3( 0.03f, 0.04f, 0.05f ) * footprintRim * (1.0f - footprintDepth);
 
     float3 sandAlbedo = currentAlbedo * lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.84f, 0.79f, 0.72f ), footprintDepth * 0.78f );
     sandAlbedo *= lerp( 1.0f, 0.93f, wallSlope );

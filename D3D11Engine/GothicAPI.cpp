@@ -8934,16 +8934,20 @@ void GothicAPI::UpdateFootprints() {
                         const float rightGroundY = computePlaneY( rightPos.x, rightPos.z, centerGroundY );
                         const float leftRelY = leftPos.y - leftGroundY;
                         const float rightRelY = rightPos.y - rightGroundY;
+                        const float leftForward = (leftPos.x - position.x) * orientX + (leftPos.z - position.z) * orientZ;
+                        const float rightForward = (rightPos.x - position.x) * orientX + (rightPos.z - position.z) * orientZ;
+                        const bool leftLeadOk = walkingBackward || (leftForward >= -4.0f * state.PrintScale);
+                        const bool rightLeadOk = walkingBackward || (rightForward >= -4.0f * state.PrintScale);
                         const float diff = leftRelY - rightRelY;
                         const float plantDiff = 2.5f * state.PrintScale;
 
-                        if ( diff < -plantDiff ) {
+                        if ( diff < -plantDiff && leftLeadOk ) {
                             if ( !state.LeftFootPlanted ) {
                                 emitFootStamp( leftPos.x, leftGroundY, leftPos.z, false );
                                 state.LeftFootPlanted = true;
                             }
                             state.RightFootPlanted = false;
-                        } else if ( diff > plantDiff ) {
+                        } else if ( diff > plantDiff && rightLeadOk ) {
                             if ( !state.RightFootPlanted ) {
                                 emitFootStamp( rightPos.x, rightGroundY, rightPos.z, true );
                                 state.RightFootPlanted = true;

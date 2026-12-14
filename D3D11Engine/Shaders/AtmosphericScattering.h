@@ -492,7 +492,7 @@ float ComputeWorldLowCloudDensity(float3 worldPosition, float baseFogHeight, flo
 	float topFade = 1.0f - smoothstep(localTop - topFeather, localTop + topFeather * 0.85f, worldPosition.y);
 	float verticalBand = saturate(lowerCore * 1.14f + lowerSkirt * 0.40f + highBank * 0.50f) * bottomFade * topFade;
 
-	return saturate(verticalBand * cloudBody * 1.42f * max(0.0f, AC_LowCloudDensity));
+	return saturate(verticalBand * cloudBody * 1.65f * max(0.0f, AC_LowCloudDensity));
 }
 
 float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, float cameraDistance, float skyPixel, float baseFogHeight, float3 fogColorMod, float nightTimeBlend, int requestedCloudSteps)
@@ -506,7 +506,7 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
     float layerMin = cloudBase - 2800.0f * cloudHeightScale;
     float layerMax = cloudBase + 18500.0f * cloudHeightScale;
     float marchDistance = lerp(min(cameraDistance, 88000.0f), 88000.0f, skyPixel) * cloudDistanceScale;
-    float startDistance = lerp(19000.0f, 18000.0f, skyPixel) * cloudDistanceScale;
+    float startDistance = lerp(14000.0f, 16500.0f, skyPixel) * cloudDistanceScale;
     float skyHorizonWeight = lerp(1.0f, lerp(0.12f, 1.0f, 1.0f - SmootherStep01(saturate((rayDir.y - 0.20f) / 0.52f))), skyPixel);
     float skyHorizonFill = skyPixel * (1.0f - SmootherStep01(
         saturate((abs(rayDir.y) - 0.008f) / 0.115f)));
@@ -549,8 +549,8 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
 
     float3 lightDir = normalize(lerp(float3(-0.25f, 0.72f, 0.18f), AC_LightPos, saturate(abs(AC_LightPos.y) + 0.12f)));
 
-    float nearCloudFadeStart = lerp(19500.0f, 18000.0f, skyPixel) * cloudDistanceScale;
-    float nearCloudFadeEnd = lerp(35000.0f, 32000.0f, skyPixel) * cloudDistanceScale;
+    float nearCloudFadeStart = lerp(14000.0f, 16500.0f, skyPixel) * cloudDistanceScale;
+    float nearCloudFadeEnd = lerp(26000.0f, 29000.0f, skyPixel) * cloudDistanceScale;
     float farCloudFadeStart = 64000.0f * cloudDistanceScale;
     float farCloudFadeEnd = 88000.0f * cloudDistanceScale;
 
@@ -587,7 +587,7 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
     const int CLOUD_FIELD_STEPS = 16;
     int activeCloudSteps = clamp(requestedCloudSteps, 1, CLOUD_FIELD_STEPS);
     float stepLength = usableDistance / max((float)activeCloudSteps, 1.0f);
-    float rayDither = LowCloudHash21(rayDir.xz * 731.3f + float2(rayDir.y * 293.7f, 19.1f));
+    float rayDither = LowCloudValueNoise(rayDir.xz * 12.0f + float2(rayDir.y * 5.0f, 3.1f));
 
     [loop]
     for (int i = 0; i < CLOUD_FIELD_STEPS; ++i)
@@ -596,8 +596,8 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
         {
             break;
         }
-        float stepJitter = frac(rayDither + i * 0.61803399f) - 0.5f;
-        float sampleDistance = startDistance + (i + 0.50f + stepJitter * 0.72f) * stepLength;
+        float stepJitter = (rayDither - 0.5f) * ((i & 1) ? -1.0f : 1.0f);
+        float sampleDistance = startDistance + (i + 0.50f + stepJitter * 0.38f) * stepLength;
         float3 sampleWorld = cameraWorld + rayDir * sampleDistance;
         // Horizon fill
         float3 cloudSampleWorld = sampleWorld;
@@ -635,8 +635,8 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
         float sunTopLight = upperSunLayer * dayWeight * saturate(lightDir.y * 1.35f) * selfShadow * lerp(1.0f, 0.45f, rainWeight) * max(0.0f, AC_LowCloudSunLight);
         cloudColor += float3(0.155f, 0.156f, 0.140f) * sunTopLight * lerp(0.38f, 0.88f, viewSunForward);
 
-        float sampleAlpha = saturate(density * lerp(0.53f, 0.75f, dayWeight) * lerp(1.0f, 0.92f, nightTimeBlend));
-        sampleAlpha = 1.0f - exp(-sampleAlpha * stepLength * 0.00026f);
+        float sampleAlpha = saturate(density * lerp(0.58f, 0.82f, dayWeight) * lerp(1.0f, 0.92f, nightTimeBlend));
+        sampleAlpha = 1.0f - exp(-sampleAlpha * stepLength * 0.00034f);
         float weight = sampleAlpha * transmittance;
         scattering += cloudColor * weight;
         accumulatedAlpha += weight;
@@ -870,11 +870,11 @@ float3 ApplyAtmosphericScatteringSkyInternal(float3 worldPosition, float include
 	float3 rayleighColor = AC_getRayleighPhase(fCos2) * c0;
 	float3 fixedSunProfile = AC_getMiePhase(fCos, fCos2, AC_g, AC_g * AC_g) * c1 * 2.0f;
 	float cloudBlock = max(saturate(AC_RainFXWeight), GetRainCloudTransitionWeight());
-	float sunSoften = smoothstep(0.01f, 0.34f, cloudBlock);
-	float rainSunOpacity = max(1.0f - smoothstep(0.02f, 0.48f, cloudBlock), saturate(AC_SunVisibility) * 0.45f);
-	// Strongly compress the HDR Mie center spike during cloud/rain transitions (including pre-HDR *2.0)
-	// so the solar disc dissolves into broad haze instead of punching through clouds as a tiny bright dot.
-	float3 softenedSunProfile = fixedSunProfile / (1.0f + fixedSunProfile * (sunSoften * 3.5f));
+	float sunSoften = smoothstep(0.22f, 0.78f, cloudBlock);
+	float rainSunOpacity = max(1.0f - smoothstep(0.20f, 0.78f, cloudBlock), saturate(AC_SunVisibility) * 0.50f);
+	// Compress the HDR Mie center spike only once the cloud deck actually thickens over the sky,
+	// keeping the sun bright while blue sky is visible around it during both cloud onset and retreat.
+	float3 softenedSunProfile = fixedSunProfile / (1.0f + fixedSunProfile * (sunSoften * 2.5f));
 	float3 color = rayleighColor + softenedSunProfile * rainSunOpacity * saturate(effectiveSunProfile);
 
 	// Realistic directional sunrise/sunset sky coloration:

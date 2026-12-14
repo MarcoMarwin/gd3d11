@@ -23,7 +23,7 @@
 constexpr float snowSpeedFactor = 0.15f;
 
 namespace {
-    const float2 snowScale( 1.75f, 1.75f );
+    const float2 snowScale( 1.15f, 1.15f );
     const float2 rainScale( 2.85f, 3.65f );
 
     float2 ComputeRainParticleScale( bool isSnow, const float3& pad1, const GothicRendererState& state ) {

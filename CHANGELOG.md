@@ -1,3 +1,19 @@
+## Build 341
+- **Footsteps präzisiert & bei Bewölkung/Sonne ausbalanciert (`GothicAPI.cpp`, `Shaders/Include/PointLightShadows.h`):**
+  - `leftLeadOk` / `rightLeadOk` (`>= -4.0f` vor der Figur) verhindert verspätete Abdrücke am hinteren Fuß beim Vorwärtslaufen.
+  - Sanfteres Kantenprofil (`fpGrad * 0.65f`) bei direktem Sonnenlicht und kühl-eisblaue Mulden-Tönung (`0.84, 0.89, 0.98`, `0.94` Shadow) für gute Sichtbarkeit ohne direktes Sonnenlicht.
+- **Tannen-Sonderregel entfernt & NPC-Schnee stabilisiert (`Shaders/Include/PointLightShadows.h`):**
+  - Tannenschnee-Sonderbehandlung (`treeLeafCatch`, `0.72`-Deckelung) rückstandsfrei entfernt.
+  - `windAsym` und alle `wsNormal.xz`-Terme aus dem NPC-Schnee entfernt (rein textur- und `wsNormal.y`-verankert über `0.30..0.78`), sodass beim Drehen und Laufen nichts mehr schwimmt.
+- **HDR Mittagssonne & Sonnen-Übergang bei Bewölkung (`Shaders/HDR.h`, `Shaders/AtmosphericScattering.h`):**
+  - `LPMToneMap`: `minimumExposure` von `0.75f` auf `1.00f` angehoben, damit HDR helle Tag-/Mittagsszenen nicht mehr herunterpumpt.
+  - `sunSoften` und `rainSunOpacity` auf `0.20..0.78` verschoben, sodass die Sonne bei blauem Himmel während Aufklaren und Zuziehen klar sichtbar bleibt.
+- **`LowClouds` ohne Punktraster & präsenter (`Shaders/AtmosphericScattering.h`):**
+  - Kontinuierlicher `LowCloudValueNoise`-Jitter ohne `frac()`-Konturen und ohne Kameradrehungs-Flackern; höhere Präsenz (`1.65×` Dichte, `0.00034` Schritt-Alpha, `140–260 m` Berg-Schleier).
+- **Schneeflocken harmonischer & Abtau-Spiegelungen dezenter (`D3D11Effect.cpp`, `Shaders/VS_ParticlePointShaded.hlsl`, `Shaders/PS_Rain.hlsl`, `Shaders/PS_PFX_WetGroundSSR.hlsl`):**
+  - `snowScale` auf `(1.15f, 1.15f)`, Nah-Fade für fliegende Flocken auf `45..140 cm` und `airSnowColor` tagsüber auf `(0.74, 0.78, 0.84)`.
+  - `thawIceMaterialBoost` an `materialWetStrength` gekoppelt und auf `0.25f` begrenzt (`materialSnowHide` `1.0f - snowThawMelt * 0.45f`, Fresnel `0.14..0.17` bis `0.38..0.42`), sodass beim Abtauen keine „Eisplatte“ auf Gras/Erde/Schnee entsteht.
+
 ## Build 341 (Korrekturpush)
 - **Compilerfehler in `UpdateFootprints` behoben (`GothicAPI.cpp`):**
   - `visual->GetClassDef()` durch `visual->GetVisualType() == zCVisual::VT_MODEL` ersetzt (`zCVisual.h`).
