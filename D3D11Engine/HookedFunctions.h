@@ -32,6 +32,7 @@ typedef void( __thiscall* zCWorldCompileWorld )(void*, int&, float, int, int, vo
 typedef void( __thiscall* zCWorldGenerateStaticWorldLighting )(void*, int&, void*);
 #endif
 typedef void( __thiscall* oCNPCEnable )(void*, XMFLOAT3&);
+typedef void( __thiscall* zCSkyControler_Outdoor_ProcessRainFX )(void*);
 typedef void( __thiscall* zCBspTreeAddVob )(void*, zCVob*);
 typedef void( __thiscall* zCWorldLoadWorld )(void*, const zSTRING& fileName, const int loadMode);
 typedef void( __thiscall* oCGameEnterWorld )(void*, oCNPC* playerVob, int changePlayerPos, const zSTRING& startpoint);
@@ -209,6 +210,7 @@ struct HookedFunctionInfo {
 #endif
     zCInput_Win32__GetKey original_zCInput_Win32__GetKey = reinterpret_cast<zCInput_Win32__GetKey>(GothicMemoryLocations::zCInput_Win32::GetKey);
     zCSkyControler_ClearBackground original_zCSkyControler_ClearBackground = reinterpret_cast<zCSkyControler_ClearBackground>(GothicMemoryLocations::zCSkyController::ClearBackground);
+    zCSkyControler_Outdoor_ProcessRainFX original_zCSkyControler_Outdoor_ProcessRainFX = reinterpret_cast<zCSkyControler_Outdoor_ProcessRainFX>(GothicMemoryLocations::zCSkyController_Outdoor::ProcessRainFX);
     //zCModelPrototypeLoadModelASC original_zCModelPrototypeLoadModelASC = reinterpret_cast<zCModelPrototypeLoadModelASC>(GothicMemoryLocations::zCModelPrototype::LoadModelASC);
     //zCModelPrototypeReadMeshAndTreeMSB original_zCModelPrototypeReadMeshAndTreeMSB = reinterpret_cast<zCModelPrototypeReadMeshAndTreeMSB>(GothicMemoryLocations::zCModelPrototype::ReadMeshAndTreeMSB);
 

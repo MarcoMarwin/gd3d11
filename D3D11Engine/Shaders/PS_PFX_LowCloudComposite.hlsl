@@ -116,7 +116,7 @@ float GetLowCloudDepthWeight( float targetDepth, float sourceDepth )
     return exp2( -relativeDepthDelta * 32.0f );
 }
 
-float4 ComputeRefinedLowClouds( float2 texcoord, float depth )
+float4 ComputeRefinedLowClouds( float2 texcoord, float depth, float2 screenPixel )
 {
     float3 viewPosition = ReconstructVSPositionFromDepthReverseZInfinite(
         depth, texcoord, HF_ProjParams.xy );
@@ -139,7 +139,7 @@ float4 ComputeRefinedLowClouds( float2 texcoord, float depth )
         * smoothstep( 0.04f, 0.42f, AC_LightPos.y );
     float4 clouds = ComputeWorldLowCloudVolumeWithSteps(
         HF_CameraPosition, worldPosition, cameraDistance, horizonSkyBlend,
-        HF_FogHeight, HF_FogColorMod, nightTimeBlend, 6 );
+        HF_FogHeight, HF_FogColorMod, nightTimeBlend, 6, screenPixel );
     float originalCloudAlpha = saturate( clouds.a ) * worldFogCloudVisibility;
     float3 viewDir = normalize( worldPosition - HF_CameraPosition );
     float3 transmittedSunColor = lerp(
@@ -221,7 +221,7 @@ float4 SampleDepthAwareLowClouds(
     {
         return filteredClouds / totalWeight;
     }
-    float4 refinedClouds = ComputeRefinedLowClouds( texcoord, targetDepth );
+    float4 refinedClouds = ComputeRefinedLowClouds( texcoord, targetDepth, pixelPosition.xy );
     if ( totalWeight <= refinementStartWeight )
     {
         return refinedClouds;

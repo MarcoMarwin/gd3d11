@@ -146,7 +146,8 @@ PS_OUTPUT PSMain( PS_INPUT Input )
             HF_FogHeight,
             HF_FogColorMod,
             nightTimeBlend,
-            12 );
+            12,
+            Input.vPosition.xy );
     }
     else
     {
@@ -181,7 +182,8 @@ PS_OUTPUT PSMain( PS_INPUT Input )
             HF_FogHeight,
             HF_FogColorMod,
             nightTimeBlend,
-            12 );
+            12,
+            Input.vPosition.xy );
     }
 
     float3 viewDir = normalize( worldPosition - HF_CameraPosition );

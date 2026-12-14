@@ -139,6 +139,23 @@ public:
 
         if ( HookedFunctions::OriginalFunctions.original_zCSkyControler_ClearBackground )
             DetourAttachTyped( &HookedFunctions::OriginalFunctions.original_zCSkyControler_ClearBackground, &zCSkyController_Outdoor::hooked_zCSkyControler_ClearBackground  );
+        if ( HookedFunctions::OriginalFunctions.original_zCSkyControler_Outdoor_ProcessRainFX )
+            DetourAttachTyped( &HookedFunctions::OriginalFunctions.original_zCSkyControler_Outdoor_ProcessRainFX, &zCSkyController_Outdoor::hooked_ProcessRainFX );
+    }
+
+    static void __fastcall hooked_ProcessRainFX( void* thisPtr, void* edx ) {
+        (void)edx;
+        zCSkyController_Outdoor* sky = reinterpret_cast<zCSkyController_Outdoor*>(thisPtr);
+        const bool winterActive = Engine::GAPI && Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveWinterPrecipitation();
+        if ( sky && winterActive && sky->GetWeatherType() == zTWeather::zTWEATHER_RAIN ) {
+            sky->SetWeatherType( zTWeather::zTWEATHER_SNOW );
+        }
+        // Gothic 2 plays RAIN_01.WAV inside ProcessRainFX() even when WeatherType == zTWEATHER_SNOW.
+        // Skip original ProcessRainFX() during snow/winter; UpdatePrecipitationState() drives SnowFXWeight directly from TimeStartRain/TimeStopRain.
+        if ( sky && (winterActive || sky->GetWeatherType() == zTWeather::zTWEATHER_SNOW) ) {
+            return;
+        }
+        HookedFunctions::OriginalFunctions.original_zCSkyControler_Outdoor_ProcessRainFX( thisPtr );
     }
 
     static void __fastcall hooked_zCSkyControler_ClearBackground( void* thisPtr, void* vtbl, zColor color ) {

@@ -231,11 +231,12 @@ float4 ApplySceneParticleLightingEx(
 	{
 		// Water keeps the shared ground-fog night tint, then receives a small
 		// steel-blue bias so dense overlapping spray does not return to grey.
-		const float waterNightTint = night * lightingStrength;
+		const float waterNightTint = night * lightingStrength * (1.0f - saturate(AC_RainFXWeight) * 0.85f);
 		color.rgb *= lerp(float3(1.0f, 1.0f, 1.0f),
 			float3(0.92f, 0.96f, 1.02f), waterNightTint);
 	}
-	float nightDim = lerp(1.0f, nightFloor, night);
+	float dimWeight = waterParticle ? max(night, twilight * 0.42f) : night;
+	float nightDim = lerp(1.0f, nightFloor, dimWeight);
 	color.rgb *= lerp(1.0f, nightDim, lightingStrength);
 
 	const float waterNightAmount = saturate(night * lightingStrength);
@@ -266,7 +267,7 @@ float4 ApplySceneParticleLightingEx(
 		{
 			float snowShare = saturate(AC_Pad6);
 			float3 weatherVeil = waterParticle
-				? lerp(float3(0.17f, 0.175f, 0.175f), float3(0.21f, 0.215f, 0.215f), snowShare) * lerp(1.0f, 0.25f, night)
+				? float3(0.19f, 0.19f, 0.185f) * lerp(1.0f, 0.25f, night)
 				: lerp(float3(0.36f, 0.39f, 0.42f), float3(0.46f, 0.49f, 0.54f), snowShare) * lerp(1.0f, 0.25f, night);
 			float veilBlend = (groundFog || smokeParticle) ? 0.30f : 0.44f;
 			float distMist = (viewDistance > 400.0f)
@@ -500,7 +501,7 @@ float ComputeWorldLowCloudDensity(float3 worldPosition, float baseFogHeight, flo
 	return saturate(verticalBand * cloudBody * 1.42f * max(0.0f, AC_LowCloudDensity));
 }
 
-float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, float cameraDistance, float skyPixel, float baseFogHeight, float3 fogColorMod, float nightTimeBlend, int requestedCloudSteps)
+float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, float cameraDistance, float skyPixel, float baseFogHeight, float3 fogColorMod, float nightTimeBlend, int requestedCloudSteps, float2 screenPixel = float2(0.0f, 0.0f))
 {
     float3 ray = endWorld - cameraWorld;
     float rayDistance = max(length(ray), 1.0f);
@@ -600,8 +601,8 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
         {
             break;
         }
-        float stepJitter = frac(52.9829189f * frac(dot(rayDir.xz * 4096.0f + rayDir.y * 2048.0f + float2(i * 17.0f, i * 29.0f), float2(0.06711056f, 0.00583715f)))) - 0.5f;
-        float sampleDistance = startDistance + (i + 0.5f + stepJitter * 0.65f) * stepLength;
+        float stepJitter = frac(52.9829189f * frac(dot(screenPixel + float2(i * 17.0f, i * 29.0f), float2(0.06711056f, 0.00583715f)))) - 0.5f;
+        float sampleDistance = startDistance + (i + 0.5f + stepJitter * 0.45f) * stepLength;
         float3 sampleWorld = cameraWorld + rayDir * sampleDistance;
         // Horizon fill
         float3 cloudSampleWorld = sampleWorld;
@@ -883,20 +884,7 @@ float3 ApplyAtmosphericScatteringSkyInternal(float3 worldPosition, float include
 	// Compress the HDR Mie center spike only once the cloud deck actually thickens over the sky,
 	// keeping the sun bright while blue sky is visible around it during both cloud onset and retreat.
 	float3 softenedSunProfile = fixedSunProfile / (1.0f + fixedSunProfile * (sunSoften * 2.5f));
-	// Warm the setting solar disc into a golden-warm core with a deep orange-red rim (Screen 3),
-	// avoiding green-channel clipping to lemon yellow, while keeping sunrise softer golden-peach.
 	float eveningSunset = saturate(AC_RainFarParams.y);
-	float lowSunDiscWarmth = smoothstep(-0.06f, 0.01f, sunDirNorm.y) * (1.0f - smoothstep(0.04f, 0.18f, sunDirNorm.y)) * clearSky;
-	float discIntensity = dot(softenedSunProfile, float3(0.2126f, 0.7152f, 0.0722f));
-	float coreFactor = saturate(discIntensity / (8.0f + discIntensity));
-	float discMask = smoothstep(0.02f, 0.65f, discIntensity);
-	float3 rimColor = lerp(float3(0.50f, 0.24f, 0.06f), float3(0.55f, 0.12f, 0.012f), eveningSunset);
-	float3 midColor = lerp(float3(0.58f, 0.38f, 0.14f), float3(0.60f, 0.25f, 0.032f), eveningSunset);
-	float3 coreColor = lerp(float3(0.68f, 0.56f, 0.34f), float3(0.64f, 0.42f, 0.14f), eveningSunset);
-	float3 warmDiscProfile = lerp(rimColor, midColor, smoothstep(0.15f, 0.60f, coreFactor));
-	warmDiscProfile = lerp(warmDiscProfile, coreColor, smoothstep(0.62f, 0.96f, coreFactor));
-	warmDiscProfile *= discMask;
-	softenedSunProfile = lerp(softenedSunProfile, warmDiscProfile, lowSunDiscWarmth * lerp(0.55f, 1.0f, eveningSunset));
 	float3 color = rayleighColor + softenedSunProfile * rainSunOpacity * saturate(effectiveSunProfile);
 
 	// Realistic directional sunrise/sunset sky coloration:
