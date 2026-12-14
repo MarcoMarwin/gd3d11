@@ -915,7 +915,18 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
             || name.find( "dune" ) != std::string::npos
             || name.find( "duene" ) != std::string::npos
             || name.find( "desert" ) != std::string::npos
-            || name.find( "wueste" ) != std::string::npos ) {
+            || name.find( "wueste" ) != std::string::npos
+            || name.find( "swamp" ) != std::string::npos
+            || name.find( "sumpf" ) != std::string::npos
+            || name.find( "mud" ) != std::string::npos
+            || name.find( "matsch" ) != std::string::npos
+            || name.find( "moor" ) != std::string::npos
+            || name.find( "asche" ) != std::string::npos
+            || (name.find( "ash" ) != std::string::npos
+                && name.find( "splash" ) == std::string::npos
+                && name.find( "wash" ) == std::string::npos
+                && name.find( "trash" ) == std::string::npos
+                && name.find( "flash" ) == std::string::npos) ) {
             return 1.0f;
         }
         return 0.0f;
@@ -8713,7 +8724,9 @@ void GothicAPI::UpdateFootprints() {
 
         // Ignore teleports/world wraps so they do not smear footprints across the map.
         if ( moveDistance > 300.0f || moveDistance < 0.05f ) {
-            if ( moveDistance < 0.05f && state.WasMoving && state.WasStrafing && state.PrintsEnabled ) {
+            if ( moveDistance < 0.05f && state.WasMoving && state.PrintsEnabled ) {
+                const bool stampBoth = state.WasStrafing || (state.LastStampedFoot < 0);
+                const size_t neededStamps = stampBoth ? 2 : 1;
                 if ( zCPolygon* stopPoly = npc->GetGroundPoly() ) {
                     zCMaterial* stopMat = stopPoly->GetMaterial();
                     const int stopMatGroup = stopMat ? stopMat->GetMatGroup() : 0;
@@ -8728,7 +8741,7 @@ void GothicAPI::UpdateFootprints() {
                         }
                     }
                     if ( (stopSoft || dynamicSnowReady) && stopMatGroup != zMAT_GROUP_WATER
-                        && PendingFootprintStamps.size() + 2 <= MaxStampsPerFrame ) {
+                        && PendingFootprintStamps.size() + neededStamps <= MaxStampsPerFrame ) {
                         float faceX = 0.0f, faceZ = 1.0f;
                         if ( const XMFLOAT4X4* wm = npc->GetWorldMatrixPtr() ) {
                             const float ax = wm->m[0][2], az = wm->m[2][2];
@@ -8751,7 +8764,9 @@ void GothicAPI::UpdateFootprints() {
                         const float matS = stopSoft ? 0.90f : 0.0f;
                         const float str = (std::max)( dynS, matS ) * state.StrengthScale;
                         const float hdg = std::atan2( faceX, faceZ );
-                        for ( int footIdx = 0; footIdx < 2; ++footIdx ) {
+                        const int startFoot = stampBoth ? 0 : ((state.LastStampedFoot == 0) ? 1 : 0);
+                        const int endFoot = stampBoth ? 2 : (startFoot + 1);
+                        for ( int footIdx = startFoot; footIdx < endFoot; ++footIdx ) {
                             const float sgn = (footIdx == 0) ? -1.0f : 1.0f;
                             const float fx = position.x + faceZ * (sgn * state.LateralSpread);
                             const float fz = position.z - faceX * (sgn * state.LateralSpread);
@@ -8781,6 +8796,7 @@ void GothicAPI::UpdateFootprints() {
                 state.RightDescending = false;
                 state.HasFootSample = false;
                 state.WasStrafing = false;
+                state.LastStampedFoot = -1;
             }
             return;
         }
@@ -8921,6 +8937,7 @@ void GothicAPI::UpdateFootprints() {
             stamp.SurfaceY = footY;
             stamp.ProfileType = state.ProfileType;
             PendingFootprintStamps.push_back( stamp );
+            state.LastStampedFoot = isRightFoot ? 1 : 0;
         };
 
         // Bone-based footfall detection: uses actual 3D left/right foot bones so stride length,
@@ -9256,6 +9273,7 @@ XRESULT GothicAPI::SaveMenuSettings( const std::string& file ) {
     WritePrivateProfileStringA( "Effects", "WaterReflections", std::to_string( s.EnableSSR ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "WaterReflectionsStrength", float_to_string( s.SSRStrength, 2 ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "WaterWaves", std::to_string( s.AdvancedWaterAnimation ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "ContactShadows", std::to_string( s.EnableContactShadows ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "MotionBlur", std::to_string( s.EnableMotionBlur ? TRUE : FALSE ).c_str(), ini.c_str() );
     auto storedWeatherSystem = GothicRendererSettings::WeatherSystemOrDefault( static_cast<int>(s.WeatherSystem) );
     if ( s.AdvancedPerformanceOptions ) {
@@ -9419,6 +9437,8 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
             GetPrivateProfileFloatA( "Effects", "WaterReflectionsStrength", ds.SSRStrength, ini ), 0.0f, 2.0f );
         s.AdvancedWaterAnimation = GetPrivateProfileBoolA(
             "Effects", "WaterWaves", ds.AdvancedWaterAnimation, ini );
+        s.EnableContactShadows = GetPrivateProfileBoolA(
+            "Effects", "ContactShadows", ds.EnableContactShadows, ini );
         s.EnableMotionBlur = GetPrivateProfileBoolA( "Effects", "MotionBlur", ds.EnableMotionBlur, ini );
         s.WeatherSystem = GothicRendererSettings::WeatherSystemOrDefault(
             GetPrivateProfileIntStrictA( "Effects", "WeatherSystem", static_cast<int>(ds.WeatherSystem), ini ) );

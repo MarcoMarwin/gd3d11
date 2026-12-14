@@ -109,6 +109,40 @@ float3 VSPositionFromDepth(float depth, float2 vTexCoord)
     return ReconstructVSPositionFromDepthReverseZInfinite( depth, vTexCoord - SQ_JitterOffset, SQ_ProjParams.xy ) * SQ_ProjParams.z;
 }
 
+// Deterministic, jitter-free screen-space contact shadows along the sun ray for nearby ground contacts.
+float ComputeContactShadowOcclusion(float3 vsPos, float3 vsNormal, float3 lightDirVS)
+{
+    float stepSize = lerp(4.2f, 8.0f, saturate(vsPos.z / 2400.0f));
+    float3 rayOrigin = vsPos + vsNormal * 1.4f;
+    float maxOcc = 0.0f;
+
+    [unroll]
+    for (int i = 1; i <= 6; ++i)
+    {
+        float3 sampleVS = rayOrigin + lightDirVS * (stepSize * (float)i);
+        if (sampleVS.z > 1.0f)
+        {
+            float2 ndc = (sampleVS.xy / sampleVS.z) / SQ_ProjParams.xy;
+            float2 sampleUV = ndc * float2(0.5f, -0.5f) + 0.5f + SQ_JitterOffset;
+            if (all(sampleUV >= 0.0f) && all(sampleUV <= 1.0f))
+            {
+                float sampleDepth = TX_Depth.SampleLevel(SS_Linear, sampleUV, 0).r;
+                if (sampleDepth > 0.0f)
+                {
+                    float sceneZ = SQ_ProjParams.z / max(sampleDepth, 1.0e-8f);
+                    float depthDiff = sampleVS.z - sceneZ;
+                    if (depthDiff > 1.8f && depthDiff < 22.0f)
+                    {
+                        float hit = smoothstep(1.8f, 4.2f, depthDiff) * (1.0f - smoothstep(14.0f, 22.0f, depthDiff));
+                        maxOcc = max(maxOcc, hit);
+                    }
+                }
+            }
+        }
+    }
+    return maxOcc;
+}
+
 //--------------------------------------------------------------------------------------
 // Blinn-Phong Lighting Reflection Model
 //--------------------------------------------------------------------------------------
@@ -243,6 +277,15 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
     float directNoL = PLS_ComputeThinBacklitNdl(mainLightDir, snowNormalVS, backlitFoliageWeight * AC_EnableSSS);
     float frontDirect = PLS_ComputeSnowDirectNdl(mainLightDir, snowNormalVS, saturate(dot(mainLightDir, snowNormalVS)), snowCover * (1.0f - fpSlopeStrength * 0.85f));
     float backTransmissionDirect = max(directNoL - frontDirect, 0.0f) * saturate(backlitFoliageWeight * AC_EnableSSS);
+    if (AC_EnableContactShadows > 0.5f && !moonLightActive && AC_SunVisibility > 0.05f
+        && shadow > 0.05f && frontDirect > 0.05f && vsPosition.z < 3600.0f
+        && vertLighting > 0.14f && twoSidedBacklitMaterial < 0.5f)
+    {
+        float contactOcc = ComputeContactShadowOcclusion(vsPosition, normal, mainLightDir);
+        float contactDistFade = 1.0f - smoothstep(2200.0f, 3600.0f, vsPosition.z);
+        float contactReceiverWeight = lerp(1.0f, 0.25f, npcMaterial);
+        shadow *= (1.0f - contactOcc * 0.60f * contactDistFade * contactReceiverWeight * saturate(AC_SunVisibility));
+    }
     float sun = saturate((frontDirect + backTransmissionDirect) * shadow) * mainLightVisibility * lerp(1.0f, footprintShadow, 0.30f);
     spec = pow(spec, specPower) * specIntensity * lerp(1.0f, footprintShadow, 0.45f);
 
@@ -279,46 +322,8 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
         float3 specBare = spec * lightColor.rgb * sun;
         float3 specColored = saturate(
             lerp(specBare, specBare * diffuse.rgb, specMod));
-        // Overcast & twilight hemisphere lighting: when clouds or horizon sun angle remove direct CSM shadows,
-        // preserve 3D relief outdoors via sky/ground normal shading without darkening interiors.
-        float outdoorSkyMask = smoothstep(0.18f, 0.55f, vertLighting);
-        float cloudCover = max(saturate(AC_RainFXWeight), GetRainCloudTransitionWeight());
-        float noDirectSun = (1.0f - mainLightVisibility) * outdoorSkyMask;
-        float overcastHemiWeight = noDirectSun * smoothstep(0.08f, 0.65f, cloudCover) * saturate(AC_LightPos.y * 4.0f + 0.15f);
-        float twilightClear = (1.0f - smoothstep(0.15f, 0.75f, cloudCover)) * smoothstep(-0.18f, 0.12f, AC_LightPos.y);
-        float twilightHemiWeight = noDirectSun * twilightClear;
-        float envHemiWeight = saturate(overcastHemiWeight + twilightHemiWeight);
-
-        float hemi = saturate(wsNormal.y * 0.5f + 0.5f);
-        float hemiGain = lerp(1.0f, lerp(0.58f, 1.24f, pow(hemi, 1.15f)), envHemiWeight);
-
-        float3 overcastTint = lerp(float3(1.03f, 0.99f, 0.94f), float3(0.95f, 0.98f, 1.04f), hemi);
-        float2 sunXZ = AC_LightPos.xz;
-        float sunXZLen = length(sunXZ);
-        float2 sunHorizDir = (sunXZLen > 1.0e-4f) ? (sunXZ / sunXZLen) : float2(0.0f, 1.0f);
-        float sunHorizAlign = saturate(dot(wsNormal.xz, sunHorizDir) * 0.5f + 0.5f);
-        float3 twilightBase = lerp(float3(0.86f, 0.91f, 1.06f), float3(0.92f, 0.95f, 1.05f), hemi);
-        float3 twilightWarm = float3(1.14f, 0.93f, 0.76f);
-        float horizonMask = (1.0f - abs(wsNormal.y) * 0.45f) * sunHorizAlign;
-        float3 twilightTint = lerp(twilightBase, twilightWarm, horizonMask * 0.65f);
-
-        float3 envTint = float3(1.0f, 1.0f, 1.0f);
-        float totalHemiW = overcastHemiWeight + twilightHemiWeight;
-        if (totalHemiW > 1.0e-4f)
-        {
-            float3 combinedTint = (overcastTint * overcastHemiWeight + twilightTint * twilightHemiWeight) / totalHemiW;
-            envTint = lerp(float3(1.0f, 1.0f, 1.0f), combinedTint, envHemiWeight);
-        }
-
-        float envShadowAO = pow(max(shadowAO, 1.0e-4f), lerp(1.0f, 1.24f, envHemiWeight));
-        // Subtle backlit silhouette contrast when looking toward a clear daytime sun:
-        // deepens unlit shadow faces slightly while keeping sunlit rims and foliage SSS bright.
-        float backlitViewCone = smoothstep(0.45f, 0.96f, dot(-wsViewDir, normalize(AC_LightPos)));
-        float backlitClearSun = saturate(AC_SunVisibility) * (1.0f - smoothstep(0.10f, 0.65f, cloudCover)) * saturate(AC_LightPos.y * 4.0f);
-        float backlitSilhouette = backlitViewCone * backlitClearSun * outdoorSkyMask * lerp(0.18f, 0.10f, snowCover);
-        float3 shadowBase = diffuse.rgb * SQ_ShadowStrength * sunStrength * envShadowAO * (hemiGain * envTint) * (1.0f - backlitSilhouette);
         litPixel = lerp(
-            shadowBase,
+            diffuse.rgb * SQ_ShadowStrength * sunStrength * shadowAO,
             diffuse.rgb * lightColor.rgb * lightColor.a * worldAO,
             sun) + specColored;
     }

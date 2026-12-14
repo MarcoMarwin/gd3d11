@@ -606,7 +606,10 @@ XRESULT GSky::RenderSky() {
     float footprintEnabled = 0.0f;
     Engine::GraphicsEngine->GetFootprintTrackParams( footprintOriginAndSize, footprintEnabled );
 
-    AtmosphereCB.AC_Pad5 = XMFLOAT3( cloudOvercastWeight, 0.0f, 0.0f );
+    AtmosphereCB.AC_Pad5 = XMFLOAT3(
+        cloudOvercastWeight,
+        rendererSettings.GetEffectiveContactShadows() ? 1.0f : 0.0f,
+        0.0f );
     AtmosphereCB.AC_Pad6 = snowWeight;
     AtmosphereCB.AC_Pad7 = XMFLOAT3( footprintOriginAndSize.x, footprintOriginAndSize.y, footprintOriginAndSize.z );
     AtmosphereCB.AC_Pad8 = footprintEnabled;

@@ -725,6 +725,7 @@ struct GothicRendererSettings {
         // Advanced-menu values are persisted with an Advanced_ prefix in
         // Settings.ini when the Advanced master switch is enabled.
         AdvancedWaterAnimation = true;
+        EnableContactShadows = true;
         AdvancedNightEnhance = true;
         AdvancedCityWindowTransparency = true;
         AdvancedBacklitVegetation = true;
@@ -1550,6 +1551,7 @@ struct GothicRendererSettings {
     E_WeatherSystem WeatherSystem = WEATHER_STANDARD;
     bool WeatherWetReflections = true;
     E_SnowCoverMode WeatherSnowCoverMode = SNOW_COVER_ON;
+    bool EnableContactShadows = true;
 
     void ApplyWeatherSystemSettings() {
         WeatherSystem = WeatherSystemOrDefault( static_cast<int>(WeatherSystem) );
@@ -1644,6 +1646,10 @@ struct GothicRendererSettings {
 
     bool GetEffectiveWaterAnimation() const {
         return AdvancedWaterAnimation;
+    }
+
+    bool GetEffectiveContactShadows() const {
+        return EnableContactShadows;
     }
 
     bool GetEffectiveRainPuddles() const {

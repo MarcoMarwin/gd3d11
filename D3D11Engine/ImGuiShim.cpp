@@ -880,6 +880,7 @@ struct GraphicsPresetComparable {
     int GrassDetailsLevel;
     bool HeroAffectsObjects;
     bool AdvancedWaterAnimation;
+    bool EnableContactShadows;
     bool AdvancedNightEnhance;
     bool AdvancedCityWindowTransparency;
     bool AdvancedBacklitVegetation;
@@ -921,6 +922,7 @@ GraphicsPresetComparable MakeGraphicsPresetComparable(
         s.GrassDetailsLevel,
         advancedActive ? s.HeroAffectsObjects : true,
         s.AdvancedWaterAnimation,
+        s.EnableContactShadows,
         advancedActive ? s.AdvancedNightEnhance : true,
         advancedActive ? s.AdvancedCityWindowTransparency : true,
         advancedActive ? s.AdvancedBacklitVegetation : true,
@@ -956,6 +958,7 @@ bool GraphicsPresetComparableEqual(
         && a.GrassDetailsLevel == b.GrassDetailsLevel
         && a.HeroAffectsObjects == b.HeroAffectsObjects
         && a.AdvancedWaterAnimation == b.AdvancedWaterAnimation
+        && a.EnableContactShadows == b.EnableContactShadows
         && a.AdvancedNightEnhance == b.AdvancedNightEnhance
         && a.AdvancedCityWindowTransparency == b.AdvancedCityWindowTransparency
         && a.AdvancedBacklitVegetation == b.AdvancedBacklitVegetation
@@ -987,6 +990,7 @@ void ApplyGraphicsPresets( GothicRendererSettings& s, bool applyRuntimeUpdates =
     s.SSRStrength = 1.0f;
     s.GrassDetailsLevel = 4;
     s.AdvancedWaterAnimation = true;
+    s.EnableContactShadows = true;
 
     // Reset all visible effect strengths to their normalized UI defaults.
     s.AOStrength = 1.0f;
@@ -1009,6 +1013,7 @@ void ApplyGraphicsPresets( GothicRendererSettings& s, bool applyRuntimeUpdates =
         s.EnableGodRays = true;
         s.GrassDetailsLevel = 2;
         s.AdvancedWaterAnimation = false;
+        s.EnableContactShadows = false;
         break;
     case GothicRendererSettings::GRAPHICS_MEDIUM:
         s.ShadowQuality = GothicRendererSettings::E_ShadowQuality::SHADOW_QUALITY_MEDIUM;
@@ -1499,10 +1504,10 @@ void ImGuiShim::RenderSettingsWindow()
             advancedRow( Tr( "Footsteps", u8"Fu\u00DFspuren", u8"\u015Alady st\u00F3p", u8"\u0421\u043B\u0435\u0434\u044B" ) );
             MenuCheckbox( "##AdvancedFootsteps", &settings.EnableFootsteps );
             SetWrappedItemTooltip( Tr(
-                "Shows dynamic footprints from characters and creatures in snow and sand.",
-                u8"Zeigt dynamische Fu\u00DFspuren von Charakteren und Kreaturen in Schnee und Sand an.",
-                u8"Wy\u015Bwietla dynamiczne \u015Blady st\u00F3p postaci i stworze\u0144 na \u015Bniegu i piasku.",
-                u8"\u041E\u0442\u043E\u0431\u0440\u0430\u0436\u0430\u0435\u0442 \u0434\u0438\u043D\u0430\u043C\u0438\u0447\u0435\u0441\u043A\u0438\u0435 \u0441\u043B\u0435\u0434\u044B \u043F\u0435\u0440\u0441\u043E\u043D\u0430\u0436\u0435\u0439 \u0438 \u0441\u0443\u0449\u0435\u0441\u0442\u0432 \u043D\u0430 \u0441\u043D\u0435\u0433\u0443 \u0438 \u043F\u0435\u0441\u043A\u0435." ) );
+                "Shows dynamic footprints from characters and creatures on soft ground.",
+                u8"Zeigt dynamische Fu\u00DFspuren von Charakteren und Kreaturen auf weichem Untergrund an.",
+                u8"Wy\u015Bwietla dynamiczne \u015Blady st\u00F3p postaci i stworze\u0144 na mi\u0119kkim pod\u0142o\u017Cu.",
+                u8"\u041E\u0442\u043E\u0431\u0440\u0430\u0436\u0430\u0435\u0442 \u0434\u0438\u043D\u0430\u043C\u0438\u0447\u0435\u0441\u043A\u0438\u0435 \u0441\u043B\u0435\u0434\u044B \u043F\u0435\u0440\u0441\u043E\u043D\u0430\u0436\u0435\u0439 \u0438 \u0441\u0443\u0449\u0435\u0441\u0442\u0432 \u043D\u0430 \u043C\u044F\u0433\u043A\u043E\u0439 \u043F\u043E\u0432\u0435\u0440\u0445\u043D\u043E\u0441\u0442\u0438." ) );
 
             ImGui::EndTable();
             }
@@ -2459,6 +2464,14 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"Simuliert 3D-Wellen und K\u00FCstenbrandung mit Schaum.",
                 u8"Symuluje tr\u00F3jwymiarowe fale i przybrze\u017Cn\u0105 pian\u0119.",
                 u8"\u0421\u0438\u043C\u0443\u043B\u0438\u0440\u0443\u0435\u0442 3D-\u0432\u043E\u043B\u043D\u044B \u0438 \u043F\u0440\u0438\u0431\u043E\u0439 \u0441 \u043F\u0435\u043D\u043E\u0439." ) );
+
+            ImText( Tr( "Contact Shadows", u8"Kontaktschatten", u8"Cienie kontaktowe", u8"\u041A\u043E\u043D\u0442\u0430\u043A\u0442\u043D\u044B\u0435 \u0442\u0435\u043D\u0438" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
+            MenuCheckbox( "##Enable Contact Shadows", &settings.EnableContactShadows );
+            SetWrappedItemTooltip( Tr(
+                "Adds fine sun contact shadows for nearby ground objects.",
+                u8"F\u00FCgt feine Sonnen-Kontaktschatten f\u00FCr nahe Bodenobjekte hinzu.",
+                u8"Dodaje precyzyjne cienie kontaktowe s\u0142o\u0144ca dla obiekt\u00F3w przy pod\u0142o\u017Cu.",
+                u8"\u0414\u043E\u0431\u0430\u0432\u043B\u044F\u0435\u0442 \u0442\u043E\u043D\u043A\u0438\u0435 \u043A\u043E\u043D\u0442\u0430\u043A\u0442\u043D\u044B\u0435 \u0442\u0435\u043D\u0438 \u043E\u0442 \u0441\u043E\u043B\u043D\u0446\u0430 \u0434\u043B\u044F \u043E\u0431\u044A\u0435\u043A\u0442\u043E\u0432 \u0432\u0431\u043B\u0438\u0437\u0438." ) );
 
             ImText( Tr( "Surface Detail", u8"Oberfl\u00E4chendetail", u8"Detale powierzchni", u8"\u0420\u0435\u043B\u044C\u0435\u0444 \u043F\u043E\u0432\u0435\u0440\u0445\u043D\u043E\u0441\u0442\u0435\u0439" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
             if ( MenuCheckbox( "##Enable Surface Detail", &settings.AllowNormalmaps ) ) {

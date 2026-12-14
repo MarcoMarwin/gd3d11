@@ -1,3 +1,22 @@
+## Build 344
+- **Rücksetzung auf Basis Build 342 (mit gezielter Übernahme & Korrekturen):**
+  - Verworfen aus Build 343: Overcast-/Dämmerungs-Hemisphärenbeleuchtung und Gegenlicht-Silhouetten (`Shaders/PS_DS_AtmosphericScattering.hlsl`).
+- **MotionBlur ohne Himmelsringe (`Shaders/PS_PFX_MotionBlur.hlsl`):**
+  - `NUM_SAMPLES = 10`, `jitter * 0.5f`, `sampleWeight = 1.0f` und 3-kanaliger 0,5-Quantum-IGN-Dither für `R11G11B10_FLOAT`.
+- **Footsteps beim Stehenbleiben & weiche Untergründe (`GothicAPI.h`, `GothicAPI.cpp`, `ImGuiShim.cpp`):**
+  - `WasStrafing` + `LastStampedFoot` stempeln beim Stehenbleiben nach Strafing beide Füße nach vorne ausgerichtet und nach kurzem Vor-/Rückwärtstipp den fehlenden zweiten Fuß passend daneben.
+  - `DetectSoftSurfaceFromTextureName` um Sumpf/Schlamm/Moor (`swamp`, `sumpf`, `mud`, `matsch`, `moor`) und Asche (`asche`, `ash` ohne `splash`/`wash`/`trash`/`flash`) ergänzt; F11-Advanced-Tooltip in allen 4 Sprachen auf „weicher Untergrund“ gekürzt.
+- **Sonne & CSM-Schatten-Sync + `overcastHaze` (`Shaders/AtmosphericScattering.h`):**
+  - `throughCloudDisc` (`4.20f * sqrt(sunVis)` + `1.05f * sunVis` Corona, ohne `thinCloudTransmission`-Dämpfung) lässt die Sonne direkt durch die Wolkendecke scheinen, sobald `AC_SunVisibility` / CSM-Schatten aktiv werden; `rainSunOpacity` auf `1.0x AC_SunVisibility`.
+  - `overcastHaze` bei Bewölkung/Regen auf `0.52f` und bei Schnee (`AC_Pad6`) auf `0.62f` angehoben (klarer Himmel `1.0x`).
+- **Wasserfall bei aktivem Regen & Schnee (`Shaders/PS_WaterfallFoam.hlsl`, `Shaders/AtmosphericScattering.h`):**
+  - Gischt auf `0.24x` (`0.58f` Nebel) und `waterParticle` auf `0.30f` (`0.40f` Nebel) bei aktivem Regen/Schnee abgedunkelt; sonniger Tag und klare Nacht bleiben unverändert.
+- **Schneedecke folgt Texturverlauf (`Shaders/Include/PointLightShadows.h`):**
+  - 3:1-gestreckte `duneCoord`-Streifen durch isotrope rotierte Oktaven mit leichtem Domain-Warping ersetzt; `creviceBias` auf `0.22f` erhöht und `driftPattern` auf `0.24f` gesenkt (`smoothstep` `±0.16f`).
+- **Neue jitter-freie Contact Shadows (`GothicGraphicsState.h`, `GothicAPI.cpp`, `ImGuiShim.cpp`, `GSky.cpp`, `Shaders/AtmosphericScattering.h`, `Shaders/PS_DS_AtmosphericScattering.hlsl`):**
+  - Deterministisches 6-Step-Raymarching ohne Random-Jitter/Temporal-Pass (FSR3-stabil) für nahe Bodenkontakte (`< 36 m`, Dickenfenster `1.8–22 cm`) bei aktivem Sonnenlicht draußen.
+  - Als `[Effects] ContactShadows` in `Settings.ini` integriert, ab Preset *Medium* aktiv (*Low* aus), und im F11-Menü direkt neben *Water Waves* inkl. 4-Sprachen-Tooltip schaltbar.
+
 ## Build 343
 - **MotionBlur ohne Himmelsringe (`Shaders/PS_PFX_MotionBlur.hlsl`):**
   - Vorherige `NUM_SAMPLES = 14` / `jitter * 1.0f` / Dreiecksgewicht-Tweaks bereinigt (`NUM_SAMPLES = 10`, `jitter * 0.5f`, `sampleWeight = 1.0f`).
