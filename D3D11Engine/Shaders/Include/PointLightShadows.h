@@ -343,20 +343,42 @@ float PLS_GetWaterSurfaceSnowFactor(
     uint w = 1, h = 1;
     waterSurfaceMap.GetDimensions( w, h );
     int2 texSize = max( int2( (int)w, (int)h ), int2( 1, 1 ) );
-    int2 texel = clamp( int2( uv * float2( texSize ) ), int2( 0, 0 ), texSize - int2( 1, 1 ) );
-    float waterY = waterSurfaceMap.Load( int3( texel, 0 ) ).r;
-    if ( waterY <= -1.0e8f )
+    float2 texelCoord = uv * float2( texSize ) - 0.5f;
+    int2 baseTexel = int2( floor( texelCoord ) );
+    float2 f = frac( texelCoord );
+    int2 maxTexel = texSize - int2( 1, 1 );
+
+    float w00 = (1.0f - f.x) * (1.0f - f.y);
+    float w10 = f.x * (1.0f - f.y);
+    float w01 = (1.0f - f.x) * f.y;
+    float w11 = f.x * f.y;
+
+    float y00 = waterSurfaceMap.Load( int3( clamp( baseTexel,                  int2( 0, 0 ), maxTexel ), 0 ) ).r;
+    float y10 = waterSurfaceMap.Load( int3( clamp( baseTexel + int2( 1, 0 ), int2( 0, 0 ), maxTexel ), 0 ) ).r;
+    float y01 = waterSurfaceMap.Load( int3( clamp( baseTexel + int2( 0, 1 ), int2( 0, 0 ), maxTexel ), 0 ) ).r;
+    float y11 = waterSurfaceMap.Load( int3( clamp( baseTexel + int2( 1, 1 ), int2( 0, 0 ), maxTexel ), 0 ) ).r;
+
+    float sumY = 0.0f;
+    float sumW = 0.0f;
+    if ( y00 > -1.0e8f ) { sumY += y00 * w00; sumW += w00; }
+    if ( y10 > -1.0e8f ) { sumY += y10 * w10; sumW += w10; }
+    if ( y01 > -1.0e8f ) { sumY += y01 * w01; sumW += w01; }
+    if ( y11 > -1.0e8f ) { sumY += y11 * w11; sumW += w11; }
+    if ( sumW <= 1.0e-5f )
         return 1.0f;
 
+    float waterY = sumY / sumW;
     float heightAboveWater = wsPosition.y - waterY;
+    float edgeCoverage = smoothstep( 0.0f, 0.35f, sumW );
     if ( heightAboveWater <= -4.0f )
-        return 0.0f;
+        return lerp( 1.0f, 0.0f, edgeCoverage );
     if ( heightAboveWater >= 34.0f )
         return 1.0f;
 
     // Soft shoreline splash/wave fade with subtle organic breakup so snow meets waves naturally.
     float shoreNoise = (PLS_SnowValueNoise( wsPosition.xz * 0.045f + float2( 17.3f, 41.9f ) ) - 0.5f) * 10.0f;
-    return smoothstep( 2.0f, 24.0f, heightAboveWater + shoreNoise );
+    float waterSnow = smoothstep( 2.0f, 24.0f, heightAboveWater + shoreNoise );
+    return lerp( 1.0f, waterSnow, edgeCoverage );
 }
 
 float3 PLS_ApplyWinterSnowCoverWithExposure(
@@ -403,7 +425,7 @@ float3 PLS_ApplyWinterSnowCoverWithExposure(
         float snowPatch = smoothstep( threshold - 0.035f, threshold + 0.035f, snowOrder );
 
         float npcCover = snowPatch * lerp( 0.50f, 0.76f, creviceCatch ) * catchMaterial;
-        float3 npcSnowAlbedo = float3( 0.89f, 0.92f, 0.97f ) * lerp( 0.93f, 1.02f, topCatch );
+        float3 npcSnowAlbedo = float3( 0.89f, 0.91f, 0.93f ) * lerp( 0.93f, 1.02f, topCatch );
         outSnowCover = npcCover;
         return lerp( diffuseColor, npcSnowAlbedo, npcCover );
     }
@@ -442,8 +464,8 @@ float3 PLS_ApplyWinterSnowCoverWithExposure(
     // cools green foliage AND desaturates golden wheat/reeds toward pale frosted winter straw.
     float frostWeight = saturate( snowWeight * 1.15f ) * skyExposure;
     float vegCoolMask = max( foliageFactor, grassGreenness * saturate( wsNormal.y * 0.65f + 0.35f ) * 0.80f ) * frostWeight;
-    float3 coldDesat = float3( luma, luma, luma ) * float3( 0.90f, 0.94f, 1.00f );
-    float3 frostedColor = lerp( coldDesat, diffuseColor * float3( 0.86f, 0.92f, 0.96f ), 0.48f );
+    float3 coldDesat = float3( luma, luma, luma ) * float3( 0.94f, 0.96f, 0.99f );
+    float3 frostedColor = lerp( coldDesat, diffuseColor * float3( 0.90f, 0.93f, 0.96f ), 0.48f );
     float3 baseDiffuse = lerp( diffuseColor, frostedColor, vegCoolMask * 0.68f );
 
     // Organic snow tongues extending from horizontal ledges onto beveled cliff/roof transitions while keeping vertical walls clean.
@@ -524,7 +546,7 @@ float3 PLS_ApplyWinterSnowCoverWithExposure(
 
     // Sculpted wind-dune & snow-grain relief shading + cool powder albedo matching landed flakes.
     float reliefTint = lerp( 0.90f, 1.0f, lerp( surfaceRelief, 1.0f, snowCover * 0.82f ) );
-    float3 snowAlbedo = float3( 0.74f, 0.79f, 0.87f ) * grainShade * reliefTint;
+    float3 snowAlbedo = float3( 0.81f, 0.83f, 0.85f ) * grainShade * reliefTint;
     outSnowCover = snowCover;
     return lerp( baseDiffuse, snowAlbedo, snowCover );
 }
@@ -711,10 +733,16 @@ float3 PLS_ApplySnowSparkle(
     if ( snowCover <= 0.25f || directLightVisibility <= 0.02f )
         return litPixel;
 
-    // Fine crystalline glints on nearby sunlit snow grains, fading smoothly with distance to prevent aliasing.
+    // Fine crystalline glints on nearby sunlit snow grains using jittered round points (no square grid cells).
     float distFade = 1.0f - smoothstep( 450.0f, 1400.0f, viewDistance );
-    float cellHash = PLS_SnowHash21( floor( wsPosition.xz * 0.42f + wsPosition.y * 0.22f ) );
-    float glintThreshold = smoothstep( 0.984f, 0.999f, cellHash );
+    float2 sparkleCoord = wsPosition.xz * 0.75f + float2( wsPosition.y * 0.31f, -wsPosition.y * 0.27f );
+    float2 cellId = floor( sparkleCoord );
+    float2 cellFrac = frac( sparkleCoord );
+    float2 jitter = PLS_SnowHash22( cellId );
+    float2 crystalCenter = float2( 0.5f, 0.5f ) + jitter * 0.36f;
+    float crystalDot = 1.0f - smoothstep( 0.0f, 0.24f, length( cellFrac - crystalCenter ) );
+    float cellRand = dot( jitter, float2( 0.37f, 0.63f ) ) * 0.5f + 0.5f;
+    float glintThreshold = smoothstep( 0.86f, 0.98f, cellRand ) * crystalDot;
     float viewFacing = pow( saturate( dot( normalVS, V ) ), 0.6f );
     float glint = glintThreshold * smoothstep( 0.25f, 0.75f, snowCover ) * directLightVisibility * viewFacing * distFade;
     return litPixel + lightColor * (glint * 0.26f);
@@ -816,13 +844,13 @@ float3 PLS_ApplySurfaceFootprintsWithNormal(
     // Compressed ground only peeks faintly through very thin frost/initial snow; deeper snow stays snow-white
     // with cool icy-blue ambient shading in the trough and subtle sunlit crest lift on the displaced rim.
     float thinSnowGroundLeak = (1.0f - smoothstep( 0.08f, 0.38f, snowCover )) * 0.24f;
-    float3 compressedGround = preSnowDiffuse * float3( 0.89f, 0.92f, 0.97f );
+    float3 compressedGround = preSnowDiffuse * float3( 0.91f, 0.92f, 0.94f );
     float3 dynAlbedo = lerp( currentAlbedo, compressedGround, footprintDepth * thinSnowGroundLeak );
-    dynAlbedo *= lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.84f, 0.89f, 0.98f ), footprintDepth * 0.72f );
+    dynAlbedo *= lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.87f, 0.90f, 0.95f ), footprintDepth * 0.72f );
     dynAlbedo *= lerp( 1.0f, 0.96f, wallSlope );
-    dynAlbedo += float3( 0.03f, 0.04f, 0.05f ) * footprintRim * (1.0f - footprintDepth);
+    dynAlbedo += float3( 0.03f, 0.04f, 0.045f ) * footprintRim * (1.0f - footprintDepth);
 
-    float3 staticSnowAlbedo = currentAlbedo * lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.83f, 0.88f, 0.98f ), footprintDepth * 0.74f );
+    float3 staticSnowAlbedo = currentAlbedo * lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.87f, 0.90f, 0.94f ), footprintDepth * 0.74f );
     staticSnowAlbedo *= lerp( 1.0f, 0.96f, wallSlope );
     staticSnowAlbedo += float3( 0.03f, 0.04f, 0.05f ) * footprintRim * (1.0f - footprintDepth);
 

@@ -1070,6 +1070,7 @@ private:
         bool RightDescending = false;
         bool HasFootSample = false;
         bool WasStrafing = false;
+        bool WasAirborne = false;
         int LastStampedFoot = -1;
     };
 

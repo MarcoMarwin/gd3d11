@@ -65,7 +65,7 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
     {
         float snowDustWeight = smoothstep(0.14f, 0.45f, AC_SnowAccumulation) * smoothstep(0.25f, 0.75f, outdoorExposure);
         float dustLuma = dot(color.rgb, float3(0.2126f, 0.7152f, 0.0722f));
-        float3 snowDustColor = float3(0.76f, 0.81f, 0.89f) * lerp(0.75f, 1.10f, saturate(dustLuma * 1.4f));
+        float3 snowDustColor = float3(0.82f, 0.84f, 0.86f) * lerp(0.75f, 1.10f, saturate(dustLuma * 1.4f));
         color.rgb = lerp(color.rgb, snowDustColor, snowDustWeight);
     }
     color = ApplySceneParticleLightingEx(color, Input.vParticleLightingScale, outdoorExposure, length(Input.vViewPosition));

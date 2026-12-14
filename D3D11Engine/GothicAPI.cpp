@@ -1637,6 +1637,16 @@ void GothicAPI::OnWorldUpdate() {
             skyController->SetLastMasterTime( masterTime );
         }
 
+        if ( RendererState.RendererSettings.GetEffectiveWinterPrecipitation() ) {
+            if ( skyController->GetWeatherType() == zTWeather::zTWEATHER_RAIN ) {
+                skyController->SetWeatherType( zTWeather::zTWEATHER_SNOW );
+                ForcedWinterSkyWeather = true;
+            }
+        } else if ( ForcedWinterSkyWeather && skyController->GetWeatherType() == zTWeather::zTWEATHER_SNOW ) {
+            skyController->SetWeatherType( zTWeather::zTWEATHER_RAIN );
+            ForcedWinterSkyWeather = false;
+        }
+
 #ifdef OPT_MANAGE_SKY_EFFECTS_SUPPORTED // see zCSkyController
         int enableSkyEffect = !RendererState.RendererSettings.GetEffectiveRain() || !outdoor
             ? 0
@@ -8724,8 +8734,8 @@ void GothicAPI::UpdateFootprints() {
 
         // Ignore teleports/world wraps so they do not smear footprints across the map.
         if ( moveDistance > 300.0f || moveDistance < 0.05f ) {
-            if ( moveDistance < 0.05f && state.WasMoving && state.PrintsEnabled ) {
-                const bool stampBoth = state.WasStrafing || (state.LastStampedFoot < 0);
+            if ( moveDistance < 0.05f && (state.WasMoving || state.WasAirborne) && state.PrintsEnabled ) {
+                const bool stampBoth = state.WasStrafing || state.WasAirborne || (state.LastStampedFoot < 0);
                 const size_t neededStamps = stampBoth ? 2 : 1;
                 if ( zCPolygon* stopPoly = npc->GetGroundPoly() ) {
                     zCMaterial* stopMat = stopPoly->GetMaterial();
@@ -8784,7 +8794,7 @@ void GothicAPI::UpdateFootprints() {
                     }
                 }
             }
-            if ( moveDistance > 300.0f || state.WasMoving ) {
+            if ( moveDistance > 300.0f || state.WasMoving || state.WasAirborne ) {
                 state.StepAccumulated = 0.0f;
                 state.NextRightFoot = false;
                 state.HasPrevDir = false;
@@ -8796,6 +8806,7 @@ void GothicAPI::UpdateFootprints() {
                 state.RightDescending = false;
                 state.HasFootSample = false;
                 state.WasStrafing = false;
+                state.WasAirborne = false;
                 state.LastStampedFoot = -1;
             }
             return;
@@ -8808,6 +8819,27 @@ void GothicAPI::UpdateFootprints() {
         const bool walkingOnFoot = (bodyState == 0)
             || (bodyState >= NPC_BODY_WALK && bodyState <= NPC_BODY_SPRINT);
         if ( !walkingOnFoot ) {
+            if ( zCPolygon* gp = npc->GetGroundPoly() ) {
+                zCMaterial* gm = gp->GetMaterial();
+                if ( (!gm || gm->GetMatGroup() != zMAT_GROUP_WATER) && moveDistance > 2.0f ) {
+                    const zTPlane& gpPlane = gp->GetPolyPlane();
+                    float gpY = position.y - 82.0f;
+                    if ( std::abs( gpPlane.Normal.y ) > 0.30f ) {
+                        const float py = (gpPlane.Distance - gpPlane.Normal.x * position.x - gpPlane.Normal.z * position.z) / gpPlane.Normal.y;
+                        if ( std::isfinite( py ) && std::abs( py - position.y ) < 320.0f ) {
+                            gpY = py;
+                        }
+                    }
+#if !defined(BUILD_SPACER)
+                    const float abY = npc->GetBBox().Min.y;
+#else
+                    const float abY = position.y + npc->GetBBoxLocal().Min.y;
+#endif
+                    if ( std::isfinite( abY ) && (abY - gpY) > 18.0f ) {
+                        state.WasAirborne = true;
+                    }
+                }
+            }
             state.StepAccumulated = 0.0f;
             state.NextRightFoot = false;
             state.HasPrevDir = false;
@@ -8882,6 +8914,7 @@ void GothicAPI::UpdateFootprints() {
         if ( actorBox.Max.y > actorBox.Min.y && std::isfinite( actorBottomY )
             && (actorBottomY - centerGroundY) > 34.0f ) {
             // Suppress prints while airborne (flying, hovering, jumping, falling), even for unknown mod flyers.
+            state.WasAirborne = true;
             state.StepAccumulated = 0.0f;
             state.NextRightFoot = false;
             state.HasPrevDir = false;
@@ -9022,6 +9055,37 @@ void GothicAPI::UpdateFootprints() {
                         const float leftRelY = leftPos.y - leftGroundY;
                         const float rightRelY = rightPos.y - rightGroundY;
 
+                        if ( state.WasAirborne ) {
+                            const bool actorOnGround = (actorBox.Max.y <= actorBox.Min.y)
+                                || !std::isfinite( actorBottomY )
+                                || ((actorBottomY - centerGroundY) <= 10.0f);
+                            if ( !actorOnGround ) {
+                                return;
+                            }
+                            state.WasAirborne = false;
+                            const float landHeading = std::atan2( faceX, faceZ );
+                            auto emitLandBone = [&]( const XMFLOAT3& bp, float gy, bool isRight ) {
+                                if ( PendingFootprintStamps.size() >= MaxStampsPerFrame ) {
+                                    return;
+                                }
+                                FootprintStamp st;
+                                st.Position = XMFLOAT3( bp.x, gy, bp.z );
+                                st.HeadingRadians = landHeading;
+                                st.Scale = stampScale;
+                                st.Strength = stampStrength;
+                                st.IsRightFoot = isRight ? 1.0f : 0.0f;
+                                st.SurfaceY = gy;
+                                st.ProfileType = state.ProfileType;
+                                PendingFootprintStamps.push_back( st );
+                            };
+                            emitLandBone( leftPos, leftGroundY, false );
+                            emitLandBone( rightPos, rightGroundY, true );
+                            state.PrevLeftRelY = leftRelY;
+                            state.PrevRightRelY = rightRelY;
+                            state.HasFootSample = true;
+                            return;
+                        }
+
                         if ( !state.HasFootSample ) {
                             state.PrevLeftRelY = leftRelY;
                             state.PrevRightRelY = rightRelY;
@@ -9069,6 +9133,35 @@ void GothicAPI::UpdateFootprints() {
                         return;
                     }
                 }
+            }
+        }
+
+        if ( state.WasAirborne ) {
+            const bool actorOnGround = (actorBox.Max.y <= actorBox.Min.y)
+                || !std::isfinite( actorBottomY )
+                || ((actorBottomY - centerGroundY) <= 10.0f);
+            if ( !actorOnGround ) {
+                return;
+            }
+            state.WasAirborne = false;
+            const float landHeading = std::atan2( faceX, faceZ );
+            for ( int footIdx = 0; footIdx < 2; ++footIdx ) {
+                if ( PendingFootprintStamps.size() >= MaxStampsPerFrame ) {
+                    break;
+                }
+                const float sgn = (footIdx == 0) ? -1.0f : 1.0f;
+                const float fx = position.x + faceZ * (sgn * state.LateralSpread);
+                const float fz = position.z - faceX * (sgn * state.LateralSpread);
+                const float fy = computePlaneY( fx, fz, centerGroundY );
+                FootprintStamp st;
+                st.Position = XMFLOAT3( fx, fy, fz );
+                st.HeadingRadians = landHeading;
+                st.Scale = stampScale;
+                st.Strength = stampStrength;
+                st.IsRightFoot = (footIdx == 1) ? 1.0f : 0.0f;
+                st.SurfaceY = fy;
+                st.ProfileType = state.ProfileType;
+                PendingFootprintStamps.push_back( st );
             }
         }
 

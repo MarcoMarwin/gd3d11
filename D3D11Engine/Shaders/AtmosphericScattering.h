@@ -480,18 +480,20 @@ float ComputeWorldLowCloudDensity(float3 worldPosition, float baseFogHeight, flo
 	float edgeErosion = smoothstep(0.28f, 0.82f, torn * 0.72f + (1.0f - body) * 0.28f);
 	cloudBody = saturate((cloudBody - edgeErosion * 0.32f * (1.0f - cloudBody * 0.65f)) * 1.08f);
 
+	float islandHeightScale = lerp(0.32f, 1.0f, smoothstep(0.10f, 0.75f, islands));
 	float localBase = cloudBase + (lerp(500.0f, 2300.0f, baseNoise) - broadGaps * 900.0f) * cloudHeightScale;
-	float localTop = cloudBase + (lerp(8200.0f, 15800.0f, topNoise) + islands * 2100.0f + cloudBody * 1700.0f - broadGaps * 1900.0f) * cloudHeightScale;
-	float lowCenter = cloudBase + (3200.0f + (baseNoise - 0.5f) * 900.0f) * cloudHeightScale;
-	float highCenter = lerp(cloudBase + 6500.0f * cloudHeightScale, localTop - 2600.0f * cloudHeightScale, saturate(islands * 0.86f + bodyCore * 0.22f));
+	float localTop = localBase + (lerp(6800.0f, 13600.0f, topNoise) + islands * 2200.0f + cloudBody * 1600.0f - broadGaps * 1800.0f) * cloudHeightScale * islandHeightScale;
+	float lowCenter = localBase + (2400.0f + (baseNoise - 0.5f) * 800.0f) * cloudHeightScale * islandHeightScale;
+	float highCenter = lerp(localBase + 4600.0f * cloudHeightScale * islandHeightScale, localTop - 2200.0f * cloudHeightScale * islandHeightScale, saturate(islands * 0.86f + bodyCore * 0.22f));
 
-	float lowerCore = 1.0f - smoothstep(1500.0f * cloudHeightScale, 5200.0f * cloudHeightScale, abs(worldPosition.y - lowCenter));
-	float lowerSkirt = 1.0f - smoothstep(3400.0f * cloudHeightScale, 9800.0f * cloudHeightScale, abs(worldPosition.y - (localBase + 2800.0f * cloudHeightScale)));
-	float highBank = 1.0f - smoothstep(2800.0f * cloudHeightScale, 8700.0f * cloudHeightScale, abs(worldPosition.y - highCenter));
-	float regularBottomFade = smoothstep(localBase - 1200.0f * cloudHeightScale, localBase + 2400.0f * cloudHeightScale, worldPosition.y);
-	float skyBottomFade = smoothstep(localBase - 2600.0f * cloudHeightScale, localBase + 4200.0f * cloudHeightScale, worldPosition.y);
+	float lowerCore = 1.0f - smoothstep(1400.0f * cloudHeightScale * islandHeightScale, 4800.0f * cloudHeightScale * islandHeightScale, abs(worldPosition.y - lowCenter));
+	float lowerSkirt = 1.0f - smoothstep(3000.0f * cloudHeightScale * islandHeightScale, 8800.0f * cloudHeightScale * islandHeightScale, abs(worldPosition.y - (localBase + 2400.0f * cloudHeightScale * islandHeightScale)));
+	float highBank = 1.0f - smoothstep(2500.0f * cloudHeightScale * islandHeightScale, 7800.0f * cloudHeightScale * islandHeightScale, abs(worldPosition.y - highCenter));
+	float bottomFeatherScale = lerp(0.55f, 1.0f, islandHeightScale);
+	float regularBottomFade = smoothstep(localBase - 1100.0f * cloudHeightScale * bottomFeatherScale, localBase + 2100.0f * cloudHeightScale * bottomFeatherScale, worldPosition.y);
+	float skyBottomFade = smoothstep(localBase - 2200.0f * cloudHeightScale * bottomFeatherScale, localBase + 3600.0f * cloudHeightScale * bottomFeatherScale, worldPosition.y);
 	float bottomFade = lerp(regularBottomFade, skyBottomFade, saturate(skyPixel));
-	float topFeather = lerp(3200.0f, 6200.0f, topNoise) * cloudHeightScale;
+	float topFeather = lerp(2600.0f, 5400.0f, topNoise) * cloudHeightScale * lerp(0.55f, 1.0f, islandHeightScale);
 	float topFade = 1.0f - smoothstep(localTop - topFeather, localTop + topFeather * 0.85f, worldPosition.y);
 	float verticalBand = saturate(lowerCore * 1.14f + lowerSkirt * 0.40f + highBank * 0.50f) * bottomFade * topFade;
 
@@ -598,8 +600,8 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
         {
             break;
         }
-        float stepJitter = LowCloudHash21(float2(i * 17.0f, i * 29.0f) + float2(11.0f, 37.0f)) - 0.5f;
-        float sampleDistance = startDistance + (i + 0.58f + stepJitter * 0.24f) * stepLength;
+        float stepJitter = frac(52.9829189f * frac(dot(rayDir.xz * 4096.0f + rayDir.y * 2048.0f + float2(i * 17.0f, i * 29.0f), float2(0.06711056f, 0.00583715f)))) - 0.5f;
+        float sampleDistance = startDistance + (i + 0.5f + stepJitter * 0.65f) * stepLength;
         float3 sampleWorld = cameraWorld + rayDir * sampleDistance;
         // Horizon fill
         float3 cloudSampleWorld = sampleWorld;
@@ -881,13 +883,20 @@ float3 ApplyAtmosphericScatteringSkyInternal(float3 worldPosition, float include
 	// Compress the HDR Mie center spike only once the cloud deck actually thickens over the sky,
 	// keeping the sun bright while blue sky is visible around it during both cloud onset and retreat.
 	float3 softenedSunProfile = fixedSunProfile / (1.0f + fixedSunProfile * (sunSoften * 2.5f));
-	// Warm the setting solar disc into golden-orange with a deep red-orange rim (Screen 3),
-	// while keeping sunrise softer golden-peach.
+	// Warm the setting solar disc into a golden-warm core with a deep orange-red rim (Screen 3),
+	// avoiding green-channel clipping to lemon yellow, while keeping sunrise softer golden-peach.
 	float eveningSunset = saturate(AC_RainFarParams.y);
 	float lowSunDiscWarmth = smoothstep(-0.06f, 0.01f, sunDirNorm.y) * (1.0f - smoothstep(0.04f, 0.18f, sunDirNorm.y)) * clearSky;
-	softenedSunProfile *= lerp(float3(1.0f, 1.0f, 1.0f), float3(1.0f, 0.36f, 0.06f), lowSunDiscWarmth * lerp(0.45f, 0.94f, eveningSunset));
-	float3 discCompress = lerp(float3(0.02f, 0.20f, 0.55f), float3(0.08f, 0.55f, 1.40f), eveningSunset);
-	softenedSunProfile = softenedSunProfile / (1.0f + softenedSunProfile * discCompress * lowSunDiscWarmth);
+	float discIntensity = dot(softenedSunProfile, float3(0.2126f, 0.7152f, 0.0722f));
+	float coreFactor = saturate(discIntensity / (8.0f + discIntensity));
+	float discMask = smoothstep(0.02f, 0.65f, discIntensity);
+	float3 rimColor = lerp(float3(0.50f, 0.24f, 0.06f), float3(0.55f, 0.12f, 0.012f), eveningSunset);
+	float3 midColor = lerp(float3(0.58f, 0.38f, 0.14f), float3(0.60f, 0.25f, 0.032f), eveningSunset);
+	float3 coreColor = lerp(float3(0.68f, 0.56f, 0.34f), float3(0.64f, 0.42f, 0.14f), eveningSunset);
+	float3 warmDiscProfile = lerp(rimColor, midColor, smoothstep(0.15f, 0.60f, coreFactor));
+	warmDiscProfile = lerp(warmDiscProfile, coreColor, smoothstep(0.62f, 0.96f, coreFactor));
+	warmDiscProfile *= discMask;
+	softenedSunProfile = lerp(softenedSunProfile, warmDiscProfile, lowSunDiscWarmth * lerp(0.55f, 1.0f, eveningSunset));
 	float3 color = rayleighColor + softenedSunProfile * rainSunOpacity * saturate(effectiveSunProfile);
 
 	// Realistic directional sunrise/sunset sky coloration:

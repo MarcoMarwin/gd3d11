@@ -1795,8 +1795,12 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             0.25f,
             saturate((1.0f - oceanGeometryCoverage) * grazingFallbackAmount));
         float glintControl = waterReflectionStrength * oceanShore * oceanFallbackGlintDim;
-        float3 sunGlint = lerp(float3(1.2, .6, .2), float3(5, 5, 5), AC_LightPos.y)
+        float highSunFactor = smoothstep(0.02f, 0.26f, AC_LightPos.y);
+        float eveningSunset = saturate(AC_RainFarParams.y);
+        float3 lowSunGlintColor = lerp(float3(1.5f, 0.72f, 0.24f), float3(2.1f, 0.42f, 0.045f), eveningSunset);
+        float3 sunGlint = lerp(lowSunGlintColor, float3(5.0f, 5.0f, 5.0f), highSunFactor)
             * sunSpot * glintControl * 0.82f;
+        sunGlint = sunGlint / (1.0f + sunGlint * float3(0.05f, 0.35f, 0.95f) * (1.0f - highSunFactor) * eveningSunset);
         float sunGlintLuma = dot(sunGlint, WATER_LUMA_WEIGHTS);
         if (sunGlintLuma > 1.5f)
         {
@@ -2052,7 +2056,11 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             legacyShoreVisibility,
             sunSpot,
             reflectedCloudTransmission);
-        float3 legacySunGlint = lerp(float3(1.2f, 0.6f, 0.2f), float3(5.0f, 5.0f, 5.0f), AC_LightPos.y) * sunSpot;
+        float legacyHighSunFactor = smoothstep(0.02f, 0.26f, AC_LightPos.y);
+        float legacyEveningSunset = saturate(AC_RainFarParams.y);
+        float3 legacyLowSunGlintColor = lerp(float3(1.5f, 0.72f, 0.24f), float3(2.1f, 0.42f, 0.045f), legacyEveningSunset);
+        float3 legacySunGlint = lerp(legacyLowSunGlintColor, float3(5.0f, 5.0f, 5.0f), legacyHighSunFactor) * sunSpot;
+        legacySunGlint = legacySunGlint / (1.0f + legacySunGlint * float3(0.05f, 0.35f, 0.95f) * (1.0f - legacyHighSunFactor) * legacyEveningSunset);
         float legacySunLuma = dot(legacySunGlint, WATER_LUMA_WEIGHTS);
         if (legacySunLuma > 1.5f)
         {
