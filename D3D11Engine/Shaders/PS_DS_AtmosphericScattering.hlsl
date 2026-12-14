@@ -279,8 +279,46 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
         float3 specBare = spec * lightColor.rgb * sun;
         float3 specColored = saturate(
             lerp(specBare, specBare * diffuse.rgb, specMod));
+        // Overcast & twilight hemisphere lighting: when clouds or horizon sun angle remove direct CSM shadows,
+        // preserve 3D relief outdoors via sky/ground normal shading without darkening interiors.
+        float outdoorSkyMask = smoothstep(0.18f, 0.55f, vertLighting);
+        float cloudCover = max(saturate(AC_RainFXWeight), GetRainCloudTransitionWeight());
+        float noDirectSun = (1.0f - mainLightVisibility) * outdoorSkyMask;
+        float overcastHemiWeight = noDirectSun * smoothstep(0.08f, 0.65f, cloudCover) * saturate(AC_LightPos.y * 4.0f + 0.15f);
+        float twilightClear = (1.0f - smoothstep(0.15f, 0.75f, cloudCover)) * smoothstep(-0.18f, 0.12f, AC_LightPos.y);
+        float twilightHemiWeight = noDirectSun * twilightClear;
+        float envHemiWeight = saturate(overcastHemiWeight + twilightHemiWeight);
+
+        float hemi = saturate(wsNormal.y * 0.5f + 0.5f);
+        float hemiGain = lerp(1.0f, lerp(0.58f, 1.24f, pow(hemi, 1.15f)), envHemiWeight);
+
+        float3 overcastTint = lerp(float3(1.03f, 0.99f, 0.94f), float3(0.95f, 0.98f, 1.04f), hemi);
+        float2 sunXZ = AC_LightPos.xz;
+        float sunXZLen = length(sunXZ);
+        float2 sunHorizDir = (sunXZLen > 1.0e-4f) ? (sunXZ / sunXZLen) : float2(0.0f, 1.0f);
+        float sunHorizAlign = saturate(dot(wsNormal.xz, sunHorizDir) * 0.5f + 0.5f);
+        float3 twilightBase = lerp(float3(0.86f, 0.91f, 1.06f), float3(0.92f, 0.95f, 1.05f), hemi);
+        float3 twilightWarm = float3(1.14f, 0.93f, 0.76f);
+        float horizonMask = (1.0f - abs(wsNormal.y) * 0.45f) * sunHorizAlign;
+        float3 twilightTint = lerp(twilightBase, twilightWarm, horizonMask * 0.65f);
+
+        float3 envTint = float3(1.0f, 1.0f, 1.0f);
+        float totalHemiW = overcastHemiWeight + twilightHemiWeight;
+        if (totalHemiW > 1.0e-4f)
+        {
+            float3 combinedTint = (overcastTint * overcastHemiWeight + twilightTint * twilightHemiWeight) / totalHemiW;
+            envTint = lerp(float3(1.0f, 1.0f, 1.0f), combinedTint, envHemiWeight);
+        }
+
+        float envShadowAO = pow(max(shadowAO, 1.0e-4f), lerp(1.0f, 1.24f, envHemiWeight));
+        // Subtle backlit silhouette contrast when looking toward a clear daytime sun:
+        // deepens unlit shadow faces slightly while keeping sunlit rims and foliage SSS bright.
+        float backlitViewCone = smoothstep(0.45f, 0.96f, dot(-wsViewDir, normalize(AC_LightPos)));
+        float backlitClearSun = saturate(AC_SunVisibility) * (1.0f - smoothstep(0.10f, 0.65f, cloudCover)) * saturate(AC_LightPos.y * 4.0f);
+        float backlitSilhouette = backlitViewCone * backlitClearSun * outdoorSkyMask * lerp(0.18f, 0.10f, snowCover);
+        float3 shadowBase = diffuse.rgb * SQ_ShadowStrength * sunStrength * envShadowAO * (hemiGain * envTint) * (1.0f - backlitSilhouette);
         litPixel = lerp(
-            diffuse.rgb * SQ_ShadowStrength * sunStrength * shadowAO,
+            shadowBase,
             diffuse.rgb * lightColor.rgb * lightColor.a * worldAO,
             sun) + specColored;
     }

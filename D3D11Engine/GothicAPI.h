@@ -1069,6 +1069,7 @@ private:
         bool LeftDescending = false;
         bool RightDescending = false;
         bool HasFootSample = false;
+        bool WasStrafing = false;
     };
 
     std::vector<FootprintStamp> PendingFootprintStamps;

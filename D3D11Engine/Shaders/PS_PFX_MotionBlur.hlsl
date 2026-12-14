@@ -178,13 +178,13 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
 
     float2 stepUV = pixelVel * MB_InvResolution;
 
-    // 14 samples distributed symmetrically across the shutter window with full-step IGN jitter:
-    const int NUM_SAMPLES = 14;
+    // 10 samples distributed symmetrically across the shutter window:
+    const int NUM_SAMPLES = 10;
     float3 accumColor = centerScene;
     float accumWeight = 1.0f;
 
-    // Full [-0.5, +0.5] interleaved gradient noise eliminates discrete step banding:
-    float jitter = (SSRCore_InterleavedGradientNoise(float2(pixelCoord)) - 0.5f);
+    // Subtle interleaved gradient noise to break discrete step banding:
+    float jitter = (SSRCore_InterleavedGradientNoise(float2(pixelCoord)) - 0.5f) * 0.5f;
 
     float heroDist = length(MB_HeroPosition - MB_CameraPosition);
     bool is3rdPerson = (MB_CameraMode < 0.5f);
@@ -198,7 +198,7 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
             continue;
 
         float sampleDepth = TX_Depth.SampleLevel(SS_Point, sampleUV, 0).r;
-        float sampleWeight = max(0.25f, 1.0f - abs(t) * 1.2f);
+        float sampleWeight = 1.0f;
 
         // Targeted 3rd-person hero exclusion:
         // Background pixels moving behind the hero must not drag hero colors into the blur.
@@ -230,5 +230,14 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
     }
 
     float3 finalColor = accumColor / max(accumWeight, 0.001f);
+    // Re-dither averaged output for R11G11B10_FLOAT (6/6/5 mantissa bits) so sky gradients stay band-free.
+    float3 ditherNoise = float3(
+        SSRCore_InterleavedGradientNoise(float2(pixelCoord)),
+        SSRCore_InterleavedGradientNoise(float2(pixelCoord) + float2(13.0f, 37.0f)),
+        SSRCore_InterleavedGradientNoise(float2(pixelCoord) + float2(41.0f, 19.0f))
+    ) * 2.0f - 1.0f;
+    float3 valueForExponent = max(finalColor, float3(1.0e-4f, 1.0e-4f, 1.0e-4f));
+    float3 quantum = exp2(floor(log2(valueForExponent)) - float3(6.0f, 6.0f, 5.0f));
+    finalColor = max(finalColor + ditherNoise * quantum * 0.5f, 0.0f);
     return float4(finalColor, 1.0f);
 }

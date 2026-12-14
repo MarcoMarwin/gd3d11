@@ -1,3 +1,20 @@
+## Build 343
+- **MotionBlur ohne Himmelsringe (`Shaders/PS_PFX_MotionBlur.hlsl`):**
+  - Vorherige `NUM_SAMPLES = 14` / `jitter * 1.0f` / Dreiecksgewicht-Tweaks bereinigt (`NUM_SAMPLES = 10`, `jitter * 0.5f`, `sampleWeight = 1.0f`).
+  - Stattdessen 3-kanaliger 0,5-Quantum-IGN-Dither für `R11G11B10_FLOAT` vor dem Output ergänzt, damit geblurrte Himmelsverläufe keine kreisförmigen Quantisierungsstufen mehr zeigen.
+- **Footsteps nach Seitwärtslaufen (`GothicAPI.h`, `GothicAPI.cpp`):**
+  - `WasStrafing`-Tracking ergänzt (`std::abs(dotForward) < 0.45f`). Beim Stehenbleiben nach Strafing werden beide Schuhabdrücke nach vorne ausgerichtet (`faceX, faceZ`) unter dem Charakter gestempelt.
+- **Sonne, CSM-Schatten-Sync & Winter-Distanzschleier (`Shaders/AtmosphericScattering.h`):**
+  - `throughCloudDisc` direkt mit `sunVis` skaliert und `rainSunOpacity` auf `saturate(AC_SunVisibility)` (`1.0x`) angehoben, damit sichtbare Sonne und CSM-Licht/Schatten synchron zurückkehren.
+  - `overcastHaze` bei Bewölkung/Regen von `0.32f` auf `0.52f` und bei Schnee (`AC_Pad6`) auf `0.62f` angehoben (klarer Himmel bleibt bei `1.0x`).
+- **Overcast-/Dämmerungs-Hemisphäre & Gegenlicht-Silhouetten (`Shaders/PS_DS_AtmosphericScattering.hlsl`):**
+  - Indoor-geschützte (`outdoorSkyMask` über `vertLighting`) `wsNormal.y`-Hemisphärenbeleuchtung mit moderatem AO-Kontrast (`pow(..., 1.24)`) für plastisches 3D-Relief bei Bewölkung sowie warm-goldene/kühl-blaue Dämmerungs-Hemisphäre bei Sonnenauf-/-untergang.
+  - Dezente Gegenlicht-Silhouetten-Kontrastierung (`18 %`, bei Schnee `10 %`) auf unbeleuchteten Schattenflächen im Blickkegel zur klaren Sonne.
+- **Wasserfall-Gischt & Wasserpartikel bei Regen/Schnee (`Shaders/PS_WaterfallFoam.hlsl`, `Shaders/AtmosphericScattering.h`):**
+  - Bei Bewölkung/Regen/Schnee auf `0.48x` (bzw. `0.52f` für `waterParticle`) mit kühlem Overcast-Tint und Distanz-Nebel-Einbindung abgedunkelt; sonniger Tag und klare Nacht bleiben unverändert.
+- **Schneedecke ohne Gittermuster (`Shaders/Include/PointLightShadows.h`):**
+  - Alle 4 `PLS_SnowValueNoise`-Oktaven mit eigenen Rotationswinkeln versehen, kostenlos per groben Oktaven verwirbelt (Domain-Warping) und mit `±0.14f`-`smoothstep` wieder knackiger gezeichnet.
+
 ## Build 342
 - **MotionBlur ohne Himmel-Streifenbänder (`Shaders/PS_PFX_MotionBlur.hlsl`):**
   - `NUM_SAMPLES` von `10` auf `14` erhöht, vollen `[-0.5, +0.5]`-IGN-Jitter aktiviert und auf weiches Dreiecks-Gewicht (`max(0.25f, 1.0f - abs(t) * 1.2f)`) umgestellt.

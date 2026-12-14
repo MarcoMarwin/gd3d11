@@ -8713,6 +8713,62 @@ void GothicAPI::UpdateFootprints() {
 
         // Ignore teleports/world wraps so they do not smear footprints across the map.
         if ( moveDistance > 300.0f || moveDistance < 0.05f ) {
+            if ( moveDistance < 0.05f && state.WasMoving && state.WasStrafing && state.PrintsEnabled ) {
+                if ( zCPolygon* stopPoly = npc->GetGroundPoly() ) {
+                    zCMaterial* stopMat = stopPoly->GetMaterial();
+                    const int stopMatGroup = stopMat ? stopMat->GetMatGroup() : 0;
+                    bool stopSoft = (stopMatGroup == zMAT_GROUP_SNOW);
+                    if ( stopMat && stopMatGroup != zMAT_GROUP_WATER ) {
+                        if ( zCTexture* stopTex = stopMat->GetAniTexture() ) {
+                            if ( MaterialInfo* mi = GetMaterialInfoFrom( stopTex ) ) {
+                                if ( mi->buffer.Padding2 < -0.5f ) stopSoft = false;
+                                else if ( mi->buffer.Padding2 > 0.5f ) stopSoft = true;
+                                else if ( mi->buffer.WetGroundSSRStrength > 0.001f ) stopSoft = false;
+                            }
+                        }
+                    }
+                    if ( (stopSoft || dynamicSnowReady) && stopMatGroup != zMAT_GROUP_WATER
+                        && PendingFootprintStamps.size() + 2 <= MaxStampsPerFrame ) {
+                        float faceX = 0.0f, faceZ = 1.0f;
+                        if ( const XMFLOAT4X4* wm = npc->GetWorldMatrixPtr() ) {
+                            const float ax = wm->m[0][2], az = wm->m[2][2];
+                            const float lenSq = ax * ax + az * az;
+                            if ( lenSq > 1.0e-5f ) {
+                                const float invL = 1.0f / std::sqrt( lenSq );
+                                faceX = ax * invL;
+                                faceZ = az * invL;
+                            }
+                        }
+                        const zTPlane& stopPlane = stopPoly->GetPolyPlane();
+                        auto stopPlaneY = [&]( float x, float z, float fb ) {
+                            if ( std::abs( stopPlane.Normal.y ) > 0.30f ) {
+                                const float py = (stopPlane.Distance - stopPlane.Normal.x * x - stopPlane.Normal.z * z) / stopPlane.Normal.y;
+                                if ( std::isfinite( py ) && std::abs( py - position.y ) < 320.0f ) return py;
+                            }
+                            return fb;
+                        };
+                        const float dynS = dynamicSnowReady ? std::clamp( (GetSnowAccumulation() - 0.12f) / 0.35f, 0.35f, 1.0f ) : 0.0f;
+                        const float matS = stopSoft ? 0.90f : 0.0f;
+                        const float str = (std::max)( dynS, matS ) * state.StrengthScale;
+                        const float hdg = std::atan2( faceX, faceZ );
+                        for ( int footIdx = 0; footIdx < 2; ++footIdx ) {
+                            const float sgn = (footIdx == 0) ? -1.0f : 1.0f;
+                            const float fx = position.x + faceZ * (sgn * state.LateralSpread);
+                            const float fz = position.z - faceX * (sgn * state.LateralSpread);
+                            const float fy = stopPlaneY( fx, fz, position.y - 82.0f );
+                            FootprintStamp st;
+                            st.Position = XMFLOAT3( fx, fy, fz );
+                            st.HeadingRadians = hdg;
+                            st.Scale = state.PrintScale;
+                            st.Strength = str;
+                            st.IsRightFoot = (footIdx == 1) ? 1.0f : 0.0f;
+                            st.SurfaceY = fy;
+                            st.ProfileType = state.ProfileType;
+                            PendingFootprintStamps.push_back( st );
+                        }
+                    }
+                }
+            }
             if ( moveDistance > 300.0f || state.WasMoving ) {
                 state.StepAccumulated = 0.0f;
                 state.NextRightFoot = false;
@@ -8724,6 +8780,7 @@ void GothicAPI::UpdateFootprints() {
                 state.LeftDescending = false;
                 state.RightDescending = false;
                 state.HasFootSample = false;
+                state.WasStrafing = false;
             }
             return;
         }
@@ -8839,6 +8896,7 @@ void GothicAPI::UpdateFootprints() {
         }
         const float dotForward = dirX * faceX + dirZ * faceZ;
         const bool walkingBackward = (dotForward < -0.5f);
+        state.WasStrafing = (std::abs( dotForward ) < 0.45f);
         const float orientX = walkingBackward ? faceX : dirX;
         const float orientZ = walkingBackward ? faceZ : dirZ;
 

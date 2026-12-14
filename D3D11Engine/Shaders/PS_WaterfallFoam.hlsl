@@ -29,13 +29,25 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
 {
 	float4 colour = TX_Texture0.Sample(SS_Linear, Input.vTexcoord);
 
-	// Keep foam readable while night and rain darken it with the scene.
+	// Keep foam readable while night, overcast, rain, and snow adapt it to the scene.
 	float night = saturate((-AC_LightPos.y + 0.08f) * 2.5f);
-	float rain = max(saturate(AC_RainFXWeight), saturate(AC_SceneWettness));
+	float overcast = max(saturate(AC_RainFXWeight), max(GetRainCloudTransitionWeight(), saturate(AC_SceneWettness) * 0.5f));
+	float weatherOvercast = saturate(max(overcast * 0.65f, overcast * (1.0f - saturate(AC_SunVisibility))));
 	float daylight = saturate(AC_LightPos.y * 1.25f + 0.25f);
 	float foamLight = lerp(max(0.18f, daylight * 0.75f), 0.16f, night);
-	foamLight *= lerp(1.0f, 0.72f, rain);
-	float3 foamTint = lerp(float3(1.0f, 1.0f, 1.0f), float3(0.55f, 0.66f, 0.86f), night);
+	foamLight *= lerp(1.0f, 0.48f, weatherOvercast * (1.0f - night));
+	float3 dayTint = lerp(float3(1.0f, 1.0f, 1.0f), float3(0.84f, 0.88f, 0.93f), weatherOvercast);
+	float3 foamTint = lerp(dayTint, float3(0.55f, 0.66f, 0.86f), night);
 	colour *= float4(foamTint * foamLight, 0.80f);
+
+	// Blend distant foam subtly into rain/snow mist so it does not glow through weather fog.
+	float viewDist = length(Input.vViewPosition);
+	if (weatherOvercast > 0.001f && viewDist > 400.0f)
+	{
+		float snowShare = saturate(AC_Pad6);
+		float3 weatherVeil = lerp(float3(0.36f, 0.39f, 0.42f), float3(0.46f, 0.49f, 0.54f), snowShare) * lerp(1.0f, 0.25f, night);
+		float distMist = saturate((viewDist - 400.0f) / 4500.0f) * 0.48f * weatherOvercast * (1.0f - night * 0.70f);
+		colour.rgb = lerp(colour.rgb, weatherVeil, distMist);
+	}
 	return colour;
 }

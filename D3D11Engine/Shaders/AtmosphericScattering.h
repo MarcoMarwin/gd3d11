@@ -256,7 +256,7 @@ float4 ApplySceneParticleLightingEx(
 		float desatAmount = (groundFog || smokeParticle) ? 0.74f : (waterParticle ? 0.42f : 0.30f);
 		color.rgb = lerp(color.rgb, float3(luma, luma, luma), dayRainFactor * desatAmount);
 		color.rgb *= lerp(float3(1.0f, 1.0f, 1.0f), float3(0.91f, 0.94f, 0.99f), dayRainFactor);
-		float rainDimFloor = waterParticle ? 0.70f : ((groundFog || smokeParticle) ? 0.62f : 0.66f);
+		float rainDimFloor = waterParticle ? 0.52f : ((groundFog || smokeParticle) ? 0.62f : 0.66f);
 		color.rgb *= lerp(1.0f, rainDimFloor, dayRainFactor);
 
 		if (groundFog || smokeParticle || waterParticle)
@@ -264,7 +264,7 @@ float4 ApplySceneParticleLightingEx(
 			float snowShare = saturate(AC_Pad6);
 			float3 weatherVeil = lerp(float3(0.36f, 0.39f, 0.42f), float3(0.46f, 0.49f, 0.54f), snowShare)
 				* lerp(1.0f, 0.25f, night);
-			float veilBlend = (groundFog || smokeParticle) ? 0.30f : 0.18f;
+			float veilBlend = (groundFog || smokeParticle) ? 0.30f : 0.26f;
 			float distMist = (viewDistance > 400.0f)
 				? saturate((viewDistance - 400.0f) / 4500.0f) * 0.48f
 				: 0.0f;
@@ -311,10 +311,10 @@ float3 ComputeRainCloudSunScattering(float3 skyDirection, float cloudStructure, 
 	float3 sunDir = normalize(AC_LightPos);
 	float sunAlign = max(0.0f, dot(skyDirection, sunDir));
 	float broadGlow = (pow(sunAlign, 6.0f) * 0.16f + pow(sunAlign, 22.0f) * 0.22f) * onsetWindow;
-	float throughCloudDisc = (pow(sunAlign, 220.0f) * 0.78f + pow(sunAlign, 28.0f) * 0.24f) * sunVis;
+	float throughCloudDisc = (pow(sunAlign, 240.0f) * 1.90f + pow(sunAlign, 32.0f) * 0.48f) * sunVis;
 	float thinCloudTransmission = lerp(1.15f, 0.45f, cloudStructure);
 	float3 glowColor = lerp(float3(1.00f, 0.74f, 0.48f), float3(0.95f, 0.96f, 0.98f), saturate(AC_LightPos.y * 2.5f));
-	return glowColor * ((broadGlow + throughCloudDisc) * thinCloudTransmission * sunElev * dayWeight);
+	return glowColor * (broadGlow * thinCloudTransmission + throughCloudDisc) * (sunElev * dayWeight);
 }
 
 float4 ResolveLowCloudLayer(float4 rawClouds, float3 sceneColor)
@@ -761,10 +761,11 @@ float3 ApplyAtmosphericScatteringGround(float3 worldPosition, float3 in_color, b
 	float3 c1 = v3Attenuate;
 	if (rainCloudCover > 0.001f)
 	{
-		// Under overcast rain/snow clouds, replace bright blue Rayleigh haze with a subtle cool-grey
-		// daytime cloud haze (~32% luma) while removing horizon sunrise/sunset color bias from c1.
+		// Under overcast rain/snow clouds, replace bright blue Rayleigh haze with a cool-grey
+		// daytime cloud haze (~52% overcast/rain, ~62% snow) while removing horizon sunrise/sunset color bias from c1.
 		float c0Luma = dot(c0, float3(0.2126f, 0.7152f, 0.0722f));
-		float3 overcastHaze = float3(c0Luma, c0Luma, c0Luma) * float3(0.95f, 0.97f, 1.00f) * (0.32f * (1.0f - nightWeight));
+		float overcastHazeStrength = lerp(0.52f, 0.62f, saturate(AC_Pad6));
+		float3 overcastHaze = float3(c0Luma, c0Luma, c0Luma) * float3(0.95f, 0.97f, 1.00f) * (overcastHazeStrength * (1.0f - nightWeight));
 		c0 = lerp(c0, overcastHaze, cloudFade);
 
 		// Preserve exact day-to-night transmittance luminance.
@@ -868,7 +869,7 @@ float3 ApplyAtmosphericScatteringSkyInternal(float3 worldPosition, float include
 	float3 fixedSunProfile = AC_getMiePhase(fCos, fCos2, AC_g, AC_g * AC_g) * c1 * 2.0f;
 	float cloudBlock = max(saturate(AC_RainFXWeight), GetRainCloudTransitionWeight());
 	float sunSoften = smoothstep(0.22f, 0.78f, cloudBlock);
-	float rainSunOpacity = max(1.0f - smoothstep(0.20f, 0.78f, cloudBlock), saturate(AC_SunVisibility) * 0.50f);
+	float rainSunOpacity = max(1.0f - smoothstep(0.20f, 0.78f, cloudBlock), saturate(AC_SunVisibility));
 	// Compress the HDR Mie center spike only once the cloud deck actually thickens over the sky,
 	// keeping the sun bright while blue sky is visible around it during both cloud onset and retreat.
 	float3 softenedSunProfile = fixedSunProfile / (1.0f + fixedSunProfile * (sunSoften * 2.5f));
