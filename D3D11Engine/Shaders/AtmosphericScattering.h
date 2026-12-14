@@ -209,13 +209,13 @@ float4 ApplySceneParticleLightingEx(
 
 	float night = disableParticleNightDimming ? 0.0f : GetAmbientNightWeight();
 	float twilight = disableParticleNightDimming ? 0.0f : GetParticleTwilightWeight();
-	float overcastWeather = saturate(AC_RainFXWeight);
-	float outdoorMask = saturate(outdoorExposure);
-	float outdoorWeather = overcastWeather * outdoorMask;
-
 	const bool groundFog = particleLightingScale > 1.5f && particleLightingScale < 2.5f;
 	const bool waterParticle = particleLightingScale >= 2.5f && particleLightingScale < 3.5f;
 	const bool smokeParticle = particleLightingScale >= 4.5f && particleLightingScale < 5.5f;
+
+	float overcastWeather = saturate(AC_RainFXWeight);
+	float outdoorMask = waterParticle ? max(saturate(outdoorExposure), 0.80f) : saturate(outdoorExposure);
+	float outdoorWeather = overcastWeather * outdoorMask;
 
 	const float enabledStrength = saturate(AC_EnableParticleLighting * AC_ParticleLightingStrength);
 	const float regularStrength = enabledStrength * saturate(particleLightingScale);
@@ -256,14 +256,15 @@ float4 ApplySceneParticleLightingEx(
 		float desatAmount = (groundFog || smokeParticle) ? 0.74f : (waterParticle ? 0.42f : 0.30f);
 		color.rgb = lerp(color.rgb, float3(luma, luma, luma), dayRainFactor * desatAmount);
 		color.rgb *= lerp(float3(1.0f, 1.0f, 1.0f), float3(0.91f, 0.94f, 0.99f), dayRainFactor);
-		float rainDimFloor = waterParticle ? 0.20f : ((groundFog || smokeParticle) ? 0.62f : 0.66f);
+		float rainDimFloor = waterParticle ? 0.24f : ((groundFog || smokeParticle) ? 0.62f : 0.66f);
 		color.rgb *= lerp(1.0f, rainDimFloor, dayRainFactor);
 
 		if (groundFog || smokeParticle || waterParticle)
 		{
 			float snowShare = saturate(AC_Pad6);
-			float3 weatherVeil = lerp(float3(0.36f, 0.39f, 0.42f), float3(0.46f, 0.49f, 0.54f), snowShare)
-				* lerp(1.0f, 0.25f, night);
+			float3 weatherVeil = waterParticle
+				? lerp(float3(0.14f, 0.15f, 0.17f), float3(0.19f, 0.21f, 0.24f), snowShare) * lerp(1.0f, 0.25f, night)
+				: lerp(float3(0.36f, 0.39f, 0.42f), float3(0.46f, 0.49f, 0.54f), snowShare) * lerp(1.0f, 0.25f, night);
 			float veilBlend = (groundFog || smokeParticle) ? 0.30f : 0.44f;
 			float distMist = (viewDistance > 400.0f)
 				? saturate((viewDistance - 400.0f) / 4500.0f) * 0.48f

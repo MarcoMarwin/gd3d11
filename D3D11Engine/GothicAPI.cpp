@@ -8713,6 +8713,8 @@ void GothicAPI::UpdateFootprints() {
         if ( !state.Initialized ) {
             state.Position = position;
             state.StepAccumulated = 0.0f;
+            state.MoveDistanceAccum = 0.0f;
+            state.LandSettleFrames = 0;
             state.Initialized = true;
             return;
         }
@@ -8784,8 +8786,10 @@ void GothicAPI::UpdateFootprints() {
                     }
                 }
             }
-            if ( moveDistance > 300.0f || state.WasMoving ) {
+            if ( moveDistance > 300.0f || state.WasMoving || state.WasAirborne ) {
                 state.StepAccumulated = 0.0f;
+            state.MoveDistanceAccum = 0.0f;
+            state.LandSettleFrames = 0;
                 state.NextRightFoot = false;
                 state.HasPrevDir = false;
                 state.WasMoving = false;
@@ -8830,6 +8834,8 @@ void GothicAPI::UpdateFootprints() {
                 }
             }
             state.StepAccumulated = 0.0f;
+            state.MoveDistanceAccum = 0.0f;
+            state.LandSettleFrames = 0;
             state.NextRightFoot = false;
             state.HasPrevDir = false;
             state.WasMoving = false;
@@ -8901,10 +8907,12 @@ void GothicAPI::UpdateFootprints() {
         const float actorBottomY = position.y + actorBox.Min.y;
 #endif
         if ( actorBox.Max.y > actorBox.Min.y && std::isfinite( actorBottomY )
-            && ((actorBottomY - centerGroundY) > 34.0f || (state.WasAirborne && (actorBottomY - centerGroundY) > 6.0f)) ) {
-            // Suppress prints while airborne (and wait until actual touchdown <= 6 cm before stamping landing prints).
+            && (actorBottomY - centerGroundY) > 34.0f ) {
+            // Suppress prints while airborne (flying, hovering, jumping, falling), even for unknown mod flyers.
             state.WasAirborne = true;
             state.StepAccumulated = 0.0f;
+            state.MoveDistanceAccum = 0.0f;
+            state.LandSettleFrames = 0;
             state.NextRightFoot = false;
             state.HasPrevDir = false;
             state.WasMoving = false;
@@ -9045,8 +9053,10 @@ void GothicAPI::UpdateFootprints() {
                         const float rightRelY = rightPos.y - rightGroundY;
 
                         if ( state.WasAirborne ) {
-                            if ( leftRelY <= 8.0f && rightRelY <= 8.0f ) {
+                            ++state.LandSettleFrames;
+                            if ( moveDistance < 5.0f || state.LandSettleFrames >= 3 ) {
                                 state.WasAirborne = false;
+                                state.LandSettleFrames = 0;
                                 const float landHeading = std::atan2( faceX, faceZ );
                                 auto emitLandBone = [&]( const XMFLOAT3& bp, float gy, bool isRight ) {
                                     if ( PendingFootprintStamps.size() >= MaxStampsPerFrame ) {
@@ -9076,33 +9086,37 @@ void GothicAPI::UpdateFootprints() {
                             state.PrevRightRelY = rightRelY;
                             state.HasFootSample = true;
                         } else {
-                            if ( leftRelY < state.PrevLeftRelY - 0.45f ) {
+                            state.MoveDistanceAccum += moveDistance;
+                            if ( leftRelY < state.PrevLeftRelY - 0.15f ) {
                                 state.LeftDescending = true;
                             }
-                            if ( rightRelY < state.PrevRightRelY - 0.45f ) {
+                            if ( rightRelY < state.PrevRightRelY - 0.15f ) {
                                 state.RightDescending = true;
                             }
 
-                            // Stamp at actual ground touchdown (local minimum after downward swing), not mid-air or micro-bobbing.
-                            if ( state.LeftDescending && leftRelY >= state.PrevLeftRelY - 0.05f && leftRelY < rightRelY - 1.2f ) {
-                                if ( !state.LeftFootPlanted ) {
-                                    emitFootStamp( leftPos.x, leftGroundY, leftPos.z, false );
-                                    state.LeftFootPlanted = true;
+                            // Require at least 14 cm of travel before mid-walk bone stamps so tiny Shift+Forward taps only stamp on stop.
+                            if ( state.MoveDistanceAccum >= 14.0f ) {
+                                // Stamp at actual ground touchdown (local minimum after downward swing), not mid-air.
+                                if ( state.LeftDescending && leftRelY >= state.PrevLeftRelY - 0.05f && leftRelY < rightRelY - 0.5f ) {
+                                    if ( !state.LeftFootPlanted ) {
+                                        emitFootStamp( leftPos.x, leftGroundY, leftPos.z, false );
+                                        state.LeftFootPlanted = true;
+                                    }
+                                    state.LeftDescending = false;
                                 }
-                                state.LeftDescending = false;
-                            }
-                            if ( state.RightDescending && rightRelY >= state.PrevRightRelY - 0.05f && rightRelY < leftRelY - 1.2f ) {
-                                if ( !state.RightFootPlanted ) {
-                                    emitFootStamp( rightPos.x, rightGroundY, rightPos.z, true );
-                                    state.RightFootPlanted = true;
+                                if ( state.RightDescending && rightRelY >= state.PrevRightRelY - 0.05f && rightRelY < leftRelY - 0.5f ) {
+                                    if ( !state.RightFootPlanted ) {
+                                        emitFootStamp( rightPos.x, rightGroundY, rightPos.z, true );
+                                        state.RightFootPlanted = true;
+                                    }
+                                    state.RightDescending = false;
                                 }
-                                state.RightDescending = false;
                             }
 
-                            if ( leftRelY > rightRelY + 2.5f ) {
+                            if ( leftRelY > rightRelY + 1.5f ) {
                                 state.LeftFootPlanted = false;
                             }
-                            if ( rightRelY > leftRelY + 2.5f ) {
+                            if ( rightRelY > leftRelY + 1.5f ) {
                                 state.RightFootPlanted = false;
                             }
 

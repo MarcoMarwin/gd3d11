@@ -1,3 +1,12 @@
+## Build 348
+- **Footsteps-Regression & Präzision behoben (`GothicAPI.h`, `GothicAPI.cpp`):**
+  - Blockierendes `leftRelY <= 8.0f && rightRelY <= 8.0f` sowie `<= 6.0f`-BBox-Sperre entfernt, die `WasAirborne` nach einem Sprung dauerhaft gesperrt und normales Laufen blockiert hatten.
+  - Sprunglandung wartet stattdessen sauber auf `moveDistance < 5.0f || LandSettleFrames >= 3`, stempelt an `leftPos` / `rightPos` und setzt `WasAirborne` auch bei direktem Stop-Reset (`moveDistance < 0.05f`) immer zurück.
+  - Bewährte Build-342-Bone-Schwellen (`-0.15f` / `-0.5f` / `+1.5f`) wiederhergestellt und mit `MoveDistanceAccum >= 14.0f` kombiniert, sodass normales Laufen/Rennen zuverlässig arbeitet und kurzes Shift+Vorwärts nur einmal beim Stehenbleiben stempelt.
+- **Wasserfall bei aktivem Regen & Schnee korrigiert (`Shaders/AtmosphericScattering.h`, `Shaders/PS_WaterfallFoam.hlsl`):**
+  - `waterParticle` in `ApplySceneParticleLightingEx` auf mindestens `outdoorMask = 0.80f` gesetzt (damit Regenschatten von Felswänden das Wetter-Dimming nicht mehr abschalten) und `groundFog`/`waterParticle`/`smokeParticle` vor `outdoorMask` deklariert.
+  - Linearen `weatherVeil` für Wasserfall-Partikel und -Gischt von `0.36–0.54` auf passende `0.14–0.24` abgesenkt (`rainDimFloor = 0.24f`, `foamLight = 0.22x`), damit der Wasserfall bei Regen und Schnee nicht mehr hellweiß leuchtet (Sonne und klare Nacht unverändert).
+
 ## Build 347
 - **Sonne durch Wolkendecke auf normale Größe abgestimmt (`Shaders/AtmosphericScattering.h`):**
   - `throughCloudDisc` von `pow(..., 220.0f) * 2.60f` auf `pow(sunAlign, 800.0f) * (1.40f * sqrt(sunVis)) + pow(sunAlign, 28.0f) * (0.35f * sqrt(sunVis))` verengt, sodass die durchscheinende Sonne ihre kompakte Normalgröße behält.
