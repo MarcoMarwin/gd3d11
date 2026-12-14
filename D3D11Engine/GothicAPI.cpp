@@ -8811,8 +8811,23 @@ void GothicAPI::UpdateFootprints() {
         if ( !walkingOnFoot ) {
             zCPolygon* gp = npc->GetGroundPoly();
             zCMaterial* gm = gp ? gp->GetMaterial() : nullptr;
-            if ( (!gm || gm->GetMatGroup() != zMAT_GROUP_WATER) && moveDistance > 2.5f ) {
-                state.WasAirborne = true;
+            if ( gp && (!gm || gm->GetMatGroup() != zMAT_GROUP_WATER) && moveDistance > 2.5f ) {
+                const zTPlane& gpPlane = gp->GetPolyPlane();
+                float gpY = position.y - 82.0f;
+                if ( std::abs( gpPlane.Normal.y ) > 0.30f ) {
+                    const float py = (gpPlane.Distance - gpPlane.Normal.x * position.x - gpPlane.Normal.z * position.z) / gpPlane.Normal.y;
+                    if ( std::isfinite( py ) && std::abs( py - position.y ) < 320.0f ) {
+                        gpY = py;
+                    }
+                }
+#if !defined(BUILD_SPACER)
+                const float abY = npc->GetBBox().Min.y;
+#else
+                const float abY = position.y + npc->GetBBoxLocal().Min.y;
+#endif
+                if ( std::isfinite( abY ) && (abY - gpY) > 22.0f ) {
+                    state.WasAirborne = true;
+                }
             }
             state.StepAccumulated = 0.0f;
             state.NextRightFoot = false;
@@ -8886,8 +8901,8 @@ void GothicAPI::UpdateFootprints() {
         const float actorBottomY = position.y + actorBox.Min.y;
 #endif
         if ( actorBox.Max.y > actorBox.Min.y && std::isfinite( actorBottomY )
-            && (actorBottomY - centerGroundY) > 34.0f ) {
-            // Suppress prints while airborne (flying, hovering, jumping, falling), even for unknown mod flyers.
+            && ((actorBottomY - centerGroundY) > 34.0f || (state.WasAirborne && (actorBottomY - centerGroundY) > 10.0f)) ) {
+            // Suppress prints while airborne (and wait until actual touchdown <= 10 cm before stamping landing prints).
             state.WasAirborne = true;
             state.StepAccumulated = 0.0f;
             state.NextRightFoot = false;
@@ -9057,22 +9072,22 @@ void GothicAPI::UpdateFootprints() {
                             state.PrevRightRelY = rightRelY;
                             state.HasFootSample = true;
                         } else {
-                            if ( leftRelY < state.PrevLeftRelY - 0.15f ) {
+                            if ( leftRelY < state.PrevLeftRelY - 0.45f ) {
                                 state.LeftDescending = true;
                             }
-                            if ( rightRelY < state.PrevRightRelY - 0.15f ) {
+                            if ( rightRelY < state.PrevRightRelY - 0.45f ) {
                                 state.RightDescending = true;
                             }
 
-                            // Stamp at actual ground touchdown (local minimum after downward swing), not mid-air.
-                            if ( state.LeftDescending && leftRelY >= state.PrevLeftRelY - 0.05f && leftRelY < rightRelY - 0.5f ) {
+                            // Stamp at actual ground touchdown (local minimum after downward swing), not mid-air or micro-bobbing.
+                            if ( state.LeftDescending && leftRelY >= state.PrevLeftRelY - 0.05f && leftRelY < rightRelY - 1.2f ) {
                                 if ( !state.LeftFootPlanted ) {
                                     emitFootStamp( leftPos.x, leftGroundY, leftPos.z, false );
                                     state.LeftFootPlanted = true;
                                 }
                                 state.LeftDescending = false;
                             }
-                            if ( state.RightDescending && rightRelY >= state.PrevRightRelY - 0.05f && rightRelY < leftRelY - 0.5f ) {
+                            if ( state.RightDescending && rightRelY >= state.PrevRightRelY - 0.05f && rightRelY < leftRelY - 1.2f ) {
                                 if ( !state.RightFootPlanted ) {
                                     emitFootStamp( rightPos.x, rightGroundY, rightPos.z, true );
                                     state.RightFootPlanted = true;
@@ -9080,10 +9095,10 @@ void GothicAPI::UpdateFootprints() {
                                 state.RightDescending = false;
                             }
 
-                            if ( leftRelY > rightRelY + 1.5f ) {
+                            if ( leftRelY > rightRelY + 2.5f ) {
                                 state.LeftFootPlanted = false;
                             }
-                            if ( rightRelY > leftRelY + 1.5f ) {
+                            if ( rightRelY > leftRelY + 2.5f ) {
                                 state.RightFootPlanted = false;
                             }
 

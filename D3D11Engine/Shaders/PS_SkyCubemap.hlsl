@@ -123,9 +123,10 @@ float4 RenderRainCloudDeck(float3 worldPosition, float rainCloudWeight)
         float3(0.2126f, 0.7152f, 0.0722f));
     float relief = saturate(0.58f + (luma - shiftedLuma) * 2.2f);
 
+    float3 cameraViewDir = normalize(worldPosition - AC_SpherePosition - AC_CameraPos);
     float dayWeight = saturate(AC_LightPos.y * 4.0f + 0.10f);
     float3 dayCloud = lerp(float3(0.24f, 0.25f, 0.25f), float3(0.46f, 0.47f, 0.47f), structure) * lerp(0.88f, 1.06f, relief);
-    dayCloud += ComputeRainCloudSunScattering(skyDirection, structure, dayWeight);
+    dayCloud += ComputeRainCloudSunScattering(cameraViewDir, structure, dayWeight);
     // Naechtliche Wolkendecke: Aufgehellt fuer natuerliche naechtliche Himmelsleuchtkraft (Mond-/Nachtatmosphaere),
     // damit in Pfuetzen-Reflexionen ein klarer Kontrast zwischen hellem Nachthimmel und dunkler Geometrie entsteht:
     float3 nightCloud = lerp(float3(0.048f, 0.068f, 0.105f), float3(0.145f, 0.180f, 0.255f), structure);
@@ -133,7 +134,6 @@ float4 RenderRainCloudDeck(float3 worldPosition, float rainCloudWeight)
     cloudColor += float3(0.12f, 0.16f, 0.25f) * AC_MoonVisibility * (0.35f + structure * 0.65f);
 
     // Soft transition into neutral grey rain haze towards the horizon:
-    float3 cameraViewDir = normalize(worldPosition - AC_SpherePosition - AC_CameraPos);
     float3 dayHaze = float3(0.31f, 0.32f, 0.33f);
     float3 nightHaze = float3(0.075f, 0.095f, 0.140f);
     float3 rainHaze = lerp(nightHaze, dayHaze, dayWeight);

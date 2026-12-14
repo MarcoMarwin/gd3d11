@@ -116,19 +116,19 @@ float4 RenderRainCloudDeck(float3 worldPosition, float rainCloudWeight)
 		float3(0.2126f, 0.7152f, 0.0722f));
 	float relief = saturate(0.58f + (luma - shiftedLuma) * 2.2f);
 
+	float3 cameraViewDir = normalize(worldPosition - AC_SpherePosition - AC_CameraPos);
 	float dayWeight = saturate(AC_LightPos.y * 4.0f + 0.10f);
 	float3 dayCloud = lerp(float3(0.24f, 0.25f, 0.25f), float3(0.46f, 0.47f, 0.47f), structure) * lerp(0.88f, 1.06f, relief);
-	dayCloud += ComputeRainCloudSunScattering(skyDirection, structure, dayWeight);
+	dayCloud += ComputeRainCloudSunScattering(cameraViewDir, structure, dayWeight);
 	float3 nightCloud = lerp(float3(0.012f, 0.017f, 0.027f), float3(0.070f, 0.088f, 0.120f), structure);
 	float3 cloudColor = lerp(nightCloud, dayCloud, dayWeight);
-	float moonAlign = max(0.0f, dot(skyDirection, normalize(AC_MoonPos)));
+	float moonAlign = max(0.0f, dot(cameraViewDir, normalize(AC_MoonPos)));
 	float moonThrough = (pow(moonAlign, 260.0f) * 0.48f + pow(moonAlign, 36.0f) * 0.10f) * lerp(1.15f, 0.45f, structure);
 	cloudColor += float3(0.10f, 0.13f, 0.19f) * AC_MoonVisibility * (structure * 0.035f + moonThrough);
 
 	// Soft transition into neutral grey rain haze towards the horizon:
 	// In the upper hemisphere (cameraViewDir.y > 0.08), the look is 100% pure Build 306.
 	// Near the horizon, cloud detail softly merges into distance fog without blue sky leaking.
-	float3 cameraViewDir = normalize(worldPosition - AC_SpherePosition - AC_CameraPos);
 	float3 dayHaze = float3(0.31f, 0.32f, 0.33f);
 	float3 nightHaze = float3(0.025f, 0.035f, 0.050f);
 	float3 rainHaze = lerp(nightHaze, dayHaze, dayWeight);

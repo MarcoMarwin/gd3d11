@@ -1,3 +1,13 @@
+## Build 346
+- **Footsteps bei Sprunglandung & kurzem Shift+Vorwärts präzisiert (`GothicAPI.cpp`):**
+  - `WasAirborne` wird nur noch bei tatsächlichem Abheben (`> 22 cm` über Boden) gesetzt und stempelt die beiden Lande-Abdrücke erst bei realem Bodenkontakt (`<= 10 cm` statt `<= 34 cm`).
+  - Bone-Aufsetzschwellen gegen Mikro-Zittern erhöht (`-0.45f` Abstieg, `-1.2f` Höhenabstand, `+2.5f` Lösen), sodass kurzes Shift+Vorwärts keine falschen Zwischenschritte mehr erzeugt.
+- **Sonne & Corona durch die Wolkendecke korrigiert (`Shaders/PS_Atmosphere.hlsl`, `Shaders/PS_SkyCubemap.hlsl`, `Shaders/AtmosphericScattering.h`):**
+  - Richtungsfehler behoben: `ComputeRainCloudSunScattering` (sowie `moonAlign`) erhält nun `cameraViewDir` (`normalize(worldPosition - AC_SpherePosition - AC_CameraPos)`) statt des Richtung Zenit gestauchten `skyDirection`-Vektors, wodurch die Sonne exakt an der Sonnenposition durch die Wolken scheint.
+  - `throughCloudDisc` auf sauberes `pow(sunAlign, 220.0f) * (2.60f * sqrt(sunVis)) + pow(sunAlign, 28.0f) * (0.75f * sqrt(sunVis))` abgestimmt.
+- **Schneedecke ohne Gitterpunkte & Streifen (`Shaders/Include/PointLightShadows.h`):**
+  - `PLS_SnowValueNoise` auf 2D-Simplex-Noise (`PLS_SnowHash22`, Dreiecksgitter, 3 Hashes) umgestellt und alte Rotations-/Warp-Workarounds entfernt (`driftCoord`, isotropes `duneCoord * 0.0095f`, `creviceBias = 0.09f`, `±0.23f`).
+
 ## Build 345
 - **Contact Shadows vollständig entfernt (`GothicGraphicsState.h`, `GothicAPI.cpp`, `ImGuiShim.cpp`, `GSky.cpp`, `Shaders/AtmosphericScattering.h`, `Shaders/PS_DS_AtmosphericScattering.hlsl`):**
   - Alle Settings-, `Settings.ini`- (`[Effects] ContactShadows`), Preset-, F11-UI- und Shader-Pfade rückstandsfrei entfernt, um Halo-Artefakte um den Helden auszuschließen.

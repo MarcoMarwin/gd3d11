@@ -312,7 +312,7 @@ float3 ComputeRainCloudSunScattering(float3 skyDirection, float cloudStructure, 
 	float sunAlign = max(0.0f, dot(skyDirection, sunDir));
 	float broadGlow = (pow(sunAlign, 6.0f) * 0.16f + pow(sunAlign, 22.0f) * 0.22f) * onsetWindow;
 	float sunVisCurve = sqrt(sunVis);
-	float throughCloudDisc = pow(sunAlign, 180.0f) * (4.50f * sunVisCurve) + pow(sunAlign, 18.0f) * (1.35f * sunVisCurve);
+	float throughCloudDisc = pow(sunAlign, 220.0f) * (2.60f * sunVisCurve) + pow(sunAlign, 28.0f) * (0.75f * sunVisCurve);
 	float thinCloudTransmission = lerp(1.15f, 0.45f, cloudStructure);
 	float3 glowColor = lerp(float3(1.00f, 0.74f, 0.48f), float3(0.95f, 0.96f, 0.98f), saturate(AC_LightPos.y * 2.5f));
 	return glowColor * (broadGlow * thinCloudTransmission + throughCloudDisc) * (sunElev * dayWeight);

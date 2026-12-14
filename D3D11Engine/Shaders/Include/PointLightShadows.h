@@ -179,16 +179,32 @@ float PLS_SnowHash21( float2 p )
     return frac( p.x * p.y );
 }
 
+float2 PLS_SnowHash22( float2 p )
+{
+    float3 p3 = frac( float3( p.xyx ) * float3( 0.1031f, 0.1030f, 0.0973f ) );
+    p3 += dot( p3, p3.yzx + 33.33f );
+    return frac( (p3.xx + p3.yz) * p3.zy ) * 2.0f - 1.0f;
+}
+
 float PLS_SnowValueNoise( float2 p )
 {
-    float2 i = floor( p );
-    float2 f = frac( p );
-    f = f * f * (3.0f - 2.0f * f);
-    float a = PLS_SnowHash21( i );
-    float b = PLS_SnowHash21( i + float2( 1.0f, 0.0f ) );
-    float c = PLS_SnowHash21( i + float2( 0.0f, 1.0f ) );
-    float d = PLS_SnowHash21( i + float2( 1.0f, 1.0f ) );
-    return lerp( lerp( a, b, f.x ), lerp( c, d, f.x ), f.y );
+    // 2D Simplex Noise (triangular lattice): eliminates square-grid dots and axis-aligned stripes.
+    const float K1 = 0.366025404f;
+    const float K2 = 0.211324865f;
+    float2 i = floor( p + (p.x + p.y) * K1 );
+    float2 a = p - i + (i.x + i.y) * K2;
+    float m = step( a.y, a.x );
+    float2 o = float2( m, 1.0f - m );
+    float2 b = a - o + K2;
+    float2 c = a - 1.0f + 2.0f * K2;
+    float3 h = max( 0.5f - float3( dot( a, a ), dot( b, b ), dot( c, c ) ), 0.0f );
+    float3 h2 = h * h;
+    float3 h4 = h2 * h2;
+    float3 n = h4 * float3(
+        dot( a, PLS_SnowHash22( i ) ),
+        dot( b, PLS_SnowHash22( i + o ) ),
+        dot( c, PLS_SnowHash22( i + 1.0f ) ) );
+    return saturate( dot( n, float3( 70.0f, 70.0f, 70.0f ) ) * 0.5f + 0.5f );
 }
 
 static const float2 PLS_RAIN_OUTER_4[4] = {
@@ -369,32 +385,15 @@ float3 PLS_ApplyWinterSnowCoverWithExposure(
                          * saturate( (diffuseColor.g - diffuseColor.r * 0.78f) * 3.2f );
 
     // World-space multi-scale wind drift & crisp 4-12 cm snow-grain shading
-    // Use isotropic rotated octaves (no stretched dune stripes) so snow follows underlying texture grooves.
     float2 driftCoord = wsPosition.xz + float2( wsPosition.y * 0.45f, -wsPosition.y * 0.35f );
-    float2 macroCoord = float2(
-        dot( driftCoord, float2( 0.9205f, 0.3907f ) ),
-        dot( driftCoord, float2( -0.3907f, 0.9205f ) ) );
-    float macroNoise = PLS_SnowValueNoise( macroCoord * 0.0042f );
+    float macroNoise   = PLS_SnowValueNoise( driftCoord * 0.0042f );
+    float midNoise     = PLS_SnowValueNoise( driftCoord * 0.0175f + 17.3f );
+    float fineClump    = PLS_SnowValueNoise( driftCoord * 0.0620f + 73.1f );
+    float crystalMicro = PLS_SnowValueNoise( wsPosition.xz * 0.2100f + float2( wsPosition.y * 0.15f, 119.3f ) );
     float2 duneCoord = float2(
         dot( wsPosition.xz, float2( 0.86f, 0.51f ) ),
         dot( wsPosition.xz, float2( -0.51f, 0.86f ) ) ) * 0.0095f + wsPosition.y * 0.008f;
     float duneWave = PLS_SnowValueNoise( duneCoord + 9.1f );
-    float2 warpOffset = float2( macroNoise - 0.5f, duneWave - 0.5f ) * 36.0f;
-    float2 midBase = driftCoord + warpOffset;
-    float2 midCoord = float2(
-        dot( midBase, float2( 0.7986f, -0.6018f ) ),
-        dot( midBase, float2( 0.6018f, 0.7986f ) ) );
-    float midNoise = PLS_SnowValueNoise( midCoord * 0.0175f + 17.3f );
-    float2 fineBase = driftCoord + warpOffset * 0.35f + float2( midNoise - 0.5f, macroNoise - 0.5f ) * 12.0f;
-    float2 fineCoord = float2(
-        dot( fineBase, float2( 0.6018f, 0.7986f ) ),
-        dot( fineBase, float2( -0.7986f, 0.6018f ) ) );
-    float fineClump = PLS_SnowValueNoise( fineCoord * 0.0620f + 73.1f );
-    float2 microBase = wsPosition.xz + float2( wsPosition.y * 0.15f, -wsPosition.y * 0.12f ) + float2( midNoise - 0.5f, fineClump - 0.5f ) * 4.0f;
-    float2 microCoord = float2(
-        dot( microBase, float2( 0.3907f, -0.9205f ) ),
-        dot( microBase, float2( 0.9205f, 0.3907f ) ) );
-    float crystalMicro = PLS_SnowValueNoise( microCoord * 0.2100f + 119.3f );
     float macroDrift = macroNoise * 0.44f + midNoise * 0.32f + duneWave * 0.24f;
     float fineGrain = fineClump * 0.58f + crystalMicro * 0.42f;
     float luma = dot( diffuseColor, float3( 0.2126f, 0.7152f, 0.0722f ) );
@@ -455,21 +454,20 @@ float3 PLS_ApplyWinterSnowCoverWithExposure(
     if ( surfaceUpward <= 0.001f && grassBaseSnow <= 0.001f && grassTipSnow <= 0.001f )
         return baseDiffuse;
 
-    // Keep creviceBias low (0.06) so road texture bumps do not turn into tire-track dots,
-    // while isotropic rotated octaves prevent straight noise bands.
+    // Gentle relief bias + wide feather prevent sharp luma contour rings in partial transitions.
     float driftPattern = macroDrift * 0.52f + fineGrain * 0.48f;
     float grainShade = lerp( 0.89f, 1.05f, duneWave * 0.28f + midNoise * 0.22f + fineClump * 0.26f + crystalMicro * 0.24f );
     float surfaceRelief = saturate( luma * 1.35f );
-    float creviceBias = (1.0f - surfaceRelief) * 0.06f;
+    float creviceBias = (1.0f - surfaceRelief) * 0.09f;
     float vegSettlingBias = isGrassFoliage
         ? 0.0f
         : max( foliageFactor * 0.11f, grassGreenness * saturate( wsNormal.y * 0.6f + 0.4f ) * 0.09f );
-    float snowOrder = surfaceUpward * 0.52f + driftPattern * 0.40f + creviceBias + vegSettlingBias;
+    float snowOrder = surfaceUpward * 0.52f + driftPattern * 0.38f + creviceBias + vegSettlingBias;
     float localSnowWeight = snowWeight * saturate( skyExposure * 1.08f );
     float snowBuildCurve = pow( localSnowWeight, 1.05f );
     float threshold = lerp( 0.94f, 0.14f, snowBuildCurve );
 
-    float rawCover = smoothstep( threshold - 0.22f, threshold + 0.22f, snowOrder )
+    float rawCover = smoothstep( threshold - 0.23f, threshold + 0.23f, snowOrder )
                    * smoothstep( 0.0f, 0.10f, localSnowWeight )
                    * saturate( surfaceUpward * 1.40f );
 
