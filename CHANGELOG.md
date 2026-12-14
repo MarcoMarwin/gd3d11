@@ -1,3 +1,15 @@
+## Build 342
+- **MotionBlur ohne Himmel-Streifenbänder (`Shaders/PS_PFX_MotionBlur.hlsl`):**
+  - `NUM_SAMPLES` von `10` auf `14` erhöht, vollen `[-0.5, +0.5]`-IGN-Jitter aktiviert und auf weiches Dreiecks-Gewicht (`max(0.25f, 1.0f - abs(t) * 1.2f)`) umgestellt.
+- **Footsteps-Aufsetz-Timing präzisiert (`GothicAPI.h`, `GothicAPI.cpp`):**
+  - `leftLeadOk` entfernt; stattdessen erkennt `LeftDescending` / `RightDescending` über `PrevLeftRelY` / `PrevRightRelY` das reale Bodenaufsetzen (lokales Minimum nach Abwärtsbewegung) statt mitten in der Schwungphase in der Luft auszulösen.
+- **Sonne, CSM-Schatten & `LowClouds` (`GSky.cpp`, `Shaders/AtmosphericScattering.h`):**
+  - `cloudLightFade` (`0.32..0.74`) und verstärktes `throughCloudDisc` halten sichtbare Sonne durch die Wolkendecke und CSM-Schatten beim Aufklaren und Zuziehen synchron.
+  - `LowClouds` komplett auf den stabilen Build-336-Stand zurückgesetzt, mit vorgezogenem `overcastDarken` (`0.22..0.62`) für graue Wolken beim Zuziehen.
+- **Abtau-Spiegelungen & HDR-Abstimmung (`Shaders/PS_PFX_WetGroundSSR.hlsl`, `Shaders/HDR.h`, `D3D11PFX_HDR.cpp`):**
+  - Künstlichen `thawIceMaterialBoost` entfernt (volle Trocken-FPS beim Abtauen; Regen-auf-Schnee-Übergänge und Pfützen bleiben aktiv).
+  - HDR-LPM abgestimmt: `HDRToneMapBlend()` auf `0.90f`, `contrast` auf `0.24f` und `saturation` auf `0.12f` bei `minimumExposure = 1.00f`.
+
 ## Build 341
 - **Footsteps präzisiert & bei Bewölkung/Sonne ausbalanciert (`GothicAPI.cpp`, `Shaders/Include/PointLightShadows.h`):**
   - `leftLeadOk` / `rightLeadOk` (`>= -4.0f` vor der Figur) verhindert verspätete Abdrücke am hinteren Fuß beim Vorwärtslaufen.

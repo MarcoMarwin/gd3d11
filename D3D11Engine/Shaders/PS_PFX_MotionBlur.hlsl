@@ -178,13 +178,13 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
 
     float2 stepUV = pixelVel * MB_InvResolution;
 
-    // 10 samples distributed symmetrically across the shutter window:
-    const int NUM_SAMPLES = 10;
+    // 14 samples distributed symmetrically across the shutter window with full-step IGN jitter:
+    const int NUM_SAMPLES = 14;
     float3 accumColor = centerScene;
     float accumWeight = 1.0f;
 
-    // Subtle interleaved gradient noise to break discrete step banding:
-    float jitter = (SSRCore_InterleavedGradientNoise(float2(pixelCoord)) - 0.5f) * 0.5f;
+    // Full [-0.5, +0.5] interleaved gradient noise eliminates discrete step banding:
+    float jitter = (SSRCore_InterleavedGradientNoise(float2(pixelCoord)) - 0.5f);
 
     float heroDist = length(MB_HeroPosition - MB_CameraPosition);
     bool is3rdPerson = (MB_CameraMode < 0.5f);
@@ -198,7 +198,7 @@ float4 PSMain(PS_INPUT input) : SV_TARGET
             continue;
 
         float sampleDepth = TX_Depth.SampleLevel(SS_Point, sampleUV, 0).r;
-        float sampleWeight = 1.0f;
+        float sampleWeight = max(0.25f, 1.0f - abs(t) * 1.2f);
 
         // Targeted 3rd-person hero exclusion:
         // Background pixels moving behind the hero must not drag hero colors into the blur.

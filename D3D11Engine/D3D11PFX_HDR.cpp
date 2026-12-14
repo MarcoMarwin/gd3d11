@@ -54,7 +54,7 @@ const LPMConstantsBuffer& GetLPMConstants() {
     // Gothic's adapted frame maps average luminance to 18% gray. Keep the
     // matching 16.0 HDR maximum / 4-stop exposure and use LPM's official
     // look controls for stronger separation without changing scene exposure.
-    FfxFloat32x3 saturation = { 0.08f, 0.08f, 0.08f };
+    FfxFloat32x3 saturation = { 0.12f, 0.12f, 0.12f };
     FfxFloat32x3 crosstalk = { 1.0f, 1.0f, 1.0f };
 
     ActiveLPMSetupTarget = &constants;
@@ -65,7 +65,7 @@ const LPMConstantsBuffer& GetLPMConstants() {
         0.0f,
         16.0f,
         4.0f,
-        0.18f,
+        0.24f,
         1.15f,
         saturation,
         crosstalk );

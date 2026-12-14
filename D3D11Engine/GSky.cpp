@@ -491,7 +491,7 @@ XRESULT GSky::RenderSky() {
 
     // Fade direct sunlight & moonlight smoothly as gathering storm clouds close overhead
     // (> 0.36 keeps ordinary fair-weather dayCloudSeed <= 0.34 completely untouched).
-    const float cloudLightFade = smoothFade( (cloudOvercastWeight - 0.36f) / 0.52f );
+    const float cloudLightFade = smoothFade( (cloudOvercastWeight - 0.32f) / 0.42f );
     const float rainLightFade = 1.0f - std::max(
         std::clamp( atmosphericRainWeight * 2.0f, 0.0f, 1.0f ),
         cloudLightFade );

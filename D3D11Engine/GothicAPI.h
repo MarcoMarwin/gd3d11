@@ -1064,6 +1064,11 @@ private:
         bool FootNodesSearched = false;
         bool LeftFootPlanted = false;
         bool RightFootPlanted = false;
+        float PrevLeftRelY = 0.0f;
+        float PrevRightRelY = 0.0f;
+        bool LeftDescending = false;
+        bool RightDescending = false;
+        bool HasFootSample = false;
     };
 
     std::vector<FootprintStamp> PendingFootprintStamps;

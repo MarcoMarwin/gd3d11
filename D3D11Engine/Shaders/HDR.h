@@ -36,8 +36,7 @@ float GetToneMapExposure(Texture2D lumTex, SamplerState samplerState, float midd
 
 float HDRToneMapBlend()
 {
-    // Fixed blend matching the former UI-normalized default strength of 1.0.
-    return 0.7222222f;
+    return 0.90f;
 }
 
 float3 LPMToneMap(float3 vColor, Texture2D lumTex, SamplerState samplerState)

@@ -8588,6 +8588,9 @@ void GothicAPI::UpdateFootprints() {
         state.FootNodesSearched = false;
         state.LeftFootPlanted = false;
         state.RightFootPlanted = false;
+        state.LeftDescending = false;
+        state.RightDescending = false;
+        state.HasFootSample = false;
         state.StepAccumulated = 0.0f;
         state.PrintsEnabled = true;
         state.ProfileType = 0.0f;
@@ -8718,6 +8721,9 @@ void GothicAPI::UpdateFootprints() {
                 state.LastBodyState = -1;
                 state.LeftFootPlanted = false;
                 state.RightFootPlanted = false;
+                state.LeftDescending = false;
+                state.RightDescending = false;
+                state.HasFootSample = false;
             }
             return;
         }
@@ -8736,6 +8742,9 @@ void GothicAPI::UpdateFootprints() {
             state.LastBodyState = -1;
             state.LeftFootPlanted = false;
             state.RightFootPlanted = false;
+            state.LeftDescending = false;
+            state.RightDescending = false;
+            state.HasFootSample = false;
             return;
         }
 
@@ -8807,6 +8816,9 @@ void GothicAPI::UpdateFootprints() {
             state.LastBodyState = -1;
             state.LeftFootPlanted = false;
             state.RightFootPlanted = false;
+            state.LeftDescending = false;
+            state.RightDescending = false;
+            state.HasFootSample = false;
             return;
         }
 
@@ -8934,25 +8946,44 @@ void GothicAPI::UpdateFootprints() {
                         const float rightGroundY = computePlaneY( rightPos.x, rightPos.z, centerGroundY );
                         const float leftRelY = leftPos.y - leftGroundY;
                         const float rightRelY = rightPos.y - rightGroundY;
-                        const float leftForward = (leftPos.x - position.x) * orientX + (leftPos.z - position.z) * orientZ;
-                        const float rightForward = (rightPos.x - position.x) * orientX + (rightPos.z - position.z) * orientZ;
-                        const bool leftLeadOk = walkingBackward || (leftForward >= -4.0f * state.PrintScale);
-                        const bool rightLeadOk = walkingBackward || (rightForward >= -4.0f * state.PrintScale);
-                        const float diff = leftRelY - rightRelY;
-                        const float plantDiff = 2.5f * state.PrintScale;
 
-                        if ( diff < -plantDiff && leftLeadOk ) {
-                            if ( !state.LeftFootPlanted ) {
-                                emitFootStamp( leftPos.x, leftGroundY, leftPos.z, false );
-                                state.LeftFootPlanted = true;
+                        if ( !state.HasFootSample ) {
+                            state.PrevLeftRelY = leftRelY;
+                            state.PrevRightRelY = rightRelY;
+                            state.HasFootSample = true;
+                        } else {
+                            if ( leftRelY < state.PrevLeftRelY - 0.15f ) {
+                                state.LeftDescending = true;
                             }
-                            state.RightFootPlanted = false;
-                        } else if ( diff > plantDiff && rightLeadOk ) {
-                            if ( !state.RightFootPlanted ) {
-                                emitFootStamp( rightPos.x, rightGroundY, rightPos.z, true );
-                                state.RightFootPlanted = true;
+                            if ( rightRelY < state.PrevRightRelY - 0.15f ) {
+                                state.RightDescending = true;
                             }
-                            state.LeftFootPlanted = false;
+
+                            // Stamp at actual ground touchdown (local minimum after downward swing), not mid-air.
+                            if ( state.LeftDescending && leftRelY >= state.PrevLeftRelY - 0.05f && leftRelY < rightRelY - 0.5f ) {
+                                if ( !state.LeftFootPlanted ) {
+                                    emitFootStamp( leftPos.x, leftGroundY, leftPos.z, false );
+                                    state.LeftFootPlanted = true;
+                                }
+                                state.LeftDescending = false;
+                            }
+                            if ( state.RightDescending && rightRelY >= state.PrevRightRelY - 0.05f && rightRelY < leftRelY - 0.5f ) {
+                                if ( !state.RightFootPlanted ) {
+                                    emitFootStamp( rightPos.x, rightGroundY, rightPos.z, true );
+                                    state.RightFootPlanted = true;
+                                }
+                                state.RightDescending = false;
+                            }
+
+                            if ( leftRelY > rightRelY + 1.5f ) {
+                                state.LeftFootPlanted = false;
+                            }
+                            if ( rightRelY > leftRelY + 1.5f ) {
+                                state.RightFootPlanted = false;
+                            }
+
+                            state.PrevLeftRelY = leftRelY;
+                            state.PrevRightRelY = rightRelY;
                         }
 
                         state.PrevDirX = dirX;
