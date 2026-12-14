@@ -256,7 +256,7 @@ float4 ApplySceneParticleLightingEx(
 		float desatAmount = (groundFog || smokeParticle) ? 0.74f : (waterParticle ? 0.42f : 0.30f);
 		color.rgb = lerp(color.rgb, float3(luma, luma, luma), dayRainFactor * desatAmount);
 		color.rgb *= lerp(float3(1.0f, 1.0f, 1.0f), float3(0.91f, 0.94f, 0.99f), dayRainFactor);
-		float rainDimFloor = waterParticle ? 0.30f : ((groundFog || smokeParticle) ? 0.62f : 0.66f);
+		float rainDimFloor = waterParticle ? 0.20f : ((groundFog || smokeParticle) ? 0.62f : 0.66f);
 		color.rgb *= lerp(1.0f, rainDimFloor, dayRainFactor);
 
 		if (groundFog || smokeParticle || waterParticle)
@@ -264,7 +264,7 @@ float4 ApplySceneParticleLightingEx(
 			float snowShare = saturate(AC_Pad6);
 			float3 weatherVeil = lerp(float3(0.36f, 0.39f, 0.42f), float3(0.46f, 0.49f, 0.54f), snowShare)
 				* lerp(1.0f, 0.25f, night);
-			float veilBlend = (groundFog || smokeParticle) ? 0.30f : 0.40f;
+			float veilBlend = (groundFog || smokeParticle) ? 0.30f : 0.44f;
 			float distMist = (viewDistance > 400.0f)
 				? saturate((viewDistance - 400.0f) / 4500.0f) * 0.48f
 				: 0.0f;
@@ -312,7 +312,7 @@ float3 ComputeRainCloudSunScattering(float3 skyDirection, float cloudStructure, 
 	float sunAlign = max(0.0f, dot(skyDirection, sunDir));
 	float broadGlow = (pow(sunAlign, 6.0f) * 0.16f + pow(sunAlign, 22.0f) * 0.22f) * onsetWindow;
 	float sunVisCurve = sqrt(sunVis);
-	float throughCloudDisc = pow(sunAlign, 220.0f) * (2.60f * sunVisCurve) + pow(sunAlign, 28.0f) * (0.75f * sunVisCurve);
+	float throughCloudDisc = pow(sunAlign, 800.0f) * (1.40f * sunVisCurve) + pow(sunAlign, 28.0f) * (0.35f * sunVisCurve);
 	float thinCloudTransmission = lerp(1.15f, 0.45f, cloudStructure);
 	float3 glowColor = lerp(float3(1.00f, 0.74f, 0.48f), float3(0.95f, 0.96f, 0.98f), saturate(AC_LightPos.y * 2.5f));
 	return glowColor * (broadGlow * thinCloudTransmission + throughCloudDisc) * (sunElev * dayWeight);

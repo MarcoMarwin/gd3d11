@@ -8901,8 +8901,8 @@ void GothicAPI::UpdateFootprints() {
         const float actorBottomY = position.y + actorBox.Min.y;
 #endif
         if ( actorBox.Max.y > actorBox.Min.y && std::isfinite( actorBottomY )
-            && ((actorBottomY - centerGroundY) > 34.0f || (state.WasAirborne && (actorBottomY - centerGroundY) > 10.0f)) ) {
-            // Suppress prints while airborne (and wait until actual touchdown <= 10 cm before stamping landing prints).
+            && ((actorBottomY - centerGroundY) > 34.0f || (state.WasAirborne && (actorBottomY - centerGroundY) > 6.0f)) ) {
+            // Suppress prints while airborne (and wait until actual touchdown <= 6 cm before stamping landing prints).
             state.WasAirborne = true;
             state.StepAccumulated = 0.0f;
             state.NextRightFoot = false;
@@ -8961,29 +8961,6 @@ void GothicAPI::UpdateFootprints() {
             PendingFootprintStamps.push_back( stamp );
             state.LastStampedFoot = isRightFoot ? 1 : 0;
         };
-
-        if ( state.WasAirborne ) {
-            state.WasAirborne = false;
-            const float landHeading = std::atan2( faceX, faceZ );
-            for ( int footIdx = 0; footIdx < 2; ++footIdx ) {
-                if ( PendingFootprintStamps.size() >= MaxStampsPerFrame ) {
-                    break;
-                }
-                const float sgn = (footIdx == 0) ? -1.0f : 1.0f;
-                const float fx = position.x + faceZ * (sgn * state.LateralSpread);
-                const float fz = position.z - faceX * (sgn * state.LateralSpread);
-                const float fy = computePlaneY( fx, fz, centerGroundY );
-                FootprintStamp st;
-                st.Position = XMFLOAT3( fx, fy, fz );
-                st.HeadingRadians = landHeading;
-                st.Scale = stampScale;
-                st.Strength = stampStrength;
-                st.IsRightFoot = (footIdx == 1) ? 1.0f : 0.0f;
-                st.SurfaceY = fy;
-                st.ProfileType = state.ProfileType;
-                PendingFootprintStamps.push_back( st );
-            }
-        }
 
         // Bone-based footfall detection: uses actual 3D left/right foot bones so stride length,
         // left/right start phase, strafing, and curved turns match the skeletal animation directly.
@@ -9067,6 +9044,33 @@ void GothicAPI::UpdateFootprints() {
                         const float leftRelY = leftPos.y - leftGroundY;
                         const float rightRelY = rightPos.y - rightGroundY;
 
+                        if ( state.WasAirborne ) {
+                            if ( leftRelY <= 8.0f && rightRelY <= 8.0f ) {
+                                state.WasAirborne = false;
+                                const float landHeading = std::atan2( faceX, faceZ );
+                                auto emitLandBone = [&]( const XMFLOAT3& bp, float gy, bool isRight ) {
+                                    if ( PendingFootprintStamps.size() >= MaxStampsPerFrame ) {
+                                        return;
+                                    }
+                                    FootprintStamp st;
+                                    st.Position = XMFLOAT3( bp.x, gy, bp.z );
+                                    st.HeadingRadians = landHeading;
+                                    st.Scale = stampScale;
+                                    st.Strength = stampStrength;
+                                    st.IsRightFoot = isRight ? 1.0f : 0.0f;
+                                    st.SurfaceY = gy;
+                                    st.ProfileType = state.ProfileType;
+                                    PendingFootprintStamps.push_back( st );
+                                };
+                                emitLandBone( leftPos, leftGroundY, false );
+                                emitLandBone( rightPos, rightGroundY, true );
+                            }
+                            state.PrevLeftRelY = leftRelY;
+                            state.PrevRightRelY = rightRelY;
+                            state.HasFootSample = true;
+                            return;
+                        }
+
                         if ( !state.HasFootSample ) {
                             state.PrevLeftRelY = leftRelY;
                             state.PrevRightRelY = rightRelY;
@@ -9114,6 +9118,29 @@ void GothicAPI::UpdateFootprints() {
                         return;
                     }
                 }
+            }
+        }
+
+        if ( state.WasAirborne ) {
+            state.WasAirborne = false;
+            const float landHeading = std::atan2( faceX, faceZ );
+            for ( int footIdx = 0; footIdx < 2; ++footIdx ) {
+                if ( PendingFootprintStamps.size() >= MaxStampsPerFrame ) {
+                    break;
+                }
+                const float sgn = (footIdx == 0) ? -1.0f : 1.0f;
+                const float fx = position.x + faceZ * (sgn * state.LateralSpread);
+                const float fz = position.z - faceX * (sgn * state.LateralSpread);
+                const float fy = computePlaneY( fx, fz, centerGroundY );
+                FootprintStamp st;
+                st.Position = XMFLOAT3( fx, fy, fz );
+                st.HeadingRadians = landHeading;
+                st.Scale = stampScale;
+                st.Strength = stampStrength;
+                st.IsRightFoot = (footIdx == 1) ? 1.0f : 0.0f;
+                st.SurfaceY = fy;
+                st.ProfileType = state.ProfileType;
+                PendingFootprintStamps.push_back( st );
             }
         }
 

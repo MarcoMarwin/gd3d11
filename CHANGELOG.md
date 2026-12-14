@@ -1,3 +1,15 @@
+## Build 347
+- **Sonne durch Wolkendecke auf normale Größe abgestimmt (`Shaders/AtmosphericScattering.h`):**
+  - `throughCloudDisc` von `pow(..., 220.0f) * 2.60f` auf `pow(sunAlign, 800.0f) * (1.40f * sqrt(sunVis)) + pow(sunAlign, 28.0f) * (0.35f * sqrt(sunVis))` verengt, sodass die durchscheinende Sonne ihre kompakte Normalgröße behält.
+- **Footsteps bei Sprunglandung & kurzem Shift+Vorwärts (`GothicAPI.cpp`):**
+  - Airborne-Prüfung greift erst ab `> 22 cm` Flughöhe und wartet beim Landen auf `(actorBottomY - centerGroundY) <= 6.0f` sowie beide 3D-Fuß-Bones (`leftRelY <= 8.0f && rightRelY <= 8.0f`), um exakt unter den Stiefeln statt hinter den Fersen zu stempeln.
+  - Höhere Bone-Aufsetzschwellen (`-0.45f` Abstieg, `-1.2f` Höhenabstand, `+2.5f` Lösen) verhindern falsche Zwischenschritte bei kurzem Shift+Vorwärts.
+- **DoF: Freies Gameplay vs. Dialog getrennt (`D3D11PFX_DepthOfField.cpp`):**
+  - Im freien Gameplay wird der Fern-Blur weiter nach hinten geschoben (`1.75x` ~ `210 m`), der Übergangsbereich auf `3.50x` (~`280 m`) gestreckt und die Max-Stärke auf `0.65x` abgemildert, damit weite Landschaften scharf bleiben; Dialoge behalten `1.0x` Hintergrund-Bokeh.
+- **Wasserfall bei Regen & Schnee ohne Doppel-Rendering (`D3D11GraphicsEngine.cpp`, `Shaders/AtmosphericScattering.h`, `Shaders/PS_WaterfallFoam.hlsl`):**
+  - Doppeltes Zeichnen additiver Wasserfall-Partikel in `pvecAdd` bei aktivem `hasWaterfallParticles` analog zu `pvecRest` behoben (`if ( hasWaterfallParticles && partInfo.IsWaterfall ) continue;`).
+  - `waterParticle` auf `0.20f` (`veilBlend = 0.44f`) und `PS_WaterfallFoam.hlsl` auf `0.16f` bei aktivem Regen/Schnee abgesenkt; sonnige Tage und klare Nächte unverändert.
+
 ## Build 346
 - **Footsteps bei Sprunglandung & kurzem Shift+Vorwärts präzisiert (`GothicAPI.cpp`):**
   - `WasAirborne` wird nur noch bei tatsächlichem Abheben (`> 22 cm` über Boden) gesetzt und stempelt die beiden Lande-Abdrücke erst bei realem Bodenkontakt (`<= 10 cm` statt `<= 34 cm`).

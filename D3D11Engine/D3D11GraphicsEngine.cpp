@@ -14313,6 +14313,7 @@ void D3D11GraphicsEngine::DrawFrameParticles(
         std::vector<ParticleInstanceInfo>& instances = *std::get<2>( textureParticleRenderInfo );
 
         if ( instances.empty() ) continue;
+        if ( hasWaterfallParticles && partInfo.IsWaterfall ) continue;
 
         if ( !bindParticleTexture( tx, partInfo ) )
             continue;

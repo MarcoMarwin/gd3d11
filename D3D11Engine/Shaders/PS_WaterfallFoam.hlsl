@@ -36,7 +36,7 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
 	float weatherOvercast = saturate(max(activePrecip, overcast * (1.0f - saturate(AC_SunVisibility))));
 	float daylight = saturate(AC_LightPos.y * 1.25f + 0.25f);
 	float foamLight = lerp(max(0.18f, daylight * 0.75f), 0.16f, night);
-	foamLight *= lerp(1.0f, 0.24f, weatherOvercast * (1.0f - night));
+	foamLight *= lerp(1.0f, 0.16f, weatherOvercast * (1.0f - night));
 	float3 dayTint = lerp(float3(1.0f, 1.0f, 1.0f), float3(0.76f, 0.81f, 0.88f), weatherOvercast);
 	float3 foamTint = lerp(dayTint, float3(0.55f, 0.66f, 0.86f), night);
 	colour *= float4(foamTint * foamLight, 0.80f);

@@ -102,15 +102,18 @@ static bool HasCenteredNearbyNpc( float maxViewDistance, bool relaxedCenter ) {
 static DepthOfFieldConstantBuffer BuildDepthOfFieldConstants( float adaptiveFocusBlend ) {
     auto& settings = Engine::GAPI->GetRendererState().RendererSettings;
     DepthOfFieldConstantBuffer cb = {};
-    cb.DoF_FocusDistance = std::max( settings.DoFFocusDistance, 0.001f );
-    cb.DoF_FocusRange = std::max( settings.DoFFocusRange, 0.001f );
     const float strengthScale = std::clamp( settings.DoFBokehRadius / 8.0f, 0.004375f, 4.0f );
     const bool isDialogActive = Engine::GAPI && !Engine::GAPI->DialogFinished();
     const float nearBlurBlend = isDialogActive ? 0.0f : std::clamp( adaptiveFocusBlend, 0.0f, 1.0f );
-    // Adaptive focusing affects only the near field. The configured far blur
-    // and its focus distance remain untouched at all times.
-    cb.DoF_BokehRadius = 8.0f * strengthScale;
-    cb.DoF_MaxBlur = 12.0f * strengthScale;
+    // In free gameplay, push far blur well past mid-ground vistas with a wide, gentle ramp
+    // so distant landscapes stay crisp while dialogues keep cinematic background bokeh.
+    const float focusDistanceScale = isDialogActive ? 1.0f : 1.75f;
+    const float focusRangeScale = isDialogActive ? 1.0f : 3.50f;
+    const float farBlurScale = isDialogActive ? 1.0f : 0.65f;
+    cb.DoF_FocusDistance = std::max( settings.DoFFocusDistance * focusDistanceScale, 0.001f );
+    cb.DoF_FocusRange = std::max( settings.DoFFocusRange * focusRangeScale, 0.001f );
+    cb.DoF_BokehRadius = 8.0f * strengthScale * farBlurScale;
+    cb.DoF_MaxBlur = 12.0f * strengthScale * farBlurScale;
     auto& proj = Engine::GAPI->GetProjectionMatrix();
     cb.DoF_ProjParams = float4( 1.0f / proj._11, 1.0f / proj._22, proj._34, proj._33 );
     cb.DoF_NearPlane = std::max( Engine::GAPI->GetRendererState().RendererInfo.NearPlane, 0.001f );
