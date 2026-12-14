@@ -1,3 +1,13 @@
+## Build 345
+- **Contact Shadows vollständig entfernt (`GothicGraphicsState.h`, `GothicAPI.cpp`, `ImGuiShim.cpp`, `GSky.cpp`, `Shaders/AtmosphericScattering.h`, `Shaders/PS_DS_AtmosphericScattering.hlsl`):**
+  - Alle Settings-, `Settings.ini`- (`[Effects] ContactShadows`), Preset-, F11-UI- und Shader-Pfade rückstandsfrei entfernt, um Halo-Artefakte um den Helden auszuschließen.
+- **Footsteps bei Sprunglandung (`GothicAPI.h`, `GothicAPI.cpp`):**
+  - `WasAirborne`-Tracking ergänzt: Bei Sprung-/Flugphasen (`!walkingOnFoot` mit Nicht-Wasser-Bewegung oder `> 34 cm` über Boden) und anschließendem Bodenkontakt werden sofort beide Lande-Abdrücke nach vorne gestempelt — auch beim direkten Weiterspringen ohne Stehenbleiben.
+- **Sonne & Corona bei frühem CSM-Schatten (`Shaders/AtmosphericScattering.h`):**
+  - In `ComputeRainCloudSunScattering` skalieren nun sowohl Sonnenscheibe (`pow(sunAlign, 180.0f) * 4.50f`) als auch Corona (`pow(sunAlign, 18.0f) * 1.35f`) mit `sqrt(sunVis)`, sodass beide sofort durch die Wolkendecke sichtbar werden, sobald erste CSM-Schatten auf hellem Schnee greifen.
+- **Schneedecke ohne „Reifenspuren“ & ohne Streifen (`Shaders/Include/PointLightShadows.h`):**
+  - Isotropes `duneCoord` (`0.0095f`) und rotierte Oktaven bleiben erhalten; `creviceBias` auf `0.06f` und `smoothstep` auf `±0.22f` zurückgenommen, damit Straßentexturen keine punktartigen „Reifenspuren“ mehr bilden.
+
 ## Build 344
 - **Rücksetzung auf Basis Build 342 (mit gezielter Übernahme & Korrekturen):**
   - Verworfen aus Build 343: Overcast-/Dämmerungs-Hemisphärenbeleuchtung und Gegenlicht-Silhouetten (`Shaders/PS_DS_AtmosphericScattering.hlsl`).

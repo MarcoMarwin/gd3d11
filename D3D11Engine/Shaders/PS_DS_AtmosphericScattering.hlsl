@@ -109,40 +109,6 @@ float3 VSPositionFromDepth(float depth, float2 vTexCoord)
     return ReconstructVSPositionFromDepthReverseZInfinite( depth, vTexCoord - SQ_JitterOffset, SQ_ProjParams.xy ) * SQ_ProjParams.z;
 }
 
-// Deterministic, jitter-free screen-space contact shadows along the sun ray for nearby ground contacts.
-float ComputeContactShadowOcclusion(float3 vsPos, float3 vsNormal, float3 lightDirVS)
-{
-    float stepSize = lerp(4.2f, 8.0f, saturate(vsPos.z / 2400.0f));
-    float3 rayOrigin = vsPos + vsNormal * 1.4f;
-    float maxOcc = 0.0f;
-
-    [unroll]
-    for (int i = 1; i <= 6; ++i)
-    {
-        float3 sampleVS = rayOrigin + lightDirVS * (stepSize * (float)i);
-        if (sampleVS.z > 1.0f)
-        {
-            float2 ndc = (sampleVS.xy / sampleVS.z) / SQ_ProjParams.xy;
-            float2 sampleUV = ndc * float2(0.5f, -0.5f) + 0.5f + SQ_JitterOffset;
-            if (all(sampleUV >= 0.0f) && all(sampleUV <= 1.0f))
-            {
-                float sampleDepth = TX_Depth.SampleLevel(SS_Linear, sampleUV, 0).r;
-                if (sampleDepth > 0.0f)
-                {
-                    float sceneZ = SQ_ProjParams.z / max(sampleDepth, 1.0e-8f);
-                    float depthDiff = sampleVS.z - sceneZ;
-                    if (depthDiff > 1.8f && depthDiff < 22.0f)
-                    {
-                        float hit = smoothstep(1.8f, 4.2f, depthDiff) * (1.0f - smoothstep(14.0f, 22.0f, depthDiff));
-                        maxOcc = max(maxOcc, hit);
-                    }
-                }
-            }
-        }
-    }
-    return maxOcc;
-}
-
 //--------------------------------------------------------------------------------------
 // Blinn-Phong Lighting Reflection Model
 //--------------------------------------------------------------------------------------
@@ -277,15 +243,6 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
     float directNoL = PLS_ComputeThinBacklitNdl(mainLightDir, snowNormalVS, backlitFoliageWeight * AC_EnableSSS);
     float frontDirect = PLS_ComputeSnowDirectNdl(mainLightDir, snowNormalVS, saturate(dot(mainLightDir, snowNormalVS)), snowCover * (1.0f - fpSlopeStrength * 0.85f));
     float backTransmissionDirect = max(directNoL - frontDirect, 0.0f) * saturate(backlitFoliageWeight * AC_EnableSSS);
-    if (AC_EnableContactShadows > 0.5f && !moonLightActive && AC_SunVisibility > 0.05f
-        && shadow > 0.05f && frontDirect > 0.05f && vsPosition.z < 3600.0f
-        && vertLighting > 0.14f && twoSidedBacklitMaterial < 0.5f)
-    {
-        float contactOcc = ComputeContactShadowOcclusion(vsPosition, normal, mainLightDir);
-        float contactDistFade = 1.0f - smoothstep(2200.0f, 3600.0f, vsPosition.z);
-        float contactReceiverWeight = lerp(1.0f, 0.25f, npcMaterial);
-        shadow *= (1.0f - contactOcc * 0.60f * contactDistFade * contactReceiverWeight * saturate(AC_SunVisibility));
-    }
     float sun = saturate((frontDirect + backTransmissionDirect) * shadow) * mainLightVisibility * lerp(1.0f, footprintShadow, 0.30f);
     spec = pow(spec, specPower) * specIntensity * lerp(1.0f, footprintShadow, 0.45f);
 

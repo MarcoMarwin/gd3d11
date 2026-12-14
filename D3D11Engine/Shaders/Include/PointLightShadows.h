@@ -455,21 +455,21 @@ float3 PLS_ApplyWinterSnowCoverWithExposure(
     if ( surfaceUpward <= 0.001f && grassBaseSnow <= 0.001f && grassTipSnow <= 0.001f )
         return baseDiffuse;
 
-    // Balance texture groove/crevice following (~0.22) against isotropic world drift (~0.24)
-    // so snow settles along road ruts, mortar joints, and stone edges rather than straight noise bands.
+    // Keep creviceBias low (0.06) so road texture bumps do not turn into tire-track dots,
+    // while isotropic rotated octaves prevent straight noise bands.
     float driftPattern = macroDrift * 0.52f + fineGrain * 0.48f;
     float grainShade = lerp( 0.89f, 1.05f, duneWave * 0.28f + midNoise * 0.22f + fineClump * 0.26f + crystalMicro * 0.24f );
     float surfaceRelief = saturate( luma * 1.35f );
-    float creviceBias = (1.0f - surfaceRelief) * 0.22f;
+    float creviceBias = (1.0f - surfaceRelief) * 0.06f;
     float vegSettlingBias = isGrassFoliage
         ? 0.0f
         : max( foliageFactor * 0.11f, grassGreenness * saturate( wsNormal.y * 0.6f + 0.4f ) * 0.09f );
-    float snowOrder = surfaceUpward * 0.50f + driftPattern * 0.24f + creviceBias + vegSettlingBias;
+    float snowOrder = surfaceUpward * 0.52f + driftPattern * 0.40f + creviceBias + vegSettlingBias;
     float localSnowWeight = snowWeight * saturate( skyExposure * 1.08f );
     float snowBuildCurve = pow( localSnowWeight, 1.05f );
     float threshold = lerp( 0.94f, 0.14f, snowBuildCurve );
 
-    float rawCover = smoothstep( threshold - 0.16f, threshold + 0.16f, snowOrder )
+    float rawCover = smoothstep( threshold - 0.22f, threshold + 0.22f, snowOrder )
                    * smoothstep( 0.0f, 0.10f, localSnowWeight )
                    * saturate( surfaceUpward * 1.40f );
 
