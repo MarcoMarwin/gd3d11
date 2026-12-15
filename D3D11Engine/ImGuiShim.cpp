@@ -1342,23 +1342,15 @@ void ImGuiShim::RenderSettingsWindow()
             0.0f, ImGui::GetWindowContentRegionMax().x - f11CloseButtonSize );
         const std::string versionText = std::string( Tr( "D3D11 Version ", u8"D3D11-Version ", u8"Wersja D3D11 ", u8"\u0412\u0435\u0440\u0441\u0438\u044F D3D11 " ) ) + VERSION_NUMBER;
         const ImVec2 versionTextSize = ImGui::CalcTextSize( versionText.c_str() );
-        const float f11VersionStartX = std::max(
-            0.0f, f11CloseButtonX - topHeaderGap - versionTextSize.x );
         const char* advancedButtonText = Tr(
             "Advanced ...",
             u8"Erweitert ...",
             u8"Zaawansowane ...",
             u8"\u0414\u043E\u043F\u043E\u043B\u043D\u0438\u0442\u0435\u043B\u044C\u043D\u043E..." );
-        const float advancedButtonTextWidth = ImGui::CalcTextSize( advancedButtonText ).x;
+        const float languageComboEndLocalX = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x;
+        const float advancedButtonX = languageComboEndLocalX + topHeaderGap + labelWidth + topHeaderGap;
         const float advancedButtonWidth = std::max(
-            125.0f, advancedButtonTextWidth + style.FramePadding.x * 2.0f + 8.0f );
-        const float languageComboEndX = ImGui::GetItemRectMax().x;
-        const float languageComboEndLocalX = languageComboEndX - ImGui::GetWindowPos().x;
-        const float advancedButtonStartX = languageComboEndLocalX + topHeaderGap;
-        const float advancedButtonMaxX = f11VersionStartX - topHeaderGap;
-        const float advancedButtonAvailableWidth = std::max( 0.0f, advancedButtonMaxX - advancedButtonStartX );
-        const float advancedButtonX = advancedButtonStartX
-            + std::max( 0.0f, ( advancedButtonAvailableWidth - advancedButtonWidth ) * 0.5f );
+            1.0f, f11CloseButtonX - topHeaderGap - advancedButtonX );
         ImGui::SameLine( 0.0f, 0.0f );
         ImGui::SetCursorPosX( advancedButtonX );
         if ( ImGui::Button( advancedButtonText, ImVec2( advancedButtonWidth, 0.0f ) ) ) {
@@ -1369,9 +1361,6 @@ void ImGuiShim::RenderSettingsWindow()
             u8"\u00D6ffnet zus\u00E4tzliche Grafikeinstellungen.",
             u8"Otwiera dodatkowe opcje graficzne.",
             u8"\u041E\u0442\u043A\u0440\u044B\u0432\u0430\u0435\u0442 \u0434\u043E\u043F\u043E\u043B\u043D\u0438\u0442\u0435\u043B\u044C\u043D\u044B\u0435 \u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0438 \u0433\u0440\u0430\u0444\u0438\u043A\u0438." ) );
-        ImGui::SameLine( 0.0f, topHeaderGap );
-        ImGui::SetCursorPosX( f11VersionStartX );
-        ImGui::TextDisabled( "%s", versionText.c_str() );
         ImGui::SameLine( 0.0f, topHeaderGap );
         ImGui::SetCursorPosX( f11CloseButtonX );
         if ( ImGui::Button( "X", ImVec2( f11CloseButtonSize, 0.0f ) ) ) {
@@ -2459,8 +2448,9 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"Simuliert 3D-Wellen und K\u00FCstenbrandung mit Schaum.",
                 u8"Symuluje tr\u00F3jwymiarowe fale i przybrze\u017Cn\u0105 pian\u0119.",
                 u8"\u0421\u0438\u043C\u0443\u043B\u0438\u0440\u0443\u0435\u0442 3D-\u0432\u043E\u043B\u043D\u044B \u0438 \u043F\u0440\u0438\u0431\u043E\u0439 \u0441 \u043F\u0435\u043D\u043E\u0439." ) );
+            ImGui::SameLine();
 
-            ImText( Tr( "Surface Detail", u8"Oberfl\u00E4chendetail", u8"Detale powierzchni", u8"\u0420\u0435\u043B\u044C\u0435\u0444 \u043F\u043E\u0432\u0435\u0440\u0445\u043D\u043E\u0441\u0442\u0435\u0439" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
+            ImText( Tr( "Surface Detail", u8"Oberfl\u00E4chendetail", u8"Detale powierzchni", u8"\u0420\u0435\u043B\u044C\u0435\u0444 \u043F\u043E\u0432\u0435\u0440\u0445\u043D\u043E\u0441\u0442\u0435\u0439" ), { controlWidth - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
             if ( MenuCheckbox( "##Enable Surface Detail", &settings.AllowNormalmaps ) ) {
                 settings.EnableParallaxOcclusionMapping = settings.AllowNormalmaps;
                 if ( settings.AllowNormalmaps ) {
@@ -2472,6 +2462,11 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"F\u00FCgt feine Relief- und Tiefendetails auf Oberfl\u00E4chen hinzu.",
                 u8"Dodaje wypuk\u0142o\u015B\u0107 i g\u0142\u0119bi\u0119 powierzchniom.",
                 u8"\u0414\u043E\u0431\u0430\u0432\u043B\u044F\u0435\u0442 \u0440\u0435\u043B\u044C\u0435\u0444 \u0438 \u0433\u043B\u0443\u0431\u0438\u043D\u0443 \u043F\u043E\u0432\u0435\u0440\u0445\u043D\u043E\u0441\u0442\u044F\u043C." ) );
+
+            const float rightGroupWidth = buttonWidth.x + style.ItemSpacing.x + controlWidth;
+            ImGui::AlignTextToFramePadding();
+            ImGui::SetCursorPosX( ImGui::GetCursorPosX() + std::max( 0.0f, rightGroupWidth - versionTextSize.x ) );
+            ImGui::TextDisabled( "%s", versionText.c_str() );
 
             ImGui::EndGroup();
         }

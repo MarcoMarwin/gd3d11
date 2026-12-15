@@ -8690,7 +8690,7 @@ void GothicAPI::UpdateFootprints() {
         } else if ( hasAny( { "LURKER", "LUR_BODY" } ) ) {
             applySpec( { 3.0f, 1.42f, 20.0f, 44.0f, 56.0f, 74.0f, 0.98f, 0.0f, true } );
         } else if ( hasAny( { "WARAN", "ALLIGATOR", "KROKODIL" } ) ) {
-            applySpec( { 3.0f, 1.35f, 25.0f, 38.0f, 48.0f, 62.0f, 0.94f, XM_PIDIV2, true } );
+            applySpec( { 3.0f, 1.55f, 30.0f, 38.0f, 48.0f, 62.0f, 0.94f, XM_PIDIV2, true } );
         } else if ( hasAny( { "WOLF", "WARG", "HOUND", "BHD_BODY", "DOG", "PANTHER", "PUMA", "SABRETOOTH", "RIPPER" } ) ) {
             applySpec( { 1.0f, 0.92f, 13.0f, 40.0f, 52.0f, 68.0f, 0.90f, 0.0f, true } );
         } else if ( hasAny( { "BOAR", "KEILER" } ) ) {
@@ -9129,27 +9129,37 @@ void GothicAPI::UpdateFootprints() {
                             limb.RightDescending = true;
                         }
 
-                        // Stamp at actual ground touchdown (local minimum after downward swing), not mid-air.
-                        // Allow near-equal foot heights (<= +1.5f) so galloping quadrupeds (e.g. wolves) do not drop steps.
-                        if ( limb.LeftDescending && leftRelY >= limb.PrevLeftRelY - 0.05f && leftRelY <= rightRelY + 1.5f ) {
+                        // Stamp at actual ground touchdown (local minimum after downward swing), independent of sideways terrain slope.
+                        const float outwardNudge = (outwardAngle > 0.1f) ? (state.LateralSpread * 0.30f) : 0.0f;
+                        if ( limb.LeftDescending && leftRelY >= limb.PrevLeftRelY - 0.05f ) {
                             if ( !limb.LeftPlanted && leftRelY <= maxGroundRelY ) {
-                                emitFootStamp( leftPos.x, leftGroundY, leftPos.z, false, outwardAngle );
+                                emitFootStamp(
+                                    leftPos.x - faceZ * outwardNudge,
+                                    leftGroundY,
+                                    leftPos.z + faceX * outwardNudge,
+                                    false,
+                                    outwardAngle );
                                 limb.LeftPlanted = true;
                             }
                             limb.LeftDescending = false;
                         }
-                        if ( limb.RightDescending && rightRelY >= limb.PrevRightRelY - 0.05f && rightRelY <= leftRelY + 1.5f ) {
+                        if ( limb.RightDescending && rightRelY >= limb.PrevRightRelY - 0.05f ) {
                             if ( !limb.RightPlanted && rightRelY <= maxGroundRelY ) {
-                                emitFootStamp( rightPos.x, rightGroundY, rightPos.z, true, outwardAngle );
+                                emitFootStamp(
+                                    rightPos.x + faceZ * outwardNudge,
+                                    rightGroundY,
+                                    rightPos.z - faceX * outwardNudge,
+                                    true,
+                                    outwardAngle );
                                 limb.RightPlanted = true;
                             }
                             limb.RightDescending = false;
                         }
 
-                        if ( leftRelY > rightRelY + 1.0f || leftRelY > limb.PrevLeftRelY + 0.30f ) {
+                        if ( leftRelY > limb.PrevLeftRelY + 0.25f ) {
                             limb.LeftPlanted = false;
                         }
-                        if ( rightRelY > leftRelY + 1.0f || rightRelY > limb.PrevRightRelY + 0.30f ) {
+                        if ( rightRelY > limb.PrevRightRelY + 0.25f ) {
                             limb.RightPlanted = false;
                         }
 
@@ -10450,7 +10460,7 @@ void GothicAPI::UpdatePrecipitationState() {
         ? EvaluateScheduledPrecipitationWeight( clock.CurrMasterTime, startRain, stopRain )
         : 0.0f;
     const float enginePrecipWeight = (winterMode || weather == zTWeather::zTWEATHER_SNOW)
-        ? (std::max)(gothicWeight, scheduledWeightAtCurr)
+        ? scheduledWeightAtCurr
         : gothicWeight;
     const float rawPrecipWeight = (std::max)(rendererRainWeight, enginePrecipWeight);
     const float dt = IsGamePaused() ? 0.0f : std::clamp( GetDeltaTime(), 0.0f, 0.25f );
@@ -10674,7 +10684,7 @@ void GothicAPI::UpdatePrecipitationState() {
                 if ( s_hasLastRainWindow ) {
                     schedW = (std::max)( schedW, EvaluateScheduledPrecipitationWeight( tMid, s_lastRainStart, s_lastRainStop ) );
                 }
-                const float endGothicW = (i == kJumpSubsteps - 1) ? gothicWeight : 0.0f;
+                const float endGothicW = (i == kJumpSubsteps - 1) ? enginePrecipWeight : 0.0f;
                 const float stepPrecip = (std::max)( rendererRainWeight, (std::max)( schedW, endGothicW ) );
                 stepGroundWeather( stepDays, stepPrecip, targetSnowBlend );
             }
@@ -10682,7 +10692,7 @@ void GothicAPI::UpdatePrecipitationState() {
                 s_hasLastRainWindow = true;
                 s_lastRainStart = startRain;
                 s_lastRainStop = stopRain;
-            } else if ( gothicWeight <= 0.001f ) {
+            } else if ( enginePrecipWeight <= 0.001f ) {
                 s_hasLastRainWindow = false;
             }
             actorJumpSeconds = clock.DeltaDays * 24.0f * 100.0f;
@@ -10696,7 +10706,7 @@ void GothicAPI::UpdatePrecipitationState() {
         s_hasLastRainWindow = true;
         s_lastRainStart = startRain;
         s_lastRainStop = stopRain;
-    } else if ( gothicWeight <= 0.001f ) {
+    } else if ( enginePrecipWeight <= 0.001f ) {
         s_hasLastRainWindow = false;
     }
 
