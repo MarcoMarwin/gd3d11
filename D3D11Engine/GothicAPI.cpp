@@ -263,8 +263,10 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
         return std::clamp( tri / 0.35f, 0.0f, 1.0f );
     }
 
-    constexpr const char* MATERIALS_JSON_PATH = "system\\GD3D11\\textures\\materials.json";
-    constexpr const char* MATERIALS_JSON_VDFS_PATH = R"(\system\GD3D11\textures\materials.json)";
+    constexpr const char* MATERIALS_JSON_PATH = "system\\GD3D11\\Materials.json";
+    constexpr const char* MATERIALS_JSON_VDFS_PATH = R"(\system\GD3D11\Materials.json)";
+    constexpr const char* FOOTSTEPS_JSON_PATH = "system\\GD3D11\\Footsteps.json";
+    constexpr const char* FOOTSTEPS_JSON_VDFS_PATH = R"(\system\GD3D11\Footsteps.json)";
 
     std::string ToLowerMaterialName( std::string name ) {
         for ( char& c : name ) {
@@ -907,7 +909,7 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
             || name.find( "schnee" ) != std::string::npos
             || name.find( "glacier" ) != std::string::npos
             || name.find( "eisfeld" ) != std::string::npos ) {
-            return 2.0f;
+            return 1.0f;
         }
         if ( name.find( "sand" ) != std::string::npos
             || name.find( "strand" ) != std::string::npos
@@ -920,14 +922,23 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
             || name.find( "sumpf" ) != std::string::npos
             || name.find( "mud" ) != std::string::npos
             || name.find( "matsch" ) != std::string::npos
-            || name.find( "moor" ) != std::string::npos
+            || name.find( "moor" ) != std::string::npos ) {
+            return 1.0f;
+        }
+        if ( name.find( "sand" ) != std::string::npos
+            || name.find( "strand" ) != std::string::npos
+            || name.find( "beach" ) != std::string::npos
+            || name.find( "dune" ) != std::string::npos
+            || name.find( "duene" ) != std::string::npos
+            || name.find( "desert" ) != std::string::npos
+            || name.find( "wueste" ) != std::string::npos
             || name.find( "asche" ) != std::string::npos
             || (name.find( "ash" ) != std::string::npos
                 && name.find( "splash" ) == std::string::npos
                 && name.find( "wash" ) == std::string::npos
                 && name.find( "trash" ) == std::string::npos
                 && name.find( "flash" ) == std::string::npos) ) {
-            return 1.0f;
+            return 0.70f;
         }
         return 0.0f;
     }
@@ -1037,15 +1048,17 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
             const auto& member = value[keyName];
             if ( member.IsNumber() ) {
                 const float v = member.GetFloat();
-                buffer.Padding2 = (v <= 0.0f) ? -1.0f : (v > 1.5f ? 2.0f : 1.0f);
+                buffer.Padding2 = (v <= 0.0f) ? -1.0f : std::clamp( v, 0.05f, 1.0f );
                 return true;
             }
             if ( member.IsString() ) {
                 const std::string s = ToLowerMaterialName( std::string( member.GetString(), member.GetStringLength() ) );
-                if ( s == "snow" || s == "schnee" ) {
-                    buffer.Padding2 = 2.0f;
-                } else if ( s == "sand" ) {
+                if ( s == "snow" || s == "schnee" || s == "deep" || s == "mud" || s == "swamp" ) {
                     buffer.Padding2 = 1.0f;
+                } else if ( s == "medium" || s == "sand" ) {
+                    buffer.Padding2 = 0.70f;
+                } else if ( s == "light" || s == "soil" || s == "earth" || s == "grass" ) {
+                    buffer.Padding2 = 0.35f;
                 } else if ( s == "none" || s == "hard" || s == "off" ) {
                     buffer.Padding2 = -1.0f;
                 }
@@ -1053,7 +1066,9 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
             }
             return false;
         };
-        if ( !readFootprintMember( "footprintSurface" ) ) {
+        if ( !readFootprintMember( "footprintDepth" )
+            && !readFootprintMember( "FootprintDepth" )
+            && !readFootprintMember( "footprintSurface" ) ) {
             readFootprintMember( "FootprintSurface" );
         }
 
@@ -1115,11 +1130,120 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
         return false;
     }
 
+    std::string ToUpperAscii( std::string text ) {
+        for ( char& c : text ) {
+            c = static_cast<char>(::toupper( static_cast<unsigned char>(c) ));
+        }
+        return text;
+    }
+
+    float ParseFootprintProfile( const rapidjson::Value& val ) {
+        if ( val.IsNumber() ) {
+            const int id = std::clamp( val.GetInt(), 0, 5 );
+            return static_cast<float>(id);
+        }
+        if ( val.IsString() ) {
+            const std::string p = ToLowerMaterialName( std::string( val.GetString(), val.GetStringLength() ) );
+            if ( p == "boot" || p == "0" ) return 0.0f;
+            if ( p == "heavy" || p == "giant" || p == "golem" || p == "1" ) return 1.0f;
+            if ( p == "paw" || p == "2" ) return 2.0f;
+            if ( p == "claw2" || p == "3" ) return 3.0f;
+            if ( p == "claw3" || p == "4" ) return 4.0f;
+            if ( p == "insect" || p == "arthropod" || p == "spider" || p == "5" ) return 5.0f;
+        }
+        return 0.0f;
+    }
+
+    void ReadFootprintRuleFields( const rapidjson::Value& obj, GothicAPI::FootprintCreatureRule& rule ) {
+        if ( !obj.IsObject() ) {
+            return;
+        }
+        if ( obj.HasMember( "enabled" ) && obj["enabled"].IsBool() ) {
+            rule.PrintsEnabled = obj["enabled"].GetBool();
+        }
+        if ( obj.HasMember( "profile" ) ) {
+            rule.Profile = ParseFootprintProfile( obj["profile"] );
+        }
+        auto readFloat = [&]( const char* key, float& out ) {
+            if ( obj.HasMember( key ) && obj[key].IsNumber() ) {
+                out = obj[key].GetFloat();
+            }
+        };
+        readFloat( "scale", rule.Scale );
+        readFloat( "lateralSpread", rule.Spread );
+        readFloat( "strideSneak", rule.StepSneak );
+        readFloat( "strideWalk", rule.StepWalk );
+        readFloat( "strideSprint", rule.StepSprint );
+        readFloat( "strengthScale", rule.StrengthScale );
+        if ( obj.HasMember( "outwardAngleDeg" ) && obj["outwardAngleDeg"].IsNumber() ) {
+            rule.OutwardAngle = obj["outwardAngleDeg"].GetFloat() * (XM_PI / 180.0f);
+        }
+        if ( obj.HasMember( "frontOutwardAngleDeg" ) && obj["frontOutwardAngleDeg"].IsNumber() ) {
+            rule.FrontOutwardAngle = obj["frontOutwardAngleDeg"].GetFloat() * (XM_PI / 180.0f);
+        }
+        if ( obj.HasMember( "trackFrontLegs" ) && obj["trackFrontLegs"].IsBool() ) {
+            rule.TrackFrontLegs = obj["trackFrontLegs"].GetBool();
+        }
+    }
+
+    bool ParseFootstepsJson( const std::string& jsonText,
+                             std::vector<GothicAPI::FootprintCreatureRule>& outRules,
+                             std::vector<std::string>& outDisabled ) {
+        rapidjson::Document doc;
+        doc.Parse( jsonText.c_str(), jsonText.size() );
+        if ( doc.HasParseError() || !doc.IsObject() ) {
+            LogWarn() << "Failed to parse Footsteps.json: " << rapidjson::GetParseError_En( doc.GetParseError() );
+            return false;
+        }
+
+        if ( doc.HasMember( "disabledKeywords" ) && doc["disabledKeywords"].IsArray() ) {
+            for ( const auto& kw : doc["disabledKeywords"].GetArray() ) {
+                if ( kw.IsString() && kw.GetStringLength() > 0 ) {
+                    outDisabled.push_back( ToUpperAscii( std::string( kw.GetString(), kw.GetStringLength() ) ) );
+                }
+            }
+        }
+
+        if ( doc.HasMember( "creatures" ) && doc["creatures"].IsArray() ) {
+            for ( const auto& entry : doc["creatures"].GetArray() ) {
+                if ( !entry.IsObject() || !entry.HasMember( "keywords" ) || !entry["keywords"].IsArray() ) {
+                    continue;
+                }
+                GothicAPI::FootprintCreatureRule rule;
+                for ( const auto& kw : entry["keywords"].GetArray() ) {
+                    if ( kw.IsString() && kw.GetStringLength() > 0 ) {
+                        rule.Keywords.push_back( ToUpperAscii( std::string( kw.GetString(), kw.GetStringLength() ) ) );
+                    }
+                }
+                if ( rule.Keywords.empty() ) {
+                    continue;
+                }
+                ReadFootprintRuleFields( entry, rule );
+                outRules.push_back( std::move( rule ) );
+            }
+        }
+
+        if ( !outRules.empty() ) {
+            LogInfo() << "Loaded " << outRules.size() << " creature rules from Footsteps.json";
+            return true;
+        }
+        return false;
+    }
+
+    bool LoadFootstepsJsonDatabase( std::vector<GothicAPI::FootprintCreatureRule>& outRules,
+                                    std::vector<std::string>& outDisabled ) {
+        std::string jsonText;
+        if ( LoadTextFile( FOOTSTEPS_JSON_PATH, jsonText ) || LoadVdfsTextFile( FOOTSTEPS_JSON_VDFS_PATH, jsonText ) ) {
+            return ParseFootstepsJson( jsonText, outRules, outDisabled );
+        }
+        return false;
+    }
+
 }
 
 /** Material editing is centralized in materials.json. Legacy per-texture material writes are ignored. */
 void MaterialInfo::WriteToFile( const std::string& name ) {
-    LogInfo() << "SaveMaterialInfo ignored for '" << name << "': edit system\\GD3D11\\textures\\materials.json instead.";
+    LogInfo() << "SaveMaterialInfo ignored for '" << name << "': edit system\\GD3D11\\Materials.json instead.";
 }
 /** Loads this info from materials.json only. */
 void MaterialInfo::LoadFromFile( const std::string_view name ) {
@@ -1155,7 +1279,22 @@ void GothicAPI::LoadMaterialDatabase() {
 }
 
 void GothicAPI::SaveMaterialDatabase() {
-    LogInfo() << "SaveMaterialDatabase ignored: edit system\\GD3D11\\textures\\materials.json directly.";
+    LogInfo() << "SaveMaterialDatabase ignored: edit system\\GD3D11\\Materials.json directly.";
+}
+
+void GothicAPI::LoadFootprintDatabase() {
+    if ( FootprintDatabaseLoaded ) {
+        return;
+    }
+
+    FootprintDatabaseLoaded = true;
+    FootprintCreatureRules.clear();
+    FootprintDisabledKeywords.clear();
+
+    if ( !LoadFootstepsJsonDatabase( FootprintCreatureRules, FootprintDisabledKeywords ) ) {
+        FootprintCreatureRules.clear();
+        FootprintDisabledKeywords.clear();
+    }
 }
 GothicAPI::GothicAPI() {
     OriginalGothicWndProc = 0;
@@ -8559,7 +8698,7 @@ void GothicAPI::UpdateFootprints() {
     oCNPC* player = oCGame::GetPlayer();
     bool playerProcessed = false;
 
-    auto classifyFootprintActor = []( oCNPC* npc, zCVisual* visual, GothicAPI::FootprintActorState& state ) {
+    auto classifyFootprintActor = [this]( oCNPC* npc, zCVisual* visual, GothicAPI::FootprintActorState& state ) {
         std::string combinedUpper;
         auto appendUpper = [&]( const char* raw ) {
             if ( !raw || !raw[0] ) {
@@ -8618,94 +8757,54 @@ void GothicAPI::UpdateFootprints() {
         state.StepSprint = 98.0f;
         state.StrengthScale = 1.0f;
         state.FootOutwardAngle = 0.0f;
+        state.FrontFootOutwardAngle = 0.0f;
 
-        auto hasAny = [&]( std::initializer_list<const char*> tokens ) {
-            for ( const char* token : tokens ) {
-                if ( combinedUpper.find( token ) != std::string::npos ) {
-                    return true;
-                }
-            }
-            return false;
-        };
+        if ( !FootprintDatabaseLoaded ) {
+            LoadFootprintDatabase();
+        }
 
-        if ( hasAny( {
-                 "BLOODFLY", "BLD_BODY",
-                 "HARPY", "HARPIE", "HRP_BODY",
-                 "DEMON", "DEM_BODY",
-                 "SWAMPDRONE", "DRONE",
-                 "MEATBUG", "MBG_BODY",
-                 "WISP", "IRRLICHT", "FIREFLY", "GARGOYLE",
-                 "BAT", "FLEDERMAUS", "RAVEN", "RABE", "CROW", "BIRD", "VOGEL", "SEAGULL", "MOEWE", "EAGLE", "ADLER", "FALCON", "FALKE", "HAWK", "OWL", "EULE", "BEE", "BIENE", "WASP", "WESPE", "FLYING",
-                 "SNAKE", "SERPENT", "SWAMPSHARK", "SHARK" } ) ) {
+        if ( FootprintCreatureRules.empty() ) {
             state.PrintsEnabled = false;
             return;
         }
 
-        struct FootprintClassSpec {
-            float Profile;
-            float Scale;
-            float Spread;
-            float StepSneak;
-            float StepWalk;
-            float StepSprint;
-            float StrengthScale;
-            float OutwardAngle = 0.0f;
-            bool TrackFrontLegs = false;
-        };
-        auto applySpec = [&]( const FootprintClassSpec& spec ) {
-            state.ProfileType = spec.Profile;
-            state.PrintScale = spec.Scale * modelScaleXZ;
-            state.LateralSpread = spec.Spread * modelScaleXZ;
-            state.StepSneak = spec.StepSneak * modelScaleXZ;
-            state.StepWalk = spec.StepWalk * modelScaleXZ;
-            state.StepSprint = spec.StepSprint * modelScaleXZ;
-            state.StrengthScale = spec.StrengthScale;
-            state.FootOutwardAngle = spec.OutwardAngle;
-            state.TrackFrontLegs = spec.TrackFrontLegs;
+        auto applyRule = [&]( const FootprintCreatureRule& rule ) {
+            state.ProfileType = rule.Profile;
+            state.PrintScale = rule.Scale * modelScaleXZ;
+            state.LateralSpread = rule.Spread * modelScaleXZ;
+            state.StepSneak = rule.StepSneak * modelScaleXZ;
+            state.StepWalk = rule.StepWalk * modelScaleXZ;
+            state.StepSprint = rule.StepSprint * modelScaleXZ;
+            state.StrengthScale = rule.StrengthScale;
+            state.FootOutwardAngle = rule.OutwardAngle;
+            state.FrontFootOutwardAngle = rule.FrontOutwardAngle;
+            state.TrackFrontLegs = rule.TrackFrontLegs;
         };
 
-        // Check compound names (like DRAGONSNAPPER / DRACONIAN / GIANTBUG) before broader tokens.
-        if ( hasAny( { "BITER", "BEISSER" } ) ) {
-            applySpec( { 5.0f, 1.32f, 17.0f, 42.0f, 56.0f, 74.0f, 0.96f } );
-        } else if ( hasAny( { "DRAGONSNAPPER", "SNAPPER", "RAZOR" } ) ) {
-            applySpec( { 5.0f, 0.82f, 12.0f, 42.0f, 56.0f, 74.0f, 0.94f } );
-        } else if ( hasAny( { "DRACONIAN", "LIZARDMAN", "LIZARD", "ECHSENMENSCH" } ) ) {
-            applySpec( { 5.0f, 1.18f, 13.0f, 50.0f, 68.0f, 92.0f, 0.96f } );
-        } else if ( hasAny( { "DRAGON" } ) ) {
-            applySpec( { 2.0f, 2.35f, 42.0f, 88.0f, 110.0f, 132.0f, 1.0f } );
-        } else if ( hasAny( { "TROLL", "TRO_BODY" } ) ) {
-            applySpec( { 2.0f, 2.15f, 34.0f, 76.0f, 96.0f, 114.0f, 1.0f } );
-        } else if ( hasAny( { "GOLEM", "STONEGUARDIAN", "STONE_GUARDIAN", "STEINWAECHTER" } ) ) {
-            applySpec( { 2.0f, 1.75f, 26.0f, 68.0f, 82.0f, 98.0f, 1.0f } );
-        } else if ( hasAny( { "SHADOWBEAST" } ) ) {
-            applySpec( { 1.0f, 1.55f, 24.0f, 58.0f, 76.0f, 98.0f, 1.0f, 0.0f, true } );
-        } else if ( hasAny( { "GIANTBUG", "GIANT_BUG", "FELDRAEUBER", "MANTIS", "BUG" } ) ) {
-            applySpec( { 4.0f, 0.96f, 33.0f, 34.0f, 44.0f, 58.0f, 0.88f } );
-        } else if ( hasAny( { "MINECRAWLER", "BLATTCRAWLER", "LEAFCRAWLER", "CRAWLER", "SPIDER", "SPINNE" } ) ) {
-            applySpec( { 4.0f, 1.04f, 36.0f, 36.0f, 48.0f, 64.0f, 0.90f } );
-        } else if ( hasAny( { "SCAVENGER" } ) ) {
-            applySpec( { 5.0f, 1.55f, 18.0f, 36.0f, 46.0f, 60.0f, 0.94f } );
-        } else if ( hasAny( { "GOBBO", "GOBLIN", "GOB_BODY" } ) ) {
-            applySpec( { 2.0f, 0.50f, 10.0f, 30.0f, 38.0f, 50.0f, 0.85f } );
-        } else if ( hasAny( { "LURKER", "LUR_BODY" } ) ) {
-            applySpec( { 3.0f, 1.42f, 20.0f, 44.0f, 56.0f, 74.0f, 0.98f, 0.0f, true } );
-        } else if ( hasAny( { "WARAN", "ALLIGATOR", "KROKODIL" } ) ) {
-            applySpec( { 3.0f, 1.55f, 30.0f, 38.0f, 48.0f, 62.0f, 0.94f, XM_PIDIV2, true } );
-        } else if ( hasAny( { "WOLF", "WARG", "HOUND", "BHD_BODY", "DOG", "PANTHER", "PUMA", "SABRETOOTH", "RIPPER" } ) ) {
-            applySpec( { 1.0f, 0.92f, 13.0f, 40.0f, 52.0f, 68.0f, 0.90f, 0.0f, true } );
-        } else if ( hasAny( { "BOAR", "KEILER" } ) ) {
-            applySpec( { 1.0f, 0.86f, 12.0f, 34.0f, 44.0f, 58.0f, 0.90f, 0.0f, true } );
-        } else if ( hasAny( { "MOLERAT", "MOL_BODY" } ) ) {
-            applySpec( { 1.0f, 1.12f, 16.0f, 28.0f, 36.0f, 46.0f, 0.84f, 0.0f, true } );
-        } else if ( hasAny( { "SHEEP", "HAMMEL" } ) ) {
-            applySpec( { 1.0f, 0.68f, 9.5f, 28.0f, 36.0f, 46.0f, 0.80f, 0.0f, true } );
-        } else if ( hasAny( { "GIANTRAT", "RAT", "RATT" } ) ) {
-            applySpec( { 1.0f, 0.58f, 7.5f, 24.0f, 30.0f, 40.0f, 0.74f, 0.0f, true } );
-        } else if ( hasAny( { "ORC", "ORK" } ) ) {
-            applySpec( { 2.0f, 0.88f, 18.0f, 52.0f, 72.0f, 96.0f, 1.0f } );
-        } else {
-            applySpec( { 0.0f, 1.00f, 12.0f, 48.0f, 66.0f, 98.0f, 1.0f } );
+        for ( const std::string& kw : FootprintDisabledKeywords ) {
+            if ( combinedUpper.find( kw ) != std::string::npos ) {
+                state.PrintsEnabled = false;
+                return;
+            }
         }
+        for ( const FootprintCreatureRule& rule : FootprintCreatureRules ) {
+            bool matched = false;
+            for ( const std::string& kw : rule.Keywords ) {
+                if ( combinedUpper.find( kw ) != std::string::npos ) {
+                    matched = true;
+                    break;
+                }
+            }
+            if ( matched ) {
+                if ( !rule.PrintsEnabled ) {
+                    state.PrintsEnabled = false;
+                    return;
+                }
+                applyRule( rule );
+                return;
+            }
+        }
+        state.PrintsEnabled = false;
     };
 
     auto processFootprintActor = [&]( oCNPC* npc ) {
@@ -9189,7 +9288,7 @@ void GothicAPI::UpdateFootprints() {
                 const float maxLimbGroundRelY = 120.0f * (std::max)( 1.0f, state.PrintScale );
                 bool trackedLimbs = updateLimbPair( state.RearLegs, state.FootOutwardAngle, maxLimbGroundRelY );
                 if ( state.TrackFrontLegs ) {
-                    trackedLimbs |= updateLimbPair( state.FrontLegs, 0.0f, maxLimbGroundRelY );
+                    trackedLimbs |= updateLimbPair( state.FrontLegs, state.FrontFootOutwardAngle, maxLimbGroundRelY );
                 }
                 if ( trackedLimbs ) {
                     if ( landingThisFrame ) {
@@ -9486,7 +9585,6 @@ XRESULT GothicAPI::SaveMenuSettings( const std::string& file ) {
 
     // [Advanced]
     WritePrivateProfileStringA( "Advanced", "Enabled", std::to_string( s.AdvancedPerformanceOptions ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Advanced", "AtmosphericNight", std::to_string( s.AdvancedNightEnhance ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Advanced", "WindowTransparency", std::to_string( s.AdvancedCityWindowTransparency ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Advanced", "BacklitVegetation", std::to_string( s.AdvancedBacklitVegetation ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Advanced", "VegetationInteraction", std::to_string( s.HeroAffectsObjects ? TRUE : FALSE ).c_str(), ini.c_str() );
@@ -9616,14 +9714,11 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
         // [Advanced] Master Switch & Additional Features
         s.AdvancedPerformanceOptions = GetPrivateProfileBoolA(
             "Advanced", "Enabled", ds.AdvancedPerformanceOptions, ini );
-        s.AdvancedNightEnhance = ds.AdvancedNightEnhance;
         s.AdvancedCityWindowTransparency = ds.AdvancedCityWindowTransparency;
         s.AdvancedBacklitVegetation = ds.AdvancedBacklitVegetation;
         s.HeroAffectsObjects = true;
         s.EnableFootsteps = ds.EnableFootsteps;
         if ( s.AdvancedPerformanceOptions ) {
-            s.AdvancedNightEnhance = GetPrivateProfileBoolA(
-                "Advanced", "AtmosphericNight", s.AdvancedNightEnhance, ini );
             s.AdvancedCityWindowTransparency = GetPrivateProfileBoolA(
                 "Advanced", "WindowTransparency", s.AdvancedCityWindowTransparency, ini );
             s.AdvancedBacklitVegetation = GetPrivateProfileBoolA(

@@ -182,7 +182,7 @@ struct FootprintStamp {
     float Strength = 1.0f;
     float IsRightFoot = 0.0f;
     float SurfaceY = 0.0f;
-    float ProfileType = 0.0f; // 0 = humanoid boot, 1 = quadruped paw, 2 = heavy stomp, 3 = 3-toed claw
+    float ProfileType = 0.0f; // 0 = boot, 1 = heavy, 2 = paw, 3 = claw2, 4 = claw3, 5 = insect
 };
 
 struct MaterialInfo {
@@ -1054,6 +1054,7 @@ private:
         float StepSprint = 98.0f;
         float StrengthScale = 1.0f;
         float FootOutwardAngle = 0.0f;
+        float FrontFootOutwardAngle = 0.0f;
         bool PrintsEnabled = true;
         float PrevDirX = 0.0f;
         float PrevDirZ = 0.0f;
@@ -1162,6 +1163,25 @@ private:
     bool MaterialDatabaseLoaded = false;
     void LoadMaterialDatabase();
     void SaveMaterialDatabase();
+
+    struct FootprintCreatureRule {
+        std::vector<std::string> Keywords;
+        bool PrintsEnabled = true;
+        float Profile = 0.0f;
+        float Scale = 1.0f;
+        float Spread = 12.0f;
+        float StepSneak = 48.0f;
+        float StepWalk = 66.0f;
+        float StepSprint = 98.0f;
+        float StrengthScale = 1.0f;
+        float OutwardAngle = 0.0f;
+        float FrontOutwardAngle = 0.0f;
+        bool TrackFrontLegs = false;
+    };
+    std::vector<FootprintCreatureRule> FootprintCreatureRules;
+    std::vector<std::string> FootprintDisabledKeywords;
+    bool FootprintDatabaseLoaded = false;
+    void LoadFootprintDatabase();
 
     /** Maps visuals to vobs */
     gtl::flat_hash_map<zCVisual*, std::vector<BaseVobInfo*>> VobsByVisual;

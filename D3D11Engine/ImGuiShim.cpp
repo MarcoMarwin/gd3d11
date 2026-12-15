@@ -1084,7 +1084,6 @@ namespace {
     void ResetAllAdvancedOverridesToCurrentProfile( GothicRendererSettings& settings ) {
         ResetShadowOverridesToCurrentQuality( settings );
         settings.AdvancedPerformanceOptions = false;
-        settings.AdvancedNightEnhance = true;
         settings.AdvancedCityWindowTransparency = true;
         settings.AdvancedBacklitVegetation = true;
         settings.XegtaoSettings = XeGTAOConfig{};
@@ -1113,7 +1112,6 @@ struct GraphicsPresetComparable {
     int GrassDetailsLevel;
     bool HeroAffectsObjects;
     bool AdvancedWaterAnimation;
-    bool AdvancedNightEnhance;
     bool AdvancedCityWindowTransparency;
     bool AdvancedBacklitVegetation;
     int XegtaoQuality;
@@ -1154,7 +1152,6 @@ GraphicsPresetComparable MakeGraphicsPresetComparable(
         s.GrassDetailsLevel,
         advancedActive ? s.HeroAffectsObjects : true,
         s.AdvancedWaterAnimation,
-        advancedActive ? s.AdvancedNightEnhance : true,
         advancedActive ? s.AdvancedCityWindowTransparency : true,
         advancedActive ? s.AdvancedBacklitVegetation : true,
         advancedActive ? s.XegtaoSettings.QualityLevel : defaultXegtao.QualityLevel,
@@ -1189,7 +1186,6 @@ bool GraphicsPresetComparableEqual(
         && a.GrassDetailsLevel == b.GrassDetailsLevel
         && a.HeroAffectsObjects == b.HeroAffectsObjects
         && a.AdvancedWaterAnimation == b.AdvancedWaterAnimation
-        && a.AdvancedNightEnhance == b.AdvancedNightEnhance
         && a.AdvancedCityWindowTransparency == b.AdvancedCityWindowTransparency
         && a.AdvancedBacklitVegetation == b.AdvancedBacklitVegetation
         && a.XegtaoQuality == b.XegtaoQuality
@@ -1702,19 +1698,6 @@ void ImGuiShim::RenderSettingsWindow()
 
             ImGui::BeginDisabled( !settings.AdvancedPerformanceOptions );
             if ( beginAdvancedTable( "##AdvancedAdditionalEffects" ) ) {
-            bool enhancedNightPresentation = settings.AdvancedNightEnhance;
-            advancedRow( Tr( "Atmospheric Night", u8"Atmosph\u00E4rische Nacht", u8"Klimatyczna noc", u8"\u0410\u0442\u043C\u043E\u0441\u0444\u0435\u0440\u043D\u0430\u044F \u043D\u043E\u0447\u044C" ) );
-            if ( MenuCheckbox( "##AdvancedAtmosphericNight", &enhancedNightPresentation ) ) {
-                // The persisted value directly represents the checkbox:
-                // true enables the atmospheric night presentation.
-                settings.AdvancedNightEnhance = enhancedNightPresentation;
-            }
-            SetWrappedItemTooltip( Tr(
-                "Adds haze and darker distance at night.",
-                u8"F\u00FCgt nachts Dunst und dunklere Ferne hinzu.",
-                u8"Dodaje mg\u0142\u0119 i ciemniejszy horyzont noc\u0105.",
-                u8"\u0414\u043E\u0431\u0430\u0432\u043B\u044F\u0435\u0442 \u0434\u044B\u043C\u043A\u0443 \u0438 \u0431\u043E\u043B\u0435\u0435 \u0442\u0451\u043C\u043D\u0443\u044E \u0434\u0430\u043B\u044C \u043D\u043E\u0447\u044C\u044E." ) );
-
             advancedRow( Tr( "Window Transparency", u8"Fenstertransparenz", u8"Przezroczysto\u015B\u0107 okien", u8"\u041F\u0440\u043E\u0437\u0440\u0430\u0447\u043D\u043E\u0441\u0442\u044C \u043E\u043A\u043E\u043D" ) );
             MenuCheckbox( "##AdvancedCityWindowTransparency", &settings.AdvancedCityWindowTransparency );
             SetWrappedItemTooltip( Tr(

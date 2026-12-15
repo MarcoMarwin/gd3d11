@@ -725,7 +725,6 @@ struct GothicRendererSettings {
         // Advanced-menu values are persisted with an Advanced_ prefix in
         // Settings.ini when the Advanced master switch is enabled.
         AdvancedWaterAnimation = true;
-        AdvancedNightEnhance = true;
         AdvancedCityWindowTransparency = true;
         AdvancedBacklitVegetation = true;
         GrassDetailsLevel = 4;
@@ -1508,7 +1507,6 @@ struct GothicRendererSettings {
     // Advanced-menu world/visual test switches. They are persisted with the
     // Advanced_ prefix when the master switch is enabled.
     bool AdvancedWaterAnimation;
-    bool AdvancedNightEnhance;
     bool AdvancedCityWindowTransparency;
     // Normal F11 option. It controls procedural puddles; standard wet-ground
     // reflections, rain particles, impacts, and the rain shadowmap
@@ -1664,13 +1662,6 @@ struct GothicRendererSettings {
 
     bool GetEffectivePermanentSnowCover() const {
         return GetEffectiveSnowCoverMode() == SNOW_COVER_PERMANENT;
-    }
-
-    bool GetEffectiveNightEnhance() const {
-        // The Advanced checkbox directly controls the atmospheric night
-        // presentation. Advanced off keeps the normal/default atmosphere;
-        // only an active Advanced override can turn it off.
-        return !AdvancedPerformanceOptions || AdvancedNightEnhance;
     }
 
     bool GetEffectiveCityWindowTransparency() const {

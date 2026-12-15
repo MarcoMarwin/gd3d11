@@ -182,7 +182,10 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
 #endif
 
     // Progressive winter snow cover (outdoor surfaces, crops/grass, and RainShadowmap-driven NPCs/monsters)
-    float softSurfaceType = (npcMaterial > 0.5f || twoSidedBacklitMaterial > 0.5f) ? 0.0f : (gb3.z < -2.5f ? 2.0f : (gb3.z < -0.5f ? 1.0f : 0.0f));
+    float softSurfaceType = (npcMaterial > 0.5f || twoSidedBacklitMaterial > 0.5f) ? 0.0f
+        : (gb3.z < -4.5f ? 1.0f
+        : (gb3.z < -2.5f ? 0.70f
+        : (gb3.z < -0.5f ? 0.35f : 0.0f)));
     float grassBaseProximity = twoSidedBacklitMaterial > 0.5f ? saturate(gb3.z) : 0.0f;
     float npcSnow = 0.0f;
     float npcWet = 0.0f;

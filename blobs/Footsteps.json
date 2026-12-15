@@ -1,0 +1,225 @@
+{
+  "version": 1,
+  "readme": {
+    "de": [
+      "Diese Footsteps.json steuert NPC- und Kreatur-Fussspuren im Renderer.",
+      "Ohne passenden Eintrag (oder ohne diese Datei) werden keine Fussspuren gezeichnet.",
+      "Profile: boot (0), heavy (1), paw (2), claw2 (3), claw3 (4), insect (5).",
+      "Reihenfolge unter creatures ist entscheidend (spezifische Namen wie DRAGONSNAPPER vor DRAGON).",
+      "keywords: Teilstring-Treffer auf MDS-/ASC-/Visual-Namen (Gross-/Kleinschreibung egal). Pflichtfeld zusammen mit profile.",
+      "Optionale Felder: scale (1.0), lateralSpread (12.0), strengthScale (1.0), outwardAngleDeg (0.0 = Fussdrehung in Grad, + nach aussen / - nach innen), frontOutwardAngleDeg (0.0 = Vorderbeine bei 4-Beinern), trackFrontLegs (false = 2-beinig, true = 4-beinig), enabled (true).",
+      "strideSneak / strideWalk / strideSprint (optional, Standard 48/66/98): nur Fallback, falls ein Modell keine Fuss-Bones hat."
+    ],
+    "en": [
+      "This Footsteps.json controls NPC and creature footprints in the renderer.",
+      "Without a matching entry (or without this file), no footprints are drawn.",
+      "Profiles: boot (0), heavy (1), paw (2), claw2 (3), claw3 (4), insect (5).",
+      "Order inside creatures matters (place compound names like DRAGONSNAPPER before DRAGON).",
+      "keywords: case-insensitive substring match against MDS/ASC/visual names. Required together with profile.",
+      "Optional fields: scale (1.0), lateralSpread (12.0), strengthScale (1.0), outwardAngleDeg (0.0 = toe angle in degrees, + outward / - inward), frontOutwardAngleDeg (0.0 = front legs on quadrupeds), trackFrontLegs (false = 2-legged, true = 4-legged), enabled (true).",
+      "strideSneak / strideWalk / strideSprint (optional, default 48/66/98): fallback only when a model has no detected foot bones."
+    ]
+  },
+  "creatures": [
+    {
+      "name": "Biter",
+      "keywords": [ "BITER", "BEISSER" ],
+      "profile": "claw2",
+      "scale": 1.32,
+      "lateralSpread": 17.0,
+      "strengthScale": 0.96,
+      "outwardAngleDeg": 0.0,
+      "trackFrontLegs": false
+    },
+    {
+      "name": "Snapper",
+      "keywords": [ "DRAGONSNAPPER", "SNAPPER", "RAZOR", "SNA_BODY", "RAZ_BODY" ],
+      "profile": "claw2",
+      "scale": 0.82,
+      "lateralSpread": 12.0,
+      "strengthScale": 0.94,
+      "outwardAngleDeg": 0.0,
+      "trackFrontLegs": false
+    },
+    {
+      "name": "Draconian",
+      "keywords": [ "DRACONIAN", "LIZARDMAN", "LIZARD", "ECHSENMENSCH" ],
+      "profile": "claw2",
+      "scale": 1.18,
+      "lateralSpread": 13.0,
+      "strengthScale": 0.96,
+      "outwardAngleDeg": 0.0,
+      "trackFrontLegs": false
+    },
+    {
+      "name": "Dragon",
+      "keywords": [ "DRAGON" ],
+      "profile": "heavy",
+      "scale": 2.35,
+      "lateralSpread": 42.0,
+      "strengthScale": 1.0,
+      "outwardAngleDeg": 0.0,
+      "trackFrontLegs": false
+    },
+    {
+      "name": "Troll",
+      "keywords": [ "TROLL", "TRO_BODY" ],
+      "profile": "heavy",
+      "scale": 2.15,
+      "lateralSpread": 34.0,
+      "strengthScale": 1.0,
+      "outwardAngleDeg": 0.0,
+      "trackFrontLegs": false
+    },
+    {
+      "name": "Golem",
+      "keywords": [ "GOLEM", "GOL_BODY", "GOL_FIRE", "GOL_ICE", "GOL_SUMPF", "STONEGUARDIAN", "STONE_GUARDIAN", "STEINWAECHTER" ],
+      "profile": "heavy",
+      "scale": 1.75,
+      "lateralSpread": 26.0,
+      "strengthScale": 1.0,
+      "outwardAngleDeg": 0.0,
+      "trackFrontLegs": false
+    },
+    {
+      "name": "Shadowbeast",
+      "keywords": [ "SHADOWBEAST", "SHA_BODY" ],
+      "profile": "paw",
+      "scale": 1.55,
+      "lateralSpread": 24.0,
+      "strengthScale": 1.0,
+      "outwardAngleDeg": 0.0,
+      "trackFrontLegs": true
+    },
+    {
+      "name": "GiantBug",
+      "keywords": [ "GIANTBUG", "GIANT_BUG", "FELDRAEUBER", "MANTIS" ],
+      "profile": "insect",
+      "scale": 0.96,
+      "lateralSpread": 33.0,
+      "strengthScale": 0.88,
+      "outwardAngleDeg": 0.0,
+      "trackFrontLegs": false
+    },
+    {
+      "name": "Minecrawler",
+      "keywords": [ "MINECRAWLER", "BLATTCRAWLER", "LEAFCRAWLER", "CRAWLER", "CRW_BODY", "CR2_BODY", "SPIDER", "SPINNE" ],
+      "profile": "insect",
+      "scale": 1.04,
+      "lateralSpread": 36.0,
+      "strengthScale": 0.90,
+      "outwardAngleDeg": 0.0,
+      "trackFrontLegs": false
+    },
+    {
+      "name": "Scavenger",
+      "keywords": [ "SCAVENGER", "SCA_BODY", "SC2_BODY" ],
+      "profile": "claw2",
+      "scale": 1.55,
+      "lateralSpread": 18.0,
+      "strengthScale": 0.94,
+      "outwardAngleDeg": 0.0,
+      "trackFrontLegs": false
+    },
+    {
+      "name": "Goblin",
+      "keywords": [ "GOBBO", "GOBLIN", "GOB_BODY" ],
+      "profile": "heavy",
+      "scale": 0.50,
+      "lateralSpread": 10.0,
+      "strengthScale": 0.85,
+      "outwardAngleDeg": 0.0,
+      "trackFrontLegs": false
+    },
+    {
+      "name": "Lurker",
+      "keywords": [ "LURKER", "LUR_BODY" ],
+      "profile": "claw3",
+      "scale": 1.42,
+      "lateralSpread": 20.0,
+      "strengthScale": 0.98,
+      "outwardAngleDeg": 0.0,
+      "trackFrontLegs": true
+    },
+    {
+      "name": "Waran",
+      "keywords": [ "WARAN", "WAR_BODY", "WAR_FIRE", "ALLIGATOR", "KROKODIL" ],
+      "profile": "claw3",
+      "scale": 1.55,
+      "lateralSpread": 30.0,
+      "strengthScale": 0.94,
+      "outwardAngleDeg": 90.0,
+      "trackFrontLegs": true
+    },
+    {
+      "name": "Wolf",
+      "keywords": [ "WOLF", "WOL_BODY", "SNOWOL", "WARG", "HOUND", "BHD_BODY", "DOG", "PANTHER", "PUMA", "SABRETOOTH", "RIPPER" ],
+      "profile": "paw",
+      "scale": 0.92,
+      "lateralSpread": 13.0,
+      "strengthScale": 0.90,
+      "outwardAngleDeg": 0.0,
+      "trackFrontLegs": true
+    },
+    {
+      "name": "Boar",
+      "keywords": [ "BOAR", "KEILER" ],
+      "profile": "paw",
+      "scale": 0.86,
+      "lateralSpread": 12.0,
+      "strengthScale": 0.90,
+      "outwardAngleDeg": 0.0,
+      "trackFrontLegs": true
+    },
+    {
+      "name": "Molerat",
+      "keywords": [ "MOLERAT", "MOL_BODY" ],
+      "profile": "paw",
+      "scale": 1.12,
+      "lateralSpread": 16.0,
+      "strengthScale": 0.84,
+      "outwardAngleDeg": 0.0,
+      "trackFrontLegs": true
+    },
+    {
+      "name": "Sheep",
+      "keywords": [ "SHEEP", "HAMMEL" ],
+      "profile": "paw",
+      "scale": 0.68,
+      "lateralSpread": 9.5,
+      "strengthScale": 0.80,
+      "outwardAngleDeg": 0.0,
+      "trackFrontLegs": true
+    },
+    {
+      "name": "Rat",
+      "keywords": [ "GIANTRAT", "RAT", "RATT" ],
+      "profile": "paw",
+      "scale": 0.58,
+      "lateralSpread": 7.5,
+      "strengthScale": 0.74,
+      "outwardAngleDeg": 0.0,
+      "trackFrontLegs": true
+    },
+    {
+      "name": "Orc",
+      "keywords": [ "ORC", "ORK", "UOW_BODY" ],
+      "profile": "heavy",
+      "scale": 0.88,
+      "lateralSpread": 18.0,
+      "strengthScale": 1.0,
+      "outwardAngleDeg": 0.0,
+      "trackFrontLegs": false
+    },
+    {
+      "name": "Humanoid",
+      "keywords": [ "HUMANS", "HUM_BODY", "BAB_BODY", "BABE", "SKELETON", "SKE_BODY", "ZOMBIE", "ZOM_BODY" ],
+      "profile": "boot",
+      "scale": 1.0,
+      "lateralSpread": 12.0,
+      "strengthScale": 1.0,
+      "outwardAngleDeg": 0.0,
+      "trackFrontLegs": false
+    }
+  ]
+}

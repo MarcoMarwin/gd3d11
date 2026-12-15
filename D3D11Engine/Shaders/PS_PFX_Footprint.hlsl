@@ -67,11 +67,11 @@ static const float2 kQuadCorners[4] = {
 
 static const float2 kProfileHalfExtents[6] = {
     float2( 9.5f, 18.0f ),  // 0: Humanoid boot sole
-    float2( 15.0f, 18.0f ), // 1: Quadruped paw pad + toes
-    float2( 22.0f, 26.0f ), // 2: Heavy giant stomp (Troll / Golem / Dragon)
-    float2( 16.5f, 23.0f ), // 3: Reptilian / avian 3-toed claw
-    float2( 17.5f, 21.0f ), // 4: Arthropod / insectoid tarsal print (Giantbug / Crawler)
-    float2( 16.0f, 23.0f )  // 5: Two-toed claw + rear spur (Scavenger / Draconian)
+    float2( 22.0f, 26.0f ), // 1: Heavy giant stomp (Troll / Golem / Dragon)
+    float2( 15.0f, 18.0f ), // 2: Quadruped paw pad + toes
+    float2( 16.0f, 23.0f ), // 3: Two-toed claw + rear spur (Scavenger / Draconian)
+    float2( 16.5f, 23.0f ), // 4: Reptilian / avian 3-toed claw
+    float2( 17.5f, 21.0f )  // 5: Arthropod / insectoid tarsal print (Giantbug / Crawler)
 };
 
 PS_STAMP_INPUT VSMainStamp( uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID )
@@ -225,15 +225,15 @@ float4 PSMainStamp( PS_STAMP_INPUT input ) : SV_TARGET
     float depth = 0.0f;
     float rim = 0.0f;
     if ( profileType == 1u )
-        EvaluateQuadrupedPaw( input.LocalUV, depth, rim );
-    else if ( profileType == 2u )
         EvaluateHeavyGiant( input.LocalUV, footMirror, depth, rim );
+    else if ( profileType == 2u )
+        EvaluateQuadrupedPaw( input.LocalUV, depth, rim );
     else if ( profileType == 3u )
-        EvaluateThreeToedClaw( input.LocalUV, footMirror, depth, rim );
-    else if ( profileType == 4u )
-        EvaluateArthropodPrint( input.LocalUV, footMirror, depth, rim );
-    else if ( profileType == 5u )
         EvaluateTwoToedClaw( input.LocalUV, footMirror, depth, rim );
+    else if ( profileType == 4u )
+        EvaluateThreeToedClaw( input.LocalUV, footMirror, depth, rim );
+    else if ( profileType == 5u )
+        EvaluateArthropodPrint( input.LocalUV, footMirror, depth, rim );
     else
         EvaluateHumanoidBoot( input.LocalUV, footMirror, depth, rim );
 

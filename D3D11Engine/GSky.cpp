@@ -594,20 +594,17 @@ XRESULT GSky::RenderSky() {
     AtmosphereCB.AC_WaterCubemapStrength = rendererSettings.WaterCubemapStrength;
     AtmosphereCB.AC_EnableNightAtmosphere = 1.0f;
     AtmosphereCB.AC_NearNightBrightness = rendererSettings.NightNearBrightness;
-    const bool atmosphericNight = rendererSettings.GetEffectiveNightEnhance();
-    // Atmospheric night uses the normal night fog and distant darkening.
-    // Turning it off leaves the unprocessed night path in place.
-    AtmosphereCB.AC_NightFogBrightness = atmosphericNight ? rendererSettings.NightFogBrightness : 1.0f;
+    AtmosphereCB.AC_NightFogBrightness = rendererSettings.NightFogBrightness;
     AtmosphereCB.AC_NightDarkeningStart = rendererSettings.NightDarkeningStart;
     AtmosphereCB.AC_NightDarkeningRange = rendererSettings.NightDarkeningRange;
-    AtmosphereCB.AC_NightDarkeningMax = atmosphericNight ? rendererSettings.NightDarkeningMax : 0.0f;
+    AtmosphereCB.AC_NightDarkeningMax = rendererSettings.NightDarkeningMax;
     // AC_SunVisibility was filled together with the moon visibility above.
     AtmosphereCB.AC_WorldCameraPos = camPos;
     AtmosphereCB.AC_SkyEffectsEnabled = rendererSettings.GetEffectiveRain() ? 1.0f : 0.0f;
     AtmosphereCB.AC_EnableParticleLighting = rendererSettings.EnableParticleLighting ? 1.0f : 0.0f;
     AtmosphereCB.AC_ParticleLightingStrength = rendererSettings.ParticleLightingStrength * 1.5f;
     AtmosphereCB.AC_Pad3 = 0.0f;
-    AtmosphereCB.AC_NightFogEnabled = atmosphericNight ? 1.0f : 0.0f;
+    AtmosphereCB.AC_NightFogEnabled = 1.0f;
     float3 footprintOriginAndSize( 0.0f, 0.0f, 1.0f );
     float footprintEnabled = 0.0f;
     Engine::GraphicsEngine->GetFootprintTrackParams( footprintOriginAndSize, footprintEnabled );

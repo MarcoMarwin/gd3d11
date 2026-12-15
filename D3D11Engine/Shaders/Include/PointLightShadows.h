@@ -770,9 +770,8 @@ float3 PLS_ApplySurfaceFootprintsWithNormal(
         return currentAlbedo;
 
     float dynamicMask = smoothstep( 0.08f, 0.40f, snowCover );
-    float staticSnowMask = softSurfaceType > 1.5f ? 1.0f : 0.0f;
-    float sandMask = (softSurfaceType > 0.5f && softSurfaceType < 1.5f) ? 1.0f : 0.0f;
-    float anyTrackSurface = max( dynamicMask, max( staticSnowMask, sandMask ) );
+    float groundSoftDepth = saturate( softSurfaceType );
+    float anyTrackSurface = max( dynamicMask, groundSoftDepth );
     if ( anyTrackSurface <= 0.001f )
         return currentAlbedo;
 
@@ -850,19 +849,14 @@ float3 PLS_ApplySurfaceFootprintsWithNormal(
     dynAlbedo *= lerp( 1.0f, 0.96f, wallSlope );
     dynAlbedo += float3( 0.03f, 0.04f, 0.045f ) * footprintRim * (1.0f - footprintDepth);
 
-    float3 staticSnowAlbedo = currentAlbedo * lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.87f, 0.90f, 0.94f ), footprintDepth * 0.74f );
-    staticSnowAlbedo *= lerp( 1.0f, 0.96f, wallSlope );
-    staticSnowAlbedo += float3( 0.03f, 0.04f, 0.05f ) * footprintRim * (1.0f - footprintDepth);
+    float3 groundAlbedo = currentAlbedo * lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.85f, 0.83f, 0.80f ), footprintDepth * 0.78f );
+    groundAlbedo *= lerp( 1.0f, 0.93f, wallSlope );
+    groundAlbedo *= (1.0f + footprintRim * 0.08f * (1.0f - footprintDepth));
 
-    float3 sandAlbedo = currentAlbedo * lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.84f, 0.79f, 0.72f ), footprintDepth * 0.78f );
-    sandAlbedo *= lerp( 1.0f, 0.93f, wallSlope );
-    sandAlbedo *= (1.0f + footprintRim * 0.08f * (1.0f - footprintDepth));
-
-    float snowBlend = saturate( max( dynamicMask, staticSnowMask ) );
-    float sandWeight = sandMask * (1.0f - snowBlend);
+    float groundWeight = (groundSoftDepth > 0.05f ? 1.0f : 0.0f) * (1.0f - dynamicMask);
     float3 result = currentAlbedo;
-    result = lerp( result, sandAlbedo, sandWeight );
-    result = lerp( result, lerp( staticSnowAlbedo, dynAlbedo, dynamicMask ), snowBlend );
+    result = lerp( result, groundAlbedo, groundWeight );
+    result = lerp( result, dynAlbedo, dynamicMask );
     return result;
 }
 
@@ -1016,10 +1010,14 @@ void PLS_PrepareDeferredPointLightSurfaceEx(
 {
     outFootprintShadow = 1.0f;
     outFootprintPerturbWS = float3( 0.0f, 0.0f, 0.0f );
-    float softSurfaceType = (npcMaterial > 0.5f || twoSidedBacklitMaterial > 0.5f) ? 0.0f : (gb3Z < -2.5f ? 2.0f : (gb3Z < -0.5f ? 1.0f : 0.0f));
+    float softSurfaceType = (npcMaterial > 0.5f || twoSidedBacklitMaterial > 0.5f) ? 0.0f
+        : (gb3Z < -4.5f ? 1.0f
+        : (gb3Z < -2.5f ? 0.70f
+        : (gb3Z < -0.5f ? 0.35f : 0.0f)));
     float grassBaseProximity = twoSidedBacklitMaterial > 0.5f ? saturate( gb3Z ) : 0.0f;
-    float ssrStrength = gb3Z < -2.5f ? saturate( -gb3Z - 3.0f )
-        : (gb3Z < -0.5f ? saturate( -gb3Z - 1.0f ) : saturate( gb3Z ));
+    float ssrStrength = gb3Z < -4.5f ? saturate( -gb3Z - 5.0f )
+        : (gb3Z < -2.5f ? saturate( -gb3Z - 3.0f )
+        : (gb3Z < -0.5f ? saturate( -gb3Z - 1.0f ) : saturate( gb3Z )));
     float npcSnow = 0.0f;
     float npcWet = 0.0f;
     if ( npcMaterial > 0.5f )
