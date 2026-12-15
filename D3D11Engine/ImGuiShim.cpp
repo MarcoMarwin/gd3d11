@@ -1382,14 +1382,14 @@ void ImGuiShim::RenderSettingsWindow()
     const float labelWidth = std::round( 225.0f * menuScale );
     const float controlWidth = labelWidth;
     const ImVec2 scaledWindowPadding(
-        std::round( style.WindowPadding.x * menuScale ),
-        std::round( style.WindowPadding.y * menuScale ) );
+        std::round( (style.WindowPadding.x + 2.0f) * menuScale ),
+        std::round( (style.WindowPadding.y + 4.0f) * menuScale ) );
     const ImVec2 scaledFramePadding(
         std::round( style.FramePadding.x * menuScale ),
-        std::round( style.FramePadding.y * menuScale ) );
+        std::round( (style.FramePadding.y + 2.0f) * menuScale ) );
     const ImVec2 scaledItemSpacing(
         std::round( style.ItemSpacing.x * menuScale ),
-        std::round( style.ItemSpacing.y * menuScale ) );
+        std::round( (style.ItemSpacing.y + 2.0f) * menuScale ) );
     ImVec2 buttonWidth( labelWidth, 0 );
 
     static const char* settingsLabel = "##GD3D11Settings";
@@ -1537,7 +1537,6 @@ void ImGuiShim::RenderSettingsWindow()
         ImGui::SetCursorPosX( advancedButtonX );
         const float advPillRounding = ImGui::GetFrameHeight() * 0.5f;
         ImGui::PushStyleVar( ImGuiStyleVar_FrameRounding, advPillRounding );
-        ImGui::PushStyleVarX( ImGuiStyleVar_::ImGuiStyleVar_ButtonTextAlign, 0 );
         ImGui::PushStyleColor( ImGuiCol_Button, ImVec4( 0.24f, 0.48f, 0.78f, 0.22f ) );
         ImGui::PushStyleColor( ImGuiCol_ButtonHovered, ImVec4( 0.30f, 0.58f, 0.92f, 0.36f ) );
         ImGui::PushStyleColor( ImGuiCol_ButtonActive, ImVec4( 0.34f, 0.64f, 0.98f, 0.48f ) );
@@ -1555,7 +1554,7 @@ void ImGuiShim::RenderSettingsWindow()
             dl->AddLine( ImVec2( ix + 3.5f, cy - 3.5f ), ImVec2( ix + 3.5f, cy + 1.0f ), iconCol, 1.5f );
         }
         ImGui::PopStyleColor( 4 );
-        ImGui::PopStyleVar( 2 );
+        ImGui::PopStyleVar( 1 );
         if ( advancedClicked ) {
             ImGui::OpenPopup( "##AdvancedPerformance" );
         }
@@ -2026,8 +2025,9 @@ void ImGuiShim::RenderSettingsWindow()
 
         const float standardComboWidth = controlWidth;
         const float toggleWidth = GetMenuToggleWidth();
-        const float inlineToggleWidth = (buttonWidth.x - style.ItemSpacing.x) * 0.5f;
-        const float inlineToggleLabelWidth = inlineToggleWidth - toggleWidth - style.ItemSpacing.x;
+        const char* vsyncLabelText = Tr( "VSync", u8"VSync", u8"VSync", u8"VSync" );
+        const float vsyncLabelWidth = std::round( ImGui::CalcTextSize( vsyncLabelText ).x + 8.0f );
+        const float fpsLimitLabelWidth = std::max( 1.0f, buttonWidth.x - vsyncLabelWidth - toggleWidth * 2.0f - style.ItemSpacing.x * 3.0f );
         const char* aaLabelText = Tr( "Anti-Aliasing", u8"Kantengl\u00E4ttung", "Antyaliasing", u8"\u0421\u0433\u043B\u0430\u0436\u0438\u0432\u0430\u043D\u0438\u0435" );
         const float compactAALabelWidth = std::min(
             std::round( ImGui::CalcTextSize( aaLabelText ).x + style.FramePadding.x * 2.0f + 2.0f ),
@@ -2199,7 +2199,7 @@ void ImGuiShim::RenderSettingsWindow()
                 ImGui::PopID();
             }
 
-            ImText( Tr( "VSync", u8"VSync", u8"VSync", u8"VSync" ), { inlineToggleLabelWidth, buttonWidth.y } ); ImGui::SameLine();
+            ImText( vsyncLabelText, { vsyncLabelWidth, buttonWidth.y } ); ImGui::SameLine();
             MenuCheckbox( "##Enable VSync", &settings.EnableVSync );
             SetWrappedItemTooltip( Tr(
                 "Matches frame presentation to the monitor refresh rate to prevent tearing.",
@@ -2213,7 +2213,7 @@ void ImGuiShim::RenderSettingsWindow()
             }
             bool fpsLimitEnabled = settings.FpsLimit > 0;
             ImGui::BeginDisabled( settings.EnableVSync );
-            ImText( Tr( "FPS Limit", u8"FPS-Limit", u8"Limit FPS", u8"\u041E\u0433\u0440. FPS" ), { inlineToggleLabelWidth, buttonWidth.y } ); ImGui::SameLine();
+            ImText( Tr( "FPS Limit", u8"FPS-Limit", u8"Limit FPS", u8"\u041E\u0433\u0440. FPS" ), { fpsLimitLabelWidth, buttonWidth.y } ); ImGui::SameLine();
             if ( MenuCheckbox( "##Enable FPS Limit", &fpsLimitEnabled ) ) {
                 settings.FpsLimit = fpsLimitEnabled ? settings.FpsLimitLastEnabled : 0;
             }

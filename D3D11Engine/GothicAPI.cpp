@@ -9089,17 +9089,20 @@ void GothicAPI::UpdateFootprints() {
                     const float leftRelY = leftPos.y - leftGroundY;
                     const float rightRelY = rightPos.y - rightGroundY;
                     const float frameMinRelY = (std::max)( 0.0f, (std::min)( leftRelY, rightRelY ) );
+                    const bool actorTouchingGround = (actorBox.Max.y <= actorBox.Min.y)
+                        || !std::isfinite( actorBottomY )
+                        || ((actorBottomY - centerGroundY) <= 10.0f);
 
                     if ( !limb.HasSample ) {
                         limb.MinObservedRelY = frameMinRelY;
                     } else if ( frameMinRelY < limb.MinObservedRelY ) {
                         limb.MinObservedRelY = frameMinRelY;
-                    } else if ( frameMinRelY <= maxGroundRelY ) {
+                    } else if ( actorTouchingGround && frameMinRelY <= maxGroundRelY ) {
                         limb.MinObservedRelY += (frameMinRelY - limb.MinObservedRelY) * 0.02f;
                     }
                     const float groundThreshold = (std::min)(
                         maxGroundRelY,
-                        limb.MinObservedRelY + 10.0f * (std::max)( 1.0f, state.PrintScale ) );
+                        limb.MinObservedRelY + 8.0f * (std::max)( 1.0f, state.PrintScale ) );
 
                     if ( landingThisFrame ) {
                         const float landHeading = std::atan2( faceX, faceZ );
@@ -9181,7 +9184,7 @@ void GothicAPI::UpdateFootprints() {
                     return true;
                 };
 
-                const float maxLimbGroundRelY = 32.0f * (std::max)( 1.0f, state.PrintScale );
+                const float maxLimbGroundRelY = 120.0f * (std::max)( 1.0f, state.PrintScale );
                 bool trackedLimbs = updateLimbPair( state.RearLegs, state.FootOutwardAngle, maxLimbGroundRelY );
                 if ( state.TrackFrontLegs ) {
                     trackedLimbs |= updateLimbPair( state.FrontLegs, 0.0f, maxLimbGroundRelY );
