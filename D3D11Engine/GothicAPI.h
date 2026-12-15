@@ -1071,6 +1071,7 @@ private:
             bool LeftDescending = false;
             bool RightDescending = false;
             bool HasSample = false;
+            float MinObservedRelY = 0.0f;
 
             void ResetSample() {
                 LeftPlanted = false;

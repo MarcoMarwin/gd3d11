@@ -8684,7 +8684,7 @@ void GothicAPI::UpdateFootprints() {
         } else if ( hasAny( { "MINECRAWLER", "BLATTCRAWLER", "LEAFCRAWLER", "CRAWLER", "SPIDER", "SPINNE" } ) ) {
             applySpec( { 4.0f, 1.04f, 36.0f, 36.0f, 48.0f, 64.0f, 0.90f } );
         } else if ( hasAny( { "SCAVENGER" } ) ) {
-            applySpec( { 5.0f, 1.35f, 18.0f, 36.0f, 46.0f, 60.0f, 0.94f } );
+            applySpec( { 5.0f, 1.55f, 18.0f, 36.0f, 46.0f, 60.0f, 0.94f } );
         } else if ( hasAny( { "GOBBO", "GOBLIN", "GOB_BODY" } ) ) {
             applySpec( { 2.0f, 0.50f, 10.0f, 30.0f, 38.0f, 50.0f, 0.85f } );
         } else if ( hasAny( { "LURKER", "LUR_BODY" } ) ) {
@@ -8696,7 +8696,7 @@ void GothicAPI::UpdateFootprints() {
         } else if ( hasAny( { "BOAR", "KEILER" } ) ) {
             applySpec( { 1.0f, 0.86f, 12.0f, 34.0f, 44.0f, 58.0f, 0.90f, 0.0f, true } );
         } else if ( hasAny( { "MOLERAT", "MOL_BODY" } ) ) {
-            applySpec( { 1.0f, 0.92f, 16.0f, 28.0f, 36.0f, 46.0f, 0.84f, 0.0f, true } );
+            applySpec( { 1.0f, 1.12f, 16.0f, 28.0f, 36.0f, 46.0f, 0.84f, 0.0f, true } );
         } else if ( hasAny( { "SHEEP", "HAMMEL" } ) ) {
             applySpec( { 1.0f, 0.68f, 9.5f, 28.0f, 36.0f, 46.0f, 0.80f, 0.0f, true } );
         } else if ( hasAny( { "GIANTRAT", "RAT", "RATT" } ) ) {
@@ -9088,6 +9088,18 @@ void GothicAPI::UpdateFootprints() {
                     const float rightGroundY = computePlaneY( rightPos.x, rightPos.z, centerGroundY );
                     const float leftRelY = leftPos.y - leftGroundY;
                     const float rightRelY = rightPos.y - rightGroundY;
+                    const float frameMinRelY = (std::max)( 0.0f, (std::min)( leftRelY, rightRelY ) );
+
+                    if ( !limb.HasSample ) {
+                        limb.MinObservedRelY = frameMinRelY;
+                    } else if ( frameMinRelY < limb.MinObservedRelY ) {
+                        limb.MinObservedRelY = frameMinRelY;
+                    } else if ( frameMinRelY <= maxGroundRelY ) {
+                        limb.MinObservedRelY += (frameMinRelY - limb.MinObservedRelY) * 0.02f;
+                    }
+                    const float groundThreshold = (std::min)(
+                        maxGroundRelY,
+                        limb.MinObservedRelY + 10.0f * (std::max)( 1.0f, state.PrintScale ) );
 
                     if ( landingThisFrame ) {
                         const float landHeading = std::atan2( faceX, faceZ );
@@ -9105,10 +9117,10 @@ void GothicAPI::UpdateFootprints() {
                             st.ProfileType = state.ProfileType;
                             PendingFootprintStamps.push_back( st );
                         };
-                        if ( leftRelY <= maxGroundRelY ) {
+                        if ( leftRelY <= groundThreshold ) {
                             emitLandBone( leftPos, leftGroundY, false );
                         }
-                        if ( rightRelY <= maxGroundRelY ) {
+                        if ( rightRelY <= groundThreshold ) {
                             emitLandBone( rightPos, rightGroundY, true );
                         }
                         limb.PrevLeftRelY = leftRelY;
@@ -9132,7 +9144,7 @@ void GothicAPI::UpdateFootprints() {
                         // Stamp at actual ground touchdown (local minimum after downward swing), independent of sideways terrain slope.
                         const float outwardNudge = (outwardAngle > 0.1f) ? (state.LateralSpread * 0.30f) : 0.0f;
                         if ( limb.LeftDescending && leftRelY >= limb.PrevLeftRelY - 0.05f ) {
-                            if ( !limb.LeftPlanted && leftRelY <= maxGroundRelY ) {
+                            if ( !limb.LeftPlanted && leftRelY <= groundThreshold ) {
                                 emitFootStamp(
                                     leftPos.x - faceZ * outwardNudge,
                                     leftGroundY,
@@ -9144,7 +9156,7 @@ void GothicAPI::UpdateFootprints() {
                             limb.LeftDescending = false;
                         }
                         if ( limb.RightDescending && rightRelY >= limb.PrevRightRelY - 0.05f ) {
-                            if ( !limb.RightPlanted && rightRelY <= maxGroundRelY ) {
+                            if ( !limb.RightPlanted && rightRelY <= groundThreshold ) {
                                 emitFootStamp(
                                     rightPos.x + faceZ * outwardNudge,
                                     rightGroundY,
@@ -9169,9 +9181,10 @@ void GothicAPI::UpdateFootprints() {
                     return true;
                 };
 
-                bool trackedLimbs = updateLimbPair( state.RearLegs, state.FootOutwardAngle, 1000.0f );
+                const float maxLimbGroundRelY = 32.0f * (std::max)( 1.0f, state.PrintScale );
+                bool trackedLimbs = updateLimbPair( state.RearLegs, state.FootOutwardAngle, maxLimbGroundRelY );
                 if ( state.TrackFrontLegs ) {
-                    trackedLimbs |= updateLimbPair( state.FrontLegs, 0.0f, 32.0f * (std::max)( 1.0f, state.PrintScale ) );
+                    trackedLimbs |= updateLimbPair( state.FrontLegs, 0.0f, maxLimbGroundRelY );
                 }
                 if ( trackedLimbs ) {
                     if ( landingThisFrame ) {

@@ -118,63 +118,86 @@ namespace {
     void ApplyGD3D11DarkStyle()
     {
         ImGuiStyle& style = ImGui::GetStyle();
-        style.WindowRounding = 3.0f;
-        style.ChildRounding = 2.0f;
-        style.FrameRounding = 2.0f;
-        style.PopupRounding = 3.0f;
-        style.ScrollbarRounding = 3.0f;
-        style.GrabRounding = 2.0f;
-        style.FrameBorderSize = 0.0f;
+        style.WindowRounding = 10.0f;
+        style.ChildRounding = 7.0f;
+        style.FrameRounding = 6.0f;
+        style.PopupRounding = 8.0f;
+        style.ScrollbarRounding = 6.0f;
+        style.GrabRounding = 6.0f;
+        style.FrameBorderSize = 1.0f;
         style.WindowBorderSize = 1.0f;
         style.PopupBorderSize = 1.0f;
 
         ImVec4* colors = style.Colors;
-        colors[ImGuiCol_Text] = ImVec4( 0.92f, 0.93f, 0.94f, 1.00f );
-        colors[ImGuiCol_TextDisabled] = ImVec4( 0.48f, 0.50f, 0.53f, 1.00f );
-        colors[ImGuiCol_WindowBg] = ImVec4( 0.045f, 0.048f, 0.052f, 0.94f );
-        colors[ImGuiCol_ChildBg] = ImVec4( 0.055f, 0.058f, 0.064f, 0.92f );
-        colors[ImGuiCol_PopupBg] = ImVec4( 0.070f, 0.074f, 0.082f, 0.98f );
-        // Keep alternating section rows below FrameBg so empty checkboxes remain visible.
-        colors[ImGuiCol_TableRowBg] = ImVec4( 0.065f, 0.069f, 0.076f, 0.82f );
-        colors[ImGuiCol_TableRowBgAlt] = ImVec4( 0.090f, 0.096f, 0.106f, 0.82f );
-        colors[ImGuiCol_Border] = ImVec4( 0.25f, 0.26f, 0.28f, 0.70f );
+        colors[ImGuiCol_Text] = ImVec4( 0.92f, 0.94f, 0.97f, 1.00f );
+        colors[ImGuiCol_TextDisabled] = ImVec4( 0.48f, 0.52f, 0.58f, 1.00f );
+        colors[ImGuiCol_WindowBg] = ImVec4( 0.048f, 0.056f, 0.074f, 0.95f );
+        colors[ImGuiCol_ChildBg] = ImVec4( 0.072f, 0.084f, 0.110f, 0.65f );
+        colors[ImGuiCol_PopupBg] = ImVec4( 0.055f, 0.064f, 0.086f, 0.98f );
+        // Keep alternating section rows subtle so controls and switches stand out cleanly.
+        colors[ImGuiCol_TableRowBg] = ImVec4( 0.068f, 0.078f, 0.100f, 0.55f );
+        colors[ImGuiCol_TableRowBgAlt] = ImVec4( 0.086f, 0.098f, 0.124f, 0.55f );
+        colors[ImGuiCol_Border] = ImVec4( 0.56f, 0.65f, 0.78f, 0.16f );
         colors[ImGuiCol_BorderShadow] = ImVec4( 0.00f, 0.00f, 0.00f, 0.00f );
-        colors[ImGuiCol_FrameBg] = ImVec4( 0.115f, 0.122f, 0.135f, 0.94f );
-        colors[ImGuiCol_FrameBgHovered] = ImVec4( 0.165f, 0.174f, 0.192f, 1.00f );
-        colors[ImGuiCol_FrameBgActive] = ImVec4( 0.205f, 0.216f, 0.238f, 1.00f );
-        colors[ImGuiCol_TitleBg] = ImVec4( 0.080f, 0.086f, 0.096f, 1.00f );
-        colors[ImGuiCol_TitleBgActive] = ImVec4( 0.115f, 0.124f, 0.138f, 1.00f );
-        colors[ImGuiCol_TitleBgCollapsed] = ImVec4( 0.045f, 0.048f, 0.052f, 0.90f );
-        colors[ImGuiCol_MenuBarBg] = ImVec4( 0.095f, 0.102f, 0.113f, 1.00f );
-        colors[ImGuiCol_ScrollbarBg] = ImVec4( 0.045f, 0.048f, 0.052f, 0.80f );
-        colors[ImGuiCol_ScrollbarGrab] = ImVec4( 0.28f, 0.30f, 0.33f, 1.00f );
-        colors[ImGuiCol_ScrollbarGrabHovered] = ImVec4( 0.36f, 0.38f, 0.42f, 1.00f );
-        colors[ImGuiCol_ScrollbarGrabActive] = ImVec4( 0.48f, 0.50f, 0.55f, 1.00f );
-        colors[ImGuiCol_CheckMark] = ImVec4( 0.62f, 0.72f, 0.84f, 1.00f );
-        colors[ImGuiCol_SliderGrab] = ImVec4( 0.42f, 0.52f, 0.65f, 1.00f );
-        colors[ImGuiCol_SliderGrabActive] = ImVec4( 0.62f, 0.72f, 0.84f, 1.00f );
-        colors[ImGuiCol_Button] = ImVec4( 0.145f, 0.154f, 0.170f, 0.94f );
-        colors[ImGuiCol_ButtonHovered] = ImVec4( 0.205f, 0.218f, 0.240f, 1.00f );
-        colors[ImGuiCol_ButtonActive] = ImVec4( 0.245f, 0.260f, 0.286f, 1.00f );
-        colors[ImGuiCol_Header] = ImVec4( 0.150f, 0.160f, 0.178f, 0.94f );
-        colors[ImGuiCol_HeaderHovered] = ImVec4( 0.205f, 0.218f, 0.240f, 1.00f );
-        colors[ImGuiCol_HeaderActive] = ImVec4( 0.245f, 0.260f, 0.286f, 1.00f );
-        colors[ImGuiCol_Separator] = ImVec4( 0.25f, 0.26f, 0.28f, 0.75f );
-        colors[ImGuiCol_SeparatorHovered] = ImVec4( 0.42f, 0.52f, 0.65f, 1.00f );
-        colors[ImGuiCol_SeparatorActive] = ImVec4( 0.62f, 0.72f, 0.84f, 1.00f );
-        colors[ImGuiCol_ResizeGrip] = ImVec4( 0.42f, 0.52f, 0.65f, 0.45f );
-        colors[ImGuiCol_ResizeGripHovered] = ImVec4( 0.62f, 0.72f, 0.84f, 0.75f );
-        colors[ImGuiCol_ResizeGripActive] = ImVec4( 0.62f, 0.72f, 0.84f, 1.00f );
-        colors[ImGuiCol_Tab] = ImVec4( 0.115f, 0.124f, 0.138f, 1.00f );
-        colors[ImGuiCol_TabHovered] = ImVec4( 0.205f, 0.218f, 0.240f, 1.00f );
-        colors[ImGuiCol_TabActive] = ImVec4( 0.165f, 0.176f, 0.195f, 1.00f );
-        colors[ImGuiCol_TabUnfocused] = ImVec4( 0.080f, 0.086f, 0.096f, 1.00f );
-        colors[ImGuiCol_TabUnfocusedActive] = ImVec4( 0.125f, 0.134f, 0.150f, 1.00f );
-        colors[ImGuiCol_TextSelectedBg] = ImVec4( 0.42f, 0.52f, 0.65f, 0.35f );
-        colors[ImGuiCol_NavHighlight] = ImVec4( 0.62f, 0.72f, 0.84f, 0.70f );
-        colors[ImGuiCol_NavWindowingHighlight] = ImVec4( 0.92f, 0.93f, 0.94f, 0.70f );
+        colors[ImGuiCol_FrameBg] = ImVec4( 0.115f, 0.135f, 0.174f, 0.86f );
+        colors[ImGuiCol_FrameBgHovered] = ImVec4( 0.155f, 0.184f, 0.238f, 0.96f );
+        colors[ImGuiCol_FrameBgActive] = ImVec4( 0.190f, 0.228f, 0.295f, 1.00f );
+        colors[ImGuiCol_TitleBg] = ImVec4( 0.070f, 0.082f, 0.106f, 1.00f );
+        colors[ImGuiCol_TitleBgActive] = ImVec4( 0.100f, 0.118f, 0.152f, 1.00f );
+        colors[ImGuiCol_TitleBgCollapsed] = ImVec4( 0.048f, 0.056f, 0.074f, 0.90f );
+        colors[ImGuiCol_MenuBarBg] = ImVec4( 0.085f, 0.098f, 0.125f, 1.00f );
+        colors[ImGuiCol_ScrollbarBg] = ImVec4( 0.045f, 0.052f, 0.068f, 0.80f );
+        colors[ImGuiCol_ScrollbarGrab] = ImVec4( 0.28f, 0.32f, 0.39f, 1.00f );
+        colors[ImGuiCol_ScrollbarGrabHovered] = ImVec4( 0.36f, 0.42f, 0.51f, 1.00f );
+        colors[ImGuiCol_ScrollbarGrabActive] = ImVec4( 0.46f, 0.54f, 0.66f, 1.00f );
+        colors[ImGuiCol_CheckMark] = ImVec4( 0.42f, 0.70f, 0.98f, 1.00f );
+        colors[ImGuiCol_SliderGrab] = ImVec4( 0.34f, 0.60f, 0.88f, 1.00f );
+        colors[ImGuiCol_SliderGrabActive] = ImVec4( 0.48f, 0.76f, 1.00f, 1.00f );
+        colors[ImGuiCol_Button] = ImVec4( 0.125f, 0.146f, 0.188f, 0.90f );
+        colors[ImGuiCol_ButtonHovered] = ImVec4( 0.175f, 0.208f, 0.268f, 1.00f );
+        colors[ImGuiCol_ButtonActive] = ImVec4( 0.215f, 0.256f, 0.330f, 1.00f );
+        colors[ImGuiCol_Header] = ImVec4( 0.145f, 0.172f, 0.222f, 0.92f );
+        colors[ImGuiCol_HeaderHovered] = ImVec4( 0.200f, 0.242f, 0.315f, 1.00f );
+        colors[ImGuiCol_HeaderActive] = ImVec4( 0.245f, 0.300f, 0.390f, 1.00f );
+        colors[ImGuiCol_Separator] = ImVec4( 0.56f, 0.65f, 0.78f, 0.14f );
+        colors[ImGuiCol_SeparatorHovered] = ImVec4( 0.42f, 0.68f, 0.95f, 0.85f );
+        colors[ImGuiCol_SeparatorActive] = ImVec4( 0.55f, 0.80f, 1.00f, 1.00f );
+        colors[ImGuiCol_ResizeGrip] = ImVec4( 0.38f, 0.62f, 0.88f, 0.40f );
+        colors[ImGuiCol_ResizeGripHovered] = ImVec4( 0.48f, 0.74f, 1.00f, 0.75f );
+        colors[ImGuiCol_ResizeGripActive] = ImVec4( 0.58f, 0.82f, 1.00f, 1.00f );
+        colors[ImGuiCol_Tab] = ImVec4( 0.105f, 0.122f, 0.158f, 1.00f );
+        colors[ImGuiCol_TabHovered] = ImVec4( 0.185f, 0.220f, 0.285f, 1.00f );
+        colors[ImGuiCol_TabActive] = ImVec4( 0.145f, 0.172f, 0.224f, 1.00f );
+        colors[ImGuiCol_TabUnfocused] = ImVec4( 0.075f, 0.088f, 0.114f, 1.00f );
+        colors[ImGuiCol_TabUnfocusedActive] = ImVec4( 0.115f, 0.136f, 0.176f, 1.00f );
+        colors[ImGuiCol_TextSelectedBg] = ImVec4( 0.34f, 0.60f, 0.88f, 0.35f );
+        colors[ImGuiCol_NavHighlight] = ImVec4( 0.46f, 0.74f, 1.00f, 0.75f );
+        colors[ImGuiCol_NavWindowingHighlight] = ImVec4( 0.92f, 0.94f, 0.97f, 0.70f );
         colors[ImGuiCol_NavWindowingDimBg] = ImVec4( 0.00f, 0.00f, 0.00f, 0.45f );
         colors[ImGuiCol_ModalWindowDimBg] = ImVec4( 0.00f, 0.00f, 0.00f, 0.55f );
+    }
+
+    ImVec4 LerpImVec4( const ImVec4& a, const ImVec4& b, float t )
+    {
+        return ImVec4(
+            a.x + (b.x - a.x) * t,
+            a.y + (b.y - a.y) * t,
+            a.z + (b.z - a.z) * t,
+            a.w + (b.w - a.w) * t );
+    }
+
+    float GetMenuToggleWidth()
+    {
+        return std::round( ImGui::GetFrameHeight() * 1.55f );
+    }
+
+    void DrawSectionCard( ImDrawList* drawList, const ImVec2& minPt, const ImVec2& maxPt )
+    {
+        const float pad = 4.0f;
+        const ImVec2 cardMin( minPt.x - pad, minPt.y - pad );
+        const ImVec2 cardMax( maxPt.x + pad, maxPt.y + pad );
+        drawList->AddRectFilled( cardMin, cardMax, ImGui::GetColorU32( ImVec4( 1.0f, 1.0f, 1.0f, 0.032f ) ), 7.0f );
+        drawList->AddRect( cardMin, cardMax, ImGui::GetColorU32( ImVec4( 0.56f, 0.65f, 0.78f, 0.12f ) ), 7.0f, 0, 1.0f );
     }
     int FindNearestStepIndex( float value, const float* levels, int levelCount )
     {
@@ -188,6 +211,164 @@ namespace {
             }
         }
         return bestIndex;
+    }
+
+    void DrawModernSliderVisual(
+        ImDrawList* drawList,
+        const ImVec2& itemMin,
+        const ImVec2& itemMax,
+        float normValue,
+        bool active,
+        bool hovered,
+        bool muted,
+        bool drawTicks,
+        int maxTickIndex,
+        int emphasizedTick,
+        const char* displayText )
+    {
+        const float width = itemMax.x - itemMin.x;
+        const float height = itemMax.y - itemMin.y;
+        const bool hasText = displayText && displayText[0] != '\0';
+        const float pillWidth = hasText ? std::min( width * 0.65f, std::max( 40.0f, ImGui::CalcTextSize( displayText ).x + 12.0f ) ) : 0.0f;
+        const float pillGap = hasText ? 6.0f : 0.0f;
+        const float trackAreaMaxX = itemMax.x - pillWidth - pillGap;
+        const float knobRadius = std::clamp( height * 0.27f, 5.0f, 6.5f );
+        const float firstX = itemMin.x + knobRadius + 2.0f;
+        const float lastX = std::max( firstX, trackAreaMaxX - knobRadius - 2.0f );
+        const float usableWidth = std::max( 0.0f, lastX - firstX );
+        const float centerY = (itemMin.y + itemMax.y) * 0.5f;
+        const float trackHalfH = 2.0f;
+        const float clampedNorm = std::clamp( normValue, 0.0f, 1.0f );
+        const float knobX = firstX + usableWidth * clampedNorm;
+
+        // Subtle track background
+        const ImU32 trackBg = ImGui::GetColorU32(
+            muted ? ImVec4( 0.16f, 0.18f, 0.22f, 0.45f )
+                  : (hovered || active ? ImVec4( 0.24f, 0.28f, 0.36f, 0.90f ) : ImVec4( 0.18f, 0.21f, 0.27f, 0.80f )) );
+        drawList->AddRectFilled(
+            ImVec2( firstX - 2.0f, centerY - trackHalfH ),
+            ImVec2( lastX + 2.0f, centerY + trackHalfH ),
+            trackBg, trackHalfH );
+
+        // Filled progress bar up to knob
+        if ( clampedNorm > 0.001f ) {
+            const ImU32 fillCol = ImGui::GetColorU32(
+                muted ? ImVec4( 0.30f, 0.36f, 0.45f, 0.45f )
+                      : (active ? ImVec4( 0.44f, 0.72f, 1.00f, 1.00f ) : ImVec4( 0.32f, 0.58f, 0.88f, 0.95f )) );
+            drawList->AddRectFilled(
+                ImVec2( firstX - 2.0f, centerY - trackHalfH ),
+                ImVec2( knobX, centerY + trackHalfH ),
+                fillCol, trackHalfH );
+        }
+
+        if ( drawTicks && maxTickIndex > 0 ) {
+            const ImU32 minorTick = ImGui::GetColorU32( ImGuiCol_TextDisabled, muted ? 0.22f : 0.50f );
+            const ImU32 empColor = muted
+                ? ImGui::GetColorU32( ImGuiCol_TextDisabled, 0.32f )
+                : ImGui::GetColorU32( ImVec4( 0.56f, 0.78f, 1.00f, 0.85f ) );
+            for ( int tick = 0; tick <= maxTickIndex; ++tick ) {
+                const float x = firstX + usableWidth * (static_cast<float>(tick) / maxTickIndex);
+                if ( tick == emphasizedTick ) {
+                    drawList->AddLine( ImVec2( x, centerY - 5.0f ), ImVec2( x, centerY + 5.0f ), empColor, 1.5f );
+                } else {
+                    drawList->AddLine( ImVec2( x, centerY - 2.5f ), ImVec2( x, centerY + 2.5f ), minorTick, 1.0f );
+                }
+            }
+        }
+
+        // Circular knob with accent ring
+        const float drawRadius = (hovered || active) ? knobRadius + 0.8f : knobRadius;
+        const ImU32 ringCol = ImGui::GetColorU32(
+            muted ? ImVec4( 0.36f, 0.40f, 0.48f, 0.75f )
+                  : (active ? ImVec4( 0.48f, 0.76f, 1.00f, 1.00f ) : ImVec4( 0.36f, 0.64f, 0.94f, 1.00f )) );
+        const ImU32 coreCol = ImGui::GetColorU32(
+            muted ? ImVec4( 0.65f, 0.68f, 0.74f, 0.85f ) : ImVec4( 0.96f, 0.98f, 1.00f, 1.00f ) );
+        drawList->AddCircleFilled( ImVec2( knobX, centerY + 1.0f ), drawRadius + 0.5f, ImGui::GetColorU32( ImVec4( 0, 0, 0, 0.35f ) ), 16 );
+        drawList->AddCircleFilled( ImVec2( knobX, centerY ), drawRadius, ringCol, 16 );
+        drawList->AddCircleFilled( ImVec2( knobX, centerY ), std::max( 2.0f, drawRadius - 2.0f ), coreCol, 16 );
+
+        if ( hasText ) {
+            const ImVec2 pillMin( trackAreaMaxX + pillGap, itemMin.y + 1.0f );
+            const ImVec2 pillMax( itemMax.x, itemMax.y - 1.0f );
+            drawList->AddRectFilled( pillMin, pillMax, ImGui::GetColorU32( ImVec4( 1.0f, 1.0f, 1.0f, 0.06f ) ), 4.0f );
+            const ImVec2 textSize = ImGui::CalcTextSize( displayText );
+            drawList->AddText(
+                ImVec2( pillMin.x + (pillWidth - textSize.x) * 0.5f,
+                    itemMin.y + (height - textSize.y) * 0.5f ),
+                ImGui::GetColorU32( muted ? ImGuiCol_TextDisabled : ImGuiCol_Text ), displayText );
+        }
+    }
+
+    bool ModernSliderInt(
+        const char* label,
+        int* v,
+        int v_min,
+        int v_max,
+        const char* format,
+        ImGuiSliderFlags flags = 0,
+        bool muted = false,
+        const char* overrideText = nullptr )
+    {
+        ImGui::PushStyleColor( ImGuiCol_FrameBg, ImVec4( 0, 0, 0, 0 ) );
+        ImGui::PushStyleColor( ImGuiCol_FrameBgHovered, ImVec4( 0, 0, 0, 0 ) );
+        ImGui::PushStyleColor( ImGuiCol_FrameBgActive, ImVec4( 0, 0, 0, 0 ) );
+        ImGui::PushStyleColor( ImGuiCol_SliderGrab, ImVec4( 0, 0, 0, 0 ) );
+        ImGui::PushStyleColor( ImGuiCol_SliderGrabActive, ImVec4( 0, 0, 0, 0 ) );
+        ImGui::PushStyleVar( ImGuiStyleVar_FrameBorderSize, 0.0f );
+        const bool changed = ImGui::SliderInt( label, v, v_min, v_max, "", flags );
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor( 5 );
+
+        const ImVec2 itemMin = ImGui::GetItemRectMin();
+        const ImVec2 itemMax = ImGui::GetItemRectMax();
+        if ( itemMax.x <= itemMin.x || itemMax.y <= itemMin.y || v_max <= v_min ) {
+            return changed;
+        }
+        char textBuf[64] = {};
+        if ( overrideText && overrideText[0] != '\0' ) {
+            std::snprintf( textBuf, sizeof( textBuf ), "%s", overrideText );
+        } else {
+            std::snprintf( textBuf, sizeof( textBuf ), format ? format : "%d", *v );
+        }
+        const float norm = static_cast<float>(*v - v_min) / static_cast<float>(v_max - v_min);
+        DrawModernSliderVisual(
+            ImGui::GetWindowDrawList(), itemMin, itemMax, norm,
+            ImGui::IsItemActive(), ImGui::IsItemHovered(), muted,
+            false, 0, -1, textBuf );
+        return changed;
+    }
+
+    bool ModernSliderFloat(
+        const char* label,
+        float* v,
+        float v_min,
+        float v_max,
+        const char* format,
+        ImGuiSliderFlags flags = 0 )
+    {
+        ImGui::PushStyleColor( ImGuiCol_FrameBg, ImVec4( 0, 0, 0, 0 ) );
+        ImGui::PushStyleColor( ImGuiCol_FrameBgHovered, ImVec4( 0, 0, 0, 0 ) );
+        ImGui::PushStyleColor( ImGuiCol_FrameBgActive, ImVec4( 0, 0, 0, 0 ) );
+        ImGui::PushStyleColor( ImGuiCol_SliderGrab, ImVec4( 0, 0, 0, 0 ) );
+        ImGui::PushStyleColor( ImGuiCol_SliderGrabActive, ImVec4( 0, 0, 0, 0 ) );
+        ImGui::PushStyleVar( ImGuiStyleVar_FrameBorderSize, 0.0f );
+        const bool changed = ImGui::SliderFloat( label, v, v_min, v_max, "", flags );
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor( 5 );
+
+        const ImVec2 itemMin = ImGui::GetItemRectMin();
+        const ImVec2 itemMax = ImGui::GetItemRectMax();
+        if ( itemMax.x <= itemMin.x || itemMax.y <= itemMin.y || v_max <= v_min ) {
+            return changed;
+        }
+        char textBuf[64] = {};
+        std::snprintf( textBuf, sizeof( textBuf ), format ? format : "%.2f", *v );
+        const float norm = (*v - v_min) / (v_max - v_min);
+        DrawModernSliderVisual(
+            ImGui::GetWindowDrawList(), itemMin, itemMax, norm,
+            ImGui::IsItemActive(), ImGui::IsItemHovered(), false,
+            false, 0, -1, textBuf );
+        return changed;
     }
 
     bool SliderSteppedIndex(
@@ -208,82 +389,23 @@ namespace {
         ImGui::PushStyleColor( ImGuiCol_FrameBgActive, ImVec4( 0, 0, 0, 0 ) );
         ImGui::PushStyleColor( ImGuiCol_SliderGrab, ImVec4( 0, 0, 0, 0 ) );
         ImGui::PushStyleColor( ImGuiCol_SliderGrabActive, ImVec4( 0, 0, 0, 0 ) );
+        ImGui::PushStyleVar( ImGuiStyleVar_FrameBorderSize, 0.0f );
         const bool changed = ImGui::SliderInt(
             label, index, 0, maximumIndex, "", ImGuiSliderFlags_AlwaysClamp );
+        ImGui::PopStyleVar();
         ImGui::PopStyleColor( 5 );
 
         const ImVec2 itemMin = ImGui::GetItemRectMin();
         const ImVec2 itemMax = ImGui::GetItemRectMax();
-        const float width = itemMax.x - itemMin.x;
-        const float height = itemMax.y - itemMin.y;
-        if ( width <= 0.0f || height <= 0.0f || maximumIndex <= 0 ) {
+        if ( itemMax.x <= itemMin.x || itemMax.y <= itemMin.y || maximumIndex <= 0 ) {
             return changed;
         }
 
-        const ImGuiStyle& style = ImGui::GetStyle();
-        ImDrawList* drawList = ImGui::GetWindowDrawList();
-        const bool active = ImGui::IsItemActive();
-        const bool hovered = ImGui::IsItemHovered();
-        ImVec4 frameColorValue = ImGui::GetStyleColorVec4(
-            active ? ImGuiCol_FrameBgActive : (hovered ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg) );
-        if ( mutedTicks && !active && !hovered ) {
-            frameColorValue.x *= 0.68f;
-            frameColorValue.y *= 0.68f;
-            frameColorValue.z *= 0.68f;
-        }
-        drawList->AddRectFilled( itemMin, itemMax, ImGui::GetColorU32( frameColorValue ), style.FrameRounding );
-        if ( style.FrameBorderSize > 0.0f ) {
-            drawList->AddRect(
-                itemMin, itemMax, ImGui::GetColorU32( ImGuiCol_Border ),
-                style.FrameRounding, style.FrameBorderSize );
-        }
-
-        const float grabPadding = 2.0f;
-        const float sliderSize = std::max( 0.0f, width - grabPadding * 2.0f );
-        const float grabSize = std::min(
-            sliderSize, std::max( style.GrabMinSize, sliderSize / static_cast<float>(maximumIndex + 1) ) );
-        const float usableWidth = std::max( 0.0f, sliderSize - grabSize );
-        const float firstX = itemMin.x + grabPadding + grabSize * 0.5f;
-        const float centerY = (itemMin.y + itemMax.y) * 0.5f;
-
-        if ( drawTicks ) {
-            const ImU32 minorTick = ImGui::GetColorU32( ImGuiCol_TextDisabled, mutedTicks ? 0.28f : 0.65f );
-            const ImU32 emphasizedShadow = ImGui::GetColorU32( ImVec4( 0.0f, 0.0f, 0.0f, mutedTicks ? 0.35f : 0.85f ) );
-            const ImU32 emphasizedColor = mutedTicks
-                ? ImGui::GetColorU32( ImGuiCol_TextDisabled, 0.38f )
-                : ImGui::GetColorU32( ImGuiCol_CheckMark );
-            for ( int tick = 0; tick <= maximumIndex; ++tick ) {
-                const float x = firstX + usableWidth * (static_cast<float>(tick) / maximumIndex);
-                if ( tick == emphasizedTick ) {
-                    drawList->AddLine(
-                        ImVec2( x + 1.0f, itemMin.y + 2.0f ),
-                        ImVec2( x + 1.0f, itemMax.y - 2.0f ), emphasizedShadow, 3.0f );
-                    drawList->AddLine(
-                        ImVec2( x, itemMin.y + 2.0f ),
-                        ImVec2( x, itemMax.y - 2.0f ), emphasizedColor, 2.0f );
-                } else {
-                    drawList->AddLine(
-                        ImVec2( x, centerY - 3.0f ),
-                        ImVec2( x, centerY + 3.0f ), minorTick, 1.0f );
-                }
-            }
-        }
-
-        // Draw the grab last so every tick remains behind it.
-        const float grabCenterX = firstX + usableWidth * (static_cast<float>(*index) / maximumIndex);
-        drawList->AddRectFilled(
-            ImVec2( grabCenterX - grabSize * 0.5f, itemMin.y + grabPadding ),
-            ImVec2( grabCenterX + grabSize * 0.5f, itemMax.y - grabPadding ),
-            ImGui::GetColorU32( active ? ImGuiCol_SliderGrabActive : ImGuiCol_SliderGrab ),
-            style.GrabRounding );
-
-        if ( displayText && displayText[0] != '\0' ) {
-            const ImVec2 textSize = ImGui::CalcTextSize( displayText );
-            drawList->AddText(
-                ImVec2( itemMin.x + (width - textSize.x) * 0.5f,
-                    itemMin.y + (height - textSize.y) * 0.5f ),
-                ImGui::GetColorU32( ImGuiCol_Text ), displayText );
-        }
+        const float norm = static_cast<float>(*index) / static_cast<float>(maximumIndex);
+        DrawModernSliderVisual(
+            ImGui::GetWindowDrawList(), itemMin, itemMax, norm,
+            ImGui::IsItemActive(), ImGui::IsItemHovered(), mutedTicks,
+            drawTicks, maximumIndex, emphasizedTick, displayText );
 
         return changed;
     }
@@ -313,11 +435,69 @@ namespace {
 
     bool MenuCheckbox( const char* label, bool* value )
     {
-        // Use the existing neutral border palette consistently across the F11 menu.
-        ImGui::PushStyleVar( ImGuiStyleVar_FrameBorderSize, 1.0f );
-        const bool changed = ImGui::Checkbox( label, value );
-        ImGui::PopStyleVar();
-        return changed;
+        const float frameH = ImGui::GetFrameHeight();
+        const float toggleW = GetMenuToggleWidth();
+        const char* labelEnd = label;
+        while ( *labelEnd != '\0' && !(labelEnd[0] == '#' && labelEnd[1] == '#') ) {
+            ++labelEnd;
+        }
+        const bool hasText = (labelEnd > label);
+        const ImVec2 textSize = hasText ? ImGui::CalcTextSize( label, labelEnd ) : ImVec2( 0.0f, 0.0f );
+        const float totalW = hasText
+            ? (toggleW + ImGui::GetStyle().ItemInnerSpacing.x + textSize.x)
+            : toggleW;
+
+        const bool pressed = ImGui::InvisibleButton( label, ImVec2( totalW, frameH ) );
+        if ( pressed ) {
+            *value = !*value;
+        }
+
+        const ImGuiID id = ImGui::GetItemID();
+        static std::map<ImGuiID, float> s_toggleAnim;
+        auto [it, inserted] = s_toggleAnim.emplace( id, *value ? 1.0f : 0.0f );
+        const float target = *value ? 1.0f : 0.0f;
+        if ( !inserted ) {
+            const float dt = std::clamp( ImGui::GetIO().DeltaTime, 0.0f, 0.05f );
+            it->second += (target - it->second) * (1.0f - std::exp( -18.0f * dt ));
+            if ( fabsf( target - it->second ) < 0.002f ) {
+                it->second = target;
+            }
+        }
+        const float anim = std::clamp( it->second, 0.0f, 1.0f );
+
+        const ImVec2 itemMin = ImGui::GetItemRectMin();
+        const float trackH = std::max( 12.0f, std::round( frameH * 0.78f ) );
+        const float trackY = itemMin.y + (frameH - trackH) * 0.5f;
+        const ImVec2 trackMin( itemMin.x, trackY );
+        const ImVec2 trackMax( itemMin.x + toggleW, trackY + trackH );
+        const float rounding = trackH * 0.5f;
+        const bool hovered = ImGui::IsItemHovered();
+
+        const ImVec4 offTrack = hovered ? ImVec4( 0.22f, 0.25f, 0.32f, 0.96f ) : ImVec4( 0.16f, 0.19f, 0.24f, 0.92f );
+        const ImVec4 onTrack  = hovered ? ImVec4( 0.38f, 0.66f, 0.96f, 1.00f ) : ImVec4( 0.29f, 0.55f, 0.86f, 0.98f );
+        const ImVec4 offBorder = ImVec4( 0.56f, 0.65f, 0.78f, hovered ? 0.36f : 0.22f );
+        const ImVec4 onBorder  = ImVec4( 0.64f, 0.84f, 1.00f, hovered ? 0.70f : 0.50f );
+
+        ImDrawList* drawList = ImGui::GetWindowDrawList();
+        drawList->AddRectFilled( trackMin, trackMax, ImGui::GetColorU32( LerpImVec4( offTrack, onTrack, anim ) ), rounding );
+        drawList->AddRect( trackMin, trackMax, ImGui::GetColorU32( LerpImVec4( offBorder, onBorder, anim ) ), rounding, 0, 1.0f );
+
+        const float knobPad = 2.0f;
+        const float knobRadius = trackH * 0.5f - knobPad;
+        const float knobXStart = trackMin.x + knobPad + knobRadius;
+        const float knobXEnd   = trackMax.x - knobPad - knobRadius;
+        const float knobX = knobXStart + (knobXEnd - knobXStart) * anim;
+        const float knobY = (trackMin.y + trackMax.y) * 0.5f;
+        const ImVec4 knobCol = LerpImVec4( ImVec4( 0.78f, 0.82f, 0.88f, 1.0f ), ImVec4( 1.0f, 1.0f, 1.0f, 1.0f ), anim );
+        drawList->AddCircleFilled( ImVec2( knobX, knobY + 0.8f ), knobRadius, ImGui::GetColorU32( ImVec4( 0, 0, 0, 0.30f ) ), 16 );
+        drawList->AddCircleFilled( ImVec2( knobX, knobY ), knobRadius, ImGui::GetColorU32( knobCol ), 16 );
+
+        if ( hasText ) {
+            const float textX = trackMax.x + ImGui::GetStyle().ItemInnerSpacing.x;
+            const float textY = itemMin.y + (frameH - textSize.y) * 0.5f;
+            drawList->AddText( ImVec2( textX, textY ), ImGui::GetColorU32( ImGuiCol_Text ), label, labelEnd );
+        }
+        return pressed;
     }
 
     void ResetStrengthControlMemories()
@@ -350,7 +530,9 @@ namespace {
     bool CoupledStrengthSlider(
         const char* sliderLabel, const char* stateKey, bool* enabled, float* normalizedValue )
     {
-        if ( !SliderNormalizedUiStrength( sliderLabel, normalizedValue, !*enabled ) ) {
+        char valueText[16] = {};
+        std::snprintf( valueText, sizeof( valueText ), "%.2f", *enabled ? *normalizedValue : 0.0f );
+        if ( !SliderNormalizedUiStrength( sliderLabel, normalizedValue, !*enabled, valueText ) ) {
             return false;
         }
 
@@ -721,16 +903,16 @@ bool ImComboBox( const char* id, const Items& items, T* storage ) {
 }
 
 void ImText( const char* label, const ImVec2& size ) {
-    auto& col = ImGui::GetStyleColorVec4( ImGuiCol_::ImGuiCol_Button );
-
-    ImGui::PushStyleColor( ImGuiCol_::ImGuiCol_ButtonActive, col );
-    ImGui::PushStyleColor( ImGuiCol_::ImGuiCol_ButtonHovered, col );
-    ImGui::PushStyleVarX( ImGuiStyleVar_::ImGuiStyleVar_ButtonTextAlign, 0 );
-
-    ImGui::Button( label, size );
-    ImGui::PopStyleVar( 1 );
-
-    ImGui::PopStyleColor( 2 );
+    const float height = size.y > 0.0f ? size.y : ImGui::GetFrameHeight();
+    ImGui::Dummy( ImVec2( size.x, height ) );
+    const ImVec2 minPt = ImGui::GetItemRectMin();
+    const ImVec2 textSize = ImGui::CalcTextSize( label );
+    const float textX = minPt.x + 2.0f;
+    const float textY = minPt.y + (height - textSize.y) * 0.5f;
+    ImGui::GetWindowDrawList()->AddText(
+        ImVec2( textX, textY ),
+        ImGui::GetColorU32( ImVec4( 0.74f, 0.79f, 0.86f, 1.0f ) ),
+        label );
 }
 
 void ApplyFeatureLevel10Downgrades(GothicRendererSettings& s) {
@@ -1348,14 +1530,32 @@ void ImGuiShim::RenderSettingsWindow()
             u8"Zaawansowane ...",
             u8"\u0414\u043E\u043F\u043E\u043B\u043D\u0438\u0442\u0435\u043B\u044C\u043D\u043E..." );
         const float languageComboEndLocalX = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x;
-        const float advancedButtonX = languageComboEndLocalX + topHeaderGap + labelWidth + topHeaderGap;
+        const float advancedButtonX = languageComboEndLocalX + topHeaderGap + 4.0f + labelWidth + topHeaderGap;
         const float advancedButtonWidth = std::max(
             1.0f, f11CloseButtonX - topHeaderGap - advancedButtonX );
         ImGui::SameLine( 0.0f, 0.0f );
         ImGui::SetCursorPosX( advancedButtonX );
+        const float advPillRounding = ImGui::GetFrameHeight() * 0.5f;
+        ImGui::PushStyleVar( ImGuiStyleVar_FrameRounding, advPillRounding );
         ImGui::PushStyleVarX( ImGuiStyleVar_::ImGuiStyleVar_ButtonTextAlign, 0 );
+        ImGui::PushStyleColor( ImGuiCol_Button, ImVec4( 0.24f, 0.48f, 0.78f, 0.22f ) );
+        ImGui::PushStyleColor( ImGuiCol_ButtonHovered, ImVec4( 0.30f, 0.58f, 0.92f, 0.36f ) );
+        ImGui::PushStyleColor( ImGuiCol_ButtonActive, ImVec4( 0.34f, 0.64f, 0.98f, 0.48f ) );
+        ImGui::PushStyleColor( ImGuiCol_Border, ImVec4( 0.44f, 0.70f, 0.96f, 0.48f ) );
         const bool advancedClicked = ImGui::Button( advancedButtonText, ImVec2( advancedButtonWidth, 0.0f ) );
-        ImGui::PopStyleVar( 1 );
+        {
+            const ImVec2 bMin = ImGui::GetItemRectMin();
+            const ImVec2 bMax = ImGui::GetItemRectMax();
+            const float cy = (bMin.y + bMax.y) * 0.5f;
+            const float ix = bMax.x - 13.0f;
+            const ImU32 iconCol = ImGui::GetColorU32( ImVec4( 0.56f, 0.80f, 1.00f, 0.95f ) );
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            dl->AddLine( ImVec2( ix - 3.5f, cy + 3.5f ), ImVec2( ix + 3.5f, cy - 3.5f ), iconCol, 1.5f );
+            dl->AddLine( ImVec2( ix - 1.0f, cy - 3.5f ), ImVec2( ix + 3.5f, cy - 3.5f ), iconCol, 1.5f );
+            dl->AddLine( ImVec2( ix + 3.5f, cy - 3.5f ), ImVec2( ix + 3.5f, cy + 1.0f ), iconCol, 1.5f );
+        }
+        ImGui::PopStyleColor( 4 );
+        ImGui::PopStyleVar( 2 );
         if ( advancedClicked ) {
             ImGui::OpenPopup( "##AdvancedPerformance" );
         }
@@ -1651,7 +1851,7 @@ void ImGuiShim::RenderSettingsWindow()
 
             settings.WorldShadowRangeScale = std::clamp( settings.WorldShadowRangeScale, 0.5f, 2.0f );
             advancedRow( Tr( "Range", u8"Reichweite", u8"Zasi\u0119g", u8"\u0414\u0430\u043B\u044C\u043D\u043E\u0441\u0442\u044C" ) );
-            ImGui::SliderFloat( "##AdvancedCSMShadowRange", &settings.WorldShadowRangeScale, 0.5f, 2.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp );
+            ModernSliderFloat( "##AdvancedCSMShadowRange", &settings.WorldShadowRangeScale, 0.5f, 2.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp );
             SetWrappedItemTooltip( Tr(
                 "Sets how far world shadows remain visible.",
                 u8"Legt fest, wie weit Weltschatten sichtbar bleiben.",
@@ -1803,7 +2003,7 @@ void ImGuiShim::RenderSettingsWindow()
 
             settings.XegtaoSettings.Radius = std::clamp( settings.XegtaoSettings.Radius, 50.0f, 400.0f );
             advancedRow( Tr( "Radius", u8"Radius", u8"Promie\u0144", u8"\u0420\u0430\u0434\u0438\u0443\u0441" ) );
-            ImGui::SliderFloat( "##AdvancedXeGTAORadius", &settings.XegtaoSettings.Radius, 50.0f, 400.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp );
+            ModernSliderFloat( "##AdvancedXeGTAORadius", &settings.XegtaoSettings.Radius, 50.0f, 400.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp );
             SetWrappedItemTooltip( Tr(
                 "Sets how far Ambient Occlusion searches for nearby shading.",
                 u8"Legt fest, wie weit die Umgebungsverdeckung nach nahen Kontaktstellen sucht.",
@@ -1825,8 +2025,9 @@ void ImGuiShim::RenderSettingsWindow()
         ImGui::Separator();
 
         const float standardComboWidth = controlWidth;
+        const float toggleWidth = GetMenuToggleWidth();
         const float inlineToggleWidth = (buttonWidth.x - style.ItemSpacing.x) * 0.5f;
-        const float inlineToggleLabelWidth = inlineToggleWidth - ImGui::GetFrameHeight() - style.ItemSpacing.x;
+        const float inlineToggleLabelWidth = inlineToggleWidth - toggleWidth - style.ItemSpacing.x;
         const char* aaLabelText = Tr( "Anti-Aliasing", u8"Kantengl\u00E4ttung", "Antyaliasing", u8"\u0421\u0433\u043B\u0430\u0436\u0438\u0432\u0430\u043D\u0438\u0435" );
         const float compactAALabelWidth = std::min(
             std::round( ImGui::CalcTextSize( aaLabelText ).x + style.FramePadding.x * 2.0f + 2.0f ),
@@ -1834,6 +2035,9 @@ void ImGuiShim::RenderSettingsWindow()
         const float compactAAMethodWidth = buttonWidth.x - style.ItemSpacing.x - compactAALabelWidth;
         
         {
+            ImDrawList* cardDrawList = ImGui::GetWindowDrawList();
+            cardDrawList->ChannelsSplit( 2 );
+            cardDrawList->ChannelsSetCurrent( 1 );
             ImGui::BeginGroup();
             ImGui::PushItemWidth( controlWidth );
 
@@ -2022,9 +2226,12 @@ void ImGuiShim::RenderSettingsWindow()
             int* displayedFpsLimit = fpsLimitEnabled ? &settings.FpsLimit : &inactiveFpsLimit;
             ImGui::BeginDisabled( !fpsLimitEnabled );
             ImGui::SetNextItemWidth( standardComboWidth );
-            ImGui::SliderInt( "##FPSLimit", displayedFpsLimit, 10, 300,
-                settings.EnableVSync ? Tr( "Inactive (VSync)", u8"Inaktiv (VSync)", u8"Nieaktywny (VSync)", u8"\u041D\u0435\u0430\u043A\u0442\u0438\u0432\u043D\u043E (VSync)" ) : (fpsLimitEnabled ? "%d FPS" : Tr( "Off", u8"Aus", u8"Wy\u0142.", u8"\u0412\u044B\u043A\u043B." )),
-                ImGuiSliderFlags_AlwaysClamp );
+            ModernSliderInt( "##FPSLimit", displayedFpsLimit, 10, 300, "%d FPS",
+                ImGuiSliderFlags_AlwaysClamp,
+                !fpsLimitEnabled || settings.EnableVSync,
+                settings.EnableVSync
+                    ? Tr( "Inactive (VSync)", u8"Inaktiv (VSync)", u8"Nieaktywny (VSync)", u8"\u041D\u0435\u0430\u043A\u0442\u0438\u0432\u043D\u043E (VSync)" )
+                    : (fpsLimitEnabled ? nullptr : Tr( "Off", u8"Aus", u8"Wy\u0142.", u8"\u0412\u044B\u043A\u043B." )) );
             ImGui::EndDisabled();
             if ( fpsLimitEnabled ) {
                 settings.FpsLimitLastEnabled = settings.FpsLimit;
@@ -2037,11 +2244,16 @@ void ImGuiShim::RenderSettingsWindow()
                     : Tr( "Enable the limit to choose a maximum frame rate.", u8"Aktiviere das Limit, um eine maximale Bildrate festzulegen.", u8"W\u0142\u0105cz limit, aby wybra\u0107 maksymaln\u0105 liczb\u0119 klatek.", u8"\u0412\u043A\u043B\u044E\u0447\u0438\u0442\u0435 \u043B\u0438\u043C\u0438\u0442, \u0447\u0442\u043E\u0431\u044B \u0437\u0430\u0434\u0430\u0442\u044C \u043C\u0430\u043A\u0441\u0438\u043C\u0443\u043C FPS." )) );
             ImGui::PopItemWidth();
             ImGui::EndGroup();
+            ImGui::GetWindowDrawList()->ChannelsSetCurrent( 0 );
+            DrawSectionCard( ImGui::GetWindowDrawList(), ImGui::GetItemRectMin(), ImGui::GetItemRectMax() );
+            ImGui::GetWindowDrawList()->ChannelsMerge();
         }
 
-        ImGui::SameLine();
+        ImGui::SameLine( 0.0f, style.ItemSpacing.x + 4.0f );
 
         {
+            ImGui::GetWindowDrawList()->ChannelsSplit( 2 );
+            ImGui::GetWindowDrawList()->ChannelsSetCurrent( 1 );
             ImGui::BeginGroup();
 
             ImText( Tr( "Gamma", u8"Gamma", u8"Gamma", u8"\u0413\u0430\u043C\u043C\u0430" ), buttonWidth ); ImGui::SameLine();
@@ -2142,7 +2354,7 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"Wybiera tryb i szczeg\u00F3\u0142owo\u015B\u0107 pogody (Wy\u0142., Prosty, Standardowy lub Zima).",
                 u8"\u0412\u044B\u0431\u0438\u0440\u0430\u0435\u0442 \u0440\u0435\u0436\u0438\u043C \u0438 \u0434\u0435\u0442\u0430\u043B\u0438\u0437\u0430\u0446\u0438\u044E \u043F\u043E\u0433\u043E\u0434\u044B (\u0412\u044B\u043A\u043B., \u041F\u0440\u043E\u0441\u0442\u043E\u0439, \u0421\u0442\u0430\u043D\u0434\u0430\u0440\u0442, \u0417\u0438\u043C\u0430)." ) );
 
-            ImText( Tr( "HDR Tone Mapping", u8"HDR-Tonemapping", u8"Mapowanie HDR", u8"\u0422\u043E\u043D\u043E\u043C\u0435\u043F\u043F\u0438\u043D\u0433 HDR" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
+            ImText( Tr( "HDR Tone Mapping", u8"HDR-Tonemapping", u8"Mapowanie HDR", u8"\u0422\u043E\u043D\u043E\u043C\u0435\u043F\u043F\u0438\u043D\u0433 HDR" ), { buttonWidth.x - toggleWidth - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
             MenuCheckbox( "##Enable HDR Tone Mapping", &settings.EnableHDR );
             SetWrappedItemTooltip( Tr(
                 "Preserves detail in bright and dark areas through HDR tone mapping.",
@@ -2151,7 +2363,7 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"\u0421\u043E\u0445\u0440\u0430\u043D\u044F\u0435\u0442 \u0434\u0435\u0442\u0430\u043B\u0438 \u0432 \u0441\u0432\u0435\u0442\u043B\u044B\u0445 \u0438 \u0442\u0451\u043C\u043D\u044B\u0445 \u0437\u043E\u043D\u0430\u0445 HDR." ) );
             ImGui::SameLine();
 
-            ImText( Tr( "Motion Blur", u8"Bewegungsunsch\u00E4rfe", u8"Rozmycie w ruchu", u8"\u0420\u0430\u0437\u043C\u044B\u0442\u0438\u0435 \u0434\u0432\u0438\u0436\u0435\u043D\u0438\u044F" ), { controlWidth - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
+            ImText( Tr( "Motion Blur", u8"Bewegungsunsch\u00E4rfe", u8"Rozmycie w ruchu", u8"\u0420\u0430\u0437\u043C\u044B\u0442\u0438\u0435 \u0434\u0432\u0438\u0436\u0435\u043D\u0438\u044F" ), { controlWidth - toggleWidth - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
             MenuCheckbox( "##Enable Motion Blur", &settings.EnableMotionBlur );
             SetWrappedItemTooltip( Tr(
                 "Applies cinematic motion blur during movement and camera rotation.",
@@ -2159,11 +2371,16 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"Stosuje filmowe rozmycie w ruchu podczas poruszania si\u0119 i obrotu kamery.",
                 u8"\u041F\u0440\u0438\u043C\u0435\u043D\u044F\u0435\u0442 \u0440\u0430\u0437\u043C\u044B\u0442\u0438\u0435 \u043F\u0440\u0438 \u0434\u0432\u0438\u0436\u0435\u043D\u0438\u0438 \u0438 \u043F\u043E\u0432\u043E\u0440\u043E\u0442\u0435 \u043A\u0430\u043C\u0435\u0440\u044B." ) );
             ImGui::EndGroup();
+            ImGui::GetWindowDrawList()->ChannelsSetCurrent( 0 );
+            DrawSectionCard( ImGui::GetWindowDrawList(), ImGui::GetItemRectMin(), ImGui::GetItemRectMax() );
+            ImGui::GetWindowDrawList()->ChannelsMerge();
         }
 
-        ImGui::Separator();
+        ImGui::Dummy( ImVec2( 0.0f, 4.0f ) );
 
         {
+            ImGui::GetWindowDrawList()->ChannelsSplit( 2 );
+            ImGui::GetWindowDrawList()->ChannelsSetCurrent( 1 );
             ImGui::BeginGroup();
             ImGui::PushItemWidth( controlWidth );
 
@@ -2267,7 +2484,7 @@ void ImGuiShim::RenderSettingsWindow()
             }
 
             ImText( Tr( "World Draw Distance", u8"Weltsichtweite", u8"Zasi\u0119g \u015Bwiata", u8"\u0414\u0430\u043B\u044C\u043D\u043E\u0441\u0442\u044C \u043C\u0438\u0440\u0430" ), buttonWidth ); ImGui::SameLine();
-            ImGui::SliderInt( "##SectionDrawRadius", &settings.SectionDrawRadius, 1, 10, "%d", ImGuiSliderFlags_::ImGuiSliderFlags_ClampOnInput );
+            ModernSliderInt( "##SectionDrawRadius", &settings.SectionDrawRadius, 1, 10, "%d", ImGuiSliderFlags_::ImGuiSliderFlags_ClampOnInput );
             SetWrappedItemTooltip( Tr(
                 "Sets how far terrain and buildings remain visible.",
                 u8"Legt fest, wie weit Gel\u00E4nde und Geb\u00E4ude sichtbar bleiben.",
@@ -2276,7 +2493,7 @@ void ImGuiShim::RenderSettingsWindow()
 
             int objectDrawDistance = ObjectDrawDistanceMetersToUi( settings.OutdoorSmallVobDrawRadius );
             ImText( Tr( "Object Draw Distance", u8"Objektsichtweite", u8"Zasi\u0119g obiekt\u00F3w", u8"\u0414\u0430\u043B\u044C\u043D\u043E\u0441\u0442\u044C \u043E\u0431\u044A\u0435\u043A\u0442\u043E\u0432" ), buttonWidth ); ImGui::SameLine();
-            if ( ImGui::SliderInt( "##OutdoorSmallVobDrawRadius", &objectDrawDistance, OBJECT_DRAW_DISTANCE_UI_MIN, OBJECT_DRAW_DISTANCE_UI_MAX, "%d", ImGuiSliderFlags_::ImGuiSliderFlags_ClampOnInput ) ) {
+            if ( ModernSliderInt( "##OutdoorSmallVobDrawRadius", &objectDrawDistance, OBJECT_DRAW_DISTANCE_UI_MIN, OBJECT_DRAW_DISTANCE_UI_MAX, "%d", ImGuiSliderFlags_::ImGuiSliderFlags_ClampOnInput ) ) {
                 settings.OutdoorSmallVobDrawRadius = ObjectDrawDistanceUiToMeters( objectDrawDistance );
             }
             SetWrappedItemTooltip( Tr(
@@ -2287,7 +2504,7 @@ void ImGuiShim::RenderSettingsWindow()
 
             settings.GrassDetailsLevel = std::clamp( settings.GrassDetailsLevel, 0, 4 );
             ImText( Tr( "Grass Details", u8"Grasdetails", u8"Szczeg\u00F3\u0142y trawy", u8"\u0414\u0435\u0442\u0430\u043B\u0438 \u0442\u0440\u0430\u0432\u044B" ), buttonWidth ); ImGui::SameLine();
-            ImGui::SliderInt( "##GrassDetailsLevel", &settings.GrassDetailsLevel,
+            ModernSliderInt( "##GrassDetailsLevel", &settings.GrassDetailsLevel,
                 0, 4, "%d", ImGuiSliderFlags_::ImGuiSliderFlags_ClampOnInput );
             SetWrappedItemTooltip( Tr(
                 "Controls grass density; higher values show more grass.",
@@ -2297,7 +2514,7 @@ void ImGuiShim::RenderSettingsWindow()
 
             const bool ambientOcclusionAvailable = !FeatureLevel10Compatibility;
             bool ambientOcclusionEnabled = ambientOcclusionAvailable && settings.AoMode == AOMode::AO_XEGTAO;
-            ImText( Tr( "Ambient Occlusion", u8"Umgebungsverdeckung", u8"Okluzja otoczenia", u8"\u0417\u0430\u0442\u0435\u043D\u0435\u043D\u0438\u0435 (AO)" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
+            ImText( Tr( "Ambient Occlusion", u8"Umgebungsverdeckung", u8"Okluzja otoczenia", u8"\u0417\u0430\u0442\u0435\u043D\u0435\u043D\u0438\u0435 (AO)" ), { buttonWidth.x - toggleWidth - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
             ImGui::BeginDisabled( !ambientOcclusionAvailable );
             if ( CoupledStrengthCheckbox( "##Enable Ambient Occlusion", "AOStrength",
                     &ambientOcclusionEnabled, &settings.AOStrength, 1.0f ) ) {
@@ -2334,15 +2551,20 @@ void ImGuiShim::RenderSettingsWindow()
 
             ImGui::PopItemWidth();
             ImGui::EndGroup();
+            ImGui::GetWindowDrawList()->ChannelsSetCurrent( 0 );
+            DrawSectionCard( ImGui::GetWindowDrawList(), ImGui::GetItemRectMin(), ImGui::GetItemRectMax() );
+            ImGui::GetWindowDrawList()->ChannelsMerge();
         }
 
-        ImGui::SameLine();
+        ImGui::SameLine( 0.0f, style.ItemSpacing.x + 4.0f );
 
         {
+            ImGui::GetWindowDrawList()->ChannelsSplit( 2 );
+            ImGui::GetWindowDrawList()->ChannelsSetCurrent( 1 );
             ImGui::BeginGroup();
 
             bool godRaysEnabled = settings.EnableGodRays;
-            ImText( Tr( "Light Shafts", u8"Lichtstrahlen", u8"Promienie \u015Bwiat\u0142a", u8"\u041B\u0443\u0447\u0438 \u0441\u0432\u0435\u0442\u0430" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
+            ImText( Tr( "Light Shafts", u8"Lichtstrahlen", u8"Promienie \u015Bwiat\u0142a", u8"\u041B\u0443\u0447\u0438 \u0441\u0432\u0435\u0442\u0430" ), { buttonWidth.x - toggleWidth - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
             if ( CoupledStrengthCheckbox( "##Enable Godrays", "GodRayStrength",
                     &godRaysEnabled, &settings.GodRayStrength, 1.0f ) ) {
                 settings.EnableGodRays = godRaysEnabled;
@@ -2367,7 +2589,7 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"\u041D\u0430\u0441\u0442\u0440\u0430\u0438\u0432\u0430\u0435\u0442 \u0441\u0438\u043B\u0443 \u0441\u043E\u043B\u043D\u0435\u0447\u043D\u044B\u0445 \u043B\u0443\u0447\u0435\u0439 \u0438 \u0440\u0430\u0441\u0441\u0435\u044F\u043D\u0438\u044F \u0441\u0432\u0435\u0442\u0430." ) );
 
             float depthOfFieldStrength = settings.DoFBokehRadius / 3.5f;
-            ImText( Tr( "Depth of Field", u8"Tiefensch\u00E4rfe", u8"G\u0142\u0119bia ostro\u015Bci", u8"\u0413\u043B\u0443\u0431\u0438\u043D\u0430 \u0440\u0435\u0437\u043A\u043E\u0441\u0442\u0438" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
+            ImText( Tr( "Depth of Field", u8"Tiefensch\u00E4rfe", u8"G\u0142\u0119bia ostro\u015Bci", u8"\u0413\u043B\u0443\u0431\u0438\u043D\u0430 \u0440\u0435\u0437\u043A\u043E\u0441\u0442\u0438" ), { buttonWidth.x - toggleWidth - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
             CoupledStrengthCheckbox( "##Enable Depth of Field", "DepthOfFieldBlurStrength",
                 &settings.EnableDoF, &depthOfFieldStrength, 1.0f );
             SetWrappedItemTooltip( Tr(
@@ -2392,7 +2614,7 @@ void ImGuiShim::RenderSettingsWindow()
 #endif
             {
                 bool windEffects = settings.AreWindEffectsEnabled();
-                ImText( Tr( "Wind Effects", u8"Windeffekte", u8"Efekty wiatru", u8"\u042D\u0444\u0444\u0435\u043A\u0442\u044B \u0432\u0435\u0442\u0440\u0430" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
+                ImText( Tr( "Wind Effects", u8"Windeffekte", u8"Efekty wiatru", u8"\u042D\u0444\u0444\u0435\u043A\u0442\u044B \u0432\u0435\u0442\u0440\u0430" ), { buttonWidth.x - toggleWidth - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
                 if ( CoupledStrengthCheckbox( "##Enable Wind Effects", "WindEffectsStrength",
                         &windEffects, &settings.WindEffectsStrength, 1.0f ) ) {
                     settings.WindEffectsEnabled = windEffects
@@ -2422,7 +2644,7 @@ void ImGuiShim::RenderSettingsWindow()
 #endif //BUILD_GOTHIC_2_6_fix
 
             bool waterReflections = settings.EnableSSR;
-            ImText( Tr( "Water Reflections", u8"Wasserreflexionen", u8"Odbicia w wodzie", u8"\u041E\u0442\u0440\u0430\u0436\u0435\u043D\u0438\u044F \u0432 \u0432\u043E\u0434\u0435" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
+            ImText( Tr( "Water Reflections", u8"Wasserreflexionen", u8"Odbicia w wodzie", u8"\u041E\u0442\u0440\u0430\u0436\u0435\u043D\u0438\u044F \u0432 \u0432\u043E\u0434\u0435" ), { buttonWidth.x - toggleWidth - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
             if ( CoupledStrengthCheckbox( "##Enable Water Reflections", "WaterReflectionsStrength",
                     &waterReflections, &settings.SSRStrength, 1.0f ) ) {
                 settings.EnableSSR = waterReflections;
@@ -2444,7 +2666,7 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"Reguluje intensywno\u015B\u0107 odbi\u0107 w wodzie.",
                 u8"\u041D\u0430\u0441\u0442\u0440\u0430\u0438\u0432\u0430\u0435\u0442 \u0441\u0438\u043B\u0443 \u043E\u0442\u0440\u0430\u0436\u0435\u043D\u0438\u0439 \u0432 \u0432\u043E\u0434\u0435." ) );
 
-            ImText( Tr( "Water Waves", u8"Wasserwellen", u8"Fale wodne", u8"\u0412\u043E\u043B\u043D\u044B \u043D\u0430 \u0432\u043E\u0434\u0435" ), { buttonWidth.x - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
+            ImText( Tr( "Water Waves", u8"Wasserwellen", u8"Fale wodne", u8"\u0412\u043E\u043B\u043D\u044B \u043D\u0430 \u0432\u043E\u0434\u0435" ), { buttonWidth.x - toggleWidth - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
             MenuCheckbox( "##Enable Water Waves", &settings.AdvancedWaterAnimation );
             SetWrappedItemTooltip( Tr(
                 "Simulates 3D waves and coastal surf with foam.",
@@ -2453,7 +2675,7 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"\u0421\u0438\u043C\u0443\u043B\u0438\u0440\u0443\u0435\u0442 3D-\u0432\u043E\u043B\u043D\u044B \u0438 \u043F\u0440\u0438\u0431\u043E\u0439 \u0441 \u043F\u0435\u043D\u043E\u0439." ) );
             ImGui::SameLine();
 
-            ImText( Tr( "Surface Detail", u8"Oberfl\u00E4chendetail", u8"Detale powierzchni", u8"\u0420\u0435\u043B\u044C\u0435\u0444 \u043F\u043E\u0432\u0435\u0440\u0445\u043D\u043E\u0441\u0442\u0435\u0439" ), { controlWidth - ImGui::GetFrameHeight() - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
+            ImText( Tr( "Surface Detail", u8"Oberfl\u00E4chendetail", u8"Detale powierzchni", u8"\u0420\u0435\u043B\u044C\u0435\u0444 \u043F\u043E\u0432\u0435\u0440\u0445\u043D\u043E\u0441\u0442\u0435\u0439" ), { controlWidth - toggleWidth - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
             if ( MenuCheckbox( "##Enable Surface Detail", &settings.AllowNormalmaps ) ) {
                 settings.EnableParallaxOcclusionMapping = settings.AllowNormalmaps;
                 if ( settings.AllowNormalmaps ) {
@@ -2472,6 +2694,9 @@ void ImGuiShim::RenderSettingsWindow()
             ImGui::TextDisabled( "%s", versionText.c_str() );
 
             ImGui::EndGroup();
+            ImGui::GetWindowDrawList()->ChannelsSetCurrent( 0 );
+            DrawSectionCard( ImGui::GetWindowDrawList(), ImGui::GetItemRectMin(), ImGui::GetItemRectMax() );
+            ImGui::GetWindowDrawList()->ChannelsMerge();
         }
 
     }
