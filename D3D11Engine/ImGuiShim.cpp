@@ -1353,7 +1353,10 @@ void ImGuiShim::RenderSettingsWindow()
             1.0f, f11CloseButtonX - topHeaderGap - advancedButtonX );
         ImGui::SameLine( 0.0f, 0.0f );
         ImGui::SetCursorPosX( advancedButtonX );
-        if ( ImGui::Button( advancedButtonText, ImVec2( advancedButtonWidth, 0.0f ) ) ) {
+        ImGui::PushStyleVarX( ImGuiStyleVar_::ImGuiStyleVar_ButtonTextAlign, 0 );
+        const bool advancedClicked = ImGui::Button( advancedButtonText, ImVec2( advancedButtonWidth, 0.0f ) );
+        ImGui::PopStyleVar( 1 );
+        if ( advancedClicked ) {
             ImGui::OpenPopup( "##AdvancedPerformance" );
         }
         SetWrappedItemTooltip( Tr(

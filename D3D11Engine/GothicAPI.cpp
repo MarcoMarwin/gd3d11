@@ -93,7 +93,7 @@ constexpr float SNOW_PRECIP_RISE_SECONDS = 1.5f;
 constexpr float SNOW_PRECIP_FALL_SECONDS = 3.0f;
 constexpr float SNOW_ACTIVE_THRESHOLD = 0.02f;
 constexpr float SNOW_BUILD_DAYS = 0.68f / 24.0f;
-constexpr float ACTOR_SNOW_BUILD_SECONDS = 40.0f;
+constexpr float ACTOR_SNOW_BUILD_SECONDS = 55.0f;
 constexpr float ACTOR_SNOW_MELT_RAIN_SECONDS = 16.0f;
 constexpr float ACTOR_SNOW_MELT_INDOOR_SECONDS = 40.0f;
 constexpr float ACTOR_SNOW_MELT_OUTDOOR_SECONDS = 60.0f;
@@ -10831,19 +10831,6 @@ void GothicAPI::GetActorWeatherState( const zCVob* vob, float& outSnowCover, flo
     }
 }
 
-void GothicAPI::GetActorWaterWash( const zCVob* vob, float& outWashMask, float& outWashWorldY ) const {
-    outWashMask = 0.0f;
-    outWashWorldY = 0.0f;
-    if ( !vob ) {
-        return;
-    }
-    auto it = ActorWeatherStates.find( vob );
-    if ( it != ActorWeatherStates.end() && it->second.WaterWashMask > 0.001f ) {
-        outWashMask = it->second.WaterWashMask;
-        outWashWorldY = const_cast<zCVob*>(vob)->GetPositionWorld().y + it->second.WaterWashLocalY;
-    }
-}
-
 bool GothicAPI::HasActiveActorWeather() const {
     for ( const auto& [vob, state] : ActorWeatherStates ) {
         if ( state.SnowCover > 0.004f || state.Wetness > 0.004f ) {
@@ -10894,47 +10881,29 @@ void GothicAPI::UpdateActorWeatherStates( float dt, bool snapToTimeJump ) {
 
         int bodyState = -1;
         bool waterGroundContact = false;
-        float waterSurfaceY = 0.0f;
 #if !defined(BUILD_SPACER)
         if ( oCNPC* npc = reinterpret_cast<oCNPC*>(vob) ) {
             bodyState = npc->GetBodyState() & NPC_BODY_STATE_MASK;
             if ( zCPolygon* groundPolygon = npc->GetGroundPoly() ) {
                 if ( zCMaterial* groundMaterial = groundPolygon->GetMaterial() ) {
-                    if ( groundMaterial->GetMatGroup() == zMAT_GROUP_WATER ) {
-                        const int numVerts = groundPolygon->GetNumPolyVertices();
-                        if ( numVerts > 0 ) {
-                            float sumY = 0.0f;
-                            zCVertex** verts = groundPolygon->getVertices();
-                            for ( int vi = 0; vi < numVerts; ++vi ) {
-                                sumY += verts[vi]->Position.y;
-                            }
-                            waterSurfaceY = sumY / static_cast<float>(numVerts);
-                            waterGroundContact = true;
-                        }
-                    }
+                    waterGroundContact = groundMaterial->GetMatGroup() == zMAT_GROUP_WATER;
                 }
             }
         }
 #endif
         const bool swimming = bodyState == NPC_BODY_SWIM;
         const bool diving = bodyState == NPC_BODY_DIVE;
-        const bool inWater = waterGroundContact || swimming || diving;
-        if ( inWater ) {
-            if ( (swimming || diving) && !waterGroundContact ) {
-                waterSurfaceY = vob->GetBBox().Max.y - 42.0f;
-            }
-            const float localWaterY = waterSurfaceY - vob->GetPositionWorld().y;
-            state.WaterWashLocalY = (state.WaterWashMask > 0.001f)
-                ? (std::max)( state.WaterWashLocalY, localWaterY )
-                : localWaterY;
-            state.WaterWashMask = 1.0f;
-        }
 
         if ( snapToTimeJump ) {
             state.NeedsInitialWeatherSeed = false;
-            if ( diving ) {
+            if ( diving || swimming ) {
                 state.SnowCover = 0.0f;
                 state.Wetness = 1.0f;
+                return;
+            }
+            if ( waterGroundContact ) {
+                state.SnowCover *= 0.25f;
+                state.Wetness = std::clamp( std::max( state.Wetness, 0.75f ), 0.0f, 1.0f );
                 return;
             }
             if ( allowSnowCover && isSnowing && exposure > 0.25f ) {
@@ -10952,16 +10921,7 @@ void GothicAPI::UpdateActorWeatherStates( float dt, bool snapToTimeJump ) {
             } else {
                 state.SnowCover = 0.0f;
             }
-            if ( !inWater && isSnowing && exposure > 0.25f ) {
-                state.WaterWashMask = MoveTowardWeight( state.WaterWashMask, 0.0f, dt / 18.0f );
-            }
-            if ( state.SnowCover <= 0.004f || state.WaterWashMask <= 0.001f ) {
-                state.WaterWashMask = 0.0f;
-                state.WaterWashLocalY = -1000.0f;
-            }
-            if ( swimming ) {
-                state.Wetness = 1.0f;
-            } else if ( isRaining && exposure > 0.25f ) {
+            if ( isRaining && exposure > 0.25f ) {
                 state.Wetness = std::clamp( exposure * liquidRain, 0.0f, 1.0f );
             } else if ( !isSnowing && state.SnowCover <= 0.02f ) {
                 state.Wetness = std::clamp( SceneWetness * exposure, 0.0f, 1.0f );
@@ -10997,6 +10957,12 @@ void GothicAPI::UpdateActorWeatherStates( float dt, bool snapToTimeJump ) {
         if ( diving ) {
             state.SnowCover = MoveTowardWeight( state.SnowCover, 0.0f, dt / 0.8f );
             state.Wetness = MoveTowardWeight( state.Wetness, 1.0f, dt / 0.8f );
+        } else if ( swimming ) {
+            state.SnowCover = MoveTowardWeight( state.SnowCover, 0.0f, dt / 1.8f );
+            state.Wetness = MoveTowardWeight( state.Wetness, 1.0f, dt / 1.5f );
+        } else if ( waterGroundContact ) {
+            state.SnowCover = MoveTowardWeight( state.SnowCover, 0.0f, dt / 3.0f );
+            state.Wetness = MoveTowardWeight( state.Wetness, 1.0f, dt / 2.5f );
         } else if ( isSnowing && exposure > 0.25f ) {
             const float targetSnow = std::clamp( exposure * (0.35f + 0.65f * snowWeight) * SnowAccumulation, 0.0f, 1.0f );
             state.SnowCover = MoveTowardWeight( state.SnowCover, targetSnow, dt * (0.15f + 0.85f * snowWeight) / ACTOR_SNOW_BUILD_SECONDS );
@@ -11012,17 +10978,7 @@ void GothicAPI::UpdateActorWeatherStates( float dt, bool snapToTimeJump ) {
             state.Wetness = std::clamp( std::max( state.Wetness, std::min( 0.58f, state.SnowCover * 0.70f ) ) + snowMelted * 0.85f, 0.0f, 1.0f );
         }
 
-        if ( !inWater && isSnowing && exposure > 0.25f ) {
-            state.WaterWashMask = MoveTowardWeight( state.WaterWashMask, 0.0f, dt / 18.0f );
-        }
-        if ( state.SnowCover <= 0.004f || state.WaterWashMask <= 0.001f ) {
-            state.WaterWashMask = 0.0f;
-            state.WaterWashLocalY = -1000.0f;
-        }
-
-        if ( swimming ) {
-            state.Wetness = MoveTowardWeight( state.Wetness, 1.0f, dt / 1.5f );
-        } else if ( !diving ) {
+        if ( !diving && !swimming && !waterGroundContact ) {
             if ( isRaining && exposure > 0.25f ) {
                 const float targetWet = std::clamp( exposure * liquidRain, 0.0f, 1.0f );
                 state.Wetness = MoveTowardWeight( state.Wetness, targetWet, dt / 5.5f );

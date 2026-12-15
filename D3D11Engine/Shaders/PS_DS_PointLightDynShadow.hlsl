@@ -99,19 +99,15 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	float3 fpPerturbWS = float3(0, 0, 0);
 	float3 V = normalize(-vsPosition);
 	float3 wsViewDir = normalize(mul(float4(V, 0.0f), PL_InvView).xyz);
-	float npcWaterSnowFactor = (npcMaterial > 0.5f && fmod( max( gb3.z, 0.0f ), 2.0f ) > 0.002f)
-		? PLS_GetWaterSurfaceSnowFactor( TX_WaterSurfaceHeight, AC_WaterSurfaceMapping, wsPosition, true )
-		: 1.0f;
-	float effectiveSnowAccumulation = (npcMaterial <= 0.5f && AC_SnowAccumulation > 0.001f)
-		? (AC_SnowAccumulation * PLS_GetWaterSurfaceSnowFactor( TX_WaterSurfaceHeight, AC_WaterSurfaceMapping, wsPosition, false ))
-		: AC_SnowAccumulation;
+	float effectiveSnowAccumulation = AC_SnowAccumulation * ((npcMaterial <= 0.5f)
+		? PLS_GetWaterSurfaceSnowFactor( TX_WaterSurfaceHeight, AC_WaterSurfaceMapping, wsPosition ) : 1.0f);
 	PLS_PrepareDeferredPointLightSurfaceEx(
 		TX_RainShadowmap, SS_Comp, PL_RainViewProj,
 		TX_FootprintTrackMap, SS_Linear,
 		AC_FootprintTrackOriginAndSize, AC_FootprintTrackEnabled,
 		effectiveSnowAccumulation, AC_SceneWettness,
 		wsPosition, wsNormal, diffuse.a, vegetationBacklitMask, twoSidedBacklitMaterial, npcMaterial, gb3.z,
-		diffuse.rgb, specIntensity, specPower, footprintShadow, fpPerturbWS, wsViewDir, npcWaterSnowFactor);
+		diffuse.rgb, specIntensity, specPower, footprintShadow, fpPerturbWS, wsViewDir);
 	if (dot(fpPerturbWS, fpPerturbWS) > 1e-8f) {
 		normal = normalize(normal + mul(float4(fpPerturbWS, 0.0f), transpose(PL_InvView)).xyz);
 		wsNormal = normalize(wsNormal + fpPerturbWS);

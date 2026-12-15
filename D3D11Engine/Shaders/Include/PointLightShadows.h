@@ -333,8 +333,7 @@ float PLS_SampleRainSkyExposureFast(
 float PLS_GetWaterSurfaceSnowFactor(
     Texture2D waterSurfaceMap,
     float4 waterSurfaceMapping,
-    float3 wsPosition,
-    bool isNpc = false )
+    float3 wsPosition )
 {
     if ( waterSurfaceMapping.z <= 0.0f || waterSurfaceMapping.w <= 0.0f )
         return 1.0f;
@@ -371,12 +370,6 @@ float PLS_GetWaterSurfaceSnowFactor(
     float waterY = sumY / sumW;
     float heightAboveWater = wsPosition.y - waterY;
     float edgeCoverage = smoothstep( 0.0f, 0.35f, sumW );
-    if ( isNpc )
-    {
-        // Soft, figure-stable fade right at the waterline without world-XZ noise.
-        float npcWaterSnow = smoothstep( -4.0f, 10.0f, heightAboveWater );
-        return lerp( 1.0f, npcWaterSnow, edgeCoverage );
-    }
     if ( heightAboveWater <= -4.0f )
         return lerp( 1.0f, 0.0f, edgeCoverage );
     if ( heightAboveWater >= 34.0f )
@@ -427,8 +420,8 @@ float3 PLS_ApplyWinterSnowCoverWithExposure(
         float creviceCatch = smoothstep( 0.72f, 0.12f, luma );
         float snowOrder = topCatch * 0.32f + creviceCatch * 0.12f + microGrain * 0.34f + flakeSpeck * 0.22f;
 
-        // Keep max threshold high enough that ~40-50% of top surfaces catch snow flecks, leaving clothing visible between them.
-        float threshold = lerp( 0.95f, 0.68f, actorSnow );
+        // Start showing light flecks early while keeping max coverage (~40-50% of top surfaces) unchanged.
+        float threshold = lerp( 0.85f, 0.68f, actorSnow );
         float snowPatch = smoothstep( threshold - 0.035f, threshold + 0.035f, snowOrder );
 
         float npcCover = snowPatch * lerp( 0.50f, 0.76f, creviceCatch ) * catchMaterial;
@@ -1019,8 +1012,7 @@ void PLS_PrepareDeferredPointLightSurfaceEx(
     inout float specPower,
     out float outFootprintShadow,
     out float3 outFootprintPerturbWS,
-    float3 wsViewDir = float3( 0.0f, 1.0f, 0.0f ),
-    float npcWaterSnowFactor = 1.0f )
+    float3 wsViewDir = float3( 0.0f, 1.0f, 0.0f ) )
 {
     outFootprintShadow = 1.0f;
     outFootprintPerturbWS = float3( 0.0f, 0.0f, 0.0f );
@@ -1035,7 +1027,6 @@ void PLS_PrepareDeferredPointLightSurfaceEx(
         softSurfaceType = 0.0f;
         ssrStrength = 0.0f;
         PLS_DecodeNpcWeather( gb3Z, npcSnow, npcWet );
-        npcSnow *= npcWaterSnowFactor;
     }
 
     // Sample RainShadowmap at most ONCE (5-tap fast kernel) for both snow and wetness on deferred pointlight pixels.

@@ -138,14 +138,9 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     float3 positionWorld = mul(float4(position + PI_ModelFatness * normal, 1), M_World).xyz;
     float3 prevPositionWorld = mul(float4(prevPosition + PI_ModelFatness * prevNormal, 1), M_PrevWorld).xyz;
 	
-	// Gradually re-accumulate snow on lower body regions that were recently washed by water
-	// while preserving existing snow on the upper body/head that stayed above the waterline.
+	// Do not exclude lower-body regions (e.g. shoe tops); skin protection and upward normal gating
+	// in PointLightShadows.h handle selectivity while keeping vTexcoord2 skeletal packing intact.
 	float npcUpperBodyGate = 1.0f;
-	if (PI_Pad1.x > 0.001f)
-	{
-		float washFade = smoothstep(PI_Pad1.y - 4.0f, PI_Pad1.y + 10.0f, positionWorld.y);
-		npcUpperBodyGate = lerp(1.0f - saturate(PI_Pad1.x), 1.0f, washFade);
-	}
 
 	Output.vPosition = mul(float4(positionWorld,1), frame.M_ViewProj);
 	Output.vTexcoord2 = float2(-100.0f - npcUpperBodyGate, -100.0f);

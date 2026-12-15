@@ -784,7 +784,6 @@ public:
     void SubmitActorExposureResults( zCVob* const* vobs, const float* exposures, size_t count );
     void CollectActorWeatherProbes( std::vector<zCVob*>& outVobs, std::vector<DirectX::XMFLOAT4>& outProbes, size_t maxCount );
     void GetActorWeatherState( const zCVob* vob, float& outSnowCover, float& outWetness ) const;
-    void GetActorWaterWash( const zCVob* vob, float& outWashMask, float& outWashWorldY ) const;
     bool HasActiveActorWeather() const;
 
     /** Returns the current precipitation weight of the rain-fx (including snow). The bigger value of ours and gothics is returned. */
@@ -1248,8 +1247,6 @@ private:
         bool NeedsInitialWeatherSeed = true;
         float SnowCover = 0.0f;
         float Wetness = 0.0f;
-        float WaterWashMask = 0.0f;
-        float WaterWashLocalY = -1000.0f;
         uint64_t LastSeenUpdate = 0;
     };
     std::unordered_map<const zCVob*, ActorWeatherState> ActorWeatherStates;

@@ -189,10 +189,6 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
     if (npcMaterial > 0.5f)
     {
         PLS_DecodeNpcWeather(gb3.z, npcSnow, npcWet);
-        if (npcSnow > 0.001f)
-        {
-            npcSnow *= PLS_GetWaterSurfaceSnowFactor( TX_WaterSurfaceHeight, AC_WaterSurfaceMapping, wsPosition, true );
-        }
     }
     float3 preSnowDiffuse = diffuse.rgb;
     float effectiveSnowAccumulation = AC_SnowAccumulation * ((npcMaterial <= 0.5f)
