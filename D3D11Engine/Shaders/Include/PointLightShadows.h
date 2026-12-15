@@ -766,7 +766,7 @@ float3 PLS_ApplySurfaceFootprintsWithNormal(
 {
     outFootprintShadow = 1.0f;
     outNormalPerturbWS = float3( 0.0f, 0.0f, 0.0f );
-    if ( trackEnabled < 0.5f || npcMaterial > 0.5f || wsNormal.y < 0.45f )
+    if ( trackEnabled < 0.5f || npcMaterial > 0.5f || wsNormal.y < 0.35f )
         return currentAlbedo;
 
     float dynamicMask = smoothstep( 0.08f, 0.40f, snowCover );
@@ -814,8 +814,8 @@ float3 PLS_ApplySurfaceFootprintsWithNormal(
         return currentAlbedo;
 
     float stampY = (encodedY - 400.0f) * 100.0f;
-    float heightMatch = 1.0f - smoothstep( 38.0f, 95.0f, abs( wsPosition.y - stampY ) );
-    float slopeMask = smoothstep( 0.45f, 0.78f, wsNormal.y );
+    float heightMatch = 1.0f - smoothstep( 65.0f, 130.0f, abs( wsPosition.y - stampY ) );
+    float slopeMask = smoothstep( 0.35f, 0.70f, wsNormal.y );
 
     float gate = heightMatch * slopeMask * edgeFade * anyTrackSurface;
     float footprintDepth = saturate( trackRG.r ) * gate;

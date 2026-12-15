@@ -9095,14 +9095,13 @@ void GothicAPI::UpdateFootprints() {
 
                     if ( !limb.HasSample ) {
                         limb.MinObservedRelY = frameMinRelY;
-                    } else if ( frameMinRelY < limb.MinObservedRelY ) {
-                        limb.MinObservedRelY = frameMinRelY;
                     } else if ( actorTouchingGround && frameMinRelY <= maxGroundRelY ) {
-                        limb.MinObservedRelY += (frameMinRelY - limb.MinObservedRelY) * 0.02f;
+                        const float blendRate = (frameMinRelY < limb.MinObservedRelY) ? 0.15f : 0.05f;
+                        limb.MinObservedRelY += (frameMinRelY - limb.MinObservedRelY) * blendRate;
                     }
                     const float groundThreshold = (std::min)(
                         maxGroundRelY,
-                        limb.MinObservedRelY + 8.0f * (std::max)( 1.0f, state.PrintScale ) );
+                        limb.MinObservedRelY + 22.0f * (std::max)( 1.0f, state.PrintScale ) );
 
                     if ( landingThisFrame ) {
                         const float landHeading = std::atan2( faceX, faceZ );

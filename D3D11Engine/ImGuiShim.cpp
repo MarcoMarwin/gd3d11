@@ -131,7 +131,7 @@ namespace {
         ImVec4* colors = style.Colors;
         colors[ImGuiCol_Text] = ImVec4( 0.92f, 0.94f, 0.97f, 1.00f );
         colors[ImGuiCol_TextDisabled] = ImVec4( 0.48f, 0.52f, 0.58f, 1.00f );
-        colors[ImGuiCol_WindowBg] = ImVec4( 0.048f, 0.056f, 0.074f, 0.95f );
+        colors[ImGuiCol_WindowBg] = ImVec4( 0.048f, 0.056f, 0.074f, 0.98f );
         colors[ImGuiCol_ChildBg] = ImVec4( 0.072f, 0.084f, 0.110f, 0.65f );
         colors[ImGuiCol_PopupBg] = ImVec4( 0.055f, 0.064f, 0.086f, 0.98f );
         // Keep alternating section rows subtle so controls and switches stand out cleanly.
@@ -188,7 +188,7 @@ namespace {
 
     float GetMenuToggleWidth()
     {
-        return std::round( ImGui::GetFrameHeight() * 1.55f );
+        return std::round( ImGui::GetFrameHeight() * 1.40f );
     }
 
     void DrawSectionCard( ImDrawList* drawList, const ImVec2& minPt, const ImVec2& maxPt )
@@ -229,7 +229,8 @@ namespace {
         const float width = itemMax.x - itemMin.x;
         const float height = itemMax.y - itemMin.y;
         const bool hasText = displayText && displayText[0] != '\0';
-        const float pillWidth = hasText ? std::min( width * 0.65f, std::max( 40.0f, ImGui::CalcTextSize( displayText ).x + 12.0f ) ) : 0.0f;
+        const float standardPillWidth = std::max( 44.0f, std::round( ImGui::CalcTextSize( "1.00" ).x + 14.0f ) );
+        const float pillWidth = hasText ? std::min( width * 0.65f, std::max( standardPillWidth, ImGui::CalcTextSize( displayText ).x + 12.0f ) ) : 0.0f;
         const float pillGap = hasText ? 6.0f : 0.0f;
         const float trackAreaMaxX = itemMax.x - pillWidth - pillGap;
         const float knobRadius = std::clamp( height * 0.27f, 5.0f, 6.5f );
@@ -1382,7 +1383,7 @@ void ImGuiShim::RenderSettingsWindow()
     const float labelWidth = std::round( 225.0f * menuScale );
     const float controlWidth = labelWidth;
     const ImVec2 scaledWindowPadding(
-        std::round( (style.WindowPadding.x + 2.0f) * menuScale ),
+        std::round( (style.WindowPadding.x + 4.0f) * menuScale ),
         std::round( (style.WindowPadding.y + 4.0f) * menuScale ) );
     const ImVec2 scaledFramePadding(
         std::round( style.FramePadding.x * menuScale ),
@@ -1450,16 +1451,22 @@ void ImGuiShim::RenderSettingsWindow()
         }
 
         const float topHeaderGap = style.ItemSpacing.x;
-        // The spacing belongs to each pair as well: label + gap + combo must
-        // occupy the exact normal field width underneath.
+        // Keep Preset + combo + Language + combo within the exact left-half width (labelWidth + gap + controlWidth)
+        // with equal-length dropdowns for Preset and Language.
         const char* presetLabelText = Tr( "Preset", u8"Profil", u8"Profil", u8"\u041F\u0440\u043E\u0444\u0438\u043B\u044C" );
+        const char* languageLabelText = Tr( "Language", u8"Sprache", u8"J\u0119zyk", u8"\u042F\u0437\u044B\u043A" );
         const float profileLabelWidth = std::clamp(
             std::round( ImGui::CalcTextSize( presetLabelText ).x + style.FramePadding.x * 2.0f ),
-            62.0f * menuScale, 70.0f * menuScale );
-        const float profileComboWidth = std::max(
-            1.0f, labelWidth - topHeaderGap - profileLabelWidth );
-        const float languageHeaderFieldWidth = std::max(
-            1.0f, ( controlWidth - topHeaderGap ) * 0.5f );
+            56.0f * menuScale, 72.0f * menuScale );
+        const float languageLabelWidth = std::clamp(
+            std::round( ImGui::CalcTextSize( languageLabelText ).x + style.FramePadding.x * 2.0f ),
+            62.0f * menuScale, 82.0f * menuScale );
+        const float leftHeaderTotalWidth = labelWidth + topHeaderGap + controlWidth;
+        const float headerComboWidth = std::max(
+            1.0f, std::floor( (leftHeaderTotalWidth - profileLabelWidth - languageLabelWidth - topHeaderGap * 3.0f) * 0.5f ) );
+        const float profileComboWidth = headerComboWidth;
+        const float languageComboWidth = std::max(
+            1.0f, leftHeaderTotalWidth - profileLabelWidth - languageLabelWidth - topHeaderGap * 3.0f - profileComboWidth );
         ImText( presetLabelText, ImVec2( profileLabelWidth, 0.0f ) );
         ImGui::SameLine( 0.0f, topHeaderGap );
 
@@ -1485,9 +1492,9 @@ void ImGuiShim::RenderSettingsWindow()
             u8"\u041F\u0440\u0438\u043C\u0435\u043D\u044F\u0435\u0442 \u043F\u0440\u043E\u0444\u0438\u043B\u044C \u0433\u0440\u0430\u0444\u0438\u043A\u0438 \u0438 \u0432\u043E\u0441\u0441\u0442\u0430\u043D\u0430\u0432\u043B\u0438\u0432\u0430\u0435\u0442 \u0435\u0433\u043E \u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0438." ) );
 
         ImGui::SameLine( 0.0f, topHeaderGap );
-        ImText( Tr( "Language", u8"Sprache", u8"J\u0119zyk", u8"\u042F\u0437\u044B\u043A" ), ImVec2( languageHeaderFieldWidth, 0.0f ) );
+        ImText( languageLabelText, ImVec2( languageLabelWidth, 0.0f ) );
         ImGui::SameLine( 0.0f, topHeaderGap );
-        ImGui::SetNextItemWidth( languageHeaderFieldWidth );
+        ImGui::SetNextItemWidth( languageComboWidth );
         const char* languagePreview = "English";
         switch ( settings.D3D11Language ) {
         case GothicRendererSettings::D3D11_LANGUAGE_GERMAN:  languagePreview = "Deutsch"; break;
@@ -1530,7 +1537,7 @@ void ImGuiShim::RenderSettingsWindow()
             u8"Zaawansowane ...",
             u8"\u0414\u043E\u043F\u043E\u043B\u043D\u0438\u0442\u0435\u043B\u044C\u043D\u043E..." );
         const float languageComboEndLocalX = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x;
-        const float advancedButtonX = languageComboEndLocalX + topHeaderGap + 4.0f + labelWidth + topHeaderGap;
+        const float advancedButtonX = languageComboEndLocalX + topHeaderGap + 10.0f + labelWidth + topHeaderGap;
         const float advancedButtonWidth = std::max(
             1.0f, f11CloseButtonX - topHeaderGap - advancedButtonX );
         ImGui::SameLine( 0.0f, 0.0f );
@@ -2022,12 +2029,13 @@ void ImGuiShim::RenderSettingsWindow()
             ImGui::EndPopup();
         }
         ImGui::Separator();
+        ImGui::Dummy( ImVec2( 0.0f, 2.0f ) );
 
         const float standardComboWidth = controlWidth;
         const float toggleWidth = GetMenuToggleWidth();
         const char* vsyncLabelText = Tr( "VSync", u8"VSync", u8"VSync", u8"VSync" );
-        const float vsyncLabelWidth = std::round( ImGui::CalcTextSize( vsyncLabelText ).x + 8.0f );
-        const float fpsLimitLabelWidth = std::max( 1.0f, buttonWidth.x - vsyncLabelWidth - toggleWidth * 2.0f - style.ItemSpacing.x * 3.0f );
+        const float vsyncLabelWidth = std::round( ImGui::CalcTextSize( vsyncLabelText ).x + 2.0f );
+        const float fpsLimitLabelWidth = std::max( 1.0f, buttonWidth.x - vsyncLabelWidth - toggleWidth * 2.0f - 14.0f );
         const char* aaLabelText = Tr( "Anti-Aliasing", u8"Kantengl\u00E4ttung", "Antyaliasing", u8"\u0421\u0433\u043B\u0430\u0436\u0438\u0432\u0430\u043D\u0438\u0435" );
         const float compactAALabelWidth = std::min(
             std::round( ImGui::CalcTextSize( aaLabelText ).x + style.FramePadding.x * 2.0f + 2.0f ),
@@ -2199,21 +2207,21 @@ void ImGuiShim::RenderSettingsWindow()
                 ImGui::PopID();
             }
 
-            ImText( vsyncLabelText, { vsyncLabelWidth, buttonWidth.y } ); ImGui::SameLine();
+            ImText( vsyncLabelText, { vsyncLabelWidth, buttonWidth.y } ); ImGui::SameLine( 0.0f, 4.0f );
             MenuCheckbox( "##Enable VSync", &settings.EnableVSync );
             SetWrappedItemTooltip( Tr(
                 "Matches frame presentation to the monitor refresh rate to prevent tearing.",
                 u8"Passt die Bildausgabe an die Monitorfrequenz an und verhindert Bildrisse.",
                 u8"Synchronizuje klatki z od\u015Bwie\u017Caniem monitora, eliminuj\u0105c rozrywanie obrazu.",
                 u8"\u0421\u0438\u043D\u0445\u0440\u043E\u043D\u0438\u0437\u0438\u0440\u0443\u0435\u0442 \u043A\u0430\u0434\u0440\u044B \u0441 \u0447\u0430\u0441\u0442\u043E\u0442\u043E\u0439 \u043C\u043E\u043D\u0438\u0442\u043E\u0440\u0430." ) );
-            ImGui::SameLine();
+            ImGui::SameLine( 0.0f, 6.0f );
 
             if ( settings.FpsLimit > 0 ) {
                 settings.FpsLimitLastEnabled = std::clamp( settings.FpsLimit, 10, 300 );
             }
             bool fpsLimitEnabled = settings.FpsLimit > 0;
             ImGui::BeginDisabled( settings.EnableVSync );
-            ImText( Tr( "FPS Limit", u8"FPS-Limit", u8"Limit FPS", u8"\u041E\u0433\u0440. FPS" ), { fpsLimitLabelWidth, buttonWidth.y } ); ImGui::SameLine();
+            ImText( Tr( "FPS Limit", u8"FPS-Limit", u8"Limit FPS", u8"\u041E\u0433\u0440. FPS" ), { fpsLimitLabelWidth, buttonWidth.y } ); ImGui::SameLine( 0.0f, 4.0f );
             if ( MenuCheckbox( "##Enable FPS Limit", &fpsLimitEnabled ) ) {
                 settings.FpsLimit = fpsLimitEnabled ? settings.FpsLimitLastEnabled : 0;
             }
@@ -2249,7 +2257,7 @@ void ImGuiShim::RenderSettingsWindow()
             ImGui::GetWindowDrawList()->ChannelsMerge();
         }
 
-        ImGui::SameLine( 0.0f, style.ItemSpacing.x + 4.0f );
+        ImGui::SameLine( 0.0f, style.ItemSpacing.x + 10.0f );
 
         {
             ImGui::GetWindowDrawList()->ChannelsSplit( 2 );
@@ -2376,7 +2384,7 @@ void ImGuiShim::RenderSettingsWindow()
             ImGui::GetWindowDrawList()->ChannelsMerge();
         }
 
-        ImGui::Dummy( ImVec2( 0.0f, 4.0f ) );
+        ImGui::Dummy( ImVec2( 0.0f, 6.0f ) );
 
         {
             ImGui::GetWindowDrawList()->ChannelsSplit( 2 );
@@ -2556,7 +2564,7 @@ void ImGuiShim::RenderSettingsWindow()
             ImGui::GetWindowDrawList()->ChannelsMerge();
         }
 
-        ImGui::SameLine( 0.0f, style.ItemSpacing.x + 4.0f );
+        ImGui::SameLine( 0.0f, style.ItemSpacing.x + 10.0f );
 
         {
             ImGui::GetWindowDrawList()->ChannelsSplit( 2 );
