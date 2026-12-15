@@ -334,9 +334,9 @@ float4 ResolveLowCloudLayer(float4 rawClouds, float3 sceneColor)
 {
 	float rainWeight = max(saturate(AC_RainFXWeight), saturate(AC_CloudOvercastWeight - 0.30f) / 0.70f);
 	float nightTimeBlend = smoothstep(0.0f, 1.0f, saturate(-AC_LightPos.y * 4.0f)) * saturate(AC_EnableNightAtmosphere);
-	// Fade out low clouds in lockstep with the rain cloud deck (which reaches full cover by 0.55)
-	// and apply post-wetness/post-snow 0.5h recovery visibility fade.
-	float rainCloudVisibility = (1.0f - smoothstep(0.15f, 0.58f, rainWeight)) * saturate(AC_LowCloudVisibility);
+	// Fade out low clouds smoothly before SceneWetness activates (at ~0.10 rainWeight)
+	// so both effects never overlap and there is no 1-frame pop when wetness begins.
+	float rainCloudVisibility = (1.0f - smoothstep(0.02f, 0.10f, rainWeight)) * saturate(AC_LowCloudVisibility);
 	float rainVeil = rainWeight * lerp(0.050f, 0.22f, nightTimeBlend);
 	float dryNightVeil = (1.0f - rainWeight) * nightTimeBlend * 0.12f;
 	float totalVeil = saturate(rainVeil + dryNightVeil);

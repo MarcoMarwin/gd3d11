@@ -85,7 +85,7 @@ constexpr float PUDDLE_BUILD_DAYS = 0.5f / 24.0f;
 constexpr float WEATHER_EFFECT_HOLD_DAYS = 1.0f / 24.0f;
 constexpr float WEATHER_EFFECT_FADE_DAYS = 1.0f / 24.0f;
 constexpr float LOW_CLOUD_RECOVERY_DAYS = 0.5f / 24.0f;
-constexpr float PUDDLE_ACTIVE_RAIN_THRESHOLD = 0.01f;
+constexpr float PUDDLE_ACTIVE_RAIN_THRESHOLD = 0.10f;
 
 // Winter precipitation crossfade and snow cover timing.
 constexpr float SNOW_CROSSFADE_SECONDS = 5.0f;
@@ -9144,9 +9144,12 @@ void GothicAPI::UpdateFootprints() {
                         }
 
                         // Stamp at actual ground touchdown (local minimum after downward swing), independent of sideways terrain slope.
+                        // For bipeds (!TrackFrontLegs), an airborne swinging foot higher than the planted foot cannot stamp.
+                        const bool leftIsGroundFoot = state.TrackFrontLegs || (leftRelY <= rightRelY + 4.0f);
+                        const bool rightIsGroundFoot = state.TrackFrontLegs || (rightRelY <= leftRelY + 4.0f);
                         const float outwardNudge = (outwardAngle > 0.1f) ? (state.LateralSpread * 0.30f) : 0.0f;
                         if ( limb.LeftDescending && leftRelY >= limb.PrevLeftRelY - 0.05f ) {
-                            if ( !limb.LeftPlanted && leftRelY <= groundThreshold ) {
+                            if ( !limb.LeftPlanted && leftRelY <= groundThreshold && leftIsGroundFoot ) {
                                 emitFootStamp(
                                     leftPos.x - faceZ * outwardNudge,
                                     leftGroundY,
@@ -9158,7 +9161,7 @@ void GothicAPI::UpdateFootprints() {
                             limb.LeftDescending = false;
                         }
                         if ( limb.RightDescending && rightRelY >= limb.PrevRightRelY - 0.05f ) {
-                            if ( !limb.RightPlanted && rightRelY <= groundThreshold ) {
+                            if ( !limb.RightPlanted && rightRelY <= groundThreshold && rightIsGroundFoot ) {
                                 emitFootStamp(
                                     rightPos.x + faceZ * outwardNudge,
                                     rightGroundY,

@@ -213,10 +213,21 @@ namespace {
         return bestIndex;
     }
 
+    void ComputeModernSliderLayout( const char* displayText, float& outTrackW, float& outPillW, float& outPillGap )
+    {
+        const float totalWidth = ImGui::CalcItemWidth();
+        const bool hasText = displayText && displayText[0] != '\0';
+        outPillW = hasText ? std::min( totalWidth * 0.65f, 56.0f ) : 0.0f;
+        outPillGap = hasText ? 6.0f : 0.0f;
+        outTrackW = std::max( 1.0f, totalWidth - outPillW - outPillGap );
+    }
+
     void DrawModernSliderVisual(
         ImDrawList* drawList,
-        const ImVec2& itemMin,
-        const ImVec2& itemMax,
+        const ImVec2& trackMin,
+        const ImVec2& trackMax,
+        float pillWidth,
+        float pillGap,
         float normValue,
         bool active,
         bool hovered,
@@ -226,18 +237,15 @@ namespace {
         int emphasizedTick,
         const char* displayText )
     {
-        const float width = itemMax.x - itemMin.x;
-        const float height = itemMax.y - itemMin.y;
-        const bool hasText = displayText && displayText[0] != '\0';
-        const float standardPillWidth = std::max( 44.0f, std::round( ImGui::CalcTextSize( "1.00" ).x + 14.0f ) );
-        const float pillWidth = hasText ? std::min( width * 0.65f, std::max( standardPillWidth, ImGui::CalcTextSize( displayText ).x + 12.0f ) ) : 0.0f;
-        const float pillGap = hasText ? 6.0f : 0.0f;
-        const float trackAreaMaxX = itemMax.x - pillWidth - pillGap;
+        const float height = trackMax.y - trackMin.y;
+        const bool hasText = displayText && displayText[0] != '\0' && pillWidth > 0.0f;
         const float knobRadius = std::clamp( height * 0.27f, 5.0f, 6.5f );
-        const float firstX = itemMin.x + knobRadius + 2.0f;
-        const float lastX = std::max( firstX, trackAreaMaxX - knobRadius - 2.0f );
+        // Match ImGui's internal SliderBehavior grab center (FramePadding.x + GrabMinSize * 0.5f with GrabMinSize=12).
+        const float grabEdgePad = ImGui::GetStyle().FramePadding.x + 6.0f;
+        const float firstX = trackMin.x + grabEdgePad;
+        const float lastX = std::max( firstX, trackMax.x - grabEdgePad );
         const float usableWidth = std::max( 0.0f, lastX - firstX );
-        const float centerY = (itemMin.y + itemMax.y) * 0.5f;
+        const float centerY = (trackMin.y + trackMax.y) * 0.5f;
         const float trackHalfH = 2.0f;
         const float clampedNorm = std::clamp( normValue, 0.0f, 1.0f );
         const float knobX = firstX + usableWidth * clampedNorm;
@@ -289,13 +297,13 @@ namespace {
         drawList->AddCircleFilled( ImVec2( knobX, centerY ), std::max( 2.0f, drawRadius - 2.0f ), coreCol, 16 );
 
         if ( hasText ) {
-            const ImVec2 pillMin( trackAreaMaxX + pillGap, itemMin.y + 1.0f );
-            const ImVec2 pillMax( itemMax.x, itemMax.y - 1.0f );
+            const ImVec2 pillMin( trackMax.x + pillGap, trackMin.y + 1.0f );
+            const ImVec2 pillMax( trackMax.x + pillGap + pillWidth, trackMax.y - 1.0f );
             drawList->AddRectFilled( pillMin, pillMax, ImGui::GetColorU32( ImVec4( 1.0f, 1.0f, 1.0f, 0.06f ) ), 4.0f );
             const ImVec2 textSize = ImGui::CalcTextSize( displayText );
             drawList->AddText(
                 ImVec2( pillMin.x + (pillWidth - textSize.x) * 0.5f,
-                    itemMin.y + (height - textSize.y) * 0.5f ),
+                    trackMin.y + (height - textSize.y) * 0.5f ),
                 ImGui::GetColorU32( muted ? ImGuiCol_TextDisabled : ImGuiCol_Text ), displayText );
         }
     }
@@ -310,32 +318,48 @@ namespace {
         bool muted = false,
         const char* overrideText = nullptr )
     {
-        ImGui::PushStyleColor( ImGuiCol_FrameBg, ImVec4( 0, 0, 0, 0 ) );
-        ImGui::PushStyleColor( ImGuiCol_FrameBgHovered, ImVec4( 0, 0, 0, 0 ) );
-        ImGui::PushStyleColor( ImGuiCol_FrameBgActive, ImVec4( 0, 0, 0, 0 ) );
-        ImGui::PushStyleColor( ImGuiCol_SliderGrab, ImVec4( 0, 0, 0, 0 ) );
-        ImGui::PushStyleColor( ImGuiCol_SliderGrabActive, ImVec4( 0, 0, 0, 0 ) );
-        ImGui::PushStyleVar( ImGuiStyleVar_FrameBorderSize, 0.0f );
-        const bool changed = ImGui::SliderInt( label, v, v_min, v_max, "", flags );
-        ImGui::PopStyleVar();
-        ImGui::PopStyleColor( 5 );
-
-        const ImVec2 itemMin = ImGui::GetItemRectMin();
-        const ImVec2 itemMax = ImGui::GetItemRectMax();
-        if ( itemMax.x <= itemMin.x || itemMax.y <= itemMin.y || v_max <= v_min ) {
-            return changed;
-        }
         char textBuf[64] = {};
         if ( overrideText && overrideText[0] != '\0' ) {
             std::snprintf( textBuf, sizeof( textBuf ), "%s", overrideText );
         } else {
             std::snprintf( textBuf, sizeof( textBuf ), format ? format : "%d", *v );
         }
+        float trackW = 0.0f, pillW = 0.0f, pillGap = 0.0f;
+        ComputeModernSliderLayout( textBuf, trackW, pillW, pillGap );
+
+        ImGui::BeginGroup();
+        ImGui::PushStyleColor( ImGuiCol_FrameBg, ImVec4( 0, 0, 0, 0 ) );
+        ImGui::PushStyleColor( ImGuiCol_FrameBgHovered, ImVec4( 0, 0, 0, 0 ) );
+        ImGui::PushStyleColor( ImGuiCol_FrameBgActive, ImVec4( 0, 0, 0, 0 ) );
+        ImGui::PushStyleColor( ImGuiCol_SliderGrab, ImVec4( 0, 0, 0, 0 ) );
+        ImGui::PushStyleColor( ImGuiCol_SliderGrabActive, ImVec4( 0, 0, 0, 0 ) );
+        ImGui::PushStyleVar( ImGuiStyleVar_FrameBorderSize, 0.0f );
+        ImGui::PushStyleVar( ImGuiStyleVar_GrabMinSize, 12.0f );
+        ImGui::SetNextItemWidth( trackW );
+        const bool changed = ImGui::SliderInt( label, v, v_min, v_max, "", flags );
+        ImGui::PopStyleVar( 2 );
+        ImGui::PopStyleColor( 5 );
+
+        const ImVec2 trackMin = ImGui::GetItemRectMin();
+        const ImVec2 trackMax = ImGui::GetItemRectMax();
+        const bool active = ImGui::IsItemActive();
+        const bool hovered = ImGui::IsItemHovered();
+        if ( pillW > 0.0f && trackMax.y > trackMin.y ) {
+            ImGui::SameLine( 0.0f, pillGap );
+            ImGui::Dummy( ImVec2( pillW, trackMax.y - trackMin.y ) );
+        }
+        ImGui::EndGroup();
+
+        if ( trackMax.x <= trackMin.x || trackMax.y <= trackMin.y || v_max <= v_min ) {
+            return changed;
+        }
+        if ( !overrideText || overrideText[0] == '\0' ) {
+            std::snprintf( textBuf, sizeof( textBuf ), format ? format : "%d", *v );
+        }
         const float norm = static_cast<float>(*v - v_min) / static_cast<float>(v_max - v_min);
         DrawModernSliderVisual(
-            ImGui::GetWindowDrawList(), itemMin, itemMax, norm,
-            ImGui::IsItemActive(), ImGui::IsItemHovered(), muted,
-            false, 0, -1, textBuf );
+            ImGui::GetWindowDrawList(), trackMin, trackMax, pillW, pillGap, norm,
+            active, hovered, muted, false, 0, -1, textBuf );
         return changed;
     }
 
@@ -347,28 +371,42 @@ namespace {
         const char* format,
         ImGuiSliderFlags flags = 0 )
     {
+        char textBuf[64] = {};
+        std::snprintf( textBuf, sizeof( textBuf ), format ? format : "%.2f", *v );
+        float trackW = 0.0f, pillW = 0.0f, pillGap = 0.0f;
+        ComputeModernSliderLayout( textBuf, trackW, pillW, pillGap );
+
+        ImGui::BeginGroup();
         ImGui::PushStyleColor( ImGuiCol_FrameBg, ImVec4( 0, 0, 0, 0 ) );
         ImGui::PushStyleColor( ImGuiCol_FrameBgHovered, ImVec4( 0, 0, 0, 0 ) );
         ImGui::PushStyleColor( ImGuiCol_FrameBgActive, ImVec4( 0, 0, 0, 0 ) );
         ImGui::PushStyleColor( ImGuiCol_SliderGrab, ImVec4( 0, 0, 0, 0 ) );
         ImGui::PushStyleColor( ImGuiCol_SliderGrabActive, ImVec4( 0, 0, 0, 0 ) );
         ImGui::PushStyleVar( ImGuiStyleVar_FrameBorderSize, 0.0f );
+        ImGui::PushStyleVar( ImGuiStyleVar_GrabMinSize, 12.0f );
+        ImGui::SetNextItemWidth( trackW );
         const bool changed = ImGui::SliderFloat( label, v, v_min, v_max, "", flags );
-        ImGui::PopStyleVar();
+        ImGui::PopStyleVar( 2 );
         ImGui::PopStyleColor( 5 );
 
-        const ImVec2 itemMin = ImGui::GetItemRectMin();
-        const ImVec2 itemMax = ImGui::GetItemRectMax();
-        if ( itemMax.x <= itemMin.x || itemMax.y <= itemMin.y || v_max <= v_min ) {
+        const ImVec2 trackMin = ImGui::GetItemRectMin();
+        const ImVec2 trackMax = ImGui::GetItemRectMax();
+        const bool active = ImGui::IsItemActive();
+        const bool hovered = ImGui::IsItemHovered();
+        if ( pillW > 0.0f && trackMax.y > trackMin.y ) {
+            ImGui::SameLine( 0.0f, pillGap );
+            ImGui::Dummy( ImVec2( pillW, trackMax.y - trackMin.y ) );
+        }
+        ImGui::EndGroup();
+
+        if ( trackMax.x <= trackMin.x || trackMax.y <= trackMin.y || v_max <= v_min ) {
             return changed;
         }
-        char textBuf[64] = {};
         std::snprintf( textBuf, sizeof( textBuf ), format ? format : "%.2f", *v );
         const float norm = (*v - v_min) / (v_max - v_min);
         DrawModernSliderVisual(
-            ImGui::GetWindowDrawList(), itemMin, itemMax, norm,
-            ImGui::IsItemActive(), ImGui::IsItemHovered(), false,
-            false, 0, -1, textBuf );
+            ImGui::GetWindowDrawList(), trackMin, trackMax, pillW, pillGap, norm,
+            active, hovered, false, false, 0, -1, textBuf );
         return changed;
     }
 
@@ -382,31 +420,43 @@ namespace {
         bool mutedTicks = false )
     {
         *index = std::clamp( *index, 0, maximumIndex );
+        float trackW = 0.0f, pillW = 0.0f, pillGap = 0.0f;
+        ComputeModernSliderLayout( displayText, trackW, pillW, pillGap );
 
         // Let ImGui handle mouse, keyboard and gamepad interaction with an integer
-        // slider. Integer indices make the grab jump to real steps while dragging.
+        // slider sized to the exact visual track width (excluding the right-hand value pill).
+        ImGui::BeginGroup();
         ImGui::PushStyleColor( ImGuiCol_FrameBg, ImVec4( 0, 0, 0, 0 ) );
         ImGui::PushStyleColor( ImGuiCol_FrameBgHovered, ImVec4( 0, 0, 0, 0 ) );
         ImGui::PushStyleColor( ImGuiCol_FrameBgActive, ImVec4( 0, 0, 0, 0 ) );
         ImGui::PushStyleColor( ImGuiCol_SliderGrab, ImVec4( 0, 0, 0, 0 ) );
         ImGui::PushStyleColor( ImGuiCol_SliderGrabActive, ImVec4( 0, 0, 0, 0 ) );
         ImGui::PushStyleVar( ImGuiStyleVar_FrameBorderSize, 0.0f );
+        ImGui::PushStyleVar( ImGuiStyleVar_GrabMinSize, 12.0f );
+        ImGui::SetNextItemWidth( trackW );
         const bool changed = ImGui::SliderInt(
             label, index, 0, maximumIndex, "", ImGuiSliderFlags_AlwaysClamp );
-        ImGui::PopStyleVar();
+        ImGui::PopStyleVar( 2 );
         ImGui::PopStyleColor( 5 );
 
-        const ImVec2 itemMin = ImGui::GetItemRectMin();
-        const ImVec2 itemMax = ImGui::GetItemRectMax();
-        if ( itemMax.x <= itemMin.x || itemMax.y <= itemMin.y || maximumIndex <= 0 ) {
+        const ImVec2 trackMin = ImGui::GetItemRectMin();
+        const ImVec2 trackMax = ImGui::GetItemRectMax();
+        const bool active = ImGui::IsItemActive();
+        const bool hovered = ImGui::IsItemHovered();
+        if ( pillW > 0.0f && trackMax.y > trackMin.y ) {
+            ImGui::SameLine( 0.0f, pillGap );
+            ImGui::Dummy( ImVec2( pillW, trackMax.y - trackMin.y ) );
+        }
+        ImGui::EndGroup();
+
+        if ( trackMax.x <= trackMin.x || trackMax.y <= trackMin.y || maximumIndex <= 0 ) {
             return changed;
         }
 
         const float norm = static_cast<float>(*index) / static_cast<float>(maximumIndex);
         DrawModernSliderVisual(
-            ImGui::GetWindowDrawList(), itemMin, itemMax, norm,
-            ImGui::IsItemActive(), ImGui::IsItemHovered(), mutedTicks,
-            drawTicks, maximumIndex, emphasizedTick, displayText );
+            ImGui::GetWindowDrawList(), trackMin, trackMax, pillW, pillGap, norm,
+            active, hovered, mutedTicks, drawTicks, maximumIndex, emphasizedTick, displayText );
 
         return changed;
     }
@@ -1383,8 +1433,8 @@ void ImGuiShim::RenderSettingsWindow()
     const float labelWidth = std::round( 225.0f * menuScale );
     const float controlWidth = labelWidth;
     const ImVec2 scaledWindowPadding(
-        std::round( (style.WindowPadding.x + 4.0f) * menuScale ),
-        std::round( (style.WindowPadding.y + 4.0f) * menuScale ) );
+        std::round( (style.WindowPadding.x + 6.0f) * menuScale ),
+        std::round( (style.WindowPadding.y + 6.0f) * menuScale ) );
     const ImVec2 scaledFramePadding(
         std::round( style.FramePadding.x * menuScale ),
         std::round( (style.FramePadding.y + 2.0f) * menuScale ) );
@@ -1451,22 +1501,16 @@ void ImGuiShim::RenderSettingsWindow()
         }
 
         const float topHeaderGap = style.ItemSpacing.x;
-        // Keep Preset + combo + Language + combo within the exact left-half width (labelWidth + gap + controlWidth)
-        // with equal-length dropdowns for Preset and Language.
+        // Fixed (language-independent) header widths: Preset ends at 25% (labelWidth)
+        // and Language ends at 50% (labelWidth + gap + controlWidth), with identical dropdown widths.
         const char* presetLabelText = Tr( "Preset", u8"Profil", u8"Profil", u8"\u041F\u0440\u043E\u0444\u0438\u043B\u044C" );
         const char* languageLabelText = Tr( "Language", u8"Sprache", u8"J\u0119zyk", u8"\u042F\u0437\u044B\u043A" );
-        const float profileLabelWidth = std::clamp(
-            std::round( ImGui::CalcTextSize( presetLabelText ).x + style.FramePadding.x * 2.0f ),
-            56.0f * menuScale, 72.0f * menuScale );
-        const float languageLabelWidth = std::clamp(
-            std::round( ImGui::CalcTextSize( languageLabelText ).x + style.FramePadding.x * 2.0f ),
-            62.0f * menuScale, 82.0f * menuScale );
-        const float leftHeaderTotalWidth = labelWidth + topHeaderGap + controlWidth;
-        const float headerComboWidth = std::max(
-            1.0f, std::floor( (leftHeaderTotalWidth - profileLabelWidth - languageLabelWidth - topHeaderGap * 3.0f) * 0.5f ) );
+        const float headerLabelWidth = std::round( 72.0f * menuScale );
+        const float headerComboWidth = std::max( 1.0f, labelWidth - topHeaderGap - headerLabelWidth );
+        const float profileLabelWidth = headerLabelWidth;
+        const float languageLabelWidth = headerLabelWidth;
         const float profileComboWidth = headerComboWidth;
-        const float languageComboWidth = std::max(
-            1.0f, leftHeaderTotalWidth - profileLabelWidth - languageLabelWidth - topHeaderGap * 3.0f - profileComboWidth );
+        const float languageComboWidth = headerComboWidth;
         ImText( presetLabelText, ImVec2( profileLabelWidth, 0.0f ) );
         ImGui::SameLine( 0.0f, topHeaderGap );
 
@@ -1585,10 +1629,10 @@ void ImGuiShim::RenderSettingsWindow()
             u8"Zamyka menu F11.",
             u8"\u0417\u0430\u043A\u0440\u044B\u0432\u0430\u0435\u0442 \u043C\u0435\u043D\u044E F11." ) );
         const float advancedPopupMaxHeight = std::max( 320.0f, std::round( framebufferHeight * 0.5f ) );
-        const float advancedPopupMinWidth = std::min( 500.0f, std::max( 320.0f, framebufferWidth - 32.0f ) );
+        const float advancedPopupMinWidth = std::min( 460.0f, std::max( 320.0f, framebufferWidth - 32.0f ) );
         const float advancedPopupMaxWidth = std::max( advancedPopupMinWidth, framebufferWidth - 32.0f );
         ImGui::SetNextWindowSize(
-            ImVec2( std::min( 520.0f, advancedPopupMaxWidth ), advancedPopupMaxHeight ),
+            ImVec2( std::min( 480.0f, advancedPopupMaxWidth ), advancedPopupMaxHeight ),
             ImGuiCond_Appearing );
         ImGui::SetNextWindowSizeConstraints(
             ImVec2( advancedPopupMinWidth, advancedPopupMaxHeight ),
@@ -1629,6 +1673,7 @@ void ImGuiShim::RenderSettingsWindow()
                 ImGui::EndTable();
             }
             ImGui::Separator();
+            ImGui::SetCursorPosY( ImGui::GetCursorPosY() + 4.0f );
 
             if ( ImGui::BeginChild( "##AdvancedPerformanceScroll", ImVec2( 0.0f, 0.0f ),
                 ImGuiChildFlags_None, ImGuiWindowFlags_AlwaysVerticalScrollbar ) ) {
@@ -1705,7 +1750,7 @@ void ImGuiShim::RenderSettingsWindow()
             ImGui::EndTable();
             }
 
-            ImGui::Separator();
+            ImGui::SetCursorPosY( ImGui::GetCursorPosY() + 4.0f );
 
             if ( ImGui::BeginChild( "##AdvancedWeatherSection", ImVec2( 0.0f, 0.0f ),
                 ImGuiChildFlags_Borders | ImGuiChildFlags_FrameStyle | ImGuiChildFlags_AutoResizeY ) ) {
@@ -1783,7 +1828,7 @@ void ImGuiShim::RenderSettingsWindow()
             }
             ImGui::EndChild();
 
-            ImGui::Separator();
+            ImGui::SetCursorPosY( ImGui::GetCursorPosY() + 4.0f );
 
             if ( ImGui::BeginChild( "##AdvancedCSMSection", ImVec2( 0.0f, 0.0f ),
                 ImGuiChildFlags_Borders | ImGuiChildFlags_FrameStyle | ImGuiChildFlags_AutoResizeY ) ) {
@@ -1870,6 +1915,8 @@ void ImGuiShim::RenderSettingsWindow()
             }
             }
             ImGui::EndChild();
+
+            ImGui::SetCursorPosY( ImGui::GetCursorPosY() + 4.0f );
 
             if ( ImGui::BeginChild( "##AdvancedPointlightSection", ImVec2( 0.0f, 0.0f ),
                 ImGuiChildFlags_Borders | ImGuiChildFlags_FrameStyle | ImGuiChildFlags_AutoResizeY ) ) {
@@ -1964,6 +2011,8 @@ void ImGuiShim::RenderSettingsWindow()
             }
             }
             ImGui::EndChild();
+
+            ImGui::SetCursorPosY( ImGui::GetCursorPosY() + 4.0f );
 
             if ( ImGui::BeginChild( "##AdvancedXeGTAOSection", ImVec2( 0.0f, 0.0f ),
                 ImGuiChildFlags_Borders | ImGuiChildFlags_FrameStyle | ImGuiChildFlags_AutoResizeY ) ) {
@@ -2234,12 +2283,10 @@ void ImGuiShim::RenderSettingsWindow()
             int* displayedFpsLimit = fpsLimitEnabled ? &settings.FpsLimit : &inactiveFpsLimit;
             ImGui::BeginDisabled( !fpsLimitEnabled );
             ImGui::SetNextItemWidth( standardComboWidth );
-            ModernSliderInt( "##FPSLimit", displayedFpsLimit, 10, 300, "%d FPS",
+            ModernSliderInt( "##FPSLimit", displayedFpsLimit, 10, 300, "%d",
                 ImGuiSliderFlags_AlwaysClamp,
                 !fpsLimitEnabled || settings.EnableVSync,
-                settings.EnableVSync
-                    ? Tr( "Inactive (VSync)", u8"Inaktiv (VSync)", u8"Nieaktywny (VSync)", u8"\u041D\u0435\u0430\u043A\u0442\u0438\u0432\u043D\u043E (VSync)" )
-                    : (fpsLimitEnabled ? nullptr : Tr( "Off", u8"Aus", u8"Wy\u0142.", u8"\u0412\u044B\u043A\u043B." )) );
+                fpsLimitEnabled ? nullptr : Tr( "Off", u8"Aus", u8"Wy\u0142.", u8"\u0412\u044B\u043A\u043B." ) );
             ImGui::EndDisabled();
             if ( fpsLimitEnabled ) {
                 settings.FpsLimitLastEnabled = settings.FpsLimit;
