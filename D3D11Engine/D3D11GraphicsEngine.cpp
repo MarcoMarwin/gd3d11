@@ -3925,7 +3925,7 @@ XRESULT  D3D11GraphicsEngine::DrawSkeletalVertexNormals( SkeletalVobInfo* vi,
 
     D3D11PipelineStateCache::SetPrimitiveTopology( GetContext().Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
 
-    VS_ExConstantBuffer_PerInstanceSkeletal cb2;
+    VS_ExConstantBuffer_PerInstanceSkeletal cb2 = {};
     cb2.World = world;
     color.w = (vi && vi->Vob && vi->Vob->IsIndoorVob()) ? 0.05f : 1.0f;
     cb2.PI_ModelColor = color;
@@ -4000,13 +4000,16 @@ XRESULT D3D11GraphicsEngine::DrawSkeletalMesh( SkeletalVobInfo* vi,
 
     D3D11PipelineStateCache::SetPrimitiveTopology( Context.Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
 
-    VS_ExConstantBuffer_PerInstanceSkeletal cb2;
+    VS_ExConstantBuffer_PerInstanceSkeletal cb2 = {};
     cb2.World = world;
     color.w = (vi && vi->Vob && vi->Vob->IsIndoorVob()) ? 0.05f : 1.0f;
     cb2.PI_ModelColor = color;
     cb2.PI_ModelFatness = fatness;
     // Set PrevWorld for motion vectors (use current world if no previous is available)
     cb2.PrevWorld = vi->HasValidPrevTransforms ? vi->PrevWorldMatrix : world;
+    if ( vi && vi->Vob ) {
+        Engine::GAPI->GetActorWaterWash( vi->Vob, cb2.PI_Pad1.x, cb2.PI_Pad1.y );
+    }
 
     ActiveVS->GetBuffer("Matrices_PerInstances").Update( &cb2 ).Bind();
 
@@ -4137,12 +4140,15 @@ XRESULT D3D11GraphicsEngine::DrawSkeletalMesh_Layered( SkeletalVobInfo* vi,
 
     D3D11PipelineStateCache::SetPrimitiveTopology( Context.Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
 
-    VS_ExConstantBuffer_PerInstanceSkeletal cb2;
+    VS_ExConstantBuffer_PerInstanceSkeletal cb2 = {};
     cb2.World = world;
     cb2.PrevWorld = world;
     color.w = (vi && vi->Vob && vi->Vob->IsIndoorVob()) ? 0.05f : 1.0f;
     cb2.PI_ModelColor = color;
     cb2.PI_ModelFatness = fatness;
+    if ( vi && vi->Vob ) {
+        Engine::GAPI->GetActorWaterWash( vi->Vob, cb2.PI_Pad1.x, cb2.PI_Pad1.y );
+    }
     ActiveVS->GetBuffer("Matrices_PerInstances").Update( &cb2 ).Bind();
 
     if ( !FeatureLevel10Compatibility ) {
@@ -4706,7 +4712,7 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
 #endif
                     const auto color = modelColor;
 
-                    VS_ExConstantBuffer_PerInstanceSkeletal cb2;
+                    VS_ExConstantBuffer_PerInstanceSkeletal cb2 = {};
                     cb2.World = world;
                     auto maskedColor = color;
                     maskedColor.w = vi->Vob->IsIndoorVob() ? 0.05f : 1.0f;
@@ -4714,6 +4720,9 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
                     cb2.PI_ModelFatness = fatness;
                     // Set PrevWorld for motion vectors (use current world if no previous is available)
                     cb2.PrevWorld = vi->HasValidPrevTransforms ? vi->PrevWorldMatrix : world;
+                    if ( vi && vi->Vob ) {
+                        Engine::GAPI->GetActorWaterWash( vi->Vob, cb2.PI_Pad1.x, cb2.PI_Pad1.y );
+                    }
 
                     perInstanceCb.Update( &cb2 ).Bind();
 

@@ -244,13 +244,17 @@ float3 FP_ComputeSunLighting(
 {
     float3 wsNormal = normalize( mul( float4( normal, 0.0f ), SQ_InvView ).xyz );
     float3 preSnowDiffuse = diffuseColor;
-    float effectiveSnowAccumulation = AC_SnowAccumulation * ((npcMaterial <= 0.5f)
-        ? PLS_GetWaterSurfaceSnowFactor( TX_WaterSurfaceHeight, AC_WaterSurfaceMapping, wsPosition ) : 1.0f);
+    float effectiveSnowAccumulation = (npcMaterial <= 0.5f && AC_SnowAccumulation > 0.001f)
+        ? (AC_SnowAccumulation * PLS_GetWaterSurfaceSnowFactor( TX_WaterSurfaceHeight, AC_WaterSurfaceMapping, wsPosition, false ))
+        : AC_SnowAccumulation;
+    float effectiveNpcSnowCover = (npcMaterial > 0.5f && npcSnowCover > 0.001f)
+        ? (npcSnowCover * PLS_GetWaterSurfaceSnowFactor( TX_WaterSurfaceHeight, AC_WaterSurfaceMapping, wsPosition, true ))
+        : npcSnowCover;
     float snowCover = 0.0f;
     diffuseColor = PLS_ApplyWinterSnowCover(
         TX_RainShadowmap, SS_Comp, SQ_RainViewProj,
         wsPosition, wsNormal, preSnowDiffuse, effectiveSnowAccumulation,
-        vertLighting, vegetationBacklitMask, twoSidedBacklitMaterial, npcMaterial, snowCover, npcSnowCover, grassBaseProximity );
+        vertLighting, vegetationBacklitMask, twoSidedBacklitMaterial, npcMaterial, snowCover, effectiveNpcSnowCover, grassBaseProximity );
     float footprintShadow = 1.0f;
     float3 fpPerturbWS = float3( 0, 0, 0 );
     float3 V = normalize( -vsPosition );

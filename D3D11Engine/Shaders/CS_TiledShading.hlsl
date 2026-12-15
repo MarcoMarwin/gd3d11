@@ -110,15 +110,19 @@ void CSMain( uint3 groupID : SV_GroupID, uint3 threadID : SV_GroupThreadID, uint
     float3 fpPerturbWS = float3( 0, 0, 0 );
     float3 V = normalize( -vsPosition );
     float3 wsViewDir = normalize( mul( float4( V, 0.0f ), InvView ).xyz );
-    float effectiveSnowAccumulation = AC_SnowAccumulation * ((npcMaterial <= 0.5f)
-        ? PLS_GetWaterSurfaceSnowFactor( TX_WaterSurfaceHeight, AC_WaterSurfaceMapping, wsPosition ) : 1.0f);
+    float npcWaterSnowFactor = (npcMaterial > 0.5f && fmod( max( gb3.z, 0.0f ), 2.0f ) > 0.002f)
+        ? PLS_GetWaterSurfaceSnowFactor( TX_WaterSurfaceHeight, AC_WaterSurfaceMapping, wsPosition, true )
+        : 1.0f;
+    float effectiveSnowAccumulation = (npcMaterial <= 0.5f && AC_SnowAccumulation > 0.001f)
+        ? (AC_SnowAccumulation * PLS_GetWaterSurfaceSnowFactor( TX_WaterSurfaceHeight, AC_WaterSurfaceMapping, wsPosition, false ))
+        : AC_SnowAccumulation;
     PLS_PrepareDeferredPointLightSurfaceEx(
         TX_RainShadowmap, SS_Comp, RainViewProj,
         TX_FootprintTrackMap, SS_Linear,
         AC_FootprintTrackOriginAndSize, AC_FootprintTrackEnabled,
         effectiveSnowAccumulation, AC_SceneWettness,
         wsPosition, wsNormal, diffuse.a, vegetationBacklitMask, twoSidedBacklitMaterial, npcMaterial, gb3.z,
-        diffuse.rgb, specIntensity, specPower, footprintShadow, fpPerturbWS, wsViewDir );
+        diffuse.rgb, specIntensity, specPower, footprintShadow, fpPerturbWS, wsViewDir, npcWaterSnowFactor );
     if ( dot( fpPerturbWS, fpPerturbWS ) > 1e-8f ) {
         normal = normalize( normal + mul( float4( fpPerturbWS, 0.0f ), transpose( InvView ) ).xyz );
         wsNormal = normalize( wsNormal + fpPerturbWS );
