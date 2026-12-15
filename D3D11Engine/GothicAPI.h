@@ -1144,6 +1144,20 @@ public:
     }
     // Exposed for CollectLeafVobs/CollectVisibleVobsWithLeafCache (file-static helpers)
     BspLeafLinearCache LeafLinearCache;
+    struct FootprintCreatureRule {
+        std::vector<std::string> Keywords;
+        bool PrintsEnabled = true;
+        float Profile = 0.0f;
+        float Scale = 1.0f;
+        float Spread = 12.0f;
+        float StepSneak = 48.0f;
+        float StepWalk = 66.0f;
+        float StepSprint = 98.0f;
+        float StrengthScale = 1.0f;
+        float OutwardAngle = 0.0f;
+        float FrontOutwardAngle = 0.0f;
+        bool TrackFrontLegs = false;
+    };
 private:
     // Explicit lifecycle flag. LeafLinearCache.Count alone is insufficient:
     // during ResetVobs it can remain non-zero while world-owned objects are
@@ -1164,20 +1178,6 @@ private:
     void LoadMaterialDatabase();
     void SaveMaterialDatabase();
 
-    struct FootprintCreatureRule {
-        std::vector<std::string> Keywords;
-        bool PrintsEnabled = true;
-        float Profile = 0.0f;
-        float Scale = 1.0f;
-        float Spread = 12.0f;
-        float StepSneak = 48.0f;
-        float StepWalk = 66.0f;
-        float StepSprint = 98.0f;
-        float StrengthScale = 1.0f;
-        float OutwardAngle = 0.0f;
-        float FrontOutwardAngle = 0.0f;
-        bool TrackFrontLegs = false;
-    };
     std::vector<FootprintCreatureRule> FootprintCreatureRules;
     std::vector<std::string> FootprintDisabledKeywords;
     bool FootprintDatabaseLoaded = false;
