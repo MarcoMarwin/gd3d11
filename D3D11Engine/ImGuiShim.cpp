@@ -1561,7 +1561,7 @@ void ImGuiShim::RenderSettingsWindow()
 
             const std::array<std::pair<const char*, GothicRendererSettings::E_SnowCoverMode>, 3> snowCoverModes = {{
                 { Tr( "Off", u8"Aus", u8"Wy\u0142.", u8"\u0412\u044B\u043A\u043B." ), GothicRendererSettings::SNOW_COVER_OFF },
-                { Tr( "On", u8"An", u8"W\u0142.", u8"\u0412\u043A\u043B." ), GothicRendererSettings::SNOW_COVER_ON },
+                { Tr( "Dynamic", u8"Dynamisch", u8"Dynamiczna", u8"\u0414\u0438\u043D\u0430\u043C\u0438\u0447\u043D\u043E" ), GothicRendererSettings::SNOW_COVER_ON },
                 { Tr( "Permanent", u8"Dauerhaft", u8"Sta\u0142a", u8"\u041F\u043E\u0441\u0442\u043E\u044F\u043D\u043D\u043E" ), GothicRendererSettings::SNOW_COVER_PERMANENT }
             }};
             settings.WeatherSnowCoverMode = GothicRendererSettings::SnowCoverModeOrDefault(
@@ -2102,10 +2102,10 @@ void ImGuiShim::RenderSettingsWindow()
                     Tr( "Winter", u8"Winter", u8"Zima", u8"\u0417\u0438\u043C\u0430" ),
                     GothicRendererSettings::WEATHER_WINTER,
                     Tr(
-                        "Replaces in-game rain with snowfall, dynamic 3D clouds, and dynamic snow cover.",
-                        u8"Ersetzt Regen im Spiel durch Schneefall mit dynamischen 3D-Wolken und Schneedecke.",
-                        u8"Zast\u0119puje deszcz w grze opadami \u015Bniegu z dynamicznymi chmurami 3D i pokryw\u0105 \u015Bnie\u017Cn\u0105.",
-                        u8"\u0417\u0430\u043C\u0435\u043D\u044F\u0435\u0442 \u0434\u043E\u0436\u0434\u044C \u0432 \u0438\u0433\u0440\u0435 \u0441\u043D\u0435\u0433\u043E\u043F\u0430\u0434\u043E\u043C \u0441 \u0434\u0438\u043D\u0430\u043C\u0438\u0447\u0435\u0441\u043A\u0438\u043C\u0438 3D-\u043E\u0431\u043B\u0430\u043A\u0430\u043C\u0438 \u0438 \u0441\u043D\u0435\u0436\u043D\u044B\u043C \u043F\u043E\u043A\u0440\u043E\u0432\u043E\u043C." )
+                        "Replaces in-game rain with snowfall, dynamic 3D clouds, and permanent snow cover.",
+                        u8"Ersetzt Regen im Spiel durch Schneefall mit dynamischen 3D-Wolken und dauerhafter Schneedecke.",
+                        u8"Zast\u0119puje deszcz w grze opadami \u015Bniegu z dynamicznymi chmurami 3D i sta\u0142\u0105 pokryw\u0105 \u015Bnie\u017Cn\u0105.",
+                        u8"\u0417\u0430\u043C\u0435\u043D\u044F\u0435\u0442 \u0434\u043E\u0436\u0434\u044C \u0432 \u0438\u0433\u0440\u0435 \u0441\u043D\u0435\u0433\u043E\u043F\u0430\u0434\u043E\u043C \u0441 \u0434\u0438\u043D\u0430\u043C\u0438\u0447\u0435\u0441\u043A\u0438\u043C\u0438 3D-\u043E\u0431\u043B\u0430\u043A\u0430\u043C\u0438 \u0438 \u043F\u043E\u0441\u0442\u043E\u044F\u043D\u043D\u044B\u043C \u0441\u043D\u0435\u0436\u043D\u044B\u043C \u043F\u043E\u043A\u0440\u043E\u0432\u043E\u043C." )
                 },
             }};
             ImText( Tr( "Weather System", u8"Wettersystem", u8"System pogody", u8"\u0421\u0438\u0441\u0442\u0435\u043C\u0430 \u043F\u043E\u0433\u043E\u0434\u044B" ), buttonWidth ); ImGui::SameLine();

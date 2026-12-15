@@ -8604,14 +8604,10 @@ void GothicAPI::UpdateFootprints() {
 
         state.CachedVisual = visual;
         state.CachedVisualKey = combinedUpper;
-        state.LeftFootNodeIndex = -1;
-        state.RightFootNodeIndex = -1;
+        state.RearLegs = {};
+        state.FrontLegs = {};
         state.FootNodesSearched = false;
-        state.LeftFootPlanted = false;
-        state.RightFootPlanted = false;
-        state.LeftDescending = false;
-        state.RightDescending = false;
-        state.HasFootSample = false;
+        state.TrackFrontLegs = false;
         state.StepAccumulated = 0.0f;
         state.PrintsEnabled = true;
         state.ProfileType = 0.0f;
@@ -8621,6 +8617,7 @@ void GothicAPI::UpdateFootprints() {
         state.StepSneak = 56.0f;
         state.StepSprint = 98.0f;
         state.StrengthScale = 1.0f;
+        state.FootOutwardAngle = 0.0f;
 
         auto hasAny = [&]( std::initializer_list<const char*> tokens ) {
             for ( const char* token : tokens ) {
@@ -8652,6 +8649,8 @@ void GothicAPI::UpdateFootprints() {
             float StepWalk;
             float StepSprint;
             float StrengthScale;
+            float OutwardAngle = 0.0f;
+            bool TrackFrontLegs = false;
         };
         auto applySpec = [&]( const FootprintClassSpec& spec ) {
             state.ProfileType = spec.Profile;
@@ -8661,41 +8660,49 @@ void GothicAPI::UpdateFootprints() {
             state.StepWalk = spec.StepWalk * modelScaleXZ;
             state.StepSprint = spec.StepSprint * modelScaleXZ;
             state.StrengthScale = spec.StrengthScale;
+            state.FootOutwardAngle = spec.OutwardAngle;
+            state.TrackFrontLegs = spec.TrackFrontLegs;
         };
 
         // Check compound names (like DRAGONSNAPPER / DRACONIAN / GIANTBUG) before broader tokens.
-        if ( hasAny( { "DRAGONSNAPPER", "SNAPPER", "RAZOR", "BITER" } ) ) {
-            applySpec( { 3.0f, 1.06f, 15.0f, 42.0f, 56.0f, 74.0f, 0.96f } );
+        if ( hasAny( { "BITER", "BEISSER" } ) ) {
+            applySpec( { 5.0f, 1.32f, 17.0f, 42.0f, 56.0f, 74.0f, 0.96f } );
+        } else if ( hasAny( { "DRAGONSNAPPER", "SNAPPER", "RAZOR" } ) ) {
+            applySpec( { 5.0f, 0.82f, 12.0f, 42.0f, 56.0f, 74.0f, 0.94f } );
         } else if ( hasAny( { "DRACONIAN", "LIZARDMAN", "LIZARD", "ECHSENMENSCH" } ) ) {
-            applySpec( { 3.0f, 1.18f, 13.0f, 50.0f, 68.0f, 92.0f, 0.96f } );
+            applySpec( { 5.0f, 1.18f, 13.0f, 50.0f, 68.0f, 92.0f, 0.96f } );
         } else if ( hasAny( { "DRAGON" } ) ) {
             applySpec( { 2.0f, 2.35f, 42.0f, 88.0f, 110.0f, 132.0f, 1.0f } );
-        } else if ( hasAny( { "TROLL" } ) ) {
+        } else if ( hasAny( { "TROLL", "TRO_BODY" } ) ) {
             applySpec( { 2.0f, 2.15f, 34.0f, 76.0f, 96.0f, 114.0f, 1.0f } );
         } else if ( hasAny( { "GOLEM", "STONEGUARDIAN", "STONE_GUARDIAN", "STEINWAECHTER" } ) ) {
             applySpec( { 2.0f, 1.75f, 26.0f, 68.0f, 82.0f, 98.0f, 1.0f } );
         } else if ( hasAny( { "SHADOWBEAST" } ) ) {
-            applySpec( { 1.0f, 1.55f, 24.0f, 58.0f, 76.0f, 98.0f, 1.0f } );
+            applySpec( { 1.0f, 1.55f, 24.0f, 58.0f, 76.0f, 98.0f, 1.0f, 0.0f, true } );
         } else if ( hasAny( { "GIANTBUG", "GIANT_BUG", "FELDRAEUBER", "MANTIS", "BUG" } ) ) {
             applySpec( { 4.0f, 0.96f, 33.0f, 34.0f, 44.0f, 58.0f, 0.88f } );
         } else if ( hasAny( { "MINECRAWLER", "BLATTCRAWLER", "LEAFCRAWLER", "CRAWLER", "SPIDER", "SPINNE" } ) ) {
             applySpec( { 4.0f, 1.04f, 36.0f, 36.0f, 48.0f, 64.0f, 0.90f } );
         } else if ( hasAny( { "SCAVENGER" } ) ) {
-            applySpec( { 3.0f, 0.88f, 12.0f, 36.0f, 46.0f, 60.0f, 0.88f } );
+            applySpec( { 5.0f, 1.35f, 18.0f, 36.0f, 46.0f, 60.0f, 0.94f } );
         } else if ( hasAny( { "GOBBO", "GOBLIN", "GOB_BODY" } ) ) {
-            applySpec( { 3.0f, 0.72f, 9.5f, 30.0f, 38.0f, 50.0f, 0.85f } );
-        } else if ( hasAny( { "LURKER", "WARAN", "ALLIGATOR", "KROKODIL" } ) ) {
-            applySpec( { 3.0f, 1.00f, 16.0f, 38.0f, 48.0f, 62.0f, 0.92f } );
-        } else if ( hasAny( { "WOLF", "WARG", "HOUND", "DOG", "PANTHER", "PUMA", "SABRETOOTH", "RIPPER" } ) ) {
-            applySpec( { 1.0f, 0.92f, 13.0f, 40.0f, 52.0f, 68.0f, 0.90f } );
+            applySpec( { 2.0f, 0.50f, 10.0f, 30.0f, 38.0f, 50.0f, 0.85f } );
+        } else if ( hasAny( { "LURKER", "LUR_BODY" } ) ) {
+            applySpec( { 3.0f, 1.42f, 20.0f, 44.0f, 56.0f, 74.0f, 0.98f, 0.0f, true } );
+        } else if ( hasAny( { "WARAN", "ALLIGATOR", "KROKODIL" } ) ) {
+            applySpec( { 3.0f, 1.35f, 25.0f, 38.0f, 48.0f, 62.0f, 0.94f, XM_PIDIV2, true } );
+        } else if ( hasAny( { "WOLF", "WARG", "HOUND", "BHD_BODY", "DOG", "PANTHER", "PUMA", "SABRETOOTH", "RIPPER" } ) ) {
+            applySpec( { 1.0f, 0.92f, 13.0f, 40.0f, 52.0f, 68.0f, 0.90f, 0.0f, true } );
         } else if ( hasAny( { "BOAR", "KEILER" } ) ) {
-            applySpec( { 1.0f, 0.86f, 12.0f, 34.0f, 44.0f, 58.0f, 0.90f } );
-        } else if ( hasAny( { "MOLERAT", "SHEEP" } ) ) {
-            applySpec( { 1.0f, 0.68f, 9.5f, 28.0f, 36.0f, 46.0f, 0.80f } );
+            applySpec( { 1.0f, 0.86f, 12.0f, 34.0f, 44.0f, 58.0f, 0.90f, 0.0f, true } );
+        } else if ( hasAny( { "MOLERAT", "MOL_BODY" } ) ) {
+            applySpec( { 1.0f, 0.92f, 16.0f, 28.0f, 36.0f, 46.0f, 0.84f, 0.0f, true } );
+        } else if ( hasAny( { "SHEEP", "HAMMEL" } ) ) {
+            applySpec( { 1.0f, 0.68f, 9.5f, 28.0f, 36.0f, 46.0f, 0.80f, 0.0f, true } );
         } else if ( hasAny( { "GIANTRAT", "RAT", "RATT" } ) ) {
-            applySpec( { 1.0f, 0.58f, 7.5f, 24.0f, 30.0f, 40.0f, 0.74f } );
-        } else if ( hasAny( { "ORC" } ) ) {
-            applySpec( { 0.0f, 1.24f, 14.5f, 52.0f, 72.0f, 96.0f, 0.98f } );
+            applySpec( { 1.0f, 0.58f, 7.5f, 24.0f, 30.0f, 40.0f, 0.74f, 0.0f, true } );
+        } else if ( hasAny( { "ORC", "ORK" } ) ) {
+            applySpec( { 2.0f, 0.88f, 18.0f, 52.0f, 72.0f, 96.0f, 1.0f } );
         } else {
             applySpec( { 0.0f, 1.00f, 12.0f, 48.0f, 66.0f, 98.0f, 1.0f } );
         }
@@ -8783,7 +8790,7 @@ void GothicAPI::UpdateFootprints() {
                             const float fy = stopPlaneY( fx, fz, position.y - 82.0f );
                             FootprintStamp st;
                             st.Position = XMFLOAT3( fx, fy, fz );
-                            st.HeadingRadians = hdg;
+                            st.HeadingRadians = hdg + ((footIdx == 1) ? state.FootOutwardAngle : -state.FootOutwardAngle);
                             st.Scale = state.PrintScale;
                             st.Strength = str;
                             st.IsRightFoot = (footIdx == 1) ? 1.0f : 0.0f;
@@ -8800,11 +8807,8 @@ void GothicAPI::UpdateFootprints() {
                 state.HasPrevDir = false;
                 state.WasMoving = false;
                 state.LastBodyState = -1;
-                state.LeftFootPlanted = false;
-                state.RightFootPlanted = false;
-                state.LeftDescending = false;
-                state.RightDescending = false;
-                state.HasFootSample = false;
+                state.RearLegs.ResetSample();
+                state.FrontLegs.ResetSample();
                 state.WasStrafing = false;
                 state.WasAirborne = false;
                 state.LastStampedFoot = -1;
@@ -8845,11 +8849,8 @@ void GothicAPI::UpdateFootprints() {
             state.HasPrevDir = false;
             state.WasMoving = false;
             state.LastBodyState = -1;
-            state.LeftFootPlanted = false;
-            state.RightFootPlanted = false;
-            state.LeftDescending = false;
-            state.RightDescending = false;
-            state.HasFootSample = false;
+            state.RearLegs.ResetSample();
+            state.FrontLegs.ResetSample();
             return;
         }
 
@@ -8920,11 +8921,8 @@ void GothicAPI::UpdateFootprints() {
             state.HasPrevDir = false;
             state.WasMoving = false;
             state.LastBodyState = -1;
-            state.LeftFootPlanted = false;
-            state.RightFootPlanted = false;
-            state.LeftDescending = false;
-            state.RightDescending = false;
-            state.HasFootSample = false;
+            state.RearLegs.ResetSample();
+            state.FrontLegs.ResetSample();
             return;
         }
 
@@ -8957,13 +8955,13 @@ void GothicAPI::UpdateFootprints() {
         const float stampHeading = std::atan2( orientX, orientZ );
         const float stampScale = state.PrintScale * ((bodyState == NPC_BODY_SPRINT) ? 1.10f : 1.0f);
 
-        auto emitFootStamp = [&]( float footX, float footY, float footZ, bool isRightFoot ) {
+        auto emitFootStamp = [&]( float footX, float footY, float footZ, bool isRightFoot, float outwardAngle ) {
             if ( PendingFootprintStamps.size() >= MaxStampsPerFrame ) {
                 return;
             }
             FootprintStamp stamp;
             stamp.Position = XMFLOAT3( footX, footY, footZ );
-            stamp.HeadingRadians = stampHeading;
+            stamp.HeadingRadians = stampHeading + (isRightFoot ? outwardAngle : -outwardAngle);
             stamp.Scale = stampScale;
             stamp.Strength = stampStrength;
             stamp.IsRightFoot = isRightFoot ? 1.0f : 0.0f;
@@ -8984,8 +8982,10 @@ void GothicAPI::UpdateFootprints() {
             if ( nodeList && nodeList->NumInArray > 0 && nodeList->Array ) {
                 if ( !state.FootNodesSearched ) {
                     state.FootNodesSearched = true;
-                    int leftScore = 0;
-                    int rightScore = 0;
+                    int leftFootScore = 0;
+                    int rightFootScore = 0;
+                    int leftHandScore = 0;
+                    int rightHandScore = 0;
                     for ( int i = 0; i < nodeList->NumInArray; ++i ) {
                         zCModelNodeInst* node = nodeList->Array[i];
                         if ( !node || !node->ProtoNode ) {
@@ -8999,12 +8999,18 @@ void GothicAPI::UpdateFootprints() {
                         for ( char& c : upperName ) {
                             c = static_cast<char>(std::toupper( static_cast<unsigned char>(c) ));
                         }
-                        const bool hasFoot = (upperName.find( "FOOT" ) != std::string::npos);
-                        const bool hasToe = (upperName.find( "TOE" ) != std::string::npos);
-                        if ( !hasFoot && !hasToe ) {
+                        if ( upperName.rfind( "ZS_", 0 ) == 0 ) {
                             continue;
                         }
-                        const int score = hasFoot ? 2 : 1;
+                        const bool hasFoot = (upperName.find( "FOOT" ) != std::string::npos);
+                        const bool hasToe = (upperName.find( "TOE" ) != std::string::npos);
+                        const bool hasHand = state.TrackFrontLegs && (upperName.find( "HAND" ) != std::string::npos);
+                        const bool hasFinger = state.TrackFrontLegs && (upperName.find( "FINGER" ) != std::string::npos);
+                        const int footScore = hasFoot ? 2 : (hasToe ? 1 : 0);
+                        const int handScore = hasHand ? 2 : (hasFinger ? 1 : 0);
+                        if ( footScore == 0 && handScore == 0 ) {
+                            continue;
+                        }
                         const bool isLeft = (upperName.find( "L " ) != std::string::npos
                             || upperName.find( "L_" ) != std::string::npos
                             || upperName.find( "_L" ) != std::string::npos
@@ -9013,125 +9019,161 @@ void GothicAPI::UpdateFootprints() {
                             || upperName.find( "R_" ) != std::string::npos
                             || upperName.find( "_R" ) != std::string::npos
                             || upperName.find( "RIGHT" ) != std::string::npos);
-                        if ( isLeft && !isRight && score > leftScore ) {
-                            state.LeftFootNodeIndex = i;
-                            leftScore = score;
-                        } else if ( isRight && !isLeft && score > rightScore ) {
-                            state.RightFootNodeIndex = i;
-                            rightScore = score;
+                        if ( isLeft == isRight ) {
+                            continue;
+                        }
+                        if ( footScore > 0 ) {
+                            if ( isLeft && footScore > leftFootScore ) {
+                                state.RearLegs.LeftNodeIndex = i;
+                                leftFootScore = footScore;
+                            } else if ( isRight && footScore > rightFootScore ) {
+                                state.RearLegs.RightNodeIndex = i;
+                                rightFootScore = footScore;
+                            }
+                        }
+                        if ( handScore > 0 ) {
+                            if ( isLeft && handScore > leftHandScore ) {
+                                state.FrontLegs.LeftNodeIndex = i;
+                                leftHandScore = handScore;
+                            } else if ( isRight && handScore > rightHandScore ) {
+                                state.FrontLegs.RightNodeIndex = i;
+                                rightHandScore = handScore;
+                            }
                         }
                     }
                 }
 
-                if ( state.LeftFootNodeIndex >= 0 && state.RightFootNodeIndex >= 0
-                    && state.LeftFootNodeIndex < nodeList->NumInArray
-                    && state.RightFootNodeIndex < nodeList->NumInArray ) {
-                    auto computeNodeWorldPos = [&]( int nodeIdx, const XMMATRIX& xmWorld, XMFLOAT3& outPos ) -> bool {
-                        zCModelNodeInst* node = nodeList->Array[nodeIdx];
-                        if ( !node ) {
-                            return false;
-                        }
-                        const zCModelNodeInst* chain[32];
-                        int depth = 0;
-                        for ( const zCModelNodeInst* cur = node; cur && depth < 32; cur = cur->ParentNode ) {
-                            chain[depth++] = cur;
-                        }
-                        XMMATRIX objMat = XMMatrixIdentity();
-                        for ( int k = depth - 1; k >= 0; --k ) {
-                            objMat = XMMatrixMultiply( objMat, XMLoadFloat4x4( &chain[k]->Trafo ) );
-                        }
-                        XMFLOAT4X4 finalWorld;
-                        XMStoreFloat4x4( &finalWorld, xmWorld * objMat );
-                        outPos = XMFLOAT3( finalWorld.m[0][3], finalWorld.m[1][3], finalWorld.m[2][3] );
-                        return std::isfinite( outPos.x ) && std::isfinite( outPos.y ) && std::isfinite( outPos.z );
-                    };
+                auto computeNodeWorldPos = [&]( int nodeIdx, const XMMATRIX& xmWorld, XMFLOAT3& outPos ) -> bool {
+                    zCModelNodeInst* node = nodeList->Array[nodeIdx];
+                    if ( !node ) {
+                        return false;
+                    }
+                    const zCModelNodeInst* chain[32];
+                    int depth = 0;
+                    for ( const zCModelNodeInst* cur = node; cur && depth < 32; cur = cur->ParentNode ) {
+                        chain[depth++] = cur;
+                    }
+                    XMMATRIX objMat = XMMatrixIdentity();
+                    for ( int k = depth - 1; k >= 0; --k ) {
+                        objMat = XMMatrixMultiply( objMat, XMLoadFloat4x4( &chain[k]->Trafo ) );
+                    }
+                    XMFLOAT4X4 finalWorld;
+                    XMStoreFloat4x4( &finalWorld, xmWorld * objMat );
+                    outPos = XMFLOAT3( finalWorld.m[0][3], finalWorld.m[1][3], finalWorld.m[2][3] );
+                    return std::isfinite( outPos.x ) && std::isfinite( outPos.y ) && std::isfinite( outPos.z );
+                };
 
-                    const XMMATRIX xmWorld = npc->GetWorldMatrixXM() * XMMatrixScalingFromVector( model->GetModelScaleXM() );
+                const XMMATRIX xmWorld = npc->GetWorldMatrixXM() * XMMatrixScalingFromVector( model->GetModelScaleXM() );
+                const bool landingThisFrame = state.WasAirborne;
+                const bool actorOnGroundForLanding = !landingThisFrame
+                    || (actorBox.Max.y <= actorBox.Min.y)
+                    || !std::isfinite( actorBottomY )
+                    || ((actorBottomY - centerGroundY) <= 10.0f);
+                if ( landingThisFrame && !actorOnGroundForLanding ) {
+                    return;
+                }
+
+                auto updateLimbPair = [&]( GothicAPI::FootprintActorState::LimbPairState& limb, float outwardAngle, float maxGroundRelY ) -> bool {
+                    if ( limb.LeftNodeIndex < 0 || limb.RightNodeIndex < 0
+                        || limb.LeftNodeIndex >= nodeList->NumInArray
+                        || limb.RightNodeIndex >= nodeList->NumInArray ) {
+                        return false;
+                    }
                     XMFLOAT3 leftPos, rightPos;
-                    if ( computeNodeWorldPos( state.LeftFootNodeIndex, xmWorld, leftPos )
-                        && computeNodeWorldPos( state.RightFootNodeIndex, xmWorld, rightPos ) ) {
-                        const float leftGroundY = computePlaneY( leftPos.x, leftPos.z, centerGroundY );
-                        const float rightGroundY = computePlaneY( rightPos.x, rightPos.z, centerGroundY );
-                        const float leftRelY = leftPos.y - leftGroundY;
-                        const float rightRelY = rightPos.y - rightGroundY;
+                    if ( !computeNodeWorldPos( limb.LeftNodeIndex, xmWorld, leftPos )
+                        || !computeNodeWorldPos( limb.RightNodeIndex, xmWorld, rightPos ) ) {
+                        return false;
+                    }
+                    const float leftGroundY = computePlaneY( leftPos.x, leftPos.z, centerGroundY );
+                    const float rightGroundY = computePlaneY( rightPos.x, rightPos.z, centerGroundY );
+                    const float leftRelY = leftPos.y - leftGroundY;
+                    const float rightRelY = rightPos.y - rightGroundY;
 
-                        if ( state.WasAirborne ) {
-                            const bool actorOnGround = (actorBox.Max.y <= actorBox.Min.y)
-                                || !std::isfinite( actorBottomY )
-                                || ((actorBottomY - centerGroundY) <= 10.0f);
-                            if ( !actorOnGround ) {
+                    if ( landingThisFrame ) {
+                        const float landHeading = std::atan2( faceX, faceZ );
+                        auto emitLandBone = [&]( const XMFLOAT3& bp, float gy, bool isRight ) {
+                            if ( PendingFootprintStamps.size() >= MaxStampsPerFrame ) {
                                 return;
                             }
-                            state.WasAirborne = false;
-                            const float landHeading = std::atan2( faceX, faceZ );
-                            auto emitLandBone = [&]( const XMFLOAT3& bp, float gy, bool isRight ) {
-                                if ( PendingFootprintStamps.size() >= MaxStampsPerFrame ) {
-                                    return;
-                                }
-                                FootprintStamp st;
-                                st.Position = XMFLOAT3( bp.x, gy, bp.z );
-                                st.HeadingRadians = landHeading;
-                                st.Scale = stampScale;
-                                st.Strength = stampStrength;
-                                st.IsRightFoot = isRight ? 1.0f : 0.0f;
-                                st.SurfaceY = gy;
-                                st.ProfileType = state.ProfileType;
-                                PendingFootprintStamps.push_back( st );
-                            };
+                            FootprintStamp st;
+                            st.Position = XMFLOAT3( bp.x, gy, bp.z );
+                            st.HeadingRadians = landHeading + (isRight ? outwardAngle : -outwardAngle);
+                            st.Scale = stampScale;
+                            st.Strength = stampStrength;
+                            st.IsRightFoot = isRight ? 1.0f : 0.0f;
+                            st.SurfaceY = gy;
+                            st.ProfileType = state.ProfileType;
+                            PendingFootprintStamps.push_back( st );
+                        };
+                        if ( leftRelY <= maxGroundRelY ) {
                             emitLandBone( leftPos, leftGroundY, false );
+                        }
+                        if ( rightRelY <= maxGroundRelY ) {
                             emitLandBone( rightPos, rightGroundY, true );
-                            state.PrevLeftRelY = leftRelY;
-                            state.PrevRightRelY = rightRelY;
-                            state.HasFootSample = true;
-                            return;
+                        }
+                        limb.PrevLeftRelY = leftRelY;
+                        limb.PrevRightRelY = rightRelY;
+                        limb.HasSample = true;
+                        return true;
+                    }
+
+                    if ( !limb.HasSample ) {
+                        limb.PrevLeftRelY = leftRelY;
+                        limb.PrevRightRelY = rightRelY;
+                        limb.HasSample = true;
+                    } else {
+                        if ( leftRelY < limb.PrevLeftRelY - 0.15f ) {
+                            limb.LeftDescending = true;
+                        }
+                        if ( rightRelY < limb.PrevRightRelY - 0.15f ) {
+                            limb.RightDescending = true;
                         }
 
-                        if ( !state.HasFootSample ) {
-                            state.PrevLeftRelY = leftRelY;
-                            state.PrevRightRelY = rightRelY;
-                            state.HasFootSample = true;
-                        } else {
-                            if ( leftRelY < state.PrevLeftRelY - 0.15f ) {
-                                state.LeftDescending = true;
+                        // Stamp at actual ground touchdown (local minimum after downward swing), not mid-air.
+                        // Allow near-equal foot heights (<= +1.5f) so galloping quadrupeds (e.g. wolves) do not drop steps.
+                        if ( limb.LeftDescending && leftRelY >= limb.PrevLeftRelY - 0.05f && leftRelY <= rightRelY + 1.5f ) {
+                            if ( !limb.LeftPlanted && leftRelY <= maxGroundRelY ) {
+                                emitFootStamp( leftPos.x, leftGroundY, leftPos.z, false, outwardAngle );
+                                limb.LeftPlanted = true;
                             }
-                            if ( rightRelY < state.PrevRightRelY - 0.15f ) {
-                                state.RightDescending = true;
+                            limb.LeftDescending = false;
+                        }
+                        if ( limb.RightDescending && rightRelY >= limb.PrevRightRelY - 0.05f && rightRelY <= leftRelY + 1.5f ) {
+                            if ( !limb.RightPlanted && rightRelY <= maxGroundRelY ) {
+                                emitFootStamp( rightPos.x, rightGroundY, rightPos.z, true, outwardAngle );
+                                limb.RightPlanted = true;
                             }
-
-                            // Stamp at actual ground touchdown (local minimum after downward swing), not mid-air.
-                            if ( state.LeftDescending && leftRelY >= state.PrevLeftRelY - 0.05f && leftRelY < rightRelY - 0.5f ) {
-                                if ( !state.LeftFootPlanted ) {
-                                    emitFootStamp( leftPos.x, leftGroundY, leftPos.z, false );
-                                    state.LeftFootPlanted = true;
-                                }
-                                state.LeftDescending = false;
-                            }
-                            if ( state.RightDescending && rightRelY >= state.PrevRightRelY - 0.05f && rightRelY < leftRelY - 0.5f ) {
-                                if ( !state.RightFootPlanted ) {
-                                    emitFootStamp( rightPos.x, rightGroundY, rightPos.z, true );
-                                    state.RightFootPlanted = true;
-                                }
-                                state.RightDescending = false;
-                            }
-
-                            if ( leftRelY > rightRelY + 1.5f ) {
-                                state.LeftFootPlanted = false;
-                            }
-                            if ( rightRelY > leftRelY + 1.5f ) {
-                                state.RightFootPlanted = false;
-                            }
-
-                            state.PrevLeftRelY = leftRelY;
-                            state.PrevRightRelY = rightRelY;
+                            limb.RightDescending = false;
                         }
 
-                        state.PrevDirX = dirX;
-                        state.PrevDirZ = dirZ;
-                        state.HasPrevDir = true;
-                        state.WasMoving = true;
-                        state.LastBodyState = bodyState;
+                        if ( leftRelY > rightRelY + 1.0f || leftRelY > limb.PrevLeftRelY + 0.30f ) {
+                            limb.LeftPlanted = false;
+                        }
+                        if ( rightRelY > leftRelY + 1.0f || rightRelY > limb.PrevRightRelY + 0.30f ) {
+                            limb.RightPlanted = false;
+                        }
+
+                        limb.PrevLeftRelY = leftRelY;
+                        limb.PrevRightRelY = rightRelY;
+                    }
+                    return true;
+                };
+
+                bool trackedLimbs = updateLimbPair( state.RearLegs, state.FootOutwardAngle, 1000.0f );
+                if ( state.TrackFrontLegs ) {
+                    trackedLimbs |= updateLimbPair( state.FrontLegs, 0.0f, 32.0f * (std::max)( 1.0f, state.PrintScale ) );
+                }
+                if ( trackedLimbs ) {
+                    if ( landingThisFrame ) {
+                        state.WasAirborne = false;
                         return;
                     }
+                    state.PrevDirX = dirX;
+                    state.PrevDirZ = dirZ;
+                    state.HasPrevDir = true;
+                    state.WasMoving = true;
+                    state.LastBodyState = bodyState;
+                    return;
                 }
             }
         }
@@ -9155,7 +9197,7 @@ void GothicAPI::UpdateFootprints() {
                 const float fy = computePlaneY( fx, fz, centerGroundY );
                 FootprintStamp st;
                 st.Position = XMFLOAT3( fx, fy, fz );
-                st.HeadingRadians = landHeading;
+                st.HeadingRadians = landHeading + ((footIdx == 1) ? state.FootOutwardAngle : -state.FootOutwardAngle);
                 st.Scale = stampScale;
                 st.Strength = stampStrength;
                 st.IsRightFoot = (footIdx == 1) ? 1.0f : 0.0f;
@@ -9201,7 +9243,7 @@ void GothicAPI::UpdateFootprints() {
         const float footZ = position.z - orientX * lateralOffset;
         const float footY = computePlaneY( footX, footZ, centerGroundY );
 
-        emitFootStamp( footX, footY, footZ, (sideSign > 0.0f) );
+        emitFootStamp( footX, footY, footZ, (sideSign > 0.0f), state.FootOutwardAngle );
     };
 
     for ( SkeletalVobInfo* vobInfo : SkeletalMeshVobs ) {
@@ -10407,7 +10449,10 @@ void GothicAPI::UpdatePrecipitationState() {
     const float scheduledWeightAtCurr = skyController
         ? EvaluateScheduledPrecipitationWeight( clock.CurrMasterTime, startRain, stopRain )
         : 0.0f;
-    const float rawPrecipWeight = (std::max)(rendererRainWeight, gothicWeight);
+    const float enginePrecipWeight = (winterMode || weather == zTWeather::zTWEATHER_SNOW)
+        ? (std::max)(gothicWeight, scheduledWeightAtCurr)
+        : gothicWeight;
+    const float rawPrecipWeight = (std::max)(rendererRainWeight, enginePrecipWeight);
     const float dt = IsGamePaused() ? 0.0f : std::clamp( GetDeltaTime(), 0.0f, 0.25f );
 
     if ( !PrecipitationStateInitialized ) {
@@ -10662,8 +10707,8 @@ void GothicAPI::UpdatePrecipitationState() {
         SnowWeatherBlend = MoveTowardWeight( SnowWeatherBlend, targetSnowBlend, effectiveSnowSeconds / SNOW_CROSSFADE_SECONDS );
 
         const float precipRate = (rawPrecipWeight > SmoothedPrecipitationWeight)
-            ? effectiveSnowSeconds / (rendererRainWeight > gothicWeight ? 0.35f : SNOW_PRECIP_RISE_SECONDS)
-            : effectiveSnowSeconds / (rendererRainWeight > 0.0f || gothicWeight <= 0.0f ? SNOW_PRECIP_FALL_SECONDS : SNOW_PRECIP_RISE_SECONDS);
+            ? effectiveSnowSeconds / (rendererRainWeight > enginePrecipWeight ? 0.35f : SNOW_PRECIP_RISE_SECONDS)
+            : effectiveSnowSeconds / (rendererRainWeight > 0.0f || enginePrecipWeight <= 0.0f ? SNOW_PRECIP_FALL_SECONDS : SNOW_PRECIP_RISE_SECONDS);
         SmoothedPrecipitationWeight = MoveTowardWeight( SmoothedPrecipitationWeight, rawPrecipWeight, precipRate );
     }
 

@@ -1576,7 +1576,7 @@ struct GothicRendererSettings {
             EnableRain = true;
             PrecipitationMode = PRECIP_WINTER;
             WeatherWetReflections = true;
-            WeatherSnowCoverMode = SNOW_COVER_ON;
+            WeatherSnowCoverMode = SNOW_COVER_PERMANENT;
             break;
         case WEATHER_STANDARD:
         default:
@@ -1610,7 +1610,7 @@ struct GothicRendererSettings {
                 && !WeatherWetReflections && snowCover == SNOW_COVER_OFF;
         case WEATHER_WINTER:
             return precip == PRECIP_WINTER && EnableDynamicClouds && RainPuddles
-                && WeatherWetReflections && snowCover == SNOW_COVER_ON;
+                && WeatherWetReflections && snowCover == SNOW_COVER_PERMANENT;
         case WEATHER_STANDARD:
         default:
             return precip == PRECIP_NORMAL && EnableDynamicClouds && RainPuddles

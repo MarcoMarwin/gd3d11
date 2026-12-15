@@ -494,10 +494,11 @@ namespace
             std::lerp( rainyDayTint.x, snowDayTint.x, snowFactor ),
             std::lerp( rainyDayTint.y, snowDayTint.y, snowFactor ),
             std::lerp( rainyDayTint.z, snowDayTint.z, snowFactor ) );
+        const float weatherBlend = std::max( std::max( overcastFactor, cloudOvercastFactor * 0.65f ), snowFactor * 0.75f );
         XMFLOAT3 dayTint(
-            std::lerp( clearDayTint.x, weatherTint.x, std::max( overcastFactor, snowFactor * 0.75f ) ),
-            std::lerp( clearDayTint.y, weatherTint.y, std::max( overcastFactor, snowFactor * 0.75f ) ),
-            std::lerp( clearDayTint.z, weatherTint.z, std::max( overcastFactor, snowFactor * 0.75f ) ) );
+            std::lerp( clearDayTint.x, weatherTint.x, weatherBlend ),
+            std::lerp( clearDayTint.y, weatherTint.y, weatherBlend ),
+            std::lerp( clearDayTint.z, weatherTint.z, weatherBlend ) );
         const float warmGlow = twilightFactor * (1.0f - cloudOvercastFactor);
         dayTint = XMFLOAT3(
             std::lerp( dayTint.x, sunsetTint.x, warmGlow ),
@@ -15039,7 +15040,7 @@ void D3D11GraphicsEngine::UpdateFootprintTrackMap() {
 
             for ( UINT i = 0; i < batchCount; ++i ) {
                 const auto& st = pendingStamps[offset + i];
-                const int profileInt = std::clamp( static_cast<int>(std::lround( st.ProfileType )), 0, 4 );
+                const int profileInt = std::clamp( static_cast<int>(std::lround( st.ProfileType )), 0, 5 );
                 const float packedFlags = ((st.IsRightFoot > 0.5f) ? 1.0f : 0.0f) + static_cast<float>(profileInt * 2);
                 stampsCB.StampsPosHeading[i] = XMFLOAT4( st.Position.x, st.Position.y, st.Position.z, st.HeadingRadians );
                 stampsCB.StampsParams[i] = XMFLOAT4( st.Scale, st.Strength, packedFlags, st.SurfaceY * 0.01f );

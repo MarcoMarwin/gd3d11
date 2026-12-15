@@ -1053,22 +1053,36 @@ private:
         float StepSneak = 56.0f;
         float StepSprint = 98.0f;
         float StrengthScale = 1.0f;
+        float FootOutwardAngle = 0.0f;
         bool PrintsEnabled = true;
         float PrevDirX = 0.0f;
         float PrevDirZ = 0.0f;
         bool HasPrevDir = false;
         bool WasMoving = false;
         int LastBodyState = -1;
-        int LeftFootNodeIndex = -1;
-        int RightFootNodeIndex = -1;
+        bool TrackFrontLegs = false;
+        struct LimbPairState {
+            int LeftNodeIndex = -1;
+            int RightNodeIndex = -1;
+            bool LeftPlanted = false;
+            bool RightPlanted = false;
+            float PrevLeftRelY = 0.0f;
+            float PrevRightRelY = 0.0f;
+            bool LeftDescending = false;
+            bool RightDescending = false;
+            bool HasSample = false;
+
+            void ResetSample() {
+                LeftPlanted = false;
+                RightPlanted = false;
+                LeftDescending = false;
+                RightDescending = false;
+                HasSample = false;
+            }
+        };
+        LimbPairState RearLegs;
+        LimbPairState FrontLegs;
         bool FootNodesSearched = false;
-        bool LeftFootPlanted = false;
-        bool RightFootPlanted = false;
-        float PrevLeftRelY = 0.0f;
-        float PrevRightRelY = 0.0f;
-        bool LeftDescending = false;
-        bool RightDescending = false;
-        bool HasFootSample = false;
         bool WasStrafing = false;
         bool WasAirborne = false;
         int LastStampedFoot = -1;

@@ -27,6 +27,8 @@
 
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <mutex>
 #include <unordered_map>
 
 const int NUM_MAX_BONES = 96;
@@ -36,6 +38,295 @@ extern bool FeatureRTArrayIndexFromAnyShader;
 #if !defined(BUILD_GOTHIC_2_6_fix) && !defined(BUILD_1_12F)
 extern bool haveWindAnimations;
 #endif
+
+namespace {
+    constexpr uint32_t kShaderDiskCacheMagic = 0x43534447u; // "GDSC"
+    constexpr uint32_t kShaderDiskCacheVersion = 1u;
+    constexpr uint32_t kShaderDiskCacheArgsRevision = 1u;
+
+    struct CachedShaderDep {
+        std::string RelPath;
+        uint64_t Hash = 0;
+    };
+
+    struct CachedShaderEntry {
+        uint64_t Key = 0;
+        std::vector<CachedShaderDep> Deps;
+        std::vector<uint8_t> Bytecode;
+    };
+
+    struct ShaderDiskCacheState {
+        std::mutex Mutex;
+        bool Loaded = false;
+        bool Dirty = false;
+        std::string LoadedPath;
+        std::unordered_map<uint64_t, CachedShaderEntry> Entries;
+        int Hits = 0;
+        int Misses = 0;
+    };
+
+    ShaderDiskCacheState& GetShaderDiskCache() {
+        static ShaderDiskCacheState s_cache;
+        return s_cache;
+    }
+
+    std::string GetShaderDiskCachePath() {
+        if ( Engine::GAPI ) {
+            return Engine::GAPI->GetStartDirectory() + "\\system\\GD3D11\\ShaderCache.bin";
+        }
+        return "system\\GD3D11\\ShaderCache.bin";
+    }
+
+    bool ReadFileBytes( const std::filesystem::path& path, std::vector<uint8_t>& outBytes ) {
+        std::ifstream in( path, std::ios::binary | std::ios::ate );
+        if ( !in ) {
+            return false;
+        }
+        const std::ifstream::pos_type sizePos = in.tellg();
+        if ( sizePos < 0 ) {
+            return false;
+        }
+        const size_t size = static_cast<size_t>(sizePos);
+        outBytes.resize( size );
+        in.seekg( 0, std::ios::beg );
+        if ( size > 0 && !in.read( reinterpret_cast<char*>(outBytes.data()), static_cast<std::streamsize>(size) ) ) {
+            outBytes.clear();
+            return false;
+        }
+        return true;
+    }
+
+    uint64_t GetD3DCompilerHash() {
+        static uint64_t s_hash = []() -> uint64_t {
+            HMODULE hMod = nullptr;
+            if ( !GetModuleHandleExA( GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                reinterpret_cast<LPCSTR>(&D3DCompileFromFile), &hMod ) || !hMod ) {
+                return 0;
+            }
+            char path[MAX_PATH] = {};
+            if ( !GetModuleFileNameA( hMod, path, MAX_PATH ) ) {
+                return 0;
+            }
+            std::vector<uint8_t> bytes;
+            if ( !ReadFileBytes( std::filesystem::path( path ), bytes ) || bytes.empty() ) {
+                return 0;
+            }
+            return ShaderCacheHash::HashBytes( bytes.data(), bytes.size() );
+        }();
+        return s_hash;
+    }
+
+    uint64_t ComputeShaderDiskCacheKey(
+        const std::filesystem::path& shaderPath,
+        const std::vector<uint8_t>& sourceBytes,
+        LPCSTR entryPoint,
+        LPCSTR target,
+        const std::vector<D3D_SHADER_MACRO>& macros,
+        DWORD shaderFlags )
+    {
+        uint64_t h = ShaderCacheHash::FNV1A_OFFSET_BASIS;
+        const std::string normName = shaderPath.filename().string();
+        ShaderCacheHash::HashCombineString( h, normName );
+        ShaderCacheHash::HashCombineBytes( h, sourceBytes.data(), sourceBytes.size() );
+        ShaderCacheHash::HashCombineCString( h, entryPoint );
+        ShaderCacheHash::HashCombineCString( h, target );
+        for ( const auto& macro : macros ) {
+            if ( !macro.Name ) {
+                continue;
+            }
+            ShaderCacheHash::HashCombineCString( h, macro.Name );
+            ShaderCacheHash::HashCombineCString( h, macro.Definition );
+        }
+        ShaderCacheHash::HashCombinePod( h, shaderFlags );
+        ShaderCacheHash::HashCombinePod( h, kShaderDiskCacheArgsRevision );
+        ShaderCacheHash::HashCombinePod( h, GetD3DCompilerHash() );
+        return h;
+    }
+
+    void EnsureShaderDiskCacheLoadedLocked( ShaderDiskCacheState& cache ) {
+        const std::string cachePath = GetShaderDiskCachePath();
+        if ( cache.Loaded && cache.LoadedPath == cachePath ) {
+            return;
+        }
+        cache.Loaded = true;
+        cache.LoadedPath = cachePath;
+        cache.Entries.clear();
+        cache.Dirty = false;
+
+        std::ifstream in( std::filesystem::path( cachePath ), std::ios::binary );
+        if ( !in ) {
+            return;
+        }
+        auto readPod = [&]( auto& val ) -> bool {
+            return static_cast<bool>(in.read( reinterpret_cast<char*>(&val), sizeof( val ) ));
+        };
+
+        uint32_t magic = 0;
+        uint32_t version = 0;
+        uint32_t entryCount = 0;
+        if ( !readPod( magic ) || magic != kShaderDiskCacheMagic
+            || !readPod( version ) || version != kShaderDiskCacheVersion
+            || !readPod( entryCount ) || entryCount > 4096u ) {
+            return;
+        }
+
+        for ( uint32_t i = 0; i < entryCount; ++i ) {
+            CachedShaderEntry entry;
+            uint32_t depCount = 0;
+            if ( !readPod( entry.Key ) || !readPod( depCount ) || depCount > 512u ) {
+                cache.Entries.clear();
+                return;
+            }
+            entry.Deps.resize( depCount );
+            for ( uint32_t d = 0; d < depCount; ++d ) {
+                uint32_t pathLen = 0;
+                if ( !readPod( pathLen ) || pathLen == 0 || pathLen > 1024u ) {
+                    cache.Entries.clear();
+                    return;
+                }
+                entry.Deps[d].RelPath.resize( pathLen );
+                if ( !in.read( entry.Deps[d].RelPath.data(), static_cast<std::streamsize>(pathLen) )
+                    || !readPod( entry.Deps[d].Hash ) ) {
+                    cache.Entries.clear();
+                    return;
+                }
+            }
+            uint32_t blobSize = 0;
+            if ( !readPod( blobSize ) || blobSize == 0 || blobSize > (64u << 20) ) {
+                cache.Entries.clear();
+                return;
+            }
+            entry.Bytecode.resize( blobSize );
+            if ( !in.read( reinterpret_cast<char*>(entry.Bytecode.data()), static_cast<std::streamsize>(blobSize) ) ) {
+                cache.Entries.clear();
+                return;
+            }
+            cache.Entries[entry.Key] = std::move( entry );
+        }
+    }
+
+    bool TryLoadShaderBlobFromDiskCache( uint64_t key, const std::filesystem::path& startDir, ID3DBlob** ppBlobOut ) {
+        CachedShaderEntry entryCopy;
+        {
+            ShaderDiskCacheState& cache = GetShaderDiskCache();
+            std::lock_guard<std::mutex> lock( cache.Mutex );
+            EnsureShaderDiskCacheLoadedLocked( cache );
+            auto it = cache.Entries.find( key );
+            if ( it == cache.Entries.end() ) {
+                return false;
+            }
+            entryCopy = it->second;
+        }
+
+        for ( const auto& dep : entryCopy.Deps ) {
+            std::filesystem::path depPath( dep.RelPath );
+            if ( depPath.is_relative() && !startDir.empty() ) {
+                depPath = startDir / depPath;
+            }
+            std::vector<uint8_t> depBytes;
+            if ( !ReadFileBytes( depPath, depBytes ) ) {
+                return false;
+            }
+            if ( ShaderCacheHash::HashBytes( depBytes.data(), depBytes.size() ) != dep.Hash ) {
+                return false;
+            }
+        }
+
+        Microsoft::WRL::ComPtr<ID3DBlob> blob;
+        if ( FAILED( D3DCreateBlob( entryCopy.Bytecode.size(), blob.GetAddressOf() ) ) || !blob ) {
+            return false;
+        }
+        std::memcpy( blob->GetBufferPointer(), entryCopy.Bytecode.data(), entryCopy.Bytecode.size() );
+        *ppBlobOut = blob.Detach();
+        return true;
+    }
+
+    void StoreShaderBlobInDiskCache(
+        uint64_t key,
+        const std::filesystem::path& startDir,
+        const std::vector<D3D11FileRelativeInclude::Dependency>& deps,
+        ID3DBlob* blob )
+    {
+        if ( !blob || blob->GetBufferSize() == 0 ) {
+            return;
+        }
+        CachedShaderEntry entry;
+        entry.Key = key;
+        entry.Deps.reserve( deps.size() );
+        std::error_code ec;
+        for ( const auto& dep : deps ) {
+            CachedShaderDep d;
+            if ( !startDir.empty() ) {
+                std::filesystem::path rel = std::filesystem::relative( dep.Path, startDir, ec );
+                d.RelPath = (!ec && !rel.empty()) ? rel.string() : dep.Path.lexically_normal().string();
+            } else {
+                d.RelPath = dep.Path.lexically_normal().string();
+            }
+            d.Hash = dep.Hash;
+            entry.Deps.push_back( std::move( d ) );
+        }
+        const uint8_t* ptr = static_cast<const uint8_t*>(blob->GetBufferPointer());
+        entry.Bytecode.assign( ptr, ptr + blob->GetBufferSize() );
+
+        ShaderDiskCacheState& cache = GetShaderDiskCache();
+        std::lock_guard<std::mutex> lock( cache.Mutex );
+        EnsureShaderDiskCacheLoadedLocked( cache );
+        cache.Entries[key] = std::move( entry );
+        cache.Dirty = true;
+    }
+
+    void FlushShaderDiskCache() {
+        ShaderDiskCacheState& cache = GetShaderDiskCache();
+        std::lock_guard<std::mutex> lock( cache.Mutex );
+        const int hits = cache.Hits;
+        const int misses = cache.Misses;
+        cache.Hits = 0;
+        cache.Misses = 0;
+
+        if ( cache.Dirty && !cache.LoadedPath.empty() ) {
+            const std::string tmpPath = cache.LoadedPath + ".tmp";
+            std::ofstream out( std::filesystem::path( tmpPath ), std::ios::binary | std::ios::trunc );
+            if ( out ) {
+                auto writePod = [&]( const auto& val ) {
+                    out.write( reinterpret_cast<const char*>(&val), sizeof( val ) );
+                };
+                writePod( kShaderDiskCacheMagic );
+                writePod( kShaderDiskCacheVersion );
+                const uint32_t entryCount = static_cast<uint32_t>(cache.Entries.size());
+                writePod( entryCount );
+                for ( const auto& kv : cache.Entries ) {
+                    const CachedShaderEntry& e = kv.second;
+                    writePod( e.Key );
+                    const uint32_t depCount = static_cast<uint32_t>(e.Deps.size());
+                    writePod( depCount );
+                    for ( const auto& dep : e.Deps ) {
+                        const uint32_t pathLen = static_cast<uint32_t>(dep.RelPath.size());
+                        writePod( pathLen );
+                        if ( pathLen > 0 ) {
+                            out.write( dep.RelPath.data(), static_cast<std::streamsize>(pathLen) );
+                        }
+                        writePod( dep.Hash );
+                    }
+                    const uint32_t blobSize = static_cast<uint32_t>(e.Bytecode.size());
+                    writePod( blobSize );
+                    if ( blobSize > 0 ) {
+                        out.write( reinterpret_cast<const char*>(e.Bytecode.data()), static_cast<std::streamsize>(blobSize) );
+                    }
+                }
+                out.flush();
+                const bool writeOk = static_cast<bool>(out);
+                out.close();
+                if ( writeOk && MoveFileExA( tmpPath.c_str(), cache.LoadedPath.c_str(), MOVEFILE_REPLACE_EXISTING ) ) {
+                    cache.Dirty = false;
+                }
+            }
+        }
+
+        if ( hits > 0 || misses > 0 ) {
+            LogInfo() << "ShaderCache.bin: " << hits << " cached, " << misses << " compiled";
+        }
+    }
+}
 
 D3D11ShaderManager::D3D11ShaderManager()
     : VShaders( static_cast<size_t>(VShaderID::COUNT) )
@@ -96,6 +387,19 @@ HRESULT D3D11ShaderManager::CompileShaderFromFile( const WCHAR* szFileName, LPCS
         shaderPath = startDir / shaderPath;
     }
 
+    std::vector<uint8_t> sourceBytes;
+    const bool hasSourceBytes = ReadFileBytes( shaderPath, sourceBytes );
+    uint64_t cacheKey = 0;
+    if ( hasSourceBytes ) {
+        cacheKey = ComputeShaderDiskCacheKey( shaderPath, sourceBytes, szEntryPoint, szShaderModel, m, dwShaderFlags );
+        if ( TryLoadShaderBlobFromDiskCache( cacheKey, startDir, ppBlobOut ) ) {
+            ShaderDiskCacheState& cache = GetShaderDiskCache();
+            std::lock_guard<std::mutex> lock( cache.Mutex );
+            ++cache.Hits;
+            return S_OK;
+        }
+    }
+
     D3D11FileRelativeInclude includeHandler( shaderPath.parent_path() );
 
     hr = D3DCompileFromFile( shaderPath.wstring().c_str(), &m[0], &includeHandler, szEntryPoint, szShaderModel, dwShaderFlags, 0, ppBlobOut, &pErrorBlob);
@@ -107,6 +411,13 @@ HRESULT D3D11ShaderManager::CompileShaderFromFile( const WCHAR* szFileName, LPCS
         }
 
         return hr;
+    }
+
+    if ( hasSourceBytes && ppBlobOut && *ppBlobOut ) {
+        StoreShaderBlobInDiskCache( cacheKey, startDir, includeHandler.GetDependencies(), *ppBlobOut );
+        ShaderDiskCacheState& cache = GetShaderDiskCache();
+        std::lock_guard<std::mutex> lock( cache.Mutex );
+        ++cache.Misses;
     }
 
     return S_OK;
@@ -783,6 +1094,8 @@ XRESULT D3D11ShaderManager::LoadShaders( ShaderCategory categories ) {
 
         CompileShader( si );
     }
+
+    FlushShaderDiskCache();
 
     return XR_SUCCESS;
 }

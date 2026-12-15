@@ -29,13 +29,13 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
 {
 	float4 colour = TX_Texture0.Sample(SS_Linear, Input.vTexcoord);
 
-	// Keep foam readable while night, overcast, active rain, and active snow adapt it to the scene.
+	// Keep foam readable while night, dusk/dawn, overcast, active rain, and active snow adapt it to the scene.
 	float night = saturate((-AC_LightPos.y + 0.08f) * 2.5f);
+	float foamDusk = smoothstep(0.14f, -0.08f, AC_LightPos.y) * saturate(AC_EnableNightAtmosphere);
 	float activePrecip = saturate(AC_RainFXWeight);
-	float overcast = max(activePrecip, max(GetRainCloudTransitionWeight(), saturate(AC_SceneWettness) * 0.5f));
-	float weatherOvercast = saturate(max(activePrecip, overcast * (1.0f - saturate(AC_SunVisibility))));
+	float weatherOvercast = saturate(max(activePrecip, max(GetRainCloudTransitionWeight(), saturate(AC_SceneWettness) * 0.5f)));
 	float daylight = saturate(AC_LightPos.y * 1.25f + 0.25f);
-	float foamLight = lerp(max(0.18f, daylight * 0.75f), 0.16f, night);
+	float foamLight = lerp(max(0.18f, daylight * 0.75f), 0.16f, max(night, foamDusk));
 	foamLight *= lerp(1.0f, 0.22f, weatherOvercast * (1.0f - night));
 	float3 dayTint = lerp(float3(1.0f, 1.0f, 1.0f), float3(0.85f, 0.85f, 0.85f), weatherOvercast);
 	float3 foamTint = lerp(dayTint, float3(0.55f, 0.66f, 0.86f), night);
@@ -45,8 +45,7 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
 	float viewDist = length(Input.vViewPosition);
 	if (weatherOvercast > 0.001f && viewDist > 400.0f)
 	{
-		float snowShare = saturate(AC_Pad6);
-		float3 weatherVeil = lerp(float3(0.17f, 0.175f, 0.175f), float3(0.21f, 0.215f, 0.215f), snowShare) * lerp(1.0f, 0.25f, night);
+		float3 weatherVeil = float3(0.19f, 0.19f, 0.185f) * lerp(1.0f, 0.25f, night);
 		float distMist = saturate((viewDist - 400.0f) / 4500.0f) * 0.58f * weatherOvercast * (1.0f - night * 0.70f);
 		colour.rgb = lerp(colour.rgb, weatherVeil, distMist);
 	}
