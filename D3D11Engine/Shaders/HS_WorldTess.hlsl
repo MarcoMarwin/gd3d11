@@ -80,7 +80,11 @@ HS_CONSTANT_OUTPUT HSConstants( InputPatch<VS_TO_HS, 3> patch, uint PatchID : SV
 
 [domain("tri")]
 [partitioning("fractional_odd")]
+#ifdef TESS_CCW
+[outputtopology("triangle_ccw")]
+#else
 [outputtopology("triangle_cw")]
+#endif
 [outputcontrolpoints(3)]
 [patchconstantfunc("HSConstants")]
 [maxtessfactor(4.0)]

@@ -2757,7 +2757,9 @@ void ImGuiShim::RenderSettingsWindow()
                 ImGui::Checkbox( "Force Rebind (CB/VB/IB)", &settings.TessDebugForceRebind ); ImGui::SameLine();
                 ImGui::Checkbox( "Ignore Slot 1 (N=Up, W=1)", &settings.TessDebugIgnoreSlot1 ); ImGui::SameLine();
                 ImGui::Checkbox( "Transpose ViewProj", &settings.TessDebugTransposeViewProj );
-                ImGui::Checkbox( "Bypass HS/DS (Use VS_Ex)", &settings.TessDebugBypassHSDKill );
+                ImGui::Checkbox( "Bypass HS/DS (Use VS_Ex)", &settings.TessDebugBypassHSDKill ); ImGui::SameLine();
+                ImGui::Checkbox( "VS_WorldTess Only (No HS/DS)", &settings.TessDebugVSOnly ); ImGui::SameLine();
+                ImGui::Checkbox( "HS CCW Winding", &settings.TessDebugCCW );
             }
 
             ImGui::EndGroup();

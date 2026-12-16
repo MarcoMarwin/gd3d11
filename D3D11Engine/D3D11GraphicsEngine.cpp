@@ -8244,10 +8244,10 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
             && meshInfo->MeshVertexBuffer
             && meshInfo->MeshTessellationBuffer;
         if ( canUseTerrainTess ) {
-            vsTess = ShaderManager->GetVShader( VShaderID::VS_WorldTess );
-            hsTess = ShaderManager->GetHShader( HShaderID::HS_WorldTess );
+            vsTess = ShaderManager->GetVShader( rsTess.TessDebugVSOnly ? VShaderID::VS_WorldTessFlat : VShaderID::VS_WorldTess );
+            hsTess = ShaderManager->GetHShader( rsTess.TessDebugCCW ? HShaderID::HS_WorldTessCCW : HShaderID::HS_WorldTess );
             dsTess = ShaderManager->GetDShader( DShaderID::DS_WorldTess );
-            if ( !vsTess || !hsTess || !dsTess ) {
+            if ( !vsTess || (!rsTess.TessDebugVSOnly && (!hsTess || !dsTess)) ) {
                 canUseTerrainTess = false;
             }
         }
@@ -8386,12 +8386,18 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
                             }
                         }
                         vsTess->Apply();
-                        hsTess->Apply();
-                        dsTess->Apply();
                         UINT tessStride = 16;
                         UINT tessOffset = 0;
                         GetContext()->IASetVertexBuffers( 1, 1, meshInfo->MeshTessellationBuffer->GetVertexBuffer().GetAddressOf(), &tessStride, &tessOffset );
-                        D3D11PipelineStateCache::SetPrimitiveTopology( GetContext().Get(), D3D11_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST );
+                        if ( rsTess.TessDebugVSOnly ) {
+                            GetContext()->HSSetShader( nullptr, nullptr, 0 );
+                            GetContext()->DSSetShader( nullptr, nullptr, 0 );
+                            D3D11PipelineStateCache::SetPrimitiveTopology( GetContext().Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+                        } else {
+                            hsTess->Apply();
+                            dsTess->Apply();
+                            D3D11PipelineStateCache::SetPrimitiveTopology( GetContext().Get(), D3D11_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST );
+                        }
                     } else {
                         GetContext()->HSSetShader( nullptr, nullptr, 0 );
                         GetContext()->DSSetShader( nullptr, nullptr, 0 );

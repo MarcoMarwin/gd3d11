@@ -1556,6 +1556,8 @@ struct GothicRendererSettings {
     bool TessDebugIgnoreSlot1 = false;
     bool TessDebugTransposeViewProj = false;
     bool TessDebugBypassHSDKill = false;
+    bool TessDebugVSOnly = false;
+    bool TessDebugCCW = false;
 
     void ApplyWeatherSystemSettings() {
         WeatherSystem = WeatherSystemOrDefault( static_cast<int>(WeatherSystem) );

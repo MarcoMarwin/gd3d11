@@ -77,3 +77,37 @@ VS_TO_HS VSMain( VS_INPUT Input )
 
 	return Output;
 }
+
+struct VS_FLAT_OUTPUT
+{
+	float2 vTexcoord      : TEXCOORD0;
+	float2 vTexcoord2     : TEXCOORD1;
+	float4 vDiffuse       : TEXCOORD2;
+	float3 vNormalVS      : TEXCOORD4;
+	float3 vViewPosition  : TEXCOORD5;
+	float4 vCurrClipPos   : TEXCOORD6;
+	float4 vPrevClipPos   : TEXCOORD7;
+	float4 vEmissiveColor : TEXCOORD8;
+	float4 vPosition      : SV_POSITION;
+};
+
+VS_FLAT_OUTPUT VSMainFlat( VS_INPUT Input )
+{
+	VS_FLAT_OUTPUT Output;
+
+	float3 positionWorld = mul( float4(Input.vPosition, 1.0f), cbInstance.M_World ).xyz;
+	float3 normalWS = SafeNormalize( mul( Input.vNormal, (float3x3)cbInstance.M_World ) );
+
+	Output.vTexcoord = Input.vTex1;
+	Output.vTexcoord2 = Input.vTex2;
+	Output.vDiffuse = Input.vDiffuse;
+	Output.vDiffuse.a = Input.vDiffuse.a * cbInstance.M_Color.a;
+	Output.vNormalVS = mul( normalWS, (float3x3)frame.M_View );
+	Output.vViewPosition = mul( float4(positionWorld, 1.0f), frame.M_View ).xyz;
+	Output.vCurrClipPos = mul( float4(positionWorld, 1.0f), frame.M_UnjitteredViewProj );
+	Output.vPrevClipPos = mul( float4(positionWorld, 1.0f), frame.M_PrevViewProj );
+	Output.vEmissiveColor = float4( 0.0f, 0.0f, 0.0f, 0.0f );
+	Output.vPosition = mul( float4(positionWorld, 1.0f), frame.M_ViewProj );
+
+	return Output;
+}

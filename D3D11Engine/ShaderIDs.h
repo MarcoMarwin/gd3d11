@@ -34,6 +34,7 @@ enum class VShaderID : size_t {
     VS_FootprintScroll,
     VS_FootprintStamp,
     VS_WorldTess,
+    VS_WorldTessFlat,
     COUNT
 };
 
@@ -150,6 +151,7 @@ enum class CShaderID : size_t {
 
 enum class HShaderID : size_t {
     HS_WorldTess,
+    HS_WorldTessCCW,
     COUNT
 };
 
