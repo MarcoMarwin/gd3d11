@@ -43,10 +43,10 @@ float ComputeEdgeTessFactor( VS_TO_HS a, VS_TO_HS b, float3 camPos )
 	float3 edgeMid = 0.5f * (a.vWorldPos + b.vWorldPos);
 	float dist = distance( edgeMid, camPos );
 
-	// Adaptive LOD: 4x near (0..80m), ~2.5x mid-far mountains (80..250m), smoothly dropping to 1x at 550m+
-	float lod = (dist < 25000.0f)
-		? lerp( 4.0f, 2.5f, saturate( (dist - 8000.0f) / 17000.0f ) )
-		: lerp( 2.5f, 1.0f, saturate( (dist - 25000.0f) / 30000.0f ) );
+	// Adaptive LOD: 8x near (0..50m) for smooth round silhouettes, ~3x mid (50..200m), dropping to 1x at 550m+
+	float lod = (dist < 20000.0f)
+		? lerp( 8.0f, 3.0f, saturate( (dist - 5000.0f) / 15000.0f ) )
+		: lerp( 3.0f, 1.0f, saturate( (dist - 20000.0f) / 35000.0f ) );
 	return lerp( 1.0f, lod, sqrt( edgeWeight ) );
 }
 

@@ -193,7 +193,6 @@ namespace {
         // Per-vertex tessellation data (Slot 1) - WorldTessVertex
         { "TEXCOORD", 2, DXGI_FORMAT_R32G32B32_FLOAT, 1, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
         { "TEXCOORD", 3, DXGI_FORMAT_R32_FLOAT, 1, 12, D3D11_INPUT_PER_VERTEX_DATA, 0 },
-        { "TEXCOORD", 4, DXGI_FORMAT_R32G32B32_FLOAT, 1, 16, D3D11_INPUT_PER_VERTEX_DATA, 0 },
     };
 
     static const std::map<EVERTEX_INPUT_LAYOUT, std::pair<const D3D11_INPUT_ELEMENT_DESC*, size_t>> lookupTable {

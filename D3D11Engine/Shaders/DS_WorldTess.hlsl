@@ -72,7 +72,7 @@ VS_OUTPUT DSMain( HS_CONSTANT_OUTPUT input, float3 bary : SV_DomainLocation, con
 
 	// Weight drops to 0.0 on locked architecture vertices so shared boundaries stay watertight
 	float weight = (u * patch[0].vTessWeight + v * patch[1].vTessWeight + w * patch[2].vTessWeight) * saturate( g_MaterialTessellation );
-	float alpha = 0.30f * weight;
+	float alpha = 0.90f * weight;
 	posWorld = lerp( pLinear, pPhong, alpha );
 
 	float3 smoothN = SafeNormalize( u * patch[0].vSmoothNormalWS + v * patch[1].vSmoothNormalWS + w * patch[2].vSmoothNormalWS );

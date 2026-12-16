@@ -286,7 +286,6 @@ static void BuildWrappedPositionBuffer( MeshInfo* wmi, const std::vector<ExVerte
 struct WorldTessVertex {
     float3 SmoothNormal;
     float TessWeight;
-    float3 SmoothPosOffset;
 };
 
 static uint64_t HashQuantizedWorldPos( const float3& p ) {
@@ -302,16 +301,13 @@ static uint64_t HashQuantizedWorldPos( const float3& p ) {
 static void BuildWrappedTessellationBuffer(
     MeshInfo* wmi,
     const std::map<int, std::map<int, WorldMeshSectionInfo>>& sections,
-    const std::vector<ExVertexStruct>& wrappedVertices,
-    const std::vector<unsigned int>& wrappedIndices ) {
+    const std::vector<ExVertexStruct>& wrappedVertices ) {
     if ( !wmi || wrappedVertices.empty() ) {
         return;
     }
 
     struct PosAccum {
         float3 NormalSum = float3( 0.0f, 0.0f, 0.0f );
-        float3 NeighborPosSum = float3( 0.0f, 0.0f, 0.0f );
-        uint32_t NeighborCount = 0;
         float MinTessWeight = 1.0f;
     };
 
@@ -364,34 +360,7 @@ static void BuildWrappedTessellationBuffer(
         }
     }
 
-    // Accumulate 1-ring neighbor positions across triangle edges for watertight Laplacian edge rounding
-    for ( size_t ii = 0; ii + 2 < wrappedIndices.size(); ii += 3 ) {
-        const uint32_t tri[3] = { wrappedIndices[ii], wrappedIndices[ii + 1], wrappedIndices[ii + 2] };
-        if ( tri[0] >= wrappedVertices.size() || tri[1] >= wrappedVertices.size() || tri[2] >= wrappedVertices.size() ) {
-            continue;
-        }
-        for ( int e = 0; e < 3; ++e ) {
-            const uint32_t a = tri[e];
-            const uint32_t b = tri[(e + 1) % 3];
-            const uint64_t keyA = vertexKeys[a];
-            const uint64_t keyB = vertexKeys[b];
-            if ( keyA == keyB ) {
-                continue;
-            }
-            auto& accA = posMap[keyA];
-            accA.NeighborPosSum.x += wrappedVertices[b].Position.x;
-            accA.NeighborPosSum.y += wrappedVertices[b].Position.y;
-            accA.NeighborPosSum.z += wrappedVertices[b].Position.z;
-            accA.NeighborCount++;
-
-            auto& accB = posMap[keyB];
-            accB.NeighborPosSum.x += wrappedVertices[a].Position.x;
-            accB.NeighborPosSum.y += wrappedVertices[a].Position.y;
-            accB.NeighborPosSum.z += wrappedVertices[a].Position.z;
-            accB.NeighborCount++;
-        }
-    }
-
+    // Pure Materials.json control: round all edges unconditionally when all touching materials allow tessellation.
     std::vector<WorldTessVertex> tessVerts( wrappedVertices.size() );
     for ( size_t vi = 0; vi < wrappedVertices.size(); ++vi ) {
         const auto& v = wrappedVertices[vi];
@@ -406,32 +375,9 @@ static void BuildWrappedTessellationBuffer(
             smoothN = float3( acc.NormalSum.x * invSum, acc.NormalSum.y * invSum, acc.NormalSum.z * invSum );
         }
 
-        // Pure Materials.json control: round all edges unconditionally when all touching materials allow tessellation.
         const float weight = (acc.MinTessWeight > 0.001f) ? acc.MinTessWeight : 0.0f;
-        float3 smoothOffset( 0.0f, 0.0f, 0.0f );
-        if ( weight > 0.001f && acc.NeighborCount > 0 ) {
-            const float invCount = 1.0f / static_cast<float>(acc.NeighborCount);
-            const float avgX = acc.NeighborPosSum.x * invCount;
-            const float avgY = acc.NeighborPosSum.y * invCount;
-            const float avgZ = acc.NeighborPosSum.z * invCount;
-            const float scale = 0.45f * weight;
-            float dx = (avgX - v.Position.x) * scale;
-            float dy = (avgY - v.Position.y) * scale;
-            float dz = (avgZ - v.Position.z) * scale;
-            const float dispSq = dx * dx + dy * dy + dz * dz;
-            constexpr float maxDisp = 35.0f; // Cap vertex relaxation at 35cm to keep geometry natural
-            if ( dispSq > maxDisp * maxDisp ) {
-                const float clampScale = maxDisp / std::sqrt( dispSq );
-                dx *= clampScale;
-                dy *= clampScale;
-                dz *= clampScale;
-            }
-            smoothOffset = float3( dx, dy, dz );
-        }
-
         tessVerts[vi].SmoothNormal = smoothN;
         tessVerts[vi].TessWeight = weight;
-        tessVerts[vi].SmoothPosOffset = smoothOffset;
     }
 
     Engine::GraphicsEngine->CreateVertexBuffer( &wmi->MeshTessellationBuffer );
@@ -680,7 +626,7 @@ XRESULT WorldConverter::LoadWorldMeshFromFile( const std::string& file, std::map
     wmi->MeshVertexBuffer->Init( &wrappedVertices[0], wrappedVertices.size() * sizeof( ExVertexStruct ), D3D11VertexBuffer::B_VERTEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
     BuildWrappedPositionBuffer( wmi, wrappedVertices );
     if ( outSections ) {
-        BuildWrappedTessellationBuffer( wmi, *outSections, wrappedVertices, wrappedIndices );
+        BuildWrappedTessellationBuffer( wmi, *outSections, wrappedVertices );
     }
     wmi->MeshIndexBuffer->Init( &wrappedIndices[0], wrappedIndices.size() * sizeof( unsigned int ), D3D11VertexBuffer::B_INDEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
     wmi->MeshShadowIndexBuffer->Init( &wrappedShadowIndices[0], wrappedShadowIndices.size() * sizeof( unsigned int ), D3D11VertexBuffer::B_INDEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
@@ -1007,7 +953,7 @@ HRESULT WorldConverter::ConvertWorldMesh( zCPolygon** polys, unsigned int numPol
     wmi->MeshVertexBuffer->Init( &wrappedVertices[0], wrappedVertices.size() * sizeof( ExVertexStruct ), D3D11VertexBuffer::B_VERTEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
     BuildWrappedPositionBuffer( wmi, wrappedVertices );
     if ( outSections ) {
-        BuildWrappedTessellationBuffer( wmi, *outSections, wrappedVertices, wrappedIndices );
+        BuildWrappedTessellationBuffer( wmi, *outSections, wrappedVertices );
     }
     wmi->MeshIndexBuffer->Init( &wrappedIndices[0], wrappedIndices.size() * sizeof( unsigned int ), D3D11VertexBuffer::B_INDEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
     wmi->MeshShadowIndexBuffer->Init( &wrappedShadowIndices[0], wrappedShadowIndices.size() * sizeof( unsigned int ), D3D11VertexBuffer::B_INDEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
