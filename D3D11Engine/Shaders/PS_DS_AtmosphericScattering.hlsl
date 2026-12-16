@@ -279,13 +279,13 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
     }
     else
     {
-        float3 specBare = spec * lightColor.rgb * sun;
-        float3 specColored = saturate(
-            lerp(specBare, specBare * diffuse.rgb, specMod));
-        litPixel = lerp(
-            diffuse.rgb * SQ_ShadowStrength * sunStrength * shadowAO,
-            diffuse.rgb * lightColor.rgb * lightColor.a * worldAO,
-            sun) + specColored;
+        float3 shadowNormalWS = dot(fpPerturbWS, fpPerturbWS) > 1e-8f
+            ? normalize(wsNormal + fpPerturbWS)
+            : wsNormal;
+        litPixel = PLS_ComputeShadowedDaylightLighting(
+            diffuse.rgb, shadowNormalWS, snowNormalVS, mainLightDir,
+            lightColor, SQ_ShadowStrength, sunStrength, shadowAO, worldAO,
+            sun, spec, specMod );
     }
 
 	float sssSunWeight = saturate((AC_LightPos.y + 0.08f) * 3.0f) * AC_SunVisibility * GetRainSkyVisibility();

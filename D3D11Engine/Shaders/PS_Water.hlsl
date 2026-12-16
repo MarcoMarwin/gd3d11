@@ -567,7 +567,7 @@ float2 CalculateWaterActorDisplacement(
 
             float moving = smoothstep( 0.015f, 0.11f, speed );
             float speedFactor = saturate( speed / 135.0f );
-            float wakeLength = lerp( 120.0f, 235.0f, speedFactor ) * lerp( 1.0f, 0.65f, mode );
+            float wakeLength = lerp( 120.0f, 235.0f, speedFactor ) * lerp( 1.0f, 0.80f, mode );
             float behindMask = smoothstep( -24.0f, 12.0f, behind );
             float lengthFade = 1.0f - smoothstep( wakeLength * 0.45f, wakeLength, behind );
 
@@ -596,7 +596,7 @@ float2 CalculateWaterActorDisplacement(
             float longitudinalGradient = -wakeField * cuspDeriv * 0.72f;
             float envelope = strength * radiusFade * behindMask * lengthFade * moving;
             distortion += (sideDirection * lateralGradient + direction * longitudinalGradient)
-                * envelope * lerp( 1.95f, 1.45f, mode );
+                * envelope * lerp( 1.95f, 1.70f, mode );
 
             // Rounded bow crest pushing ahead of the chest + turbulent center wake foam.
             float bowMask = exp2( -((distance - 15.0f) / 10.5f) * ((distance - 15.0f) / 10.5f) )
@@ -619,12 +619,12 @@ float2 CalculateWaterActorDisplacement(
             float age = max( rawAge, 0.0f );
             float isSplash = smoothstep( 1.2f, 1.8f, rawMode );
             float isWade = saturate( rawMode ) * (1.0f - isSplash);
-            float lifetime = lerp( lerp( 3.2f, 2.2f, isWade ), 2.6f, isSplash );
+            float lifetime = lerp( lerp( 3.2f, 2.6f, isWade ), 2.6f, isSplash );
             if ( age >= lifetime )
                 continue;
 
             float lifeFade = 1.0f - smoothstep( lifetime * 0.45f, lifetime, age );
-            float waveSpeed = lerp( lerp( 44.0f, 32.0f, isWade ), 62.0f, isSplash );
+            float waveSpeed = lerp( lerp( 44.0f, 38.0f, isWade ), 62.0f, isSplash );
             float ringRadius = lerp( 12.0f, 18.0f, isSplash ) + age * waveSpeed;
             float bandWidth = lerp( 15.0f, 23.0f, saturate( age / 2.2f ) ) * lerp( 1.0f, 1.35f, isSplash );
             float rDiff = distance - ringRadius;
@@ -633,7 +633,7 @@ float2 CalculateWaterActorDisplacement(
             float rSin, rCos;
             sincos( rDiff * kFreq, rSin, rCos );
             float ringGrad = ringEnv * (rCos * kFreq - (2.0f * rDiff / max( bandWidth * bandWidth, 1.0f )) * rSin);
-            float ringAmp = strength * lifeFade * radiusFade * lerp( lerp( 6.5f, 4.2f, isWade ), 10.5f, isSplash );
+            float ringAmp = strength * lifeFade * radiusFade * lerp( lerp( 6.5f, 5.6f, isWade ), 10.5f, isSplash );
             distortion += radialDirection * ringGrad * ringAmp;
 
             float localRingMask = saturate( ringEnv * strength * lifeFade * radiusFade * lerp( 0.70f, 1.0f, isSplash ) );

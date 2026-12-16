@@ -1514,6 +1514,39 @@ float PLS_SampleShadowCubeArray(
     return PLS_ApplyShadowDistanceFade( finalShadow, normalizedDist );
 }
 
+// Directional hemisphere + soft sky-wrap + subtle sky specular for shadowed/overcast daylight,
+// keeping normalmaps, POM relief, and footprint walls dimensional when direct sun == 0.
+float3 PLS_ComputeShadowedDaylightLighting(
+    float3 diffuseColor,
+    float3 shadowNormalWS,
+    float3 shadowNormalVS,
+    float3 mainLightDirVS,
+    float4 lightColor,
+    float shadowStrength,
+    float sunStrength,
+    float shadowAO,
+    float worldAO,
+    float sun,
+    float spec,
+    float specMod )
+{
+    float hemiT = saturate( shadowNormalWS.y * 0.5f + 0.5f );
+    float hemiFactor = lerp( 0.84f, 1.14f, hemiT );
+    float3 hemiTint = lerp( float3( 1.03f, 1.00f, 0.96f ), float3( 0.97f, 0.99f, 1.04f ), hemiT );
+
+    float skyWrap = saturate( dot( shadowNormalVS, mainLightDirVS ) * 0.5f + 0.5f );
+    float keyWrapFactor = lerp( 0.88f, 1.12f, skyWrap );
+
+    float3 skySpecColor = lerp( float3( 0.75f, 0.80f, 0.90f ), lightColor.rgb, 0.35f ) * sunStrength;
+    float shadowSpecWeight = 0.14f * (0.45f + 0.55f * hemiT);
+    float3 specBare = spec * lerp( skySpecColor * shadowSpecWeight, lightColor.rgb, sun );
+    float3 specColored = saturate( lerp( specBare, specBare * diffuseColor, specMod ) );
+
+    float3 shadowBase = diffuseColor * shadowStrength * sunStrength * shadowAO * hemiFactor * keyWrapFactor * hemiTint;
+    float3 litBase = diffuseColor * lightColor.rgb * lightColor.a * worldAO;
+    return lerp( shadowBase, litBase, sun ) + specColored;
+}
+
 #endif // !defined(__cplusplus)
 
 #endif // POINT_LIGHT_SHADOWS_H

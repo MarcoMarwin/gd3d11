@@ -8411,7 +8411,7 @@ void GothicAPI::UpdateWaterDisplacement() {
             continue;
         }
         it->Age += deltaTime;
-        const float lifetime = it->Mode >= 1.5f ? 2.6f : (it->Mode >= 0.5f ? 2.2f : 3.2f);
+        const float lifetime = it->Mode >= 0.5f ? 2.6f : 3.2f;
         if ( it->Age >= lifetime ) {
             it = WaterDisplacementWakes.erase( it );
         } else {
@@ -8677,19 +8677,38 @@ void GothicAPI::UpdateWaterDisplacement() {
             && (waterGroundContact || continuedWaterMovement);
         const bool active = swimming || wading;
         const bool movementWakeActive = active && state.Speed > MinimumWaterMovementSpeed;
+        const float targetStrength = swimming
+            ? std::clamp(
+                0.24f + state.Speed * 0.0034f
+                    + (bodyState == NPC_BODY_DIVE ? 0.12f : 0.0f),
+                0.24f, 0.96f )
+            : (wading
+                ? std::clamp( 0.24f + state.Speed * 0.0034f, 0.24f, 0.82f )
+                : 0.0f);
 
-        // Emit an entry splash ring pulse and ballistic splash burst when an actor enters water.
-        if ( active && !state.WasActiveInWater ) {
+        // Emit an entry splash ring pulse and ballistic splash burst only on actual
+        // water impact or swim entry; calm wading starts directly with wading ripples.
+        const bool justEnteredWater = active && !state.WasActiveInWater;
+        if ( justEnteredWater ) {
             const float impactSpeed = (std::max)( 0.0f, -state.FallVelocityY );
             const float splashIntensity = std::clamp( (impactSpeed - 70.0f) / 680.0f, 0.12f, 1.0f );
-            const float wakeStrength = swimming
-                ? (0.85f + 0.90f * splashIntensity)
-                : (0.62f + 0.45f * splashIntensity);
-            AddWaterDisplacementWake(
-                npc,
-                position, XMFLOAT3( 0.0f, 0.0f, 0.0f ),
-                wakeStrength,
-                2.0f, 0.0f );
+            if ( swimming || impactSpeed > 85.0f ) {
+                const float wakeStrength = swimming
+                    ? (0.85f + 0.90f * splashIntensity)
+                    : (0.62f + 0.45f * splashIntensity);
+                AddWaterDisplacementWake(
+                    npc,
+                    position, XMFLOAT3( 0.0f, 0.0f, 0.0f ),
+                    wakeStrength,
+                    2.0f, 0.0f );
+            } else {
+                state.WakeStrength = (std::max)( state.WakeStrength, targetStrength * 0.75f );
+                AddWaterDisplacementWake(
+                    npc,
+                    position, state.Velocity,
+                    state.WakeStrength,
+                    1.0f, 0.0f );
+            }
             state.TreadEmitTimer = 0.0f;
 
             if ( (impactSpeed > 110.0f || swimming) && WaterSplashParticles.size() < 256 ) {
@@ -8762,12 +8781,12 @@ void GothicAPI::UpdateWaterDisplacement() {
             state.WakeEmitTimer = 0.0f;
         }
 
-        // Cadence matched to trail slot count (9) & ring lifetime (3.2s swim / 2.2s wade)
+        // Cadence matched to trail slot count (9) & ring lifetime (3.2s swim / 2.6s wade)
         // so rings complete their smooth fadeout before being recycled.
-        const float emissionInterval = swimming ? 0.36f : 0.26f;
+        const float emissionInterval = swimming ? 0.36f : 0.29f;
         if ( movementWakeActive ) {
             if ( !state.WakeMoving ) {
-                state.WakeEmitTimer = emissionInterval * 0.75f;
+                state.WakeEmitTimer = justEnteredWater ? 0.0f : emissionInterval * 0.75f;
             } else {
                 state.WakeEmitTimer = std::min(
                     state.WakeEmitTimer + deltaTime, emissionInterval * 1.25f );
@@ -8783,14 +8802,6 @@ void GothicAPI::UpdateWaterDisplacement() {
         }
         state.WakeMoving = movementWakeActive;
 
-        const float targetStrength = swimming
-            ? std::clamp(
-                0.24f + state.Speed * 0.0034f
-                    + (bodyState == NPC_BODY_DIVE ? 0.12f : 0.0f),
-                0.24f, 0.96f )
-            : (wading
-                ? std::clamp( 0.16f + state.Speed * 0.0030f, 0.16f, 0.70f )
-                : 0.0f);
         const float wakeResponse = 1.0f - std::exp( -(active ? 10.0f : 7.0f) * deltaTime );
         state.WakeStrength += (targetStrength - state.WakeStrength) * wakeResponse;
 
@@ -9001,6 +9012,22 @@ void GothicAPI::UpdateFootprints() {
         state.PrintsEnabled = false;
     };
 
+    auto isGroundMaterialSoft = [&]( zCMaterial* groundMat, int matGroup ) -> bool {
+        if ( groundMat ) {
+            if ( zCTexture* groundTex = groundMat->GetAniTexture() ) {
+                if ( const MaterialInfo* mi = GetMaterialInfoFrom( groundTex ) ) {
+                    if ( mi->buffer.Padding2 < -0.5f ) {
+                        return false;
+                    }
+                    if ( mi->buffer.Padding2 > 0.01f ) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return matGroup == zMAT_GROUP_SNOW;
+    };
+
     auto processFootprintActor = [&]( oCNPC* npc ) {
         if ( !npc || !npc->GetShowVisual() ) {
             return;
@@ -9040,16 +9067,8 @@ void GothicAPI::UpdateFootprints() {
                 if ( zCPolygon* stopPoly = npc->GetGroundPoly() ) {
                     zCMaterial* stopMat = stopPoly->GetMaterial();
                     const int stopMatGroup = stopMat ? stopMat->GetMatGroup() : 0;
-                    bool stopSoft = (stopMatGroup == zMAT_GROUP_SNOW);
-                    if ( stopMat && stopMatGroup != zMAT_GROUP_WATER ) {
-                        if ( zCTexture* stopTex = stopMat->GetAniTexture() ) {
-                            if ( MaterialInfo* mi = GetMaterialInfoFrom( stopTex ) ) {
-                                if ( mi->buffer.Padding2 < -0.5f ) stopSoft = false;
-                                else if ( mi->buffer.Padding2 > 0.5f ) stopSoft = true;
-                                else if ( mi->buffer.WetGroundSSRStrength > 0.001f ) stopSoft = false;
-                            }
-                        }
-                    }
+                    const bool stopSoft = (stopMatGroup != zMAT_GROUP_WATER)
+                        && isGroundMaterialSoft( stopMat, stopMatGroup );
                     if ( (stopSoft || dynamicSnowReady) && stopMatGroup != zMAT_GROUP_WATER
                         && PendingFootprintStamps.size() + neededStamps <= MaxStampsPerFrame ) {
                         float faceX = 0.0f, faceZ = 1.0f;
@@ -9158,21 +9177,7 @@ void GothicAPI::UpdateFootprints() {
             return;
         }
 
-        bool isMaterialSoft = (matGroup == zMAT_GROUP_SNOW);
-        if ( groundMat ) {
-            if ( zCTexture* groundTex = groundMat->GetAniTexture() ) {
-                MaterialInfo* mi = GetMaterialInfoFrom( groundTex );
-                if ( mi ) {
-                    if ( mi->buffer.Padding2 < -0.5f ) {
-                        isMaterialSoft = false;
-                    } else if ( mi->buffer.Padding2 > 0.5f ) {
-                        isMaterialSoft = true;
-                    } else if ( mi->buffer.WetGroundSSRStrength > 0.001f ) {
-                        isMaterialSoft = false;
-                    }
-                }
-            }
-        }
+        const bool isMaterialSoft = isGroundMaterialSoft( groundMat, matGroup );
 
         if ( !isMaterialSoft && !dynamicSnowReady ) {
             return;

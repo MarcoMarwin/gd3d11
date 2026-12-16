@@ -6453,7 +6453,7 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
         && Engine::GAPI->GetDynamicCloudVisibility() > 0.001f;
     bool compositionLowClouds = (!isDragonIsland && rendererState.RendererSettings.GetEffectiveDynamicClouds()
         && rendererState.RendererSettings.DrawFog && isOutdoor
-        && effectiveLowCloudOvercast < 0.58f
+        && effectiveLowCloudOvercast < 0.90f
         && lowCloudsClearOfSurfaceWeather
         && dynamicCloudsVisibleThroughWorldFog);
     const bool fsr3UpscalingActive = !FeatureLevel10Compatibility

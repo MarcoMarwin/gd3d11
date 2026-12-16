@@ -578,9 +578,6 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
         return float4(0.0f, 0.0f, 0.0f, 0.0f);
     }
 
-    float usableDistance = max(marchDistance - startDistance, 1.0f);
-    const int CLOUD_FIELD_STEPS = 16;
-    int activeCloudSteps = clamp(requestedCloudSteps, 1, CLOUD_FIELD_STEPS);
     float dayWeight = saturate(AC_LightPos.y * 2.4f + 0.22f);
     float overcastCoverage = saturate((AC_CloudOvercastWeight - 0.30f) / 0.70f);
     float rainCoverWeight = saturate(max(saturate(AC_RainFXWeight), overcastCoverage));
@@ -596,8 +593,8 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
         * smoothstep(-0.10f, 0.04f, AC_LightPos.y)
         * (1.0f - rainWeight * 0.75f)
         * saturate(AC_SunVisibility);
-    dayLit = lerp(dayLit, float3(1.00f, 0.64f, 0.38f), sunsetWarmth * 0.72f);
-    dayShadow = lerp(dayShadow, float3(0.46f, 0.36f, 0.46f), sunsetWarmth * 0.68f);
+    dayLit = lerp(dayLit, float3(1.00f, 0.64f, 0.38f), sunsetWarmth * 0.74f);
+    dayShadow = lerp(dayShadow, float3(0.46f, 0.36f, 0.46f), sunsetWarmth * 0.70f);
     float3 nightLit = float3(0.035f, 0.044f, 0.060f) * max(AC_LowCloudNightColor, float3(0.0f, 0.0f, 0.0f));
     float3 nightShadow = float3(0.012f, 0.018f, 0.028f) * max(AC_LowCloudNightColor, float3(0.0f, 0.0f, 0.0f));
 
@@ -630,72 +627,75 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
         }
     }
 
+    // Fast 2-layer analytical Ray-Plane clouds (zero raymarching loop, zero dither grid).
+    float cloudScale = max(0.35f, AC_LowCloudScale);
+    float invCloudScale = 1.0f / cloudScale;
+    float cloudSpeed = max(0.0f, AC_LowCloudSpeed);
+    float2 windXZ = float2(AC_Time * 3.8f, -AC_Time * 2.3f) * cloudSpeed * 52.0f;
+    float effectiveDirY = (rayDir.y >= 0.0f) ? max(rayDir.y, 0.042f) : min(rayDir.y, -0.042f);
+
     float transmittance = 1.0f;
     float3 scattering = 0.0f;
     float accumulatedAlpha = 0.0f;
-    float stepLength = usableDistance / max((float)activeCloudSteps, 1.0f);
 
-    [loop]
-    for (int i = 0; i < CLOUD_FIELD_STEPS; ++i)
+    [unroll]
+    for (int layerIdx = 0; layerIdx < 2; ++layerIdx)
     {
-        if (i >= activeCloudSteps)
-        {
-            break;
-        }
-        float stepJitter = frac(52.9829189f * frac(dot(screenPixel + float2(i * 17.0f, i * 29.0f), float2(0.06711056f, 0.00583715f)))) - 0.5f;
-        float sampleDistance = startDistance + (i + 0.5f + stepJitter * 0.45f) * stepLength;
-        float3 sampleWorld = cameraWorld + rayDir * sampleDistance;
-        // Horizon fill
-        float3 cloudSampleWorld = sampleWorld;
-        float distanceFade =
-            smoothstep(nearCloudFadeStart, nearCloudFadeEnd, sampleDistance)
-            * (1.0f - smoothstep(farCloudFadeStart, farCloudFadeEnd, sampleDistance));
-
-        float density =
-            ComputeWorldLowCloudDensity(cloudSampleWorld, baseFogHeight, skyPixel)
-            * distanceFade
-            * skyHorizonWeight
-            * nightHorizonClearance
-            * sunClearMul;
-
-        if (density <= 0.0f)
+        float layerHeight = cloudBase + ((layerIdx == 0) ? 1800.0f : 5200.0f) * cloudHeightScale;
+        float tHit = (layerHeight - cameraWorld.y) / effectiveDirY;
+        if (tHit <= startDistance || tHit >= marchDistance)
         {
             continue;
         }
 
-        float upperSelfLight = smoothstep(
-            cloudBase + 2600.0f * cloudHeightScale,
-            cloudBase + 9400.0f * cloudHeightScale,
-            cloudSampleWorld.y);
+        float distMask = smoothstep(nearCloudFadeStart, nearCloudFadeEnd, tHit)
+            * (1.0f - smoothstep(farCloudFadeStart, farCloudFadeEnd, tHit))
+            * smoothstep(0.0f, 1800.0f, marchDistance - tHit);
+        if (distMask <= 0.001f)
+        {
+            continue;
+        }
 
-        float selfShadow =
-            lerp(0.36f, 0.96f, upperSelfLight)
-            * lerp(1.0f, 0.72f, saturate(density * 1.20f));
+        float3 hitWorld = cameraWorld + rayDir * tHit;
+        float2 pXZ = (hitWorld.xz + windXZ * ((layerIdx == 0) ? 1.0f : 1.18f)) * invCloudScale;
+        float macro = LowCloudValueNoise(pXZ * 0.000024f + ((layerIdx == 0) ? 0.0f : 13.7f)) * 0.65f
+            + LowCloudValueNoise(pXZ * 0.000055f + float2(17.3f, 9.1f)) * 0.35f;
+        if (macro <= 0.34f)
+        {
+            continue;
+        }
 
+        float detail = LowCloudValueNoise(pXZ * 0.000145f + float2(43.1f, 5.7f)) * 0.65f
+            + LowCloudValueNoise(pXZ * 0.000310f + float2(71.9f, 29.3f)) * 0.35f;
+        float density = smoothstep(0.34f, 0.78f, macro + (detail - 0.5f) * 0.30f)
+            * distMask
+            * skyHorizonWeight
+            * nightHorizonClearance
+            * sunClearMul
+            * max(0.0f, AC_LowCloudDensity);
+        if (density <= 0.002f)
+        {
+            continue;
+        }
+
+        float selfShadow = (layerIdx == 0)
+            ? lerp(0.42f, 0.74f, 1.0f - saturate(density * 0.65f))
+            : lerp(0.68f, 0.96f, 1.0f - saturate(density * 0.45f));
         float3 cloudColor = lerp(shadowColor, litColor, selfShadow);
 
-        float upperSunLayer = smoothstep(
-            cloudBase + 3400.0f * cloudHeightScale,
-            cloudBase + 8800.0f * cloudHeightScale,
-            cloudSampleWorld.y);
         float sunHorizonFactor = saturate(lightDir.y * 1.35f + sunsetWarmth * 0.85f);
-        float sunTopLight = upperSunLayer * dayWeight * sunHorizonFactor * selfShadow * lerp(1.0f, 0.45f, rainWeight) * max(0.0f, AC_LowCloudSunLight);
+        float layerTopWeight = (layerIdx == 0) ? 0.45f : 1.0f;
+        float sunTopLight = layerTopWeight * dayWeight * sunHorizonFactor * selfShadow * lerp(1.0f, 0.45f, rainWeight) * max(0.0f, AC_LowCloudSunLight);
         float3 sunRimColor = lerp(float3(0.155f, 0.156f, 0.140f), float3(0.42f, 0.24f, 0.12f), sunsetWarmth);
         float rimScatter = (1.0f - saturate(density * 0.60f)) * pow(saturate(dot(rayDir, lightDir) * 0.5f + 0.5f), 5.0f);
         cloudColor += sunRimColor * sunTopLight * lerp(0.38f, 0.92f, viewSunForward);
         cloudColor += float3(0.38f, 0.21f, 0.09f) * sunsetWarmth * rimScatter * selfShadow;
 
-        float sampleAlpha = saturate(density * lerp(0.53f, 0.75f, dayWeight) * lerp(1.0f, 0.92f, nightTimeBlend));
-        sampleAlpha = 1.0f - exp(-sampleAlpha * stepLength * 0.00022f);
-        float weight = sampleAlpha * transmittance;
+        float layerAlpha = saturate(density * ((layerIdx == 0) ? 0.68f : 0.58f) * lerp(0.72f, 0.92f, dayWeight) * lerp(1.0f, 0.92f, nightTimeBlend));
+        float weight = layerAlpha * transmittance;
         scattering += cloudColor * weight;
         accumulatedAlpha += weight;
-        transmittance *= 1.0f - sampleAlpha;
-
-        if (transmittance <= 0.001f)
-        {
-            break;
-        }
+        transmittance *= 1.0f - layerAlpha;
     }
 
     accumulatedAlpha = saturate(accumulatedAlpha * 1.04f);
