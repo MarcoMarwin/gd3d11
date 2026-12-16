@@ -429,11 +429,14 @@ DEFERRED_PS_OUTPUT PSMain( PS_INPUT Input ) : SV_TARGET
 	} else if (MI_Color.a < -1.5f) {
 		output.vSI_SP.z = (Input.vDiffuse.z < -0.5f) ? saturate(-Input.vDiffuse.z - 1.0f) : 0.0f;
 	} else {
-		float ssrVal = saturate(MI_WetGroundSSRStrength);
+		float ssrVal = clamp(MI_WetGroundSSRStrength, 0.0f, 0.98f);
 		float softSurfaceDepth = saturate(MI_MaterialPadding2);
-		output.vSI_SP.z = softSurfaceDepth > 0.85f ? -(ssrVal + 5.0f)
-			: (softSurfaceDepth > 0.45f ? -(ssrVal + 3.0f)
-			: (softSurfaceDepth > 0.05f ? -(ssrVal + 1.0f) : ssrVal));
+		float depthBucket = softSurfaceDepth > 0.01f
+			? max(floor(softSurfaceDepth * 20.0f + 0.5f), 1.0f)
+			: 0.0f;
+		output.vSI_SP.z = depthBucket > 0.5f
+			? -(depthBucket * 2.0f + ssrVal)
+			: ssrVal;
 	}
 	float waterObjectMaterial = MI_Color.a < -0.1f ? 1.0f : 0.0f;
 	// Keep the linked oil-lamp palette available to deferred lighting while

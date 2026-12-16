@@ -835,7 +835,7 @@ float3 PLS_ApplySurfaceFootprintsWithNormal(
     float hD = rgD.g * 0.50f - rgD.r * 1.15f;
     float hU = rgU.g * 0.50f - rgU.r * 1.15f;
     float2 fpGrad = float2( hL - hR, hD - hU );
-    outNormalPerturbWS = float3( fpGrad.x, 0.0f, fpGrad.y ) * (lerp( 0.95f, 0.65f, dynamicMask ) * gate);
+    outNormalPerturbWS = float3( fpGrad.x, 0.0f, fpGrad.y ) * (lerp( 0.85f, 0.65f, dynamicMask ) * gate);
 
     float wallSlope = saturate( length( fpGrad ) * 0.85f ) * gate;
     // Gentle sky/cavity shadow along indented walls without turning white snow black in direct sun.
@@ -852,11 +852,11 @@ float3 PLS_ApplySurfaceFootprintsWithNormal(
 
     // Linear 1:1 ground footprint response (0.35 = 35%, 0.70 = 70%, 1.00 = 100%).
     float groundImprint = saturate( trackRG.r ) * spatialGate * groundSoftDepth;
-    float3 groundAlbedo = currentAlbedo * lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.42f, 0.40f, 0.38f ), groundImprint );
-    groundAlbedo *= lerp( 1.0f, 0.72f, wallSlope );
-    groundAlbedo *= (1.0f + footprintRim * 0.18f * (1.0f - footprintDepth));
+    float3 groundAlbedo = currentAlbedo * lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.68f, 0.66f, 0.63f ), groundImprint );
+    groundAlbedo *= lerp( 1.0f, 0.84f, wallSlope );
+    groundAlbedo *= (1.0f + footprintRim * 0.14f * (1.0f - footprintDepth));
 
-    float groundWeight = (groundSoftDepth > 0.05f ? 1.0f : 0.0f) * (1.0f - dynamicMask);
+    float groundWeight = (groundSoftDepth > 0.01f ? 1.0f : 0.0f) * (1.0f - dynamicMask);
     float3 result = currentAlbedo;
     result = lerp( result, groundAlbedo, groundWeight );
     result = lerp( result, dynAlbedo, dynamicMask );
@@ -1013,14 +1013,16 @@ void PLS_PrepareDeferredPointLightSurfaceEx(
 {
     outFootprintShadow = 1.0f;
     outFootprintPerturbWS = float3( 0.0f, 0.0f, 0.0f );
-    float softSurfaceType = (npcMaterial > 0.5f || twoSidedBacklitMaterial > 0.5f) ? 0.0f
-        : (gb3Z < -4.5f ? 1.0f
-        : (gb3Z < -2.5f ? 0.70f
-        : (gb3Z < -0.5f ? 0.35f : 0.0f)));
+    float softSurfaceType = 0.0f;
+    float ssrStrength = saturate( gb3Z );
+    if ( npcMaterial <= 0.5f && twoSidedBacklitMaterial <= 0.5f && gb3Z < -1.5f )
+    {
+        float absVal = -gb3Z;
+        float bucket = floor( absVal * 0.5f + 0.02f );
+        softSurfaceType = saturate( bucket * 0.05f );
+        ssrStrength = saturate( absVal - bucket * 2.0f );
+    }
     float grassBaseProximity = twoSidedBacklitMaterial > 0.5f ? saturate( gb3Z ) : 0.0f;
-    float ssrStrength = gb3Z < -4.5f ? saturate( -gb3Z - 5.0f )
-        : (gb3Z < -2.5f ? saturate( -gb3Z - 3.0f )
-        : (gb3Z < -0.5f ? saturate( -gb3Z - 1.0f ) : saturate( gb3Z )));
     float npcSnow = 0.0f;
     float npcWet = 0.0f;
     if ( npcMaterial > 0.5f )

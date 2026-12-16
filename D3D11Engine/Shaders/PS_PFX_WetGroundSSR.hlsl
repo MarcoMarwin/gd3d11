@@ -266,11 +266,9 @@ float3 CalculateSmoothedWetGroundNormal(
         if (sampleDepth <= 1e-7f)
             continue;
 
-        float sampleMaterialStrength = sampleMaterial.z < -4.5f
-            ? max(-sampleMaterial.z - 5.0f, 0.0f)
-            : (sampleMaterial.z < -2.5f
-                ? max(-sampleMaterial.z - 3.0f, 0.0f)
-                : (sampleMaterial.z < -0.5f ? max(-sampleMaterial.z - 1.0f, 0.0f) : saturate(sampleMaterial.z)));
+        float sampleMaterialStrength = sampleMaterial.z < -1.5f
+            ? saturate(-sampleMaterial.z - floor((-sampleMaterial.z) * 0.5f + 0.02f) * 2.0f)
+            : saturate(sampleMaterial.z);
         float materialWeight = 1.0f - saturate(abs(sampleMaterialStrength - centerMaterialStrength) * 8.0f);
         float3 sampleWSPosition = ReconstructWorldPosition(sampleDepth, sampleUV);
         float positionDifference = length(sampleWSPosition - centerWSPosition);
@@ -1057,11 +1055,9 @@ PS_OUTPUT PSMain(PS_INPUT input)
     if (centerMaterial.w < 0.0f)
         return MakeWetGroundOutput(sceneColor, 0.0f);
 
-    float materialWetGroundSSRStrength = centerMaterial.z < -4.5f
-        ? max(-centerMaterial.z - 5.0f, 0.0f)
-        : (centerMaterial.z < -2.5f
-            ? max(-centerMaterial.z - 3.0f, 0.0f)
-            : (centerMaterial.z < -0.5f ? max(-centerMaterial.z - 1.0f, 0.0f) : saturate(centerMaterial.z)));
+    float materialWetGroundSSRStrength = centerMaterial.z < -1.5f
+        ? saturate(-centerMaterial.z - floor((-centerMaterial.z) * 0.5f + 0.02f) * 2.0f)
+        : saturate(centerMaterial.z);
     if (materialWetGroundSSRStrength <= 0.0001f)
         return MakeWetGroundOutput(sceneColor, 0.0f);
 

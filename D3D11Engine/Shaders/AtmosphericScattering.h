@@ -529,10 +529,10 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
     float cloudBase = ResolveWorldLowCloudBase(baseFogHeight);
     float cloudHeightScale = max(0.35f, AC_LowCloudHeightScale);
     float cloudDistanceScale = max(0.45f, AC_LowCloudDistanceScale);
-    float nearCloudFadeStart = lerp(5500.0f, 4500.0f, skyPixel) * cloudDistanceScale;
-    float nearCloudFadeEnd = lerp(14000.0f, 12000.0f, skyPixel) * cloudDistanceScale;
-    float farCloudFadeStart = 64000.0f * cloudDistanceScale;
-    float farCloudFadeEnd = 88000.0f * cloudDistanceScale;
+    float nearCloudFadeStart = lerp(14000.0f, 1200.0f, skyPixel) * cloudDistanceScale;
+    float nearCloudFadeEnd = lerp(26000.0f, 5500.0f, skyPixel) * cloudDistanceScale;
+    float farCloudFadeStart = 58000.0f * cloudDistanceScale;
+    float farCloudFadeEnd = 86000.0f * cloudDistanceScale;
 
     float marchDistance = lerp(min(cameraDistance, 88000.0f), 88000.0f, skyPixel) * cloudDistanceScale;
     float startDistance = nearCloudFadeStart;
@@ -606,8 +606,8 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
     float cloudSpeed = max(0.0f, AC_LowCloudSpeed);
     float2 windXZ = float2(AC_Time * 3.8f, -AC_Time * 2.3f) * cloudSpeed * 52.0f;
     float absDirY = abs(rayDir.y);
-    float horizonFade = smoothstep(0.004f, 0.068f, absDirY);
-    if (horizonFade <= 0.001f)
+    float horizonFade = smoothstep(0.010f, 0.110f, absDirY);
+    if (horizonFade <= 0.001f || (skyPixel < 0.5f && rayDir.y <= 0.0f))
     {
         return float4(0.0f, 0.0f, 0.0f, 0.0f);
     }
@@ -650,15 +650,15 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
 
         float3 hitWorld = cameraWorld + rayDir * tHit;
         float2 pXZ = (hitWorld.xz + windXZ) * invCloudScale;
-        float macro = LowCloudValueNoise(pXZ * 0.000024f) * 0.65f
-            + LowCloudValueNoise(pXZ * 0.000055f + float2(17.3f, 9.1f)) * 0.35f;
-        if (macro + shapeBias <= 0.34f)
+        float macro = LowCloudValueNoise(pXZ * 0.000048f) * 0.65f
+            + LowCloudValueNoise(pXZ * 0.000110f + float2(17.3f, 9.1f)) * 0.35f;
+        if (macro + shapeBias <= 0.45f)
         {
             continue;
         }
 
-        float detail = LowCloudValueNoise(pXZ * 0.000145f + float2(43.1f, 5.7f));
-        float density = smoothstep(0.34f, 0.76f, macro + shapeBias + (detail - 0.5f) * 0.26f)
+        float detail = LowCloudValueNoise(pXZ * 0.000240f + float2(43.1f, 5.7f));
+        float density = smoothstep(0.45f, 0.80f, macro + shapeBias + (detail - 0.5f) * 0.24f)
             * distMask
             * skyHorizonWeight
             * nightHorizonClearance
@@ -669,7 +669,7 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
             continue;
         }
 
-        float sunMacro = LowCloudValueNoise((pXZ + sunOffsetXZ) * 0.000024f);
+        float sunMacro = LowCloudValueNoise((pXZ + sunOffsetXZ) * 0.000048f);
         float sunLit = saturate((macro - sunMacro) * 3.0f + 0.55f);
         float layerHeightT = (float)layerIdx * 0.5f;
         float selfShadow = saturate(lerp(0.30f, 0.96f, layerHeightT) * lerp(0.64f, 1.16f, sunLit) * (1.0f - saturate(density * 0.30f)));

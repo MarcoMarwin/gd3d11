@@ -216,7 +216,7 @@ static MaterialInfo::Buffer GetEffectiveMaterialBuffer(
     buffer.Padding1 = windowGlassSplit ? 1.0f : 0.0f;
     buffer.Padding2 = forceSnowMaterial && buffer.Padding2 < 1.5f
         ? 2.0f
-        : (buffer.Padding2 > 0.5f ? buffer.Padding2 : 0.0f);
+        : (buffer.Padding2 > 0.01f ? buffer.Padding2 : 0.0f);
 
     return buffer;
 }
