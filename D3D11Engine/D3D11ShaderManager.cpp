@@ -563,10 +563,6 @@ XRESULT D3D11ShaderManager::Init() {
         .with_entrypoint( "PSMainScroll" ) );
     Shaders.push_back( ShaderInfo::make<PShaderID::PS_FootprintStamp>( "PS_PFX_Footprint.hlsl" )
         .with_entrypoint( "PSMainStamp" ) );
-    Shaders.push_back( ShaderInfo::make<VShaderID::VS_WaterSplash>( "PS_PFX_WaterSplash.hlsl" )
-        .with_entrypoint( "VSMain" ) );
-    Shaders.push_back( ShaderInfo::make<PShaderID::PS_WaterSplash>( "PS_PFX_WaterSplash.hlsl" )
-        .with_entrypoint( "PSMain" ) );
 
     Shaders.push_back( ShaderInfo::make<VShaderID::VS_CinemaScope>( "VS_CinemaScope.hlsl" )  );
 

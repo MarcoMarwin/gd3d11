@@ -529,18 +529,14 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
     float cloudBase = ResolveWorldLowCloudBase(baseFogHeight);
     float cloudHeightScale = max(0.35f, AC_LowCloudHeightScale);
     float cloudDistanceScale = max(0.45f, AC_LowCloudDistanceScale);
-    float nearCloudFadeStart = lerp(19500.0f, 18000.0f, skyPixel) * cloudDistanceScale;
-    float nearCloudFadeEnd = lerp(35000.0f, 32000.0f, skyPixel) * cloudDistanceScale;
+    float nearCloudFadeStart = lerp(5500.0f, 4500.0f, skyPixel) * cloudDistanceScale;
+    float nearCloudFadeEnd = lerp(14000.0f, 12000.0f, skyPixel) * cloudDistanceScale;
     float farCloudFadeStart = 64000.0f * cloudDistanceScale;
     float farCloudFadeEnd = 88000.0f * cloudDistanceScale;
 
-    float layerMin = cloudBase - 3200.0f * cloudHeightScale;
-    float layerMax = cloudBase + 18200.0f * cloudHeightScale;
     float marchDistance = lerp(min(cameraDistance, 88000.0f), 88000.0f, skyPixel) * cloudDistanceScale;
-    float startDistance = max(lerp(19000.0f, 18000.0f, skyPixel) * cloudDistanceScale, nearCloudFadeStart);
+    float startDistance = nearCloudFadeStart;
     float skyHorizonWeight = lerp(1.0f, lerp(0.12f, 1.0f, 1.0f - SmootherStep01(saturate((rayDir.y - 0.20f) / 0.52f))), skyPixel);
-    float skyHorizonFill = skyPixel * (1.0f - SmootherStep01(
-        saturate((abs(rayDir.y) - 0.008f) / 0.115f)));
 
     // Night horizon mask
     float nightHorizonMask = nightTimeBlend * skyPixel;
@@ -549,31 +545,7 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
         SmootherStep01(saturate((rayDir.y - 0.085f) / 0.220f)),
         nightHorizonMask);
 
-    if (skyHorizonWeight <= 0.001f || nightHorizonClearance <= 0.001f)
-    {
-        return float4(0.0f, 0.0f, 0.0f, 0.0f);
-    }
-
-    if (abs(rayDir.y) > 0.035f && skyHorizonFill < 0.001f)
-    {
-        float t0 = (layerMin - cameraWorld.y) / rayDir.y;
-        float t1 = (layerMax - cameraWorld.y) / rayDir.y;
-        float layerEnter = min(t0, t1);
-        float layerExit = max(t0, t1);
-        startDistance = max(startDistance, layerEnter - 3600.0f * cloudHeightScale);
-        marchDistance = min(marchDistance, layerExit + 5200.0f * cloudHeightScale);
-    }
-    if (marchDistance <= startDistance + 200.0f)
-    {
-        return float4(0.0f, 0.0f, 0.0f, 0.0f);
-    }
-
-    // Early out if the entire ray segment stays outside the absolute vertical cloud envelope.
-    float yStart = cameraWorld.y + rayDir.y * startDistance;
-    float yEnd = cameraWorld.y + rayDir.y * marchDistance;
-    float envMin = cloudBase - 3050.0f * cloudHeightScale;
-    float envMax = cloudBase + 24900.0f * cloudHeightScale;
-    if (max(yStart, yEnd) <= envMin || min(yStart, yEnd) >= envMax)
+    if (skyHorizonWeight <= 0.001f || nightHorizonClearance <= 0.001f || marchDistance <= startDistance + 200.0f)
     {
         return float4(0.0f, 0.0f, 0.0f, 0.0f);
     }
@@ -633,7 +605,12 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
     float invCloudScale = 1.0f / cloudScale;
     float cloudSpeed = max(0.0f, AC_LowCloudSpeed);
     float2 windXZ = float2(AC_Time * 3.8f, -AC_Time * 2.3f) * cloudSpeed * 52.0f;
-    float effectiveDirY = (rayDir.y >= 0.0f) ? max(rayDir.y, 0.042f) : min(rayDir.y, -0.042f);
+    float absDirY = abs(rayDir.y);
+    float horizonFade = smoothstep(0.004f, 0.068f, absDirY);
+    if (horizonFade <= 0.001f)
+    {
+        return float4(0.0f, 0.0f, 0.0f, 0.0f);
+    }
     float2 sunOffsetXZ = lightDir.xz * (850.0f * invCloudScale);
 
     float transmittance = 1.0f;
@@ -651,7 +628,12 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
         float heightOffset = (layerIdx == 0) ? 1600.0f : ((layerIdx == 1) ? 3100.0f : 4800.0f);
         float shapeBias = (layerIdx == 0) ? -0.01f : ((layerIdx == 1) ? 0.03f : -0.05f);
         float layerHeight = cloudBase + heightOffset * cloudHeightScale;
-        float tHit = (layerHeight - cameraWorld.y) / effectiveDirY;
+        float dirDeltaY = layerHeight - cameraWorld.y;
+        if (dirDeltaY * rayDir.y <= 0.0f)
+        {
+            continue;
+        }
+        float tHit = dirDeltaY / rayDir.y;
         if (tHit <= startDistance || tHit >= marchDistance)
         {
             continue;
@@ -659,7 +641,8 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
 
         float distMask = smoothstep(nearCloudFadeStart, nearCloudFadeEnd, tHit)
             * (1.0f - smoothstep(farCloudFadeStart, farCloudFadeEnd, tHit))
-            * smoothstep(0.0f, 1800.0f, marchDistance - tHit);
+            * smoothstep(0.0f, 1800.0f, marchDistance - tHit)
+            * horizonFade;
         if (distMask <= 0.001f)
         {
             continue;

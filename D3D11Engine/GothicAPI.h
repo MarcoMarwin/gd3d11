@@ -290,17 +290,6 @@ struct WaterDisplacementWake {
     float Age = 0.0f; // seconds since this individual wave was emitted
 };
 
-struct WaterSplashParticle {
-    XMFLOAT3 Position = XMFLOAT3( 0.0f, 0.0f, 0.0f );
-    XMFLOAT3 Velocity = XMFLOAT3( 0.0f, 0.0f, 0.0f );
-    float SurfaceY = 0.0f;
-    float Size = 10.0f;
-    float Age = 0.0f;
-    float MaxAge = 0.8f;
-    float Seed = 0.0f;
-    float Kind = 0.0f; // 0 = mist/crown, 1 = ballistic droplet
-};
-
 class GothicAPI {
     friend struct MaterialInfo;
 public:
@@ -754,7 +743,6 @@ public:
 
     /** Returns the wakes prepared for the current frame's water shader. */
     const std::vector<WaterDisplacementWake>& GetWaterDisplacementWakes() const { return WaterDisplacementWakes; }
-    const std::vector<WaterSplashParticle>& GetWaterSplashParticles() const { return WaterSplashParticles; }
 
     /** Tracks player and nearby NPC footsteps on snow and sand surfaces. */
     void UpdateFootprints();
@@ -1047,7 +1035,6 @@ private:
     };
 
     std::vector<WaterDisplacementWake> WaterDisplacementWakes;
-    std::vector<WaterSplashParticle> WaterSplashParticles;
     std::unordered_map<zCVob*, WaterDisplacementActorState> WaterDisplacementActors;
     uint64_t WaterDisplacementUpdateSerial = 0;
     DWORD WaterDisplacementLastFrame = ~DWORD( 0 );

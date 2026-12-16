@@ -1012,8 +1012,8 @@ PuddleReflectionResult TracePuddleSSR(
                     hitColor = ApplyWetGroundRainHaze(hitColor, hitDepth, trace.hitUV);
 
                     float nearSsrFade = 1.0f - smoothstep(650.0f, 1200.0f, alongRay);
-                    float smoothConfidence = smoothstep(0.04f, 0.80f, saturate(trace.confidence))
-                        * nearSsrFade * puddleSsrDistWeight * 0.92f;
+                    float smoothConfidence = smoothstep(0.08f, 0.90f, saturate(trace.confidence))
+                        * nearSsrFade * puddleSsrDistWeight * 0.84f;
 
                     result.Color = lerp(cubemapColor, hitColor, smoothConfidence);
                     result.Weight = lerp(baseCubemapWeight, 1.0f, smoothConfidence) * smoothstep(-0.025f, 0.055f, rayDirection.y);
@@ -1371,7 +1371,7 @@ PS_OUTPUT PSMain(PS_INPUT input)
             float waterReflectionCurve = lerp(0.16f, 0.56f, puddleFresnel);
             float iceReflectionCurve = lerp(0.24f, 0.72f, puddleFresnel);
             float surfaceReflectivity = lerp(waterReflectionCurve, iceReflectionCurve, frozenIcePresence);
-            surfaceReflectivity = lerp(surfaceReflectivity, max(surfaceReflectivity, 0.62f), puddleSSR.SsrHit * 0.75f);
+            surfaceReflectivity = lerp(surfaceReflectivity, max(surfaceReflectivity, 0.42f), puddleSSR.SsrHit * 0.50f);
             surfaceReflectivity = lerp(surfaceReflectivity, max(surfaceReflectivity, 0.84f), brightLightHighlight * 0.78f);
 
             float puddleEdgeFeather = smoothstep(0.01f, 0.25f, puddleWetMask);

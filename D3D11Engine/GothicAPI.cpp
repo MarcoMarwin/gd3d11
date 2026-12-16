@@ -2022,7 +2022,6 @@ void GothicAPI::ResetVobs() {
 
     WaterDisplacementWakes.clear();
     WaterDisplacementActors.clear();
-    WaterSplashParticles.clear();
     WaterDisplacementUpdateSerial = 0;
     WaterDisplacementLastFrame = ~DWORD( 0 );
 
@@ -8419,29 +8418,6 @@ void GothicAPI::UpdateWaterDisplacement() {
         }
     }
 
-    if ( deltaTime > 0.0f && !WaterSplashParticles.empty() ) {
-        const float drag = std::exp( -1.45f * deltaTime );
-        for ( auto it = WaterSplashParticles.begin(); it != WaterSplashParticles.end(); ) {
-            it->Age += deltaTime;
-            if ( it->Age >= it->MaxAge ) {
-                it = WaterSplashParticles.erase( it );
-                continue;
-            }
-            it->Velocity.y -= 980.0f * deltaTime;
-            it->Velocity.x *= drag;
-            it->Velocity.y *= drag;
-            it->Velocity.z *= drag;
-            it->Position.x += it->Velocity.x * deltaTime;
-            it->Position.y += it->Velocity.y * deltaTime;
-            it->Position.z += it->Velocity.z * deltaTime;
-            if ( it->Kind > 0.5f && it->Velocity.y < 0.0f && it->Position.y < it->SurfaceY - 4.0f ) {
-                it = WaterSplashParticles.erase( it );
-                continue;
-            }
-            ++it;
-        }
-    }
-
     ++WaterDisplacementUpdateSerial;
     const XMFLOAT3 cameraPosition = GetCameraPosition();
 
@@ -8553,7 +8529,7 @@ void GothicAPI::UpdateWaterDisplacement() {
         const bool movingThroughWater = rawSpeed > MinimumWaterMovementSpeed
             || state.Speed > MinimumWaterMovementSpeed;
 
-        auto isActorWadingInWaterMesh = [&]( oCNPC* actor, const XMFLOAT3& pos, float* outWaterY = nullptr ) -> bool {
+        auto isActorWadingInWaterMesh = [&]( oCNPC* actor, const XMFLOAT3& pos ) -> bool {
             const zTBBox3D npcBox = actor->GetBBox();
             float feetY = npcBox.Min.y;
             float headY = npcBox.Max.y;
@@ -8605,9 +8581,6 @@ void GothicAPI::UpdateWaterDisplacement() {
                     }
                     const float waterY = p0.y + u * (p2.y - p0.y) + v * (p1.y - p0.y);
                     if ( waterY >= minWaterY && waterY <= headY ) {
-                        if ( outWaterY ) {
-                            *outWaterY = waterY;
-                        }
                         return true;
                     }
                 }
@@ -8657,13 +8630,8 @@ void GothicAPI::UpdateWaterDisplacement() {
             return false;
         };
 
-        float detectedWaterY = position.y + 30.0f;
-        bool hasDetectedWaterY = false;
         if ( !swimming && !waterGroundContact && movingThroughWater ) {
-            waterGroundContact = isActorWadingInWaterMesh( npc, position, &detectedWaterY );
-            hasDetectedWaterY = waterGroundContact;
-        } else if ( swimming ) {
-            hasDetectedWaterY = isActorWadingInWaterMesh( npc, position, &detectedWaterY );
+            waterGroundContact = isActorWadingInWaterMesh( npc, position );
         }
         // GroundPoly is the primary shallow-water signal. During the swim ->
         // wade transition Gothic can briefly keep the old ground polygon (or
@@ -8710,51 +8678,6 @@ void GothicAPI::UpdateWaterDisplacement() {
                     1.0f, 0.0f );
             }
             state.TreadEmitTimer = 0.0f;
-
-            if ( (impactSpeed > 110.0f || swimming) && WaterSplashParticles.size() < 256 ) {
-                const float surfaceY = hasDetectedWaterY ? detectedWaterY : (position.y + 28.0f);
-                uint32_t rng = static_cast<uint32_t>(GetTotalTimeDW()) * 1664525u
-                    ^ static_cast<uint32_t>(reinterpret_cast<uintptr_t>(npc) >> 3) * 1013904223u;
-                auto nextRand01 = [&]() -> float {
-                    rng = rng * 1664525u + 1013904223u;
-                    return static_cast<float>(rng >> 8) / 16777216.0f;
-                };
-
-                const int crownCount = 6 + static_cast<int>(10.0f * splashIntensity);
-                const int dropletCount = 16 + static_cast<int>(44.0f * splashIntensity);
-                const float twoPi = 6.2831853f;
-
-                for ( int i = 0; i < crownCount && WaterSplashParticles.size() < 256; ++i ) {
-                    const float angle = (static_cast<float>(i) / static_cast<float>(crownCount)) * twoPi + nextRand01() * 0.55f;
-                    const float rad = 8.0f + nextRand01() * (12.0f + 16.0f * splashIntensity);
-                    const float outSpeed = (75.0f + nextRand01() * 105.0f) * (0.55f + 0.85f * splashIntensity);
-                    const float upSpeed = (125.0f + nextRand01() * 155.0f) * (0.45f + 0.85f * splashIntensity);
-                    WaterSplashParticle p;
-                    p.Position = XMFLOAT3( position.x + std::cos( angle ) * rad, surfaceY + 4.0f, position.z + std::sin( angle ) * rad );
-                    p.Velocity = XMFLOAT3( std::cos( angle ) * outSpeed, upSpeed, std::sin( angle ) * outSpeed );
-                    p.SurfaceY = surfaceY;
-                    p.Size = (7.5f + nextRand01() * 7.5f) * (0.70f + 0.60f * splashIntensity);
-                    p.MaxAge = 0.38f + nextRand01() * (0.24f + 0.20f * splashIntensity);
-                    p.Seed = nextRand01();
-                    p.Kind = 0.0f;
-                    WaterSplashParticles.push_back( p );
-                }
-                for ( int i = 0; i < dropletCount && WaterSplashParticles.size() < 256; ++i ) {
-                    const float angle = nextRand01() * twoPi;
-                    const float rad = 4.0f + nextRand01() * (16.0f + 20.0f * splashIntensity);
-                    const float outSpeed = (95.0f + nextRand01() * 235.0f) * (0.48f + 0.88f * splashIntensity);
-                    const float upSpeed = (210.0f + nextRand01() * 440.0f) * (0.45f + 0.90f * splashIntensity);
-                    WaterSplashParticle p;
-                    p.Position = XMFLOAT3( position.x + std::cos( angle ) * rad, surfaceY + 2.0f, position.z + std::sin( angle ) * rad );
-                    p.Velocity = XMFLOAT3( std::cos( angle ) * outSpeed, upSpeed, std::sin( angle ) * outSpeed );
-                    p.SurfaceY = surfaceY;
-                    p.Size = (1.6f + nextRand01() * 2.4f) * (0.75f + 0.45f * splashIntensity);
-                    p.MaxAge = 0.50f + nextRand01() * (0.42f + 0.30f * splashIntensity);
-                    p.Seed = nextRand01();
-                    p.Kind = 1.0f;
-                    WaterSplashParticles.push_back( p );
-                }
-            }
         }
         state.WasActiveInWater = active;
 

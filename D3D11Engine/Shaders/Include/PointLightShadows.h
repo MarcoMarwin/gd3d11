@@ -835,7 +835,7 @@ float3 PLS_ApplySurfaceFootprintsWithNormal(
     float hD = rgD.g * 0.50f - rgD.r * 1.15f;
     float hU = rgU.g * 0.50f - rgU.r * 1.15f;
     float2 fpGrad = float2( hL - hR, hD - hU );
-    outNormalPerturbWS = float3( fpGrad.x * 0.65f, 0.0f, fpGrad.y * 0.65f ) * gate;
+    outNormalPerturbWS = float3( fpGrad.x, 0.0f, fpGrad.y ) * (lerp( 0.95f, 0.65f, dynamicMask ) * gate);
 
     float wallSlope = saturate( length( fpGrad ) * 0.85f ) * gate;
     // Gentle sky/cavity shadow along indented walls without turning white snow black in direct sun.
@@ -852,9 +852,9 @@ float3 PLS_ApplySurfaceFootprintsWithNormal(
 
     // Linear 1:1 ground footprint response (0.35 = 35%, 0.70 = 70%, 1.00 = 100%).
     float groundImprint = saturate( trackRG.r ) * spatialGate * groundSoftDepth;
-    float3 groundAlbedo = currentAlbedo * lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.62f, 0.60f, 0.57f ), groundImprint );
-    groundAlbedo *= lerp( 1.0f, 0.84f, wallSlope );
-    groundAlbedo *= (1.0f + footprintRim * 0.14f * (1.0f - footprintDepth));
+    float3 groundAlbedo = currentAlbedo * lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.42f, 0.40f, 0.38f ), groundImprint );
+    groundAlbedo *= lerp( 1.0f, 0.72f, wallSlope );
+    groundAlbedo *= (1.0f + footprintRim * 0.18f * (1.0f - footprintDepth));
 
     float groundWeight = (groundSoftDepth > 0.05f ? 1.0f : 0.0f) * (1.0f - dynamicMask);
     float3 result = currentAlbedo;

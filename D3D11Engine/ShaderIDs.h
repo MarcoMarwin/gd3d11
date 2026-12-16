@@ -33,7 +33,6 @@ enum class VShaderID : size_t {
     VS_DecalInstanced,
     VS_FootprintScroll,
     VS_FootprintStamp,
-    VS_WaterSplash,
     COUNT
 };
 
@@ -45,7 +44,6 @@ enum class PShaderID : size_t {
     PS_Simple_Window,
     PS_FootprintScroll,
     PS_FootprintStamp,
-    PS_WaterSplash,
     PS_Rain,
     PS_Rain_Snow,
     PS_Transparency,

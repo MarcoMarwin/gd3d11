@@ -6769,25 +6769,6 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
         };
     });
 
-    graph.AddPass( RG_PASS_NAME("DrawWaterSplashParticles"), [&]( RGBuilder& builder, RenderPass& pass ) {
-        builder.Read( backBufferHandle );
-        builder.Write( backBufferHandle );
-
-        pass.m_executeCallback = [this, backBufferHandle](const RenderGraph& graph) {
-            if ( Engine::GAPI->GetWaterSplashParticles().empty() ) {
-                return;
-            }
-            auto* backBuffer = graph.GetPhysicalTexture( backBufferHandle );
-            if ( !backBuffer || !backBuffer->GetRenderTargetView() ) {
-                return;
-            }
-            SetViewport( ViewportInfo( 0, 0, GetResolution() ) );
-            ID3D11DepthStencilView* dsv = GetDepthBuffer() ? GetDepthBuffer()->GetDepthStencilView().Get() : nullptr;
-            Context->OMSetRenderTargets( 1, backBuffer->GetRenderTargetView().GetAddressOf(), dsv );
-            DrawWaterSplashParticles();
-        };
-    } );
-
     if ( renderWetGroundPass ) {
       graph.AddPass( RG_PASS_NAME("Wet Ground SSR"), [&]( RGBuilder& builder, RenderPass& pass )
       {
@@ -12820,7 +12801,7 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
         m_WorldCubemapOriginInitialized = false;
         m_WorldCubemapBlend = 1.0f;
         immediateCapture = true;
-    } else if ( !m_WorldCubemapWasActive || !m_WorldCubemapOriginInitialized ) {
+    } else if ( !m_WorldCubemapWasActive || ( !m_WorldCubemapOriginInitialized && !m_WorldCubemapCapturePending ) ) {
         m_WorldCubemapWasActive = true;
         m_WorldCubemapCapturePending = false;
         m_PendingWorldCubemapFaceCount = 0;
@@ -15091,133 +15072,4 @@ void D3D11GraphicsEngine::UpdateFootprintTrackMap() {
     // Keep AtmosphereCB footprint track params synchronized before deferred/forward lighting
     // passes read TX_FootprintTrackMap (DrawSky/RenderSky may run later in the frame).
     syncAtmosphereFootprintCB();
-}
-
-void D3D11GraphicsEngine::DrawWaterSplashParticles() {
-    const auto& particles = Engine::GAPI->GetWaterSplashParticles();
-    if ( particles.empty() || !ShaderManager || !Context ) {
-        return;
-    }
-
-    auto vs = ShaderManager->GetVShader( VShaderID::VS_WaterSplash );
-    auto ps = ShaderManager->GetPShader( PShaderID::PS_WaterSplash );
-    if ( !vs || !vs->GetShader() || !ps || !ps->GetShader() ) {
-        return;
-    }
-
-    static Microsoft::WRL::ComPtr<ID3D11BlendState> s_splashBlendState;
-    static Microsoft::WRL::ComPtr<ID3D11DepthStencilState> s_splashDepthState;
-    static Microsoft::WRL::ComPtr<ID3D11RasterizerState> s_splashRasterState;
-    if ( !s_splashBlendState ) {
-        D3D11_BLEND_DESC bd = {};
-        bd.RenderTarget[0].BlendEnable = TRUE;
-        bd.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
-        bd.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
-        bd.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
-        bd.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
-        bd.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
-        bd.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
-        bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
-        Device->CreateBlendState( &bd, s_splashBlendState.GetAddressOf() );
-    }
-    if ( !s_splashDepthState ) {
-        D3D11_DEPTH_STENCIL_DESC dsd = {};
-        dsd.DepthEnable = TRUE;
-        dsd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
-        dsd.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
-        Device->CreateDepthStencilState( &dsd, s_splashDepthState.GetAddressOf() );
-    }
-    if ( !s_splashRasterState ) {
-        D3D11_RASTERIZER_DESC rd = {};
-        rd.FillMode = D3D11_FILL_SOLID;
-        rd.CullMode = D3D11_CULL_NONE;
-        rd.DepthClipEnable = TRUE;
-        Device->CreateRasterizerState( &rd, s_splashRasterState.GetAddressOf() );
-    }
-
-    Microsoft::WRL::ComPtr<ID3D11BlendState> prevBlend;
-    FLOAT prevBlendFactor[4] = {};
-    UINT prevSampleMask = 0xFFFFFFFFu;
-    Context->OMGetBlendState( prevBlend.GetAddressOf(), prevBlendFactor, &prevSampleMask );
-    Microsoft::WRL::ComPtr<ID3D11DepthStencilState> prevDepthState;
-    UINT prevStencilRef = 0;
-    Context->OMGetDepthStencilState( prevDepthState.GetAddressOf(), &prevStencilRef );
-    Microsoft::WRL::ComPtr<ID3D11RasterizerState> prevRaster;
-    Context->RSGetState( prevRaster.GetAddressOf() );
-
-    const float blendZero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-    Context->OMSetBlendState( s_splashBlendState.Get(), blendZero, 0xFFFFFFFFu );
-    Context->OMSetDepthStencilState( s_splashDepthState.Get(), 0 );
-    Context->RSSetState( s_splashRasterState.Get() );
-    Context->IASetInputLayout( nullptr );
-    D3D11PipelineStateCache::SetPrimitiveTopology( Context.Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP );
-
-    vs->Apply();
-    ps->Apply();
-
-    const XMMATRIX view = Engine::GAPI->GetViewMatrixXM();
-    const XMMATRIX proj = XMLoadFloat4x4( &Engine::GAPI->GetProjectionMatrix() );
-    const XMMATRIX viewProj = XMMatrixMultiply( proj, view );
-    const XMMATRIX invView = XMMatrixInverse( nullptr, XMMatrixTranspose( view ) );
-
-    XMFLOAT3 camRight( 1.0f, 0.0f, 0.0f );
-    XMFLOAT3 camUp( 0.0f, 1.0f, 0.0f );
-    XMStoreFloat3( &camRight, XMVector3Normalize( invView.r[0] ) );
-    XMStoreFloat3( &camUp, XMVector3Normalize( invView.r[1] ) );
-
-    GSky* sky = Engine::GAPI->GetSky();
-    const AtmosphereConstantBuffer atmo = sky ? sky->GetAtmosphereCB() : AtmosphereConstantBuffer{};
-    const float sunIntensity = std::clamp( atmo.AC_SunVisibility, 0.0f, 1.0f );
-    const float dayMix = std::clamp( atmo.AC_LightPos.y * 3.0f + 0.35f, 0.0f, 1.0f );
-    const XMFLOAT4 lightColor(
-        0.24f + 0.68f * dayMix,
-        0.30f + 0.65f * dayMix,
-        0.42f + 0.56f * dayMix,
-        1.0f );
-
-    struct WaterSplashCB {
-        XMFLOAT4X4 ViewProj;
-        XMFLOAT4 CameraRight;
-        XMFLOAT4 CameraUp;
-        XMFLOAT4 SunDirAndIntensity;
-        XMFLOAT4 LightColor;
-        XMFLOAT4 PosSize[64];
-        XMFLOAT4 VelAge[64];
-        XMFLOAT4 Extra[64];
-    };
-
-    WaterSplashCB cb = {};
-    XMStoreFloat4x4( &cb.ViewProj, viewProj );
-    cb.CameraRight = XMFLOAT4( camRight.x, camRight.y, camRight.z, 0.0f );
-    cb.CameraUp = XMFLOAT4( camUp.x, camUp.y, camUp.z, 0.0f );
-    cb.SunDirAndIntensity = XMFLOAT4( atmo.AC_LightPos.x, atmo.AC_LightPos.y, atmo.AC_LightPos.z, sunIntensity );
-    cb.LightColor = lightColor;
-
-    auto vsBuf = vs->GetBuffer( "WaterSplashCB" );
-    auto psBuf = ps->GetBuffer( "WaterSplashCB" );
-    for ( size_t offset = 0; offset < particles.size(); offset += 64 ) {
-        const UINT batchCount = static_cast<UINT>(std::min<size_t>( 64, particles.size() - offset ));
-        for ( UINT i = 0; i < batchCount; ++i ) {
-            const WaterSplashParticle& p = particles[offset + i];
-            const float ageNorm = std::clamp( p.Age / (std::max)( p.MaxAge, 0.01f ), 0.0f, 0.999f );
-            cb.PosSize[i] = XMFLOAT4( p.Position.x, p.Position.y, p.Position.z, p.Size );
-            cb.VelAge[i] = XMFLOAT4( p.Velocity.x, p.Velocity.y, p.Velocity.z, ageNorm + (p.Kind > 0.5f ? 2.0f : 0.0f) );
-            cb.Extra[i] = XMFLOAT4( p.Seed, 1.0f, p.SurfaceY, 0.0f );
-        }
-        if ( vsBuf.GetRawBuffer() ) {
-            vsBuf.Update( &cb ).Bind();
-        }
-        if ( psBuf.GetRawBuffer() ) {
-            psBuf.Update( &cb ).Bind();
-        }
-        Context->DrawInstanced( 4, batchCount, 0, 0 );
-    }
-
-    D3D11PipelineStateCache::SetPrimitiveTopology( Context.Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
-    Context->OMSetBlendState( prevBlend.Get(), prevBlendFactor, prevSampleMask );
-    Context->OMSetDepthStencilState( prevDepthState.Get(), prevStencilRef );
-    Context->RSSetState( prevRaster.Get() );
-    D3D11PipelineStateCache::InvalidateAll();
-    SetDefaultStates();
-    UpdateRenderStates();
 }
