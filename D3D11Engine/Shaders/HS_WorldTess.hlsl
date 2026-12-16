@@ -32,28 +32,6 @@ struct HS_CONSTANT_OUTPUT
 	float Inside   : SV_InsideTessFactor;
 };
 
-bool IsPatchOutsideFrustum( InputPatch<VS_TO_HS, 3> patch )
-{
-	float4 clip0 = mul( float4(patch[0].vWorldPos, 1.0f), frame.M_ViewProj );
-	float4 clip1 = mul( float4(patch[1].vWorldPos, 1.0f), frame.M_ViewProj );
-	float4 clip2 = mul( float4(patch[2].vWorldPos, 1.0f), frame.M_ViewProj );
-
-	// Generous guard band in clip space (150 Gothic units = 1.5 m) for Phong displacement
-	const float margin = 150.0f;
-
-	if ( clip0.w <= 0.0f && clip1.w <= 0.0f && clip2.w <= 0.0f )
-		return true;
-
-	if ( clip0.x < -clip0.w - margin && clip1.x < -clip1.w - margin && clip2.x < -clip2.w - margin ) return true;
-	if ( clip0.x >  clip0.w + margin && clip1.x >  clip1.w + margin && clip2.x >  clip2.w + margin ) return true;
-	if ( clip0.y < -clip0.w - margin && clip1.y < -clip1.w - margin && clip2.y < -clip2.w - margin ) return true;
-	if ( clip0.y >  clip0.w + margin && clip1.y >  clip1.w + margin && clip2.y >  clip2.w + margin ) return true;
-	if ( clip0.z < -margin           && clip1.z < -margin           && clip2.z < -margin           ) return true;
-	if ( clip0.z >  clip0.w + margin && clip1.z >  clip1.w + margin && clip2.z >  clip2.w + margin ) return true;
-
-	return false;
-}
-
 // Symmetric in (a, b) so shared edges between adjacent triangles always compute
 // the exact same tessellation factor (prevents T-junctions).
 float ComputeEdgeTessFactor( VS_TO_HS a, VS_TO_HS b, float3 camPos )
@@ -65,23 +43,16 @@ float ComputeEdgeTessFactor( VS_TO_HS a, VS_TO_HS b, float3 camPos )
 	float3 edgeMid = 0.5f * (a.vWorldPos + b.vWorldPos);
 	float dist = distance( edgeMid, camPos );
 
-	// Adaptive LOD: 4x near (0..20m), smoothly dropping to 1x at 60m+
-	float lod = lerp( 4.0f, 1.0f, saturate( (dist - 2000.0f) / 4000.0f ) );
+	// Adaptive LOD: 4x near (0..80m), ~2.5x mid-far mountains (80..250m), smoothly dropping to 1x at 550m+
+	float lod = (dist < 25000.0f)
+		? lerp( 4.0f, 2.5f, saturate( (dist - 8000.0f) / 17000.0f ) )
+		: lerp( 2.5f, 1.0f, saturate( (dist - 25000.0f) / 30000.0f ) );
 	return lerp( 1.0f, lod, edgeWeight );
 }
 
 HS_CONSTANT_OUTPUT HSConstants( InputPatch<VS_TO_HS, 3> patch, uint PatchID : SV_PrimitiveID )
 {
 	HS_CONSTANT_OUTPUT Output;
-
-	if ( IsPatchOutsideFrustum( patch ) )
-	{
-		Output.Edges[0] = 0.0f;
-		Output.Edges[1] = 0.0f;
-		Output.Edges[2] = 0.0f;
-		Output.Inside = 0.0f;
-		return Output;
-	}
 
 	float3 camPos = mul( float4(0.0f, 0.0f, 0.0f, 1.0f), frame.M_InvView ).xyz;
 

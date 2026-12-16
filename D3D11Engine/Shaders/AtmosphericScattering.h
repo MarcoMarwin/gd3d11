@@ -582,7 +582,7 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
         * smoothstep(-0.02f, 0.14f, AC_LightPos.y)
         * (1.0f - smoothstep(0.18f, 0.62f, rainCoverWeight))
         * (1.0f - nightTimeBlend)
-        * step(0.5f, skyPixel);
+        * saturate(skyPixel);
     float sunClearMul = 1.0f;
     if (drySunClear > 0.001f)
     {
@@ -607,7 +607,11 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
     float2 windXZ = float2(AC_Time * 3.8f, -AC_Time * 2.3f) * cloudSpeed * 52.0f;
     float absDirY = abs(rayDir.y);
     float horizonFade = smoothstep(0.010f, 0.110f, absDirY);
-    if (horizonFade <= 0.001f || (skyPixel < 0.5f && rayDir.y <= 0.0f))
+    if (rayDir.y <= 0.0f)
+    {
+        horizonFade *= saturate(skyPixel);
+    }
+    if (horizonFade <= 0.001f)
     {
         return float4(0.0f, 0.0f, 0.0f, 0.0f);
     }
@@ -652,7 +656,8 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
         float2 pXZ = (hitWorld.xz + windXZ) * invCloudScale;
         float macro = LowCloudValueNoise(pXZ * 0.000048f) * 0.65f
             + LowCloudValueNoise(pXZ * 0.000110f + float2(17.3f, 9.1f)) * 0.35f;
-        if (macro + shapeBias <= 0.45f)
+        // Detail noise adds up to +0.12, so skip only below 0.45 - 0.12 = 0.33 to keep silhouette edges at 0.0
+        if (macro + shapeBias <= 0.33f)
         {
             continue;
         }
@@ -1030,6 +1035,28 @@ float3 ApplyAtmosphericScatteringOuter(float3 worldPosition)
 	float3 color = AC_getRayleighPhase(fCos2) * c0 + AC_getMiePhase(fCos, fCos2, AC_g, AC_g * AC_g)* c1;
 	
 	return color;
+}
+
+// 3-channel IGN dithering in the R11G11B10_FLOAT quantum (6/6/5 mantissa bits)
+// to prevent visible color banding when writing smooth gradients to the compressed backbuffer.
+float3 ApplyR11G11B10IGNDither(float3 color, float2 pixelPos, float3 minBlendQuantum = float3(0.0f, 0.0f, 0.0f))
+{
+	if (AC_AtmosphereDitherEnabled <= 0.5f)
+		return color;
+
+	float3 ditherMagic = float3(0.06711056f, 0.00583715f, 52.9829189f);
+	float2 p0 = pixelPos;
+	float2 p1 = p0 + float2(13.0f, 37.0f);
+	float2 p2 = p0 + float2(41.0f, 19.0f);
+	float3 ditherNoise = float3(
+		frac(ditherMagic.z * frac(dot(p0, ditherMagic.xy))),
+		frac(ditherMagic.z * frac(dot(p1, ditherMagic.xy))),
+		frac(ditherMagic.z * frac(dot(p2, ditherMagic.xy)))
+	) * 2.0f - 1.0f;
+	float3 valueForExponent = max(color, float3(1.0e-4f, 1.0e-4f, 1.0e-4f));
+	float3 quantum = exp2(floor(log2(valueForExponent)) - float3(6.0f, 6.0f, 5.0f));
+	float3 stepSize = max(quantum * 0.5f, minBlendQuantum);
+	return max(color + ditherNoise * stepSize, 0.0f);
 }
 
 #endif

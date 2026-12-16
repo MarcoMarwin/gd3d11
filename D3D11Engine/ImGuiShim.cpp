@@ -1768,13 +1768,13 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"Wybiera tryb opad\u00F3w.",
                 u8"\u0412\u044B\u0431\u0438\u0440\u0430\u0435\u0442 \u0440\u0435\u0436\u0438\u043C \u043E\u0441\u0430\u0434\u043A\u043E\u0432." ) );
 
-            advancedRow( Tr( "3D Clouds", u8"3D-Wolken", u8"Chmury 3D", u8"3D-\u043E\u0431\u043B\u0430\u043A\u0430" ) );
+            advancedRow( Tr( "Dynamic Clouds", u8"Dynamische Wolken", u8"Dynamiczne chmury", u8"\u0414\u0438\u043D\u0430\u043C\u0438\u0447\u0435\u0441\u043A\u0438\u0435 \u043E\u0431\u043B\u0430\u043A\u0430" ) );
             MenuCheckbox( "##AdvancedWeatherLowClouds", &settings.EnableDynamicClouds );
             SetWrappedItemTooltip( Tr(
-                "Enables dynamic volumetric 3D clouds.",
-                u8"Aktiviert dynamische volumetrische 3D-Wolken.",
-                u8"W\u0142\u0105cza dynamiczne wolumetryczne chmury 3D.",
-                u8"\u0412\u043A\u043B\u044E\u0447\u0430\u0435\u0442 \u0434\u0438\u043D\u0430\u043C\u0438\u0447\u0435\u0441\u043A\u0438\u0435 3D-\u043E\u0431\u043B\u0430\u043A\u0430." ) );
+                "Enables dynamic volumetric clouds.",
+                u8"Aktiviert dynamische volumetrische Wolken.",
+                u8"W\u0142\u0105cza dynamiczne wolumetryczne chmury.",
+                u8"\u0412\u043A\u043B\u044E\u0447\u0430\u0435\u0442 \u0434\u0438\u043D\u0430\u043C\u0438\u0447\u0435\u0441\u043A\u0438\u0435 \u043E\u0431\u044A\u0435\u043C\u043D\u044B\u0435 \u043E\u0431\u043B\u0430\u043A\u0430." ) );
 
             advancedRow( Tr( "Rain Puddles", u8"Regenpf\u00FCtzen", u8"Ka\u0142u\u017Ce deszczowe", u8"\u041B\u0443\u0436\u0438 \u043E\u0442 \u0434\u043E\u0436\u0434\u044F" ) );
             MenuCheckbox( "##AdvancedWeatherPuddles", &settings.RainPuddles );
@@ -2324,37 +2324,37 @@ void ImGuiShim::RenderSettingsWindow()
                     Tr( "Off", u8"Aus", u8"Wy\u0142.", u8"\u0412\u044B\u043A\u043B." ),
                     GothicRendererSettings::WEATHER_OFF,
                     Tr(
-                        "Disables precipitation, weather overcast, puddles, 3D clouds, and dynamic snow.",
-                        u8"Deaktiviert Niederschlag, Wetterbew\u00F6lkung, Pf\u00FCtzen, 3D-Wolken und Schneedecke.",
-                        u8"Wy\u0142\u0105cza opady, zachmurzenie, ka\u0142u\u017Ce, chmury 3D i dynamiczny \u015Bnieg.",
-                        u8"\u041E\u0442\u043A\u043B\u044E\u0447\u0430\u0435\u0442 \u043E\u0441\u0430\u0434\u043A\u0438, \u043E\u0431\u043B\u0430\u0447\u043D\u043E\u0441\u0442\u044C, \u043B\u0443\u0436\u0438, 3D-\u043E\u0431\u043B\u0430\u043A\u0430 \u0438 \u0434\u0438\u043D\u0430\u043C\u0438\u0447\u0435\u0441\u043A\u0438\u0439 \u0441\u043D\u0435\u0433." )
+                        "Disables precipitation, weather overcast, puddles, dynamic clouds, and dynamic snow.",
+                        u8"Deaktiviert Niederschlag, Wetterbew\u00F6lkung, Pf\u00FCtzen, dynamische Wolken und Schneedecke.",
+                        u8"Wy\u0142\u0105cza opady, zachmurzenie, ka\u0142u\u017Ce, dynamiczne chmury i dynamiczny \u015Bnieg.",
+                        u8"\u041E\u0442\u043A\u043B\u044E\u0447\u0430\u0435\u0442 \u043E\u0441\u0430\u0434\u043A\u0438, \u043E\u0431\u043B\u0430\u0447\u043D\u043E\u0441\u0442\u044C, \u043B\u0443\u0436\u0438, \u0434\u0438\u043D\u0430\u043C\u0438\u0447\u0435\u0441\u043A\u0438\u0435 \u043E\u0431\u043B\u0430\u043A\u0430 \u0438 \u0434\u0438\u043D\u0430\u043C\u0438\u0447\u0435\u0441\u043A\u0438\u0439 \u0441\u043D\u0435\u0433." )
                 },
                 {
                     Tr( "Simple", u8"Einfach", u8"Prosty", u8"\u041F\u0440\u043E\u0441\u0442\u043E\u0439" ),
                     GothicRendererSettings::WEATHER_SIMPLE,
                     Tr(
-                        "Renders precipitation, cloud deck, and normal rain sheen without puddles, 3D clouds, or snow cover.",
-                        u8"Zeigt Niederschlag, Wolkenschicht und normalen Regenglanz ohne Pf\u00FCtzen, 3D-Wolken oder Schneedecke.",
-                        u8"Renderuje opady, warstw\u0119 chmur i zwyk\u0142y po\u0142ysk deszczu bez ka\u0142u\u017C, chmur 3D i pokrywy \u015Bnie\u017Cnej.",
-                        u8"\u041E\u0442\u043E\u0431\u0440\u0430\u0436\u0430\u0435\u0442 \u043E\u0441\u0430\u0434\u043A\u0438, \u043E\u0431\u043B\u0430\u0447\u043D\u044B\u0439 \u0441\u043B\u043E\u0439 \u0438 \u043E\u0431\u044B\u0447\u043D\u044B\u0439 \u0431\u043B\u0435\u0441\u043A \u0434\u043E\u0436\u0434\u044F \u0431\u0435\u0437 \u043B\u0443\u0436, 3D-\u043E\u0431\u043B\u0430\u043A\u043E\u0432 \u0438 \u0441\u043D\u0435\u0436\u043D\u043E\u0433\u043E \u043F\u043E\u043A\u0440\u043E\u0432\u0430." )
+                        "Renders precipitation, cloud deck, and normal rain sheen without puddles, dynamic clouds, or snow cover.",
+                        u8"Zeigt Niederschlag, Wolkenschicht und normalen Regenglanz ohne Pf\u00FCtzen, dynamische Wolken oder Schneedecke.",
+                        u8"Renderuje opady, warstw\u0119 chmur i zwyk\u0142y po\u0142ysk deszczu bez ka\u0142u\u017C, dynamicznych chmur i pokrywy \u015Bnie\u017Cnej.",
+                        u8"\u041E\u0442\u043E\u0431\u0440\u0430\u0436\u0430\u0435\u0442 \u043E\u0441\u0430\u0434\u043A\u0438, \u043E\u0431\u043B\u0430\u0447\u043D\u044B\u0439 \u0441\u043B\u043E\u0439 \u0438 \u043E\u0431\u044B\u0447\u043D\u044B\u0439 \u0431\u043B\u0435\u0441\u043A \u0434\u043E\u0436\u0434\u044F \u0431\u0435\u0437 \u043B\u0443\u0436, \u0434\u0438\u043D\u0430\u043C\u0438\u0447\u0435\u0441\u043A\u0438\u0445 \u043E\u0431\u043B\u0430\u043A\u043E\u0432 \u0438 \u0441\u043D\u0435\u0436\u043D\u043E\u0433\u043E \u043F\u043E\u043A\u0440\u043E\u0432\u0430." )
                 },
                 {
                     Tr( "Standard", u8"Standard", u8"Standardowy", u8"\u0421\u0442\u0430\u043D\u0434\u0430\u0440\u0442" ),
                     GothicRendererSettings::WEATHER_STANDARD,
                     Tr(
-                        "Full weather with dynamic 3D clouds, rain puddles, and snow cover during in-game snowfall.",
-                        u8"Volles Wettersystem mit dynamischen 3D-Wolken, Regenpf\u00FCtzen und Schneedecke bei Schneefall im Spiel.",
-                        u8"Pe\u0142ny system pogody z dynamicznymi chmurami 3D, ka\u0142u\u017Cami oraz pokryw\u0105 \u015Bnie\u017Cn\u0105 podczas opad\u00F3w \u015Bniegu w grze.",
-                        u8"\u041F\u043E\u043B\u043D\u0430\u044F \u0441\u0438\u0441\u0442\u0435\u043C\u0430 \u043F\u043E\u0433\u043E\u0434\u044B \u0441 3D-\u043E\u0431\u043B\u0430\u043A\u0430\u043C\u0438, \u043B\u0443\u0436\u0430\u043C\u0438 \u0438 \u0441\u043D\u0435\u0436\u043D\u044B\u043C \u043F\u043E\u043A\u0440\u043E\u0432\u043E\u043C \u043F\u0440\u0438 \u0441\u043D\u0435\u0433\u043E\u043F\u0430\u0434\u0435 \u0432 \u0438\u0433\u0440\u0435." )
+                        "Full weather with dynamic clouds, rain puddles, and snow cover during in-game snowfall.",
+                        u8"Volles Wettersystem mit dynamischen Wolken, Regenpf\u00FCtzen und Schneedecke bei Schneefall im Spiel.",
+                        u8"Pe\u0142ny system pogody z dynamicznymi chmurami, ka\u0142u\u017Cami oraz pokryw\u0105 \u015Bnie\u017Cn\u0105 podczas opad\u00F3w \u015Bniegu w grze.",
+                        u8"\u041F\u043E\u043B\u043D\u0430\u044F \u0441\u0438\u0441\u0442\u0435\u043C\u0430 \u043F\u043E\u0433\u043E\u0434\u044B \u0441 \u0434\u0438\u043D\u0430\u043C\u0438\u0447\u0435\u0441\u043A\u0438\u043C\u0438 \u043E\u0431\u043B\u0430\u043A\u0430\u043C\u0438, \u043B\u0443\u0436\u0430\u043C\u0438 \u0438 \u0441\u043D\u0435\u0436\u043D\u044B\u043C \u043F\u043E\u043A\u0440\u043E\u0432\u043E\u043C \u043F\u0440\u0438 \u0441\u043D\u0435\u0433\u043E\u043F\u0430\u0434\u0435 \u0432 \u0438\u0433\u0440\u0435." )
                 },
                 {
                     Tr( "Winter", u8"Winter", u8"Zima", u8"\u0417\u0438\u043C\u0430" ),
                     GothicRendererSettings::WEATHER_WINTER,
                     Tr(
-                        "Replaces in-game rain with snowfall, dynamic 3D clouds, and permanent snow cover.",
-                        u8"Ersetzt Regen im Spiel durch Schneefall mit dynamischen 3D-Wolken und dauerhafter Schneedecke.",
-                        u8"Zast\u0119puje deszcz w grze opadami \u015Bniegu z dynamicznymi chmurami 3D i sta\u0142\u0105 pokryw\u0105 \u015Bnie\u017Cn\u0105.",
-                        u8"\u0417\u0430\u043C\u0435\u043D\u044F\u0435\u0442 \u0434\u043E\u0436\u0434\u044C \u0432 \u0438\u0433\u0440\u0435 \u0441\u043D\u0435\u0433\u043E\u043F\u0430\u0434\u043E\u043C \u0441 \u0434\u0438\u043D\u0430\u043C\u0438\u0447\u0435\u0441\u043A\u0438\u043C\u0438 3D-\u043E\u0431\u043B\u0430\u043A\u0430\u043C\u0438 \u0438 \u043F\u043E\u0441\u0442\u043E\u044F\u043D\u043D\u044B\u043C \u0441\u043D\u0435\u0436\u043D\u044B\u043C \u043F\u043E\u043A\u0440\u043E\u0432\u043E\u043C." )
+                        "Replaces in-game rain with snowfall, dynamic clouds, and permanent snow cover.",
+                        u8"Ersetzt Regen im Spiel durch Schneefall mit dynamischen Wolken und dauerhafter Schneedecke.",
+                        u8"Zast\u0119puje deszcz w grze opadami \u015Bniegu z dynamicznymi chmurami i sta\u0142\u0105 pokryw\u0105 \u015Bnie\u017Cn\u0105.",
+                        u8"\u0417\u0430\u043C\u0435\u043D\u044F\u0435\u0442 \u0434\u043E\u0436\u0434\u044C \u0432 \u0438\u0433\u0440\u0435 \u0441\u043D\u0435\u0433\u043E\u043F\u0430\u0434\u043E\u043C \u0441 \u0434\u0438\u043D\u0430\u043C\u0438\u0447\u0435\u0441\u043A\u0438\u043C\u0438 \u043E\u0431\u043B\u0430\u043A\u0430\u043C\u0438 \u0438 \u043F\u043E\u0441\u0442\u043E\u044F\u043D\u043D\u044B\u043C \u0441\u043D\u0435\u0436\u043D\u044B\u043C \u043F\u043E\u043A\u0440\u043E\u0432\u043E\u043C." )
                 },
             }};
             ImText( Tr( "Weather System", u8"Wettersystem", u8"System pogody", u8"\u0421\u0438\u0441\u0442\u0435\u043C\u0430 \u043F\u043E\u0433\u043E\u0434\u044B" ), buttonWidth ); ImGui::SameLine();

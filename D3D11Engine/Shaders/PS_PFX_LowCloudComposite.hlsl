@@ -123,7 +123,7 @@ float4 ComputeRefinedLowClouds( float2 texcoord, float depth, float2 screenPixel
     float3 worldPosition = mul( float4( viewPosition, 1.0f ), HF_InvView ).xyz;
     float cameraDistance = length( worldPosition - HF_CameraPosition );
     float cloudDistanceScale = max( 0.45f, AC_LowCloudDistanceScale );
-    if ( cameraDistance <= 15000.0f * cloudDistanceScale )
+    if ( cameraDistance <= 14000.0f * cloudDistanceScale )
     {
         return float4( 0.0f, 0.0f, 0.0f, 0.0f );
     }
@@ -187,7 +187,7 @@ float4 SampleDepthAwareLowClouds(
     }
     float3 nearCheckVS = ReconstructVSPositionFromDepthReverseZInfinite(
         targetDepth, texcoord, HF_ProjParams.xy );
-    float cloudNearDist = 15000.0f * max( 0.45f, AC_LowCloudDistanceScale );
+    float cloudNearDist = 14000.0f * max( 0.45f, AC_LowCloudDistanceScale );
     if ( dot( nearCheckVS, nearCheckVS ) <= cloudNearDist * cloudNearDist )
     {
         return float4( 0.0f, 0.0f, 0.0f, 0.0f );
@@ -273,5 +273,6 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
     scene.rgb =
         scene.rgb * ( 1.0f - effectiveCloudAlpha )
         + finalCloudRgb;
+    scene.rgb = ApplyR11G11B10IGNDither( scene.rgb, Input.vPosition.xy );
     return scene;
 }
