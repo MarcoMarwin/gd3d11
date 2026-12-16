@@ -850,12 +850,11 @@ float3 PLS_ApplySurfaceFootprintsWithNormal(
     dynAlbedo *= lerp( 1.0f, 0.96f, wallSlope );
     dynAlbedo += float3( 0.03f, 0.04f, 0.045f ) * footprintRim * (1.0f - footprintDepth);
 
-    // Boost only shallow earth/path contrast (0.2-0.35) while keeping 0.70+ (sand/mud/snow) identical.
-    float depthCurve = max( saturate( groundSoftDepth ), smoothstep( 0.0f, 0.45f, groundSoftDepth ) * 0.65f );
-    float groundImprint = saturate( trackRG.r ) * spatialGate * depthCurve;
-    float3 groundAlbedo = currentAlbedo * lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.85f, 0.83f, 0.80f ), groundImprint * 0.78f );
-    groundAlbedo *= lerp( 1.0f, 0.93f, wallSlope );
-    groundAlbedo *= (1.0f + footprintRim * 0.08f * (1.0f - footprintDepth));
+    // Linear 1:1 ground footprint response (0.35 = 35%, 0.70 = 70%, 1.00 = 100%).
+    float groundImprint = saturate( trackRG.r ) * spatialGate * groundSoftDepth;
+    float3 groundAlbedo = currentAlbedo * lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.62f, 0.60f, 0.57f ), groundImprint );
+    groundAlbedo *= lerp( 1.0f, 0.84f, wallSlope );
+    groundAlbedo *= (1.0f + footprintRim * 0.14f * (1.0f - footprintDepth));
 
     float groundWeight = (groundSoftDepth > 0.05f ? 1.0f : 0.0f) * (1.0f - dynamicMask);
     float3 result = currentAlbedo;

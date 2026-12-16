@@ -8720,36 +8720,36 @@ void GothicAPI::UpdateWaterDisplacement() {
                     return static_cast<float>(rng >> 8) / 16777216.0f;
                 };
 
-                const int crownCount = 4 + static_cast<int>(8.0f * splashIntensity);
-                const int dropletCount = 8 + static_cast<int>(36.0f * splashIntensity);
+                const int crownCount = 6 + static_cast<int>(10.0f * splashIntensity);
+                const int dropletCount = 16 + static_cast<int>(44.0f * splashIntensity);
                 const float twoPi = 6.2831853f;
 
                 for ( int i = 0; i < crownCount && WaterSplashParticles.size() < 256; ++i ) {
                     const float angle = (static_cast<float>(i) / static_cast<float>(crownCount)) * twoPi + nextRand01() * 0.55f;
-                    const float rad = 10.0f + nextRand01() * (14.0f + 18.0f * splashIntensity);
-                    const float outSpeed = (65.0f + nextRand01() * 95.0f) * (0.55f + 0.85f * splashIntensity);
-                    const float upSpeed = (110.0f + nextRand01() * 140.0f) * (0.45f + 0.85f * splashIntensity);
+                    const float rad = 8.0f + nextRand01() * (12.0f + 16.0f * splashIntensity);
+                    const float outSpeed = (75.0f + nextRand01() * 105.0f) * (0.55f + 0.85f * splashIntensity);
+                    const float upSpeed = (125.0f + nextRand01() * 155.0f) * (0.45f + 0.85f * splashIntensity);
                     WaterSplashParticle p;
                     p.Position = XMFLOAT3( position.x + std::cos( angle ) * rad, surfaceY + 4.0f, position.z + std::sin( angle ) * rad );
                     p.Velocity = XMFLOAT3( std::cos( angle ) * outSpeed, upSpeed, std::sin( angle ) * outSpeed );
                     p.SurfaceY = surfaceY;
-                    p.Size = (18.0f + nextRand01() * 18.0f) * (0.65f + 0.70f * splashIntensity);
-                    p.MaxAge = 0.48f + nextRand01() * (0.30f + 0.25f * splashIntensity);
+                    p.Size = (7.5f + nextRand01() * 7.5f) * (0.70f + 0.60f * splashIntensity);
+                    p.MaxAge = 0.38f + nextRand01() * (0.24f + 0.20f * splashIntensity);
                     p.Seed = nextRand01();
                     p.Kind = 0.0f;
                     WaterSplashParticles.push_back( p );
                 }
                 for ( int i = 0; i < dropletCount && WaterSplashParticles.size() < 256; ++i ) {
                     const float angle = nextRand01() * twoPi;
-                    const float rad = 4.0f + nextRand01() * (18.0f + 22.0f * splashIntensity);
-                    const float outSpeed = (80.0f + nextRand01() * 210.0f) * (0.45f + 0.85f * splashIntensity);
-                    const float upSpeed = (180.0f + nextRand01() * 420.0f) * (0.40f + 0.90f * splashIntensity);
+                    const float rad = 4.0f + nextRand01() * (16.0f + 20.0f * splashIntensity);
+                    const float outSpeed = (95.0f + nextRand01() * 235.0f) * (0.48f + 0.88f * splashIntensity);
+                    const float upSpeed = (210.0f + nextRand01() * 440.0f) * (0.45f + 0.90f * splashIntensity);
                     WaterSplashParticle p;
                     p.Position = XMFLOAT3( position.x + std::cos( angle ) * rad, surfaceY + 2.0f, position.z + std::sin( angle ) * rad );
                     p.Velocity = XMFLOAT3( std::cos( angle ) * outSpeed, upSpeed, std::sin( angle ) * outSpeed );
                     p.SurfaceY = surfaceY;
-                    p.Size = (5.5f + nextRand01() * 7.5f) * (0.75f + 0.45f * splashIntensity);
-                    p.MaxAge = 0.55f + nextRand01() * (0.45f + 0.35f * splashIntensity);
+                    p.Size = (1.6f + nextRand01() * 2.4f) * (0.75f + 0.45f * splashIntensity);
+                    p.MaxAge = 0.50f + nextRand01() * (0.42f + 0.30f * splashIntensity);
                     p.Seed = nextRand01();
                     p.Kind = 1.0f;
                     WaterSplashParticles.push_back( p );

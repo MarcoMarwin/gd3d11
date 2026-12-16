@@ -88,7 +88,7 @@ VS_OUTPUT VSMain( VS_INPUT Input )
 	Output.vTexcoord2 = Input.vTex1;
 	Output.vTexcoord = Input.vTex1;
 	Output.vDiffuse  = PI_ModelColor;
-	Output.vNormalWS = mul(Input.vBindPoseNormal, (float3x3)M_World);
+	Output.vNormalWS = mul(normal, (float3x3)M_World);
 
 	
 	return Output;

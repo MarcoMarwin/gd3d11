@@ -900,6 +900,7 @@ struct PuddleReflectionResult
 {
     float3 Color;
     float Weight;
+    float SsrHit;
 };
 
 static const int PUDDLE_SSR_TRACE_STEPS = 12;
@@ -964,6 +965,7 @@ PuddleReflectionResult TracePuddleSSR(
     float baseCubemapWeight = smoothstep(-0.025f, 0.095f, rayDirection.y);
     result.Color = cubemapColor;
     result.Weight = baseCubemapWeight;
+    result.SsrHit = 0.0f;
 
     // 2. Lightweight near-field SSR (up to 16 steps, <= 12 m) scaled down smoothly with camera distance:
     float puddleSsrDistWeight = 1.0f - smoothstep(1400.0f, 2200.0f, receiverCameraDist);
@@ -1010,11 +1012,12 @@ PuddleReflectionResult TracePuddleSSR(
                     hitColor = ApplyWetGroundRainHaze(hitColor, hitDepth, trace.hitUV);
 
                     float nearSsrFade = 1.0f - smoothstep(650.0f, 1200.0f, alongRay);
-                    float smoothConfidence = smoothstep(0.08f, 0.92f, saturate(trace.confidence))
-                        * nearSsrFade * puddleSsrDistWeight * 0.78f;
+                    float smoothConfidence = smoothstep(0.04f, 0.80f, saturate(trace.confidence))
+                        * nearSsrFade * puddleSsrDistWeight * 0.92f;
 
                     result.Color = lerp(cubemapColor, hitColor, smoothConfidence);
                     result.Weight = lerp(baseCubemapWeight, 1.0f, smoothConfidence) * smoothstep(-0.025f, 0.055f, rayDirection.y);
+                    result.SsrHit = smoothConfidence;
                 }
             }
         }
@@ -1368,6 +1371,7 @@ PS_OUTPUT PSMain(PS_INPUT input)
             float waterReflectionCurve = lerp(0.16f, 0.56f, puddleFresnel);
             float iceReflectionCurve = lerp(0.24f, 0.72f, puddleFresnel);
             float surfaceReflectivity = lerp(waterReflectionCurve, iceReflectionCurve, frozenIcePresence);
+            surfaceReflectivity = lerp(surfaceReflectivity, max(surfaceReflectivity, 0.62f), puddleSSR.SsrHit * 0.75f);
             surfaceReflectivity = lerp(surfaceReflectivity, max(surfaceReflectivity, 0.84f), brightLightHighlight * 0.78f);
 
             float puddleEdgeFeather = smoothstep(0.01f, 0.25f, puddleWetMask);

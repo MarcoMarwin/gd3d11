@@ -354,7 +354,8 @@ float3 FP_ComputeSunLighting(
     float baselineSun = moonLightActive ? 0.0f : sun;
     float fresnel = pow( 1.0f - saturate( dot( normal, V ) ), 10.0f );
     float snowFresnelDamp = 1.0f - saturate( snowCover );
-    litPixel += lerp( fresnel * litPixel * 0.5f * snowFresnelDamp, 0.0f, baselineSun );
+    float skyRimMask = saturate( wsNormal.y ) * (1.0f - npcMaterial);
+    litPixel += lerp( fresnel * litPixel * 0.08f * snowFresnelDamp * skyRimMask, 0.0f, baselineSun );
 
     float vegetationReceiverMask = max( vegetationBacklitMask, alphaTestedMaterial * twoSidedBacklitMaterial );
     litPixel = PLS_ApplySunlitFoliageSheen(

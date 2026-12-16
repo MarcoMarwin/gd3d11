@@ -12760,12 +12760,9 @@ bool D3D11GraphicsEngine::AreRainPuddlesActive() const {
     const auto& rendererState = Engine::GAPI->GetRendererState();
     const float puddleAccum = Engine::GAPI->GetPuddleAccumulation();
     const float puddleThreshold = (Engine::GAPI->GetSnowAccumulation() > 0.01f) ? 0.06f : 0.18f;
-    const bool puddlesReady = ( puddleAccum > puddleThreshold )
+    return ( puddleAccum > puddleThreshold )
+        && rendererState.RendererSettings.GetEffectiveRain()
         && rendererState.RendererSettings.GetEffectiveRainPuddles();
-    const bool wetReflectionsReady = ( Engine::GAPI->GetSceneWetness() > 0.05f )
-        && rendererState.RendererSettings.GetEffectiveWetReflections();
-    return rendererState.RendererSettings.GetEffectiveRain()
-        && ( puddlesReady || wetReflectionsReady );
 }
 
 /** Renders the amortized 1-face/frame dynamic 3D world geometry cubemap (used strictly for puddles during rain) */
@@ -12812,10 +12809,10 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
     const bool largeJump = m_WorldCubemapOriginInitialized
         && ( XMVectorGetX( XMVector3LengthSq( rawOrigin - restartOrigin ) ) > 2500.0f * 2500.0f );
 
-    // On first activation or >25 m teleport, immediately capture all 5 active faces directly into
-    // DynamicWorldCubemap so puddles show full world reflections on frame 1 (no 5-frame sky-only delay).
+    // On >25 m teleport, immediately capture all 5 active faces directly into DynamicWorldCubemap.
+    // On normal weather transitions, start amortized 1-face/frame capture so there is no 1-frame hitch.
     bool immediateCapture = false;
-    if ( !m_WorldCubemapWasActive || !m_WorldCubemapOriginInitialized || largeJump ) {
+    if ( largeJump ) {
         m_WorldCubemapWasActive = true;
         m_WorldCubemapCapturePending = false;
         m_PendingWorldCubemapFaceCount = 0;
@@ -12823,6 +12820,12 @@ void D3D11GraphicsEngine::RenderDynamicWorldCubemap() {
         m_WorldCubemapOriginInitialized = false;
         m_WorldCubemapBlend = 1.0f;
         immediateCapture = true;
+    } else if ( !m_WorldCubemapWasActive || !m_WorldCubemapOriginInitialized ) {
+        m_WorldCubemapWasActive = true;
+        m_WorldCubemapCapturePending = false;
+        m_PendingWorldCubemapFaceCount = 0;
+        m_WorldCubemapNeedsFullUpdate = true;
+        m_WorldCubemapBlend = 1.0f;
     }
 
     const bool lightingChanged = !m_WorldCubemapOriginInitialized
@@ -15199,7 +15202,7 @@ void D3D11GraphicsEngine::DrawWaterSplashParticles() {
             const float ageNorm = std::clamp( p.Age / (std::max)( p.MaxAge, 0.01f ), 0.0f, 0.999f );
             cb.PosSize[i] = XMFLOAT4( p.Position.x, p.Position.y, p.Position.z, p.Size );
             cb.VelAge[i] = XMFLOAT4( p.Velocity.x, p.Velocity.y, p.Velocity.z, ageNorm + (p.Kind > 0.5f ? 2.0f : 0.0f) );
-            cb.Extra[i] = XMFLOAT4( p.Seed, 1.0f, 0.0f, 0.0f );
+            cb.Extra[i] = XMFLOAT4( p.Seed, 1.0f, p.SurfaceY, 0.0f );
         }
         if ( vsBuf.GetRawBuffer() ) {
             vsBuf.Update( &cb ).Bind();

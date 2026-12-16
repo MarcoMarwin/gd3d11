@@ -14,7 +14,8 @@ struct PS_SPLASH_INPUT
 {
     float4 Position : SV_POSITION;
     float2 LocalUV  : TEXCOORD0;
-    float4 Params   : TEXCOORD1; // x=ageNorm, y=kind (0=crown, 1=droplet), z=seed, w=alphaScale
+    float4 Params   : TEXCOORD1; // x=ageNorm, y=kind (0=spray, 1=droplet), z=seed, w=alphaScale
+    float2 HeightWS : TEXCOORD2; // x=worldY, y=surfaceY
 };
 
 static const float2 kQuadCorners[4] = {
@@ -52,15 +53,15 @@ PS_SPLASH_INPUT VSMain( uint vertexID : SV_VertexID, uint instanceID : SV_Instan
             {
                 upAxis = projUp / projLen;
                 rightAxis = normalize( cross( upAxis, viewForward ) );
-                float stretch = lerp( 1.0f, 2.35f, saturate( speed / 520.0f ) );
-                halfSize = float2( posSize.w * 0.68f, posSize.w * stretch );
+                float stretch = lerp( 1.2f, 3.6f, saturate( speed / 480.0f ) );
+                halfSize = float2( posSize.w * 0.65f, posSize.w * stretch );
             }
         }
     }
     else
     {
-        float grow = lerp( 0.55f, 1.85f, ageNorm );
-        halfSize *= grow;
+        float grow = lerp( 0.70f, 1.35f, ageNorm );
+        halfSize *= float2( grow * 0.90f, grow * 1.15f );
     }
 
     float3 worldPos = posSize.xyz
@@ -71,6 +72,7 @@ PS_SPLASH_INPUT VSMain( uint vertexID : SV_VertexID, uint instanceID : SV_Instan
     output.Position = mul( float4( worldPos, 1.0f ), WS_ViewProj );
     output.LocalUV = corner;
     output.Params = float4( ageNorm, kind, extra.x, extra.y );
+    output.HeightWS = float2( worldPos.y, extra.z );
     return output;
 }
 
@@ -103,31 +105,35 @@ float4 PSMain( PS_SPLASH_INPUT input ) : SV_TARGET
     if ( dist >= 1.0f )
         discard;
 
-    float lifeFade = smoothstep( 0.0f, 0.08f, ageNorm ) * (1.0f - smoothstep( 0.35f, 1.0f, ageNorm ));
-    float n1 = SplashNoise( uv * 2.8f + float2( seed * 17.3f, ageNorm * 2.4f ) );
-    float n2 = SplashNoise( uv * 5.6f + float2( seed * 31.7f, -ageNorm * 3.1f ) );
-    float foamPattern = n1 * 0.65f + n2 * 0.35f;
+    float lifeFade = smoothstep( 0.0f, 0.07f, ageNorm ) * (1.0f - smoothstep( 0.30f, 1.0f, ageNorm ));
+    float surfaceFade = smoothstep( input.HeightWS.y - 3.0f, input.HeightWS.y + 4.5f, input.HeightWS.x );
+    float n1 = SplashNoise( uv * float2( 5.5f, 3.2f ) + float2( seed * 17.3f, ageNorm * 2.4f ) );
+    float n2 = SplashNoise( uv * float2( 11.0f, 6.4f ) + float2( seed * 31.7f, -ageNorm * 3.1f ) );
+    float foamPattern = n1 * 0.62f + n2 * 0.38f;
 
     float alpha = 0.0f;
     if ( kind > 0.5f )
     {
-        float core = 1.0f - smoothstep( 0.15f, 0.92f, dist );
-        float breakup = smoothstep( 0.22f, 0.78f, foamPattern + (1.0f - dist) * 0.48f );
-        alpha = core * breakup * lifeFade * 0.82f * alphaScale;
+        // Smooth Gaussian droplet without center-hole noise artifacts.
+        float core = exp2( -(dist * dist) * 4.4f );
+        float edgeBreak = lerp( 0.78f, 1.0f, foamPattern );
+        alpha = core * edgeBreak * lifeFade * surfaceFade * 0.72f * alphaScale;
     }
     else
     {
-        float rim = smoothstep( 0.28f, 0.96f, 1.0f - dist );
-        float mist = smoothstep( 0.28f, 0.78f, foamPattern + rim * 0.45f );
-        alpha = rim * mist * lifeFade * 0.54f * alphaScale;
+        // Fine translucent spray mist rather than an opaque milky disc.
+        float radialFalloff = exp2( -(dist * dist) * 2.8f );
+        float wisps = smoothstep( 0.34f, 0.78f, foamPattern + radialFalloff * 0.32f );
+        alpha = radialFalloff * wisps * lifeFade * surfaceFade * 0.21f * alphaScale;
     }
 
     if ( alpha <= 0.004f )
         discard;
 
     float3 sunTint = WS_LightColor.rgb * (0.65f + 0.35f * WS_SunDirAndIntensity.w);
-    float highlight = saturate( 0.72f + 0.28f * (1.0f - dist) + 0.18f * foamPattern );
-    float3 splashColor = sunTint * highlight;
+    float3 waterSprayTint = float3( 0.76f, 0.86f, 0.94f ) * sunTint;
+    float highlight = saturate( 0.76f + 0.24f * (1.0f - dist) + 0.14f * foamPattern );
+    float3 splashColor = lerp( waterSprayTint, sunTint * highlight, kind * 0.55f + 0.20f );
 
     return float4( splashColor, saturate( alpha ) );
 }

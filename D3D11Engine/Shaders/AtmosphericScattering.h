@@ -627,21 +627,30 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
         }
     }
 
-    // Fast 2-layer analytical Ray-Plane clouds (zero raymarching loop, zero dither grid).
+    // Fast 3-layer stacked Ray-Plane clouds sharing one cohesive cloud body + 1-tap sun shadow,
+    // giving genuine 3D thickness and lit/shadowed edges without raymarching or dither noise.
     float cloudScale = max(0.35f, AC_LowCloudScale);
     float invCloudScale = 1.0f / cloudScale;
     float cloudSpeed = max(0.0f, AC_LowCloudSpeed);
     float2 windXZ = float2(AC_Time * 3.8f, -AC_Time * 2.3f) * cloudSpeed * 52.0f;
     float effectiveDirY = (rayDir.y >= 0.0f) ? max(rayDir.y, 0.042f) : min(rayDir.y, -0.042f);
+    float2 sunOffsetXZ = lightDir.xz * (850.0f * invCloudScale);
 
     float transmittance = 1.0f;
     float3 scattering = 0.0f;
     float accumulatedAlpha = 0.0f;
 
     [unroll]
-    for (int layerIdx = 0; layerIdx < 2; ++layerIdx)
+    for (int layerIdx = 0; layerIdx < 3; ++layerIdx)
     {
-        float layerHeight = cloudBase + ((layerIdx == 0) ? 1800.0f : 5200.0f) * cloudHeightScale;
+        if (transmittance <= 0.02f)
+        {
+            break;
+        }
+
+        float heightOffset = (layerIdx == 0) ? 1600.0f : ((layerIdx == 1) ? 3100.0f : 4800.0f);
+        float shapeBias = (layerIdx == 0) ? -0.01f : ((layerIdx == 1) ? 0.03f : -0.05f);
+        float layerHeight = cloudBase + heightOffset * cloudHeightScale;
         float tHit = (layerHeight - cameraWorld.y) / effectiveDirY;
         if (tHit <= startDistance || tHit >= marchDistance)
         {
@@ -657,17 +666,16 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
         }
 
         float3 hitWorld = cameraWorld + rayDir * tHit;
-        float2 pXZ = (hitWorld.xz + windXZ * ((layerIdx == 0) ? 1.0f : 1.18f)) * invCloudScale;
-        float macro = LowCloudValueNoise(pXZ * 0.000024f + ((layerIdx == 0) ? 0.0f : 13.7f)) * 0.65f
+        float2 pXZ = (hitWorld.xz + windXZ) * invCloudScale;
+        float macro = LowCloudValueNoise(pXZ * 0.000024f) * 0.65f
             + LowCloudValueNoise(pXZ * 0.000055f + float2(17.3f, 9.1f)) * 0.35f;
-        if (macro <= 0.34f)
+        if (macro + shapeBias <= 0.34f)
         {
             continue;
         }
 
-        float detail = LowCloudValueNoise(pXZ * 0.000145f + float2(43.1f, 5.7f)) * 0.65f
-            + LowCloudValueNoise(pXZ * 0.000310f + float2(71.9f, 29.3f)) * 0.35f;
-        float density = smoothstep(0.34f, 0.78f, macro + (detail - 0.5f) * 0.30f)
+        float detail = LowCloudValueNoise(pXZ * 0.000145f + float2(43.1f, 5.7f));
+        float density = smoothstep(0.34f, 0.76f, macro + shapeBias + (detail - 0.5f) * 0.26f)
             * distMask
             * skyHorizonWeight
             * nightHorizonClearance
@@ -678,20 +686,22 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
             continue;
         }
 
-        float selfShadow = (layerIdx == 0)
-            ? lerp(0.42f, 0.74f, 1.0f - saturate(density * 0.65f))
-            : lerp(0.68f, 0.96f, 1.0f - saturate(density * 0.45f));
+        float sunMacro = LowCloudValueNoise((pXZ + sunOffsetXZ) * 0.000024f);
+        float sunLit = saturate((macro - sunMacro) * 3.0f + 0.55f);
+        float layerHeightT = (float)layerIdx * 0.5f;
+        float selfShadow = saturate(lerp(0.30f, 0.96f, layerHeightT) * lerp(0.64f, 1.16f, sunLit) * (1.0f - saturate(density * 0.30f)));
         float3 cloudColor = lerp(shadowColor, litColor, selfShadow);
 
         float sunHorizonFactor = saturate(lightDir.y * 1.35f + sunsetWarmth * 0.85f);
-        float layerTopWeight = (layerIdx == 0) ? 0.45f : 1.0f;
+        float layerTopWeight = lerp(0.35f, 1.0f, layerHeightT);
         float sunTopLight = layerTopWeight * dayWeight * sunHorizonFactor * selfShadow * lerp(1.0f, 0.45f, rainWeight) * max(0.0f, AC_LowCloudSunLight);
-        float3 sunRimColor = lerp(float3(0.155f, 0.156f, 0.140f), float3(0.42f, 0.24f, 0.12f), sunsetWarmth);
-        float rimScatter = (1.0f - saturate(density * 0.60f)) * pow(saturate(dot(rayDir, lightDir) * 0.5f + 0.5f), 5.0f);
-        cloudColor += sunRimColor * sunTopLight * lerp(0.38f, 0.92f, viewSunForward);
-        cloudColor += float3(0.38f, 0.21f, 0.09f) * sunsetWarmth * rimScatter * selfShadow;
+        float3 sunRimColor = lerp(float3(0.155f, 0.156f, 0.140f), float3(0.44f, 0.25f, 0.12f), sunsetWarmth);
+        float rimScatter = (1.0f - saturate(density * 0.55f)) * pow(saturate(dot(rayDir, lightDir) * 0.5f + 0.5f), 5.0f);
+        cloudColor += sunRimColor * sunTopLight * lerp(0.38f, 0.94f, viewSunForward);
+        cloudColor += float3(0.40f, 0.22f, 0.09f) * sunsetWarmth * rimScatter * selfShadow;
 
-        float layerAlpha = saturate(density * ((layerIdx == 0) ? 0.68f : 0.58f) * lerp(0.72f, 0.92f, dayWeight) * lerp(1.0f, 0.92f, nightTimeBlend));
+        float baseOpacity = (layerIdx == 1) ? 0.84f : ((layerIdx == 0) ? 0.76f : 0.68f);
+        float layerAlpha = saturate(density * baseOpacity * lerp(0.76f, 0.94f, dayWeight) * lerp(1.0f, 0.92f, nightTimeBlend));
         float weight = layerAlpha * transmittance;
         scattering += cloudColor * weight;
         accumulatedAlpha += weight;
