@@ -1028,7 +1028,7 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
         return false;
     }
 
-    bool ReadJsonMaterial( const rapidjson::Value& value, MaterialInfo::Buffer& out ) {
+    bool ReadJsonMaterial( const rapidjson::Value& value, MaterialInfo::Buffer& out, float* outTessellation = nullptr ) {
         if ( !value.IsObject() ) {
             return false;
         }
@@ -1071,6 +1071,12 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
             && !readFootprintMember( "footprintSurface" ) ) {
             readFootprintMember( "FootprintSurface" );
         }
+        if ( outTessellation ) {
+            float tess = 0.0f;
+            if ( ReadJsonFloat( value, "tessellation", "Tessellation", tess ) ) {
+                *outTessellation = std::clamp( tess, 0.0f, 1.0f );
+            }
+        }
 
         const rapidjson::Value* colorValue = nullptr;
         if ( value.HasMember( "color" ) ) {
@@ -1089,7 +1095,10 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
         return true;
     }
 
-    bool ParseMaterialsJson( const std::string& jsonText, gtl::flat_hash_map<std::string, MaterialInfo::Buffer>& database ) {
+    bool ParseMaterialsJson(
+        const std::string& jsonText,
+        gtl::flat_hash_map<std::string, MaterialInfo::Buffer>& database,
+        gtl::flat_hash_map<std::string, float>* tessellationDatabase = nullptr ) {
         rapidjson::Document doc;
         doc.Parse( jsonText.c_str(), jsonText.size() );
         if ( doc.HasParseError() || !doc.IsObject() ) {
@@ -1109,10 +1118,15 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
                 continue;
             }
             MaterialInfo::Buffer buffer;
-            if ( !ReadJsonMaterial( it->value, buffer ) ) {
+            float tessellation = 0.0f;
+            if ( !ReadJsonMaterial( it->value, buffer, &tessellation ) ) {
                 continue;
             }
-            database[ToLowerMaterialName( std::string( it->name.GetString(), it->name.GetStringLength() ) )] = buffer;
+            const std::string keyName = ToLowerMaterialName( std::string( it->name.GetString(), it->name.GetStringLength() ) );
+            database[keyName] = buffer;
+            if ( tessellationDatabase && tessellation > 0.0f ) {
+                (*tessellationDatabase)[keyName] = tessellation;
+            }
             ++loaded;
         }
 
@@ -1122,10 +1136,12 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
         return loaded > 0;
     }
 
-    bool LoadMaterialsJsonDatabase( gtl::flat_hash_map<std::string, MaterialInfo::Buffer>& database ) {
+    bool LoadMaterialsJsonDatabase(
+        gtl::flat_hash_map<std::string, MaterialInfo::Buffer>& database,
+        gtl::flat_hash_map<std::string, float>* tessellationDatabase = nullptr ) {
         std::string jsonText;
         if ( LoadTextFile( MATERIALS_JSON_PATH, jsonText ) || LoadVdfsTextFile( MATERIALS_JSON_VDFS_PATH, jsonText ) ) {
-            return ParseMaterialsJson( jsonText, database );
+            return ParseMaterialsJson( jsonText, database, tessellationDatabase );
         }
         return false;
     }
@@ -1251,7 +1267,10 @@ void MaterialInfo::LoadFromFile( const std::string_view name ) {
         Engine::GAPI->LoadMaterialDatabase();
     }
     if ( Engine::GAPI ) {
-        auto it = Engine::GAPI->MaterialDatabase.find( ToLowerMaterialName( std::string( name ) ) );
+        const std::string keyName = ToLowerMaterialName( std::string( name ) );
+        auto tessIt = Engine::GAPI->MaterialTessellationDatabase.find( keyName );
+        Tessellation = (tessIt != Engine::GAPI->MaterialTessellationDatabase.end()) ? tessIt->second : 0.0f;
+        auto it = Engine::GAPI->MaterialDatabase.find( keyName );
         if ( it != Engine::GAPI->MaterialDatabase.end() ) {
             buffer = it->second;
             // Respect explicit footprintSurface from materials.json. Only the automatic
@@ -1274,8 +1293,9 @@ void GothicAPI::LoadMaterialDatabase() {
 
     MaterialDatabaseLoaded = true;
     MaterialDatabase.clear();
+    MaterialTessellationDatabase.clear();
 
-    LoadMaterialsJsonDatabase( MaterialDatabase );
+    LoadMaterialsJsonDatabase( MaterialDatabase, &MaterialTessellationDatabase );
 }
 
 void GothicAPI::SaveMaterialDatabase() {
@@ -9672,6 +9692,7 @@ XRESULT GothicAPI::SaveMenuSettings( const std::string& file ) {
     WritePrivateProfileStringA( "Effects", "Advanced_WeatherWetReflections", std::to_string( s.WeatherWetReflections ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "Advanced_WeatherSnowCover", std::to_string( static_cast<int>(s.GetEffectiveSnowCoverMode()) ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "SurfaceDetail", std::to_string( s.AllowNormalmaps ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "TerrainTessellation", std::to_string( s.EnableTerrainTessellation ? TRUE : FALSE ).c_str(), ini.c_str() );
 
     // [Shadows]
     const auto storedShadowQuality = GothicRendererSettings::ShadowQualityOrDefault(
@@ -9827,6 +9848,8 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
             "Effects", "SurfaceDetail", ds.AllowNormalmaps, ini );
         s.AllowNormalmaps = surfaceDetail;
         s.EnableParallaxOcclusionMapping = surfaceDetail;
+        s.EnableTerrainTessellation = GetPrivateProfileBoolA(
+            "Effects", "TerrainTessellation", ds.EnableTerrainTessellation, ini );
 
         if ( !s.AreGodRaysEnabled() ) s.GodRayStrength = 0.0f;
         if ( !s.EnableDoF ) s.DoFBokehRadius = 0.0f;

@@ -6,6 +6,8 @@
 #include "AlignedAllocator.h"
 #include "D3D11Effect.h"
 #include "D3D11GShader.h"
+#include "D3D11HShader.h"
+#include "D3D11DShader.h"
 #include "D3D11LineRenderer.h"
 #include "D3D11PShader.h"
 #include "D3D11PfxRenderer.h"
@@ -8228,6 +8230,47 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
         MaterialInfo* lastInfo = nullptr;
         bool lastSnowMatGroup = false;
 
+        std::shared_ptr<D3D11VShader> vsTess;
+        std::shared_ptr<D3D11HShader> hsTess;
+        std::shared_ptr<D3D11DShader> dsTess;
+        bool canUseTerrainTess = !FeatureLevel10Compatibility
+            && !isZPrepass
+            && !noTextures
+            && !Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveDoZPrepass()
+            && Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveTerrainTessellation()
+            && meshInfo
+            && meshInfo->MeshVertexBuffer
+            && meshInfo->MeshTessellationBuffer;
+        if ( canUseTerrainTess ) {
+            vsTess = ShaderManager->GetVShader( VShaderID::VS_WorldTess );
+            hsTess = ShaderManager->GetHShader( HShaderID::HS_WorldTess );
+            dsTess = ShaderManager->GetDShader( DShaderID::DS_WorldTess );
+            if ( !vsTess || !hsTess || !dsTess ) {
+                canUseTerrainTess = false;
+            }
+        }
+
+        bool tessActive = false;
+        bool tessFrameBound = false;
+        float lastTessFactor = -1.0f;
+        VS_ExConstantBuffer_PerFrame tessFrameCB = {};
+        VS_ExConstantBuffer_PerInstance tessInstCB = {};
+        GraphicsShaderConstantBuffer vsTessInstBuf;
+        if ( canUseTerrainTess ) {
+            auto& view = Engine::GAPI->GetRendererState().TransformState.TransformView;
+            auto& proj = Engine::GAPI->GetProjectionMatrix();
+            tessFrameCB.View = view;
+            XMStoreFloat4x4( &tessFrameCB.InvView, XMMatrixInverse( nullptr, XMLoadFloat4x4( &view ) ) );
+            tessFrameCB.Projection = proj;
+            XMStoreFloat4x4( &tessFrameCB.ViewProj, XMMatrixMultiply( XMLoadFloat4x4( &proj ), XMLoadFloat4x4( &view ) ) );
+            tessFrameCB.PrevViewProj = m_PrevViewProjMatrix;
+            tessFrameCB.UnjitteredViewProj = TemporalState ? TemporalState->GetUnjitteredViewProj() : tessFrameCB.ViewProj;
+
+            tessInstCB.World = Engine::GAPI->GetRendererState().TransformState.TransformWorld;
+            tessInstCB.Color = float4( 1.0f, 1.0f, 1.0f, 1.0f );
+            vsTessInstBuf = vsTess->GetBuffer( 1 );
+        }
+
 
         for ( size_t i = 0; i < numMeshes; i++ ) {
             auto const& mesh = meshList[i];
@@ -8281,9 +8324,56 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
             }
 
             if ( Engine::GAPI->GetRendererState().RendererSettings.DrawWorldMesh > 2 ) {
+                const float matTess = (canUseTerrainTess && mesh.first.Info) ? mesh.first.Info->Tessellation : 0.0f;
+                const bool wantTess = matTess > 0.001f;
+                if ( wantTess != tessActive ) {
+                    if ( wantTess ) {
+                        if ( !tessFrameBound ) {
+                            vsTessInstBuf.Update( &tessInstCB ).Bind();
+                            hsTess->GetBuffer( 0 ).Update( &tessFrameCB ).Bind();
+                            dsTess->GetBuffer( 0 ).Update( &tessFrameCB ).Bind();
+                            tessFrameBound = true;
+                        } else {
+                            vsTessInstBuf.Bind();
+                        }
+                        vsTess->Apply();
+                        hsTess->Apply();
+                        dsTess->Apply();
+                        UINT tessStride = 16;
+                        UINT tessOffset = 0;
+                        GetContext()->IASetVertexBuffers( 1, 1, meshInfo->MeshTessellationBuffer->GetVertexBuffer().GetAddressOf(), &tessStride, &tessOffset );
+                        D3D11PipelineStateCache::SetPrimitiveTopology( GetContext().Get(), D3D11_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST );
+                    } else {
+                        GetContext()->HSSetShader( nullptr, nullptr, 0 );
+                        GetContext()->DSSetShader( nullptr, nullptr, 0 );
+                        ID3D11Buffer* nullVB = nullptr;
+                        UINT zero = 0;
+                        GetContext()->IASetVertexBuffers( 1, 1, &nullVB, &zero, &zero );
+                        ActiveVS->Apply();
+                        D3D11PipelineStateCache::SetPrimitiveTopology( GetContext().Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+                    }
+                    tessActive = wantTess;
+                }
+                if ( wantTess && matTess != lastTessFactor ) {
+                    struct { float MaterialTessellation; float Pad[3]; } tessParams = { matTess, { 0.0f, 0.0f, 0.0f } };
+                    hsTess->GetBuffer( 2 ).Update( &tessParams ).Bind();
+                    dsTess->GetBuffer( 2 ).Update( &tessParams ).Bind();
+                    lastTessFactor = matTess;
+                }
+
                 DrawVertexBufferIndexedUINT( nullptr, nullptr,
                     mesh.second.IndexCount, mesh.second.Mesh->BaseIndexLocation + mesh.second.IndexOffset );
             }
+        }
+
+        if ( tessActive ) {
+            GetContext()->HSSetShader( nullptr, nullptr, 0 );
+            GetContext()->DSSetShader( nullptr, nullptr, 0 );
+            ID3D11Buffer* nullVB = nullptr;
+            UINT zero = 0;
+            GetContext()->IASetVertexBuffers( 1, 1, &nullVB, &zero, &zero );
+            ActiveVS->Apply();
+            D3D11PipelineStateCache::SetPrimitiveTopology( GetContext().Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
         }
     }
 

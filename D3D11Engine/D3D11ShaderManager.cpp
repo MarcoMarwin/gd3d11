@@ -4,6 +4,8 @@
 #include "D3D11PShader.h"
 #include "D3D11GShader.h"
 #include "D3D11CShader.h"
+#include "D3D11HShader.h"
+#include "D3D11DShader.h"
 #include "D3D11ConstantBuffer.h"
 #include "GothicGraphicsState.h"
 #include "ConstantBufferStructs.h"
@@ -333,6 +335,8 @@ D3D11ShaderManager::D3D11ShaderManager()
     , PShaders( static_cast<size_t>(PShaderID::COUNT) )
     , GShaders( static_cast<size_t>(GShaderID::COUNT) )
     , CShaders( static_cast<size_t>(CShaderID::COUNT) )
+    , HShaders( static_cast<size_t>(HShaderID::COUNT) )
+    , DShaders( static_cast<size_t>(DShaderID::COUNT) )
     , ShaderCategoriesToReloadNextFrame( ShaderCategory::None )
 {
 }
@@ -894,6 +898,12 @@ XRESULT D3D11ShaderManager::Init() {
         Shaders.push_back( ShaderInfo::make<PShaderID::PS_FP_ShadowMask>( "PS_FP_ShadowMask.hlsl" )
             .with_macros(shadowMacroBuilder)
             .with_category( ShaderCategory::LightsAndShadows ) );
+
+        // Terrain Phong Tessellation (SM 5.0 only)
+        Shaders.push_back( ShaderInfo::make<VShaderID::VS_WorldTess>( "VS_WorldTess.hlsl" )
+            .with_layout( VERTEX_INPUT_LAYOUT_WORLD_TESS ) );
+        Shaders.push_back( ShaderInfo::make<HShaderID::HS_WorldTess>( "HS_WorldTess.hlsl" ) );
+        Shaders.push_back( ShaderInfo::make<DShaderID::DS_WorldTess>( "DS_WorldTess.hlsl" ) );
     }
 
     return XR_SUCCESS;
@@ -947,6 +957,8 @@ XRESULT D3D11ShaderManager::CompileShader( ShaderInfo& si ) {
         case ShaderType::Pixel:      return IsPShaderKnown( si.shaderIndex );
         case ShaderType::Geometry:   return IsGShaderKnown( si.shaderIndex );
         case ShaderType::Compute:    return IsCShaderKnown( si.shaderIndex );
+        case ShaderType::Hull:       return IsHShaderKnown( si.shaderIndex );
+        case ShaderType::Domain:     return IsDShaderKnown( si.shaderIndex );
         default: return false;
         }
     };
@@ -1060,6 +1072,50 @@ XRESULT D3D11ShaderManager::CompileShader( ShaderInfo& si ) {
                 UpdateCShader( si.shaderIndex, cs );
                 si.compiledHash = newHash;
             }
+        } else if ( si.type == ShaderType::Hull ) {
+            D3D11HShader* hs = new D3D11HShader();
+            if ( IsHShaderKnown( si.shaderIndex ) ) {
+                if ( Engine::GAPI->GetRendererState().RendererSettings.EnableDebugLog )
+                    LogInfo() << "Reloading shader: " << si.name;
+
+                if ( XR_SUCCESS != hs->LoadShader( ("system\\GD3D11\\Shaders\\" + si.fileName).c_str(), !si.entryPoint.empty() ? si.entryPoint.c_str() : nullptr, compileMakros ) ) {
+                    LogError() << "Failed to reload shader: " << si.fileName;
+
+                    delete hs;
+                } else {
+                    UpdateHShader( si.shaderIndex, hs );
+                    si.compiledHash = newHash;
+                }
+            } else {
+                if ( Engine::GAPI->GetRendererState().RendererSettings.EnableDebugLog )
+                    LogInfo() << "Loading shader: " << si.name;
+
+                XLE( hs->LoadShader( ("system\\GD3D11\\Shaders\\" + si.fileName).c_str(), !si.entryPoint.empty() ? si.entryPoint.c_str() : nullptr, compileMakros ) );
+                UpdateHShader( si.shaderIndex, hs );
+                si.compiledHash = newHash;
+            }
+        } else if ( si.type == ShaderType::Domain ) {
+            D3D11DShader* ds = new D3D11DShader();
+            if ( IsDShaderKnown( si.shaderIndex ) ) {
+                if ( Engine::GAPI->GetRendererState().RendererSettings.EnableDebugLog )
+                    LogInfo() << "Reloading shader: " << si.name;
+
+                if ( XR_SUCCESS != ds->LoadShader( ("system\\GD3D11\\Shaders\\" + si.fileName).c_str(), !si.entryPoint.empty() ? si.entryPoint.c_str() : nullptr, compileMakros ) ) {
+                    LogError() << "Failed to reload shader: " << si.fileName;
+
+                    delete ds;
+                } else {
+                    UpdateDShader( si.shaderIndex, ds );
+                    si.compiledHash = newHash;
+                }
+            } else {
+                if ( Engine::GAPI->GetRendererState().RendererSettings.EnableDebugLog )
+                    LogInfo() << "Loading shader: " << si.name;
+
+                XLE( ds->LoadShader( ("system\\GD3D11\\Shaders\\" + si.fileName).c_str(), !si.entryPoint.empty() ? si.entryPoint.c_str() : nullptr, compileMakros ) );
+                UpdateDShader( si.shaderIndex, ds );
+                si.compiledHash = newHash;
+            }
         }
     }
     return XR_SUCCESS;
@@ -1079,6 +1135,10 @@ XRESULT D3D11ShaderManager::LoadShaders( ShaderCategory categories ) {
             shaderTypeCategory = ShaderCategory::Geometry;
         } else if ( si.type == ShaderType::Compute ) {
             shaderTypeCategory = ShaderCategory::Compute;
+        } else if ( si.type == ShaderType::Hull ) {
+            shaderTypeCategory = ShaderCategory::Hull;
+        } else if ( si.type == ShaderType::Domain ) {
+            shaderTypeCategory = ShaderCategory::Domain;
         }
 
         // Check if shader type matches requested categories
@@ -1129,6 +1189,12 @@ XRESULT D3D11ShaderManager::DeleteShaders() {
         shader.reset();
     }
     for ( auto& shader : CShaders ) {
+        shader.reset();
+    }
+    for ( auto& shader : HShaders ) {
+        shader.reset();
+    }
+    for ( auto& shader : DShaders ) {
         shader.reset();
     }
 

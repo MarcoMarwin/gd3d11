@@ -9,6 +9,8 @@ enum class ShaderType : byte
     Pixel = 2,
     Geometry = 3,
     Compute = 4,
+    Hull = 5,
+    Domain = 6,
 };
 enum class ShaderCategory : uint32_t {
     None = 0,
@@ -18,7 +20,9 @@ enum class ShaderCategory : uint32_t {
     Pixel = 1 << 1,
     Geometry = 1 << 2,
     Compute = 1 << 3,
-    AllTypes = Vertex | Pixel | Geometry | Compute,
+    Hull = 1 << 4,
+    Domain = 1 << 5,
+    AllTypes = Vertex | Pixel | Geometry | Compute | Hull | Domain,
 
     // Shader content categories
     LightsAndShadows = 1 << 8,
@@ -63,5 +67,6 @@ enum EVERTEX_INPUT_LAYOUT : std::uint8_t {
     VERTEX_INPUT_LAYOUT_10_VS_ExInstancedObj_NoMotion,
     VERTEX_INPUT_LAYOUT_14_VS_ExNodeInstanced_NoMotion,
     VERTEX_INPUT_LAYOUT_POS_ONLY,
+    VERTEX_INPUT_LAYOUT_WORLD_TESS,
     _VERTEX_INPUT_LAYOUT_COUNT,
 };

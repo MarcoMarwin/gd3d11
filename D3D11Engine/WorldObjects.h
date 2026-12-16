@@ -134,6 +134,7 @@ struct MeshInfo {
     MeshInfo() {
         MeshVertexBuffer = nullptr;
         MeshPositionBuffer = nullptr;
+        MeshTessellationBuffer = nullptr;
         MeshIndexBuffer = nullptr;
         MeshShadowIndexBuffer = nullptr;
         MeshShadowLodIndexBuffer = nullptr;
@@ -154,6 +155,7 @@ struct MeshInfo {
 
     D3D11VertexBuffer* MeshVertexBuffer;
     D3D11VertexBuffer* MeshPositionBuffer;
+    D3D11VertexBuffer* MeshTessellationBuffer;
     D3D11VertexBuffer* MeshIndexBuffer;
     D3D11VertexBuffer* MeshShadowIndexBuffer;
     D3D11VertexBuffer* MeshShadowLodIndexBuffer;

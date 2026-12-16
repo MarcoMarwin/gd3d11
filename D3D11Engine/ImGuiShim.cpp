@@ -1107,6 +1107,7 @@ struct GraphicsPresetComparable {
     int WindEffectsEnabled;
     bool EnableGodRays;
     bool AllowNormalmaps;
+    bool EnableTerrainTessellation;
     bool EnableSSR;
     float SSRStrength;
     int GrassDetailsLevel;
@@ -1147,6 +1148,7 @@ GraphicsPresetComparable MakeGraphicsPresetComparable(
         IsWindEffectsControlVisible() ? static_cast<int>( s.WindEffectsEnabled ) : 0,
         s.EnableGodRays,
         s.AllowNormalmaps,
+        s.EnableTerrainTessellation,
         s.EnableSSR,
         s.SSRStrength,
         s.GrassDetailsLevel,
@@ -1181,6 +1183,7 @@ bool GraphicsPresetComparableEqual(
         && a.WindEffectsEnabled == b.WindEffectsEnabled
         && a.EnableGodRays == b.EnableGodRays
         && a.AllowNormalmaps == b.AllowNormalmaps
+        && a.EnableTerrainTessellation == b.EnableTerrainTessellation
         && a.EnableSSR == b.EnableSSR
         && a.SSRStrength == b.SSRStrength
         && a.GrassDetailsLevel == b.GrassDetailsLevel
@@ -1233,6 +1236,7 @@ void ApplyGraphicsPresets( GothicRendererSettings& s, bool applyRuntimeUpdates =
         s.SectionDrawRadius = 3;
         s.textureMaxSize = static_cast<int>(TX_QUALITY::High);
         s.AllowNormalmaps = false;
+        s.EnableTerrainTessellation = false;
         s.EnableSSR = true;
         s.SSRStrength = 1.0f;
         s.EnableGodRays = true;
@@ -1248,6 +1252,7 @@ void ApplyGraphicsPresets( GothicRendererSettings& s, bool applyRuntimeUpdates =
         s.SectionDrawRadius = 5;
         s.textureMaxSize = static_cast<int>(TX_QUALITY::MAX);
         s.AllowNormalmaps = false;
+        s.EnableTerrainTessellation = false;
         s.EnableSSR = true;
         s.SSRStrength = 1.0f;
         s.GrassDetailsLevel = 4;
@@ -1261,6 +1266,7 @@ void ApplyGraphicsPresets( GothicRendererSettings& s, bool applyRuntimeUpdates =
         s.SectionDrawRadius = 7;
         s.textureMaxSize = static_cast<int>(TX_QUALITY::MAX);
         s.AllowNormalmaps = true;
+        s.EnableTerrainTessellation = true;
         s.EnableSSR = true;
         s.SSRStrength = 1.0f;
         break;
@@ -1273,6 +1279,7 @@ void ApplyGraphicsPresets( GothicRendererSettings& s, bool applyRuntimeUpdates =
         s.SectionDrawRadius = 9;
         s.textureMaxSize = static_cast<int>(TX_QUALITY::MAX);
         s.AllowNormalmaps = true;
+        s.EnableTerrainTessellation = true;
         s.EnableSSR = true;
         s.SSRStrength = 1.0f;
         break;
@@ -2726,7 +2733,16 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"Dodaje wypuk\u0142o\u015B\u0107 i g\u0142\u0119bi\u0119 powierzchniom.",
                 u8"\u0414\u043E\u0431\u0430\u0432\u043B\u044F\u0435\u0442 \u0440\u0435\u043B\u044C\u0435\u0444 \u0438 \u0433\u043B\u0443\u0431\u0438\u043D\u0443 \u043F\u043E\u0432\u0435\u0440\u0445\u043D\u043E\u0441\u0442\u044F\u043C." ) );
 
-            const float rightGroupWidth = buttonWidth.x + style.ItemSpacing.x + controlWidth;
+            ImText( Tr( "Terrain Tessellation", u8"Gel\u00E4nde-Gl\u00E4ttung", u8"Teselacja terenu", u8"\u0422\u0435\u0441\u0441\u0435\u043B\u044F\u0446\u0438\u044F \u0440\u0435\u043B\u044C\u0435\u0444\u0430" ), { buttonWidth.x - toggleWidth - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
+            MenuCheckbox( "##Enable Terrain Tessellation", &settings.EnableTerrainTessellation );
+            SetWrappedItemTooltip( Tr(
+                "Smooths angular mountain and terrain silhouettes using Phong tessellation.",
+                u8"Gl\u00E4ttet kantige Berge und Gel\u00E4nde\u00FCberg\u00E4nge per Phong-Tessellation.",
+                u8"Wyg\u0142adza kanciaste g\u00F3ry i kraw\u0119dzie terenu za pomoc\u0105 teselacji Phonga.",
+                u8"\u0421\u0433\u043B\u0430\u0436\u0438\u0432\u0430\u0435\u0442 \u0443\u0433\u043B\u043E\u0432\u0430\u0442\u044B\u0435 \u0433\u043E\u0440\u044B \u0438 \u0440\u0435\u043B\u044C\u0435\u0444 \u0441 \u043F\u043E\u043C\u043E\u0449\u044C\u044E \u0442\u0435\u0441\u0441\u0435\u043B\u044F\u0446\u0438\u0438 \u0424\u043E\u043D\u0433\u0430." ) );
+            ImGui::SameLine();
+
+            const float rightGroupWidth = controlWidth;
             ImGui::AlignTextToFramePadding();
             ImGui::SetCursorPosX( ImGui::GetCursorPosX() + std::max( 0.0f, rightGroupWidth - versionTextSize.x ) );
             ImGui::TextDisabled( "%s", versionText.c_str() );

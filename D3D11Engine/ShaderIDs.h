@@ -33,6 +33,7 @@ enum class VShaderID : size_t {
     VS_DecalInstanced,
     VS_FootprintScroll,
     VS_FootprintStamp,
+    VS_WorldTess,
     COUNT
 };
 
@@ -144,5 +145,15 @@ enum class CShaderID : size_t {
     CS_PFX_XeGTAO_Ultra,
     CS_PFX_XeGTAO_Denoise,
     CS_PFX_XeGTAO_DenoiseLast,
+    COUNT
+};
+
+enum class HShaderID : size_t {
+    HS_WorldTess,
+    COUNT
+};
+
+enum class DShaderID : size_t {
+    DS_WorldTess,
     COUNT
 };

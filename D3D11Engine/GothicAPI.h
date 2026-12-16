@@ -241,6 +241,7 @@ struct MaterialInfo {
 	PShaderID PixelShader;
 	EMaterialType MaterialType;
 	Buffer buffer;
+	float Tessellation = 0.0f;
 
 	bool IsSame( MaterialInfo* other ) {
 		if ( other == nullptr )
@@ -1175,6 +1176,7 @@ private:
 
     /** In-memory material database loaded exclusively from editable materials.json */
     gtl::flat_hash_map<std::string, MaterialInfo::Buffer> MaterialDatabase;
+    gtl::flat_hash_map<std::string, float> MaterialTessellationDatabase;
     bool MaterialDatabaseLoaded = false;
     void LoadMaterialDatabase();
     void SaveMaterialDatabase();

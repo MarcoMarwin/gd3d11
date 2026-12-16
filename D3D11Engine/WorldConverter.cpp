@@ -283,6 +283,125 @@ static void BuildWrappedPositionBuffer( MeshInfo* wmi, const std::vector<ExVerte
     }
 }
 
+struct WorldTessVertex {
+    float3 SmoothNormal;
+    float TessWeight;
+};
+
+static uint64_t HashQuantizedWorldPos( const float3& p ) {
+    const int64_t qx = static_cast<int64_t>(std::llround( p.x * 10.0f ));
+    const int64_t qy = static_cast<int64_t>(std::llround( p.y * 10.0f ));
+    const int64_t qz = static_cast<int64_t>(std::llround( p.z * 10.0f ));
+    uint64_t h = static_cast<uint64_t>(qx) * 73856093ull;
+    h ^= static_cast<uint64_t>(qy) * 19349663ull;
+    h ^= static_cast<uint64_t>(qz) * 83492791ull;
+    return h;
+}
+
+static void BuildWrappedTessellationBuffer(
+    MeshInfo* wmi,
+    const std::map<int, std::map<int, WorldMeshSectionInfo>>& sections,
+    const std::vector<ExVertexStruct>& wrappedVertices ) {
+    if ( !wmi || wrappedVertices.empty() ) {
+        return;
+    }
+
+    struct PosAccum {
+        float3 RefNormal = float3( 0.0f, 1.0f, 0.0f );
+        float3 NormalSum = float3( 0.0f, 0.0f, 0.0f );
+        float MinTessWeight = 1.0f;
+        bool HasRefNormal = false;
+        bool HasCrease = false;
+    };
+
+    std::vector<float> perVertexWeight( wrappedVertices.size(), 0.0f );
+    size_t cursor = 0;
+    for ( const auto& itx : sections ) {
+        for ( const auto& ity : itx.second ) {
+            for ( const auto& wm : ity.second.WorldMeshes ) {
+                if ( !wm.second ) {
+                    continue;
+                }
+                const size_t count = wm.second->Vertices.size();
+                float matWeight = wm.first.Info ? wm.first.Info->Tessellation : 0.0f;
+                if ( wm.first.Material ) {
+                    const int mg = wm.first.Material->GetMatGroup();
+                    if ( mg == zMAT_GROUP_WATER ) {
+                        matWeight = 0.0f;
+                    }
+                    if ( wm.first.Material->GetAlphaFunc() == zMAT_ALPHA_FUNC_TEST
+                        || wm.first.Material->GetAlphaFunc() == zMAT_ALPHA_FUNC_BLEND ) {
+                        matWeight = 0.0f;
+                    }
+                }
+                const size_t endIdx = (std::min)( cursor + count, wrappedVertices.size() );
+                for ( size_t vi = cursor; vi < endIdx; ++vi ) {
+                    perVertexWeight[vi] = matWeight;
+                }
+                cursor += count;
+            }
+        }
+    }
+
+    std::unordered_map<uint64_t, PosAccum> posMap;
+    posMap.reserve( wrappedVertices.size() / 2 + 1 );
+
+    for ( size_t vi = 0; vi < wrappedVertices.size(); ++vi ) {
+        const auto& v = wrappedVertices[vi];
+        const uint64_t key = HashQuantizedWorldPos( v.Position );
+        auto& acc = posMap[key];
+        acc.MinTessWeight = (std::min)( acc.MinTessWeight, perVertexWeight[vi] );
+
+        const float lenSq = v.Normal.x * v.Normal.x + v.Normal.y * v.Normal.y + v.Normal.z * v.Normal.z;
+        if ( lenSq > 1e-6f ) {
+            const float invLen = 1.0f / std::sqrt( lenSq );
+            const float3 n( v.Normal.x * invLen, v.Normal.y * invLen, v.Normal.z * invLen );
+            if ( !acc.HasRefNormal ) {
+                acc.RefNormal = n;
+                acc.HasRefNormal = true;
+            } else {
+                const float dotN = n.x * acc.RefNormal.x + n.y * acc.RefNormal.y + n.z * acc.RefNormal.z;
+                if ( dotN < 0.50f ) {
+                    // Sharp crease (> ~60 deg): lock edge to 0 so 90-deg walls/stairs never pillow or crack.
+                    acc.HasCrease = true;
+                }
+            }
+            acc.NormalSum.x += n.x;
+            acc.NormalSum.y += n.y;
+            acc.NormalSum.z += n.z;
+        }
+    }
+
+    std::vector<WorldTessVertex> tessVerts( wrappedVertices.size() );
+    for ( size_t vi = 0; vi < wrappedVertices.size(); ++vi ) {
+        const auto& v = wrappedVertices[vi];
+        const uint64_t key = HashQuantizedWorldPos( v.Position );
+        const auto& acc = posMap[key];
+
+        float3 smoothN = v.Normal;
+        const float sumLenSq = acc.NormalSum.x * acc.NormalSum.x
+            + acc.NormalSum.y * acc.NormalSum.y
+            + acc.NormalSum.z * acc.NormalSum.z;
+        if ( sumLenSq > 1e-6f ) {
+            const float invSum = 1.0f / std::sqrt( sumLenSq );
+            smoothN = float3( acc.NormalSum.x * invSum, acc.NormalSum.y * invSum, acc.NormalSum.z * invSum );
+        }
+
+        const float weight = (acc.HasCrease || acc.MinTessWeight <= 0.001f) ? 0.0f : acc.MinTessWeight;
+        tessVerts[vi].SmoothNormal = smoothN;
+        tessVerts[vi].TessWeight = weight;
+    }
+
+    Engine::GraphicsEngine->CreateVertexBuffer( &wmi->MeshTessellationBuffer );
+    if ( wmi->MeshTessellationBuffer ) {
+        wmi->MeshTessellationBuffer->Init(
+            tessVerts.data(),
+            static_cast<unsigned int>(tessVerts.size() * sizeof( WorldTessVertex )),
+            D3D11VertexBuffer::B_VERTEXBUFFER,
+            D3D11VertexBuffer::U_IMMUTABLE );
+    }
+}
+
 /** Converts a loaded custommesh to be the worldmesh */
 XRESULT WorldConverter::LoadWorldMeshFromFile( const std::string& file, std::map<int, std::map<int, WorldMeshSectionInfo>>* outSections, WorldInfo* info, MeshInfo** outWrappedMesh ) {
     ZoneScoped;
@@ -518,6 +637,9 @@ XRESULT WorldConverter::LoadWorldMeshFromFile( const std::string& file, std::map
     // Init and fill them
     wmi->MeshVertexBuffer->Init( &wrappedVertices[0], wrappedVertices.size() * sizeof( ExVertexStruct ), D3D11VertexBuffer::B_VERTEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
     BuildWrappedPositionBuffer( wmi, wrappedVertices );
+    if ( outSections ) {
+        BuildWrappedTessellationBuffer( wmi, *outSections, wrappedVertices );
+    }
     wmi->MeshIndexBuffer->Init( &wrappedIndices[0], wrappedIndices.size() * sizeof( unsigned int ), D3D11VertexBuffer::B_INDEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
     wmi->MeshShadowIndexBuffer->Init( &wrappedShadowIndices[0], wrappedShadowIndices.size() * sizeof( unsigned int ), D3D11VertexBuffer::B_INDEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
 
@@ -842,6 +964,9 @@ HRESULT WorldConverter::ConvertWorldMesh( zCPolygon** polys, unsigned int numPol
     // Init and fill them
     wmi->MeshVertexBuffer->Init( &wrappedVertices[0], wrappedVertices.size() * sizeof( ExVertexStruct ), D3D11VertexBuffer::B_VERTEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
     BuildWrappedPositionBuffer( wmi, wrappedVertices );
+    if ( outSections ) {
+        BuildWrappedTessellationBuffer( wmi, *outSections, wrappedVertices );
+    }
     wmi->MeshIndexBuffer->Init( &wrappedIndices[0], wrappedIndices.size() * sizeof( unsigned int ), D3D11VertexBuffer::B_INDEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
     wmi->MeshShadowIndexBuffer->Init( &wrappedShadowIndices[0], wrappedShadowIndices.size() * sizeof( unsigned int ), D3D11VertexBuffer::B_INDEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
 
