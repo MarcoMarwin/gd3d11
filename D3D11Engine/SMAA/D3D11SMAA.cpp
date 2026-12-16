@@ -20,7 +20,7 @@ bool D3D11SMAA::Init()
     if (FAILED(D3D11ShaderManager::CompileShaderFromFile(m_shaderPath.c_str(), "EdgeDetectionVS", "vs_5_0", &blob, noMacros))) return false;
     m_device->CreateVertexShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, m_vsEdge.GetAddressOf());
 
-    if (FAILED(D3D11ShaderManager::CompileShaderFromFile(m_shaderPath.c_str(), "LumaEdgeDetectionPS", "ps_5_0", &blob, noMacros))) return false;
+    if (FAILED(D3D11ShaderManager::CompileShaderFromFile(m_shaderPath.c_str(), "ColorEdgeDetectionPS", "ps_5_0", &blob, noMacros))) return false;
     m_device->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, m_psLumaEdge.GetAddressOf());
 
     // Blending Weight

@@ -135,4 +135,8 @@ protected:
     uint32_t LastWeatherTimeJumpSerial = 0;
     uint32_t LastCloudWorldLoadSerial = 0;
     float LastCloudFilterTimeSec = -1.0f;
+    float TrackedRainWindowStart = -1.0f;
+    float TrackedRainWindowStop = -1.0f;
+    bool TrackedRainWindowSeen = false;
+    bool TrackedRainWindowCompleted = false;
 };

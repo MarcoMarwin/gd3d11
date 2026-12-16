@@ -816,7 +816,8 @@ float3 PLS_ApplySurfaceFootprintsWithNormal(
     float heightMatch = 1.0f - smoothstep( 65.0f, 130.0f, abs( wsPosition.y - stampY ) );
     float slopeMask = smoothstep( 0.35f, 0.70f, wsNormal.y );
 
-    float gate = heightMatch * slopeMask * edgeFade * anyTrackSurface;
+    float spatialGate = heightMatch * slopeMask * edgeFade;
+    float gate = spatialGate * anyTrackSurface;
     float footprintDepth = saturate( trackRG.r ) * gate;
     float footprintRim = saturate( trackRG.g ) * gate;
     if ( footprintDepth <= 0.002f && footprintRim <= 0.002f )
@@ -849,7 +850,10 @@ float3 PLS_ApplySurfaceFootprintsWithNormal(
     dynAlbedo *= lerp( 1.0f, 0.96f, wallSlope );
     dynAlbedo += float3( 0.03f, 0.04f, 0.045f ) * footprintRim * (1.0f - footprintDepth);
 
-    float3 groundAlbedo = currentAlbedo * lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.85f, 0.83f, 0.80f ), footprintDepth * 0.78f );
+    // Boost only shallow earth/path contrast (0.2-0.35) while keeping 0.70+ (sand/mud/snow) identical.
+    float depthCurve = max( saturate( groundSoftDepth ), smoothstep( 0.0f, 0.45f, groundSoftDepth ) * 0.65f );
+    float groundImprint = saturate( trackRG.r ) * spatialGate * depthCurve;
+    float3 groundAlbedo = currentAlbedo * lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.85f, 0.83f, 0.80f ), groundImprint * 0.78f );
     groundAlbedo *= lerp( 1.0f, 0.93f, wallSlope );
     groundAlbedo *= (1.0f + footprintRim * 0.08f * (1.0f - footprintDepth));
 

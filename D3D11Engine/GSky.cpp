@@ -380,6 +380,13 @@ XRESULT GSky::RenderSky() {
                 len = (stopRain + 1.0f) - startRain;
             }
             if ( len > 1.0e-6f ) {
+                if ( fabsf( startRain - TrackedRainWindowStart ) > 1.0e-4f
+                    || fabsf( stopRain - TrackedRainWindowStop ) > 1.0e-4f ) {
+                    TrackedRainWindowStart = startRain;
+                    TrackedRainWindowStop = stopRain;
+                    TrackedRainWindowSeen = false;
+                    TrackedRainWindowCompleted = false;
+                }
                 constexpr float leadDays = 0.0625f;   // ~1.5 in-game hours before precipitation
                 constexpr float tailDays = 0.0420f;   // ~1.0 in-game hour after precipitation
                 const float normStart = wrap01( startRain );
@@ -387,11 +394,18 @@ XRESULT GSky::RenderSky() {
                 const float startDist = wrap01( normStart - skyTime );
                 const float stopDist = wrap01( pos - len );
                 if ( pos <= len ) {
+                    TrackedRainWindowSeen = true;
+                    TrackedRainWindowCompleted = false;
                     preRainRamp = 1.0f;
-                } else if ( startDist <= leadDays ) {
-                    preRainRamp = smooth01( 0.0f, leadDays, leadDays - startDist );
-                } else if ( stopDist <= tailDays ) {
-                    preRainRamp = 1.0f - smooth01( 0.0f, tailDays, stopDist );
+                } else if ( !TrackedRainWindowCompleted ) {
+                    if ( startDist <= leadDays ) {
+                        preRainRamp = smooth01( 0.0f, leadDays, leadDays - startDist );
+                    } else if ( stopDist <= tailDays ) {
+                        TrackedRainWindowSeen = true;
+                        preRainRamp = 1.0f - smooth01( 0.0f, tailDays, stopDist );
+                    } else if ( TrackedRainWindowSeen ) {
+                        TrackedRainWindowCompleted = true;
+                    }
                 }
             }
         }
@@ -406,6 +420,10 @@ XRESULT GSky::RenderSky() {
             PrevCloudMasterTime = -1.0f;
             CloudOvercastInitialized = false;
             LastCloudFilterTimeSec = -1.0f;
+            TrackedRainWindowStart = -1.0f;
+            TrackedRainWindowStop = -1.0f;
+            TrackedRainWindowSeen = false;
+            TrackedRainWindowCompleted = false;
         }
         const uint32_t weatherJumpSerial = Engine::GAPI->GetWeatherTimeJumpSerial();
         if ( weatherJumpSerial != LastWeatherTimeJumpSerial ) {
@@ -423,7 +441,8 @@ XRESULT GSky::RenderSky() {
                 : std::clamp( currentTimeSec - LastCloudFilterTimeSec, 0.0f, 0.25f );
             LastCloudFilterTimeSec = currentTimeSec;
             if ( dt > 0.0f ) {
-                const float alpha = 1.0f - std::exp( -dt / 2.5f );
+                const float tauSec = (atmosphericRainWeight > 0.05f && targetOvercast > SmoothedCloudOvercast) ? 3.5f : 12.0f;
+                const float alpha = 1.0f - std::exp( -dt / tauSec );
                 SmoothedCloudOvercast += (targetOvercast - SmoothedCloudOvercast) * alpha;
             }
         }

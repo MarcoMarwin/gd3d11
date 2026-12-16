@@ -783,7 +783,7 @@ struct GothicRendererSettings {
         FOVVert = 100.0f;
 
         SharpeningMode = E_SharpeningMode::SHARPEN_CAS;
-        SharpenFactor = 1.0f;
+        SharpenFactor = 0.2f;
 
         RainRadiusRange = 5000.0f;
         RainHeightRange = 1000.0f;

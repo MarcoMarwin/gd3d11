@@ -333,6 +333,7 @@ public:
     void PrepareWaterZPrepass( ID3D11RenderTargetView* waterCoverageRTV );
     void SetupWaterVertexPipeline();
     void DrawWaterSurfaces() override;
+    void DrawWaterSplashParticles();
     void DrawWaterSurfaces( ID3D11RenderTargetView* waterMaskRTV,
                             ID3D11RenderTargetView* fsr3ReactiveMaskRTV = nullptr,
                             ID3D11ShaderResourceView* lowCloudLayerSRV = nullptr,

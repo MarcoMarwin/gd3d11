@@ -41,7 +41,9 @@ void D3D11PFX_SMAA::RenderPostFX( const Microsoft::WRL::ComPtr<ID3D11ShaderResou
     pContext->OMGetRenderTargets( 1, OldRTV.GetAddressOf(), OldDSV.GetAddressOf() );
 
     Microsoft::WRL::ComPtr<ID3D11RenderTargetView> resolvedTargetRTV = targetRTV ? targetRTV : OldRTV;
-    auto TempRTV = FxRenderer->GetTempBuffer();
+    const INT2 targetResolution = engine->GetBackbufferResolution();
+    m_Native->OnResize( targetResolution.x, targetResolution.y );
+    auto TempRTV = FxRenderer->GetBackbufferTempBuffer();
     if ( !renderTargetSRV || !resolvedTargetRTV || !TempRTV || !TempRTV->GetRenderTargetView() || !TempRTV->GetShaderResView() ) {
         pContext->OMSetRenderTargets( 1, OldRTV.GetAddressOf(), OldDSV.Get() );
         engine->SetDefaultStates( true );
@@ -53,8 +55,7 @@ void D3D11PFX_SMAA::RenderPostFX( const Microsoft::WRL::ComPtr<ID3D11ShaderResou
     D3D11PipelineStateCache::InvalidateAll();
 
     // Copy result back into target RTV
-    const INT2 renderResolution = engine->GetResolution();
-    FxRenderer->CopyTextureToRTV( TempRTV->GetShaderResView(), resolvedTargetRTV, renderResolution );
+    FxRenderer->CopyTextureToRTV( TempRTV->GetShaderResView(), resolvedTargetRTV, targetResolution );
 
     pContext->OMSetRenderTargets( 1, resolvedTargetRTV.GetAddressOf(), OldDSV.Get() );
 

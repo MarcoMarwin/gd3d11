@@ -146,7 +146,7 @@ PS_OUTPUT PSMain( PS_INPUT Input )
             HF_FogHeight,
             HF_FogColorMod,
             nightTimeBlend,
-            12,
+            6,
             Input.vPosition.xy );
     }
     else
@@ -182,7 +182,7 @@ PS_OUTPUT PSMain( PS_INPUT Input )
             HF_FogHeight,
             HF_FogColorMod,
             nightTimeBlend,
-            12,
+            4,
             Input.vPosition.xy );
     }
 

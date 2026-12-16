@@ -5,7 +5,7 @@
 // ---------------------------------------------------
 
 // 1. Configuration
-#define SMAA_PRESET_HIGH // Adjust: LOW, MEDIUM, HIGH, ULTRA
+#define SMAA_PRESET_ULTRA // Adjust: LOW, MEDIUM, HIGH, ULTRA
 #define SMAA_CUSTOM_SL    // We will define the macros manually below
 
 // ---------------------------------------------------
@@ -112,6 +112,10 @@ VS_NeighborOut NeighborhoodBlendingVS(uint id : SV_VertexID) {
 
 float4 LumaEdgeDetectionPS(VS_EdgeOut input) : SV_TARGET {
     return float4(SMAALumaEdgeDetectionPS(input.Tex, input.Offsets, colorTex), 0, 0);
+}
+
+float4 ColorEdgeDetectionPS(VS_EdgeOut input) : SV_TARGET {
+    return float4(SMAAColorEdgeDetectionPS(input.Tex, input.Offsets, colorTex), 0, 0);
 }
 
 float4 BlendingWeightCalculationPS(VS_BlendOut input) : SV_TARGET {

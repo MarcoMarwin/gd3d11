@@ -2022,6 +2022,7 @@ void GothicAPI::ResetVobs() {
 
     WaterDisplacementWakes.clear();
     WaterDisplacementActors.clear();
+    WaterSplashParticles.clear();
     WaterDisplacementUpdateSerial = 0;
     WaterDisplacementLastFrame = ~DWORD( 0 );
 
@@ -8418,6 +8419,29 @@ void GothicAPI::UpdateWaterDisplacement() {
         }
     }
 
+    if ( deltaTime > 0.0f && !WaterSplashParticles.empty() ) {
+        const float drag = std::exp( -1.45f * deltaTime );
+        for ( auto it = WaterSplashParticles.begin(); it != WaterSplashParticles.end(); ) {
+            it->Age += deltaTime;
+            if ( it->Age >= it->MaxAge ) {
+                it = WaterSplashParticles.erase( it );
+                continue;
+            }
+            it->Velocity.y -= 980.0f * deltaTime;
+            it->Velocity.x *= drag;
+            it->Velocity.y *= drag;
+            it->Velocity.z *= drag;
+            it->Position.x += it->Velocity.x * deltaTime;
+            it->Position.y += it->Velocity.y * deltaTime;
+            it->Position.z += it->Velocity.z * deltaTime;
+            if ( it->Kind > 0.5f && it->Velocity.y < 0.0f && it->Position.y < it->SurfaceY - 4.0f ) {
+                it = WaterSplashParticles.erase( it );
+                continue;
+            }
+            ++it;
+        }
+    }
+
     ++WaterDisplacementUpdateSerial;
     const XMFLOAT3 cameraPosition = GetCameraPosition();
 
@@ -8482,6 +8506,7 @@ void GothicAPI::UpdateWaterDisplacement() {
             state.Position = position;
             state.Velocity = XMFLOAT3( 0.0f, 0.0f, 0.0f );
             state.Speed = 0.0f;
+            state.FallVelocityY = 0.0f;
             state.WakeStrength = 0.0f;
             state.WakeEmitTimer = 0.0f;
             state.TreadEmitTimer = 0.0f;
@@ -8499,6 +8524,12 @@ void GothicAPI::UpdateWaterDisplacement() {
         state.Velocity.x += (rawVelocity.x - state.Velocity.x) * velocityResponse;
         state.Velocity.z += (rawVelocity.z - state.Velocity.z) * velocityResponse;
         state.Speed += (rawSpeed - state.Speed) * velocityResponse;
+        const float rawVelY = (position.y - state.Position.y) * inverseDeltaTime;
+        if ( rawVelY < state.FallVelocityY ) {
+            state.FallVelocityY = rawVelY;
+        } else {
+            state.FallVelocityY += (rawVelY - state.FallVelocityY) * velocityResponse;
+        }
 
         int bodyState = -1;
 #if !defined(BUILD_SPACER)
@@ -8521,6 +8552,119 @@ void GothicAPI::UpdateWaterDisplacement() {
         constexpr float MinimumWaterMovementSpeed = 0.035f;
         const bool movingThroughWater = rawSpeed > MinimumWaterMovementSpeed
             || state.Speed > MinimumWaterMovementSpeed;
+
+        auto isActorWadingInWaterMesh = [&]( oCNPC* actor, const XMFLOAT3& pos, float* outWaterY = nullptr ) -> bool {
+            const zTBBox3D npcBox = actor->GetBBox();
+            float feetY = npcBox.Min.y;
+            float headY = npcBox.Max.y;
+            if ( !std::isfinite( feetY ) || !std::isfinite( headY ) || headY <= feetY ) {
+                feetY = pos.y - 85.0f;
+                headY = pos.y + 85.0f;
+            }
+            const float minWaterY = feetY + 6.0f;
+            if ( minWaterY > headY ) {
+                return false;
+            }
+
+            static std::vector<WorldMeshSectionInfo*> nearbySections;
+            nearbySections.clear();
+            GetIntersectingSections(
+                XMFLOAT3( pos.x - 10.0f, feetY, pos.z - 10.0f ),
+                XMFLOAT3( pos.x + 10.0f, headY, pos.z + 10.0f ),
+                nearbySections );
+
+            auto testTriangleRange = [&]( const WorldMeshInfo* mesh, size_t startIdx, size_t count ) -> bool {
+                const size_t endIdx = (std::min)( startIdx + count, mesh->Indices.size() );
+                for ( size_t i = startIdx; i + 2 < endIdx; i += 3 ) {
+                    const VERTEX_INDEX i0 = mesh->Indices[i];
+                    const VERTEX_INDEX i1 = mesh->Indices[i + 1];
+                    const VERTEX_INDEX i2 = mesh->Indices[i + 2];
+                    if ( i0 >= mesh->Vertices.size() || i1 >= mesh->Vertices.size() || i2 >= mesh->Vertices.size() ) {
+                        continue;
+                    }
+                    const auto& p0 = mesh->Vertices[i0].Position;
+                    const auto& p1 = mesh->Vertices[i1].Position;
+                    const auto& p2 = mesh->Vertices[i2].Position;
+                    const float v0x = p2.x - p0.x, v0z = p2.z - p0.z;
+                    const float v1x = p1.x - p0.x, v1z = p1.z - p0.z;
+                    const float v2x = pos.x - p0.x, v2z = pos.z - p0.z;
+                    const float dot00 = v0x * v0x + v0z * v0z;
+                    const float dot01 = v0x * v1x + v0z * v1z;
+                    const float dot02 = v0x * v2x + v0z * v2z;
+                    const float dot11 = v1x * v1x + v1z * v1z;
+                    const float dot12 = v1x * v2x + v1z * v2z;
+                    const float denom = dot00 * dot11 - dot01 * dot01;
+                    if ( std::abs( denom ) < 1e-4f ) {
+                        continue;
+                    }
+                    const float invDenom = 1.0f / denom;
+                    const float u = (dot11 * dot02 - dot01 * dot12) * invDenom;
+                    const float v = (dot00 * dot12 - dot01 * dot02) * invDenom;
+                    if ( u < -0.02f || v < -0.02f || (u + v) > 1.02f ) {
+                        continue;
+                    }
+                    const float waterY = p0.y + u * (p2.y - p0.y) + v * (p1.y - p0.y);
+                    if ( waterY >= minWaterY && waterY <= headY ) {
+                        if ( outWaterY ) {
+                            *outWaterY = waterY;
+                        }
+                        return true;
+                    }
+                }
+                return false;
+            };
+
+            for ( WorldMeshSectionInfo* section : nearbySections ) {
+                if ( !section ) {
+                    continue;
+                }
+                for ( const auto& [key, mesh] : section->WorldMeshes ) {
+                    if ( !mesh || !key.Info ) {
+                        continue;
+                    }
+                    if ( key.Info->MaterialType != MaterialInfo::MT_Water
+                        && key.Info->MaterialType != MaterialInfo::MT_Ocean ) {
+                        continue;
+                    }
+                    if ( mesh->Vertices.empty() || mesh->Indices.size() < 3 ) {
+                        continue;
+                    }
+                    if ( mesh->HasBoundingBox ) {
+                        const auto& bMin = mesh->BoundingBox.Min;
+                        const auto& bMax = mesh->BoundingBox.Max;
+                        if ( pos.x < bMin.x || pos.x > bMax.x || pos.z < bMin.z || pos.z > bMax.z
+                            || bMax.y < minWaterY || bMin.y > headY ) {
+                            continue;
+                        }
+                    }
+                    if ( !mesh->Clusters.empty() ) {
+                        for ( const MeshCluster& cluster : mesh->Clusters ) {
+                            const auto& cMin = cluster.Bounds.Min;
+                            const auto& cMax = cluster.Bounds.Max;
+                            if ( pos.x < cMin.x || pos.x > cMax.x || pos.z < cMin.z || pos.z > cMax.z
+                                || cMax.y < minWaterY || cMin.y > headY ) {
+                                continue;
+                            }
+                            if ( testTriangleRange( mesh, cluster.IndexOffset, cluster.IndexCount ) ) {
+                                return true;
+                            }
+                        }
+                    } else if ( testTriangleRange( mesh, 0, mesh->Indices.size() ) ) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        };
+
+        float detectedWaterY = position.y + 30.0f;
+        bool hasDetectedWaterY = false;
+        if ( !swimming && !waterGroundContact && movingThroughWater ) {
+            waterGroundContact = isActorWadingInWaterMesh( npc, position, &detectedWaterY );
+            hasDetectedWaterY = waterGroundContact;
+        } else if ( swimming ) {
+            hasDetectedWaterY = isActorWadingInWaterMesh( npc, position, &detectedWaterY );
+        }
         // GroundPoly is the primary shallow-water signal. During the swim ->
         // wade transition Gothic can briefly keep the old ground polygon (or
         // report a non-walk body state), so retain a moving water interaction
@@ -8534,14 +8678,64 @@ void GothicAPI::UpdateWaterDisplacement() {
         const bool active = swimming || wading;
         const bool movementWakeActive = active && state.Speed > MinimumWaterMovementSpeed;
 
-        // Emit an entry splash ring pulse when an actor enters water from dry ground or mid-air.
+        // Emit an entry splash ring pulse and ballistic splash burst when an actor enters water.
         if ( active && !state.WasActiveInWater ) {
+            const float impactSpeed = (std::max)( 0.0f, -state.FallVelocityY );
+            const float splashIntensity = std::clamp( (impactSpeed - 70.0f) / 680.0f, 0.12f, 1.0f );
+            const float wakeStrength = swimming
+                ? (0.85f + 0.90f * splashIntensity)
+                : (0.62f + 0.45f * splashIntensity);
             AddWaterDisplacementWake(
                 npc,
                 position, XMFLOAT3( 0.0f, 0.0f, 0.0f ),
-                swimming ? 0.92f : 0.62f,
+                wakeStrength,
                 2.0f, 0.0f );
             state.TreadEmitTimer = 0.0f;
+
+            if ( (impactSpeed > 110.0f || swimming) && WaterSplashParticles.size() < 256 ) {
+                const float surfaceY = hasDetectedWaterY ? detectedWaterY : (position.y + 28.0f);
+                uint32_t rng = static_cast<uint32_t>(GetTotalTimeDW()) * 1664525u
+                    ^ static_cast<uint32_t>(reinterpret_cast<uintptr_t>(npc) >> 3) * 1013904223u;
+                auto nextRand01 = [&]() -> float {
+                    rng = rng * 1664525u + 1013904223u;
+                    return static_cast<float>(rng >> 8) / 16777216.0f;
+                };
+
+                const int crownCount = 4 + static_cast<int>(8.0f * splashIntensity);
+                const int dropletCount = 8 + static_cast<int>(36.0f * splashIntensity);
+                const float twoPi = 6.2831853f;
+
+                for ( int i = 0; i < crownCount && WaterSplashParticles.size() < 256; ++i ) {
+                    const float angle = (static_cast<float>(i) / static_cast<float>(crownCount)) * twoPi + nextRand01() * 0.55f;
+                    const float rad = 10.0f + nextRand01() * (14.0f + 18.0f * splashIntensity);
+                    const float outSpeed = (65.0f + nextRand01() * 95.0f) * (0.55f + 0.85f * splashIntensity);
+                    const float upSpeed = (110.0f + nextRand01() * 140.0f) * (0.45f + 0.85f * splashIntensity);
+                    WaterSplashParticle p;
+                    p.Position = XMFLOAT3( position.x + std::cos( angle ) * rad, surfaceY + 4.0f, position.z + std::sin( angle ) * rad );
+                    p.Velocity = XMFLOAT3( std::cos( angle ) * outSpeed, upSpeed, std::sin( angle ) * outSpeed );
+                    p.SurfaceY = surfaceY;
+                    p.Size = (18.0f + nextRand01() * 18.0f) * (0.65f + 0.70f * splashIntensity);
+                    p.MaxAge = 0.48f + nextRand01() * (0.30f + 0.25f * splashIntensity);
+                    p.Seed = nextRand01();
+                    p.Kind = 0.0f;
+                    WaterSplashParticles.push_back( p );
+                }
+                for ( int i = 0; i < dropletCount && WaterSplashParticles.size() < 256; ++i ) {
+                    const float angle = nextRand01() * twoPi;
+                    const float rad = 4.0f + nextRand01() * (18.0f + 22.0f * splashIntensity);
+                    const float outSpeed = (80.0f + nextRand01() * 210.0f) * (0.45f + 0.85f * splashIntensity);
+                    const float upSpeed = (180.0f + nextRand01() * 420.0f) * (0.40f + 0.90f * splashIntensity);
+                    WaterSplashParticle p;
+                    p.Position = XMFLOAT3( position.x + std::cos( angle ) * rad, surfaceY + 2.0f, position.z + std::sin( angle ) * rad );
+                    p.Velocity = XMFLOAT3( std::cos( angle ) * outSpeed, upSpeed, std::sin( angle ) * outSpeed );
+                    p.SurfaceY = surfaceY;
+                    p.Size = (5.5f + nextRand01() * 7.5f) * (0.75f + 0.45f * splashIntensity);
+                    p.MaxAge = 0.55f + nextRand01() * (0.45f + 0.35f * splashIntensity);
+                    p.Seed = nextRand01();
+                    p.Kind = 1.0f;
+                    WaterSplashParticles.push_back( p );
+                }
+            }
         }
         state.WasActiveInWater = active;
 
@@ -10595,7 +10789,7 @@ void GothicAPI::UpdatePrecipitationState() {
             // stepGroundWeather catches any scheduled overcast once RenderSky() runs.
             const bool blockingSnowCover = !RendererState.RendererSettings.GetEffectivePermanentSnowCover()
                 && SnowAccumulation > 1e-6f;
-            DynamicCloudRecoveryFade = (SceneWetness > 1e-6f || blockingSnowCover || SmoothedPrecipitationWeight >= 0.58f) ? 0.0f : 1.0f;
+            DynamicCloudRecoveryFade = (SceneWetness > 1e-6f || blockingSnowCover || SmoothedPrecipitationWeight >= 0.90f) ? 0.0f : 1.0f;
             if ( scheduledWeightAtCurr > 0.005f ) {
                 s_hasLastRainWindow = true;
                 s_lastRainStart = startRain;
@@ -10733,7 +10927,7 @@ void GothicAPI::UpdatePrecipitationState() {
         const float effectiveOvercast = (std::max)( stepPrecip, std::clamp( (skyOvercast - 0.30f) / 0.70f, 0.0f, 1.0f ) );
         const bool blockingSnowCover = !RendererState.RendererSettings.GetEffectivePermanentSnowCover()
             && SnowAccumulation > 1e-6f;
-        if ( SceneWetness > 1e-6f || blockingSnowCover || effectiveOvercast >= 0.58f ) {
+        if ( SceneWetness > 1e-6f || blockingSnowCover || effectiveOvercast >= 0.90f ) {
             DynamicCloudRecoveryFade = 0.0f;
         } else {
             DynamicCloudRecoveryFade = std::clamp( DynamicCloudRecoveryFade + stepDays / LOW_CLOUD_RECOVERY_DAYS, 0.0f, 1.0f );
@@ -10993,15 +11187,9 @@ void GothicAPI::UpdateActorWeatherStates( float dt, bool snapToTimeJump ) {
             : (vob->IsIndoorVob() ? 0.0f : 1.0f);
 
         int bodyState = -1;
-        bool waterGroundContact = false;
 #if !defined(BUILD_SPACER)
         if ( oCNPC* npc = reinterpret_cast<oCNPC*>(vob) ) {
             bodyState = npc->GetBodyState() & NPC_BODY_STATE_MASK;
-            if ( zCPolygon* groundPolygon = npc->GetGroundPoly() ) {
-                if ( zCMaterial* groundMaterial = groundPolygon->GetMaterial() ) {
-                    waterGroundContact = groundMaterial->GetMatGroup() == zMAT_GROUP_WATER;
-                }
-            }
         }
 #endif
         const bool swimming = bodyState == NPC_BODY_SWIM;
@@ -11012,11 +11200,6 @@ void GothicAPI::UpdateActorWeatherStates( float dt, bool snapToTimeJump ) {
             if ( diving || swimming ) {
                 state.SnowCover = 0.0f;
                 state.Wetness = 1.0f;
-                return;
-            }
-            if ( waterGroundContact ) {
-                state.SnowCover *= 0.25f;
-                state.Wetness = std::clamp( std::max( state.Wetness, 0.75f ), 0.0f, 1.0f );
                 return;
             }
             if ( allowSnowCover && isSnowing && exposure > 0.25f ) {
@@ -11073,9 +11256,6 @@ void GothicAPI::UpdateActorWeatherStates( float dt, bool snapToTimeJump ) {
         } else if ( swimming ) {
             state.SnowCover = MoveTowardWeight( state.SnowCover, 0.0f, dt / 1.8f );
             state.Wetness = MoveTowardWeight( state.Wetness, 1.0f, dt / 1.5f );
-        } else if ( waterGroundContact ) {
-            state.SnowCover = MoveTowardWeight( state.SnowCover, 0.0f, dt / 3.0f );
-            state.Wetness = MoveTowardWeight( state.Wetness, 1.0f, dt / 2.5f );
         } else if ( isSnowing && exposure > 0.25f ) {
             const float targetSnow = std::clamp( exposure * (0.35f + 0.65f * snowWeight) * SnowAccumulation, 0.0f, 1.0f );
             state.SnowCover = MoveTowardWeight( state.SnowCover, targetSnow, dt * (0.15f + 0.85f * snowWeight) / ACTOR_SNOW_BUILD_SECONDS );
@@ -11091,7 +11271,7 @@ void GothicAPI::UpdateActorWeatherStates( float dt, bool snapToTimeJump ) {
             state.Wetness = std::clamp( std::max( state.Wetness, std::min( 0.58f, state.SnowCover * 0.70f ) ) + snowMelted * 0.85f, 0.0f, 1.0f );
         }
 
-        if ( !diving && !swimming && !waterGroundContact ) {
+        if ( !diving && !swimming ) {
             if ( isRaining && exposure > 0.25f ) {
                 const float targetWet = std::clamp( exposure * liquidRain, 0.0f, 1.0f );
                 state.Wetness = MoveTowardWeight( state.Wetness, targetWet, dt / 5.5f );
