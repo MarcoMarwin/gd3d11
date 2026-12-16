@@ -47,7 +47,7 @@ float ComputeEdgeTessFactor( VS_TO_HS a, VS_TO_HS b, float3 camPos )
 	float lod = (dist < 25000.0f)
 		? lerp( 4.0f, 2.5f, saturate( (dist - 8000.0f) / 17000.0f ) )
 		: lerp( 2.5f, 1.0f, saturate( (dist - 25000.0f) / 30000.0f ) );
-	return lerp( 1.0f, lod, edgeWeight );
+	return lerp( 1.0f, lod, sqrt( edgeWeight ) );
 }
 
 HS_CONSTANT_OUTPUT HSConstants( InputPatch<VS_TO_HS, 3> patch, uint PatchID : SV_PrimitiveID )

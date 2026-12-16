@@ -419,15 +419,15 @@ static void BuildWrappedTessellationBuffer(
 
         float weight = 0.0f;
         if ( acc.MinTessWeight > 0.001f ) {
-            // Soft crease bevel: full 1.0 up to ~60 deg (dot >= 0.50), smoothly tapering to 0.30 around 90..105 deg (dot = -0.25),
+            // Soft crease bevel: full 1.0 up to ~60 deg (dot >= 0.50), smoothly tapering to 0.45 around 90..105 deg (dot = -0.25),
             // and down to 0.0 only on extreme overhangs (> ~105 deg). Architecture transitions (MinTessWeight == 0) remain locked at 0.0.
             float creaseScale = 1.0f;
             if ( acc.MinDotN < -0.25f ) {
                 const float overhangT = std::clamp( (acc.MinDotN + 0.75f) / 0.50f, 0.0f, 1.0f );
-                creaseScale = 0.30f * overhangT;
+                creaseScale = 0.45f * overhangT;
             } else if ( acc.MinDotN < 0.50f ) {
                 const float bevelT = std::clamp( (acc.MinDotN + 0.25f) / 0.75f, 0.0f, 1.0f );
-                creaseScale = 0.30f + 0.70f * bevelT;
+                creaseScale = 0.45f + 0.55f * bevelT;
             }
             weight = acc.MinTessWeight * creaseScale;
         }
@@ -437,12 +437,12 @@ static void BuildWrappedTessellationBuffer(
             const float avgX = acc.NeighborPosSum.x * invCount;
             const float avgY = acc.NeighborPosSum.y * invCount;
             const float avgZ = acc.NeighborPosSum.z * invCount;
-            const float scale = 0.30f * weight;
+            const float scale = 0.38f * weight;
             float dx = (avgX - v.Position.x) * scale;
             float dy = (avgY - v.Position.y) * scale;
             float dz = (avgZ - v.Position.z) * scale;
             const float dispSq = dx * dx + dy * dy + dz * dz;
-            constexpr float maxDisp = 18.0f; // Cap vertex relaxation at 18cm to preserve collision fidelity
+            constexpr float maxDisp = 24.0f; // Cap vertex relaxation at 24cm to preserve collision fidelity
             if ( dispSq > maxDisp * maxDisp ) {
                 const float clampScale = maxDisp / std::sqrt( dispSq );
                 dx *= clampScale;

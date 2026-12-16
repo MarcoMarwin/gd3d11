@@ -72,13 +72,10 @@ VS_OUTPUT DSMain( HS_CONSTANT_OUTPUT input, float3 bary : SV_DomainLocation, con
 
 	// Weight drops to 0.0 on locked architecture/crease vertices so shared boundaries stay watertight
 	float weight = (u * patch[0].vTessWeight + v * patch[1].vTessWeight + w * patch[2].vTessWeight) * saturate( g_MaterialTessellation );
-	float alpha = 0.85f * weight;
+	float alpha = 0.90f * weight;
 	posWorld = lerp( pLinear, pPhong, alpha );
 
-	// Subtle watertight micro-relief on flat terrain patches (zeroed along locked edges/vertices)
-	float microRelief = sin( pLinear.x * 0.007f ) * cos( pLinear.z * 0.007f ) * 12.0f * weight;
 	float3 smoothN = SafeNormalize( u * patch[0].vSmoothNormalWS + v * patch[1].vSmoothNormalWS + w * patch[2].vSmoothNormalWS );
-	posWorld += smoothN * microRelief;
 	normalWS = SafeNormalize( lerp( normalWS, smoothN, weight ) );
 
 	Output.vTexcoord  = u * patch[0].vTexcoord  + v * patch[1].vTexcoord  + w * patch[2].vTexcoord;
