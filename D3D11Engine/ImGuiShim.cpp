@@ -2747,21 +2747,6 @@ void ImGuiShim::RenderSettingsWindow()
             ImGui::SetCursorPosX( ImGui::GetCursorPosX() + std::max( 0.0f, rightGroupWidth - versionTextSize.x ) );
             ImGui::TextDisabled( "%s", versionText.c_str() );
 
-            if ( settings.EnableTerrainTessellation ) {
-                ImGui::Spacing();
-                ImGui::Separator();
-                ImGui::TextDisabled( "Tessellation Debug (temp):" );
-                ImGui::Checkbox( "Debug Tint (Magenta)", &settings.TessDebugTint ); ImGui::SameLine();
-                ImGui::Checkbox( "Pass-Through (1.0 / Linear)", &settings.TessDebugPassThrough ); ImGui::SameLine();
-                ImGui::Checkbox( "DS uses VS ClipPos", &settings.TessDebugUseVSClipPos );
-                ImGui::Checkbox( "Force Rebind (CB/VB/IB)", &settings.TessDebugForceRebind ); ImGui::SameLine();
-                ImGui::Checkbox( "Ignore Slot 1 (N=Up, W=1)", &settings.TessDebugIgnoreSlot1 ); ImGui::SameLine();
-                ImGui::Checkbox( "Transpose ViewProj", &settings.TessDebugTransposeViewProj );
-                ImGui::Checkbox( "Bypass HS/DS (Use VS_Ex)", &settings.TessDebugBypassHSDKill ); ImGui::SameLine();
-                ImGui::Checkbox( "VS_WorldTess Only (No HS/DS)", &settings.TessDebugVSOnly ); ImGui::SameLine();
-                ImGui::Checkbox( "HS CCW Winding", &settings.TessDebugCCW );
-            }
-
             ImGui::EndGroup();
             ImGui::GetWindowDrawList()->ChannelsSetCurrent( 0 );
             DrawSectionCard( ImGui::GetWindowDrawList(), ImGui::GetItemRectMin(), ImGui::GetItemRectMax() );

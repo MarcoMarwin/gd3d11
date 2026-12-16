@@ -902,12 +902,7 @@ XRESULT D3D11ShaderManager::Init() {
         // Terrain Phong Tessellation (SM 5.0 only)
         Shaders.push_back( ShaderInfo::make<VShaderID::VS_WorldTess>( "VS_WorldTess.hlsl" )
             .with_layout( VERTEX_INPUT_LAYOUT_WORLD_TESS ) );
-        Shaders.push_back( ShaderInfo::make<VShaderID::VS_WorldTessFlat>( "VS_WorldTess.hlsl" )
-            .with_entrypoint( "VSMainFlat" )
-            .with_layout( VERTEX_INPUT_LAYOUT_WORLD_TESS ) );
         Shaders.push_back( ShaderInfo::make<HShaderID::HS_WorldTess>( "HS_WorldTess.hlsl" ) );
-        Shaders.push_back( ShaderInfo::make<HShaderID::HS_WorldTessCCW>( "HS_WorldTess.hlsl" )
-            .with_macros( { { "TESS_CCW", "1" } } ) );
         Shaders.push_back( ShaderInfo::make<DShaderID::DS_WorldTess>( "DS_WorldTess.hlsl" ) );
     }
 

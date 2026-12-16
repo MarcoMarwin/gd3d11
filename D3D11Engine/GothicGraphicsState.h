@@ -1549,15 +1549,6 @@ struct GothicRendererSettings {
     bool WeatherWetReflections = true;
     E_SnowCoverMode WeatherSnowCoverMode = SNOW_COVER_ON;
     bool EnableTerrainTessellation = false;
-    bool TessDebugTint = false;
-    bool TessDebugPassThrough = false;
-    bool TessDebugUseVSClipPos = false;
-    bool TessDebugForceRebind = false;
-    bool TessDebugIgnoreSlot1 = false;
-    bool TessDebugTransposeViewProj = false;
-    bool TessDebugBypassHSDKill = false;
-    bool TessDebugVSOnly = false;
-    bool TessDebugCCW = false;
 
     void ApplyWeatherSystemSettings() {
         WeatherSystem = WeatherSystemOrDefault( static_cast<int>(WeatherSystem) );
