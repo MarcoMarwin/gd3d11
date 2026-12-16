@@ -8255,7 +8255,11 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
         float lastTessFactor = -1.0f;
         VS_ExConstantBuffer_PerFrame tessFrameCB = {};
         VS_ExConstantBuffer_PerInstance tessInstCB = {};
-        GraphicsShaderConstantBuffer vsTessInstBuf;
+        D3D11ConstantBuffer* vsTessInstRawCB = nullptr;
+        D3D11ConstantBuffer* hsTessFrameRawCB = nullptr;
+        D3D11ConstantBuffer* dsTessFrameRawCB = nullptr;
+        D3D11ConstantBuffer* hsTessParamsRawCB = nullptr;
+        D3D11ConstantBuffer* dsTessParamsRawCB = nullptr;
         if ( canUseTerrainTess ) {
             auto& view = Engine::GAPI->GetRendererState().TransformState.TransformView;
             auto& proj = Engine::GAPI->GetProjectionMatrix();
@@ -8268,7 +8272,11 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
 
             tessInstCB.World = Engine::GAPI->GetRendererState().TransformState.TransformWorld;
             tessInstCB.Color = float4( 1.0f, 1.0f, 1.0f, 1.0f );
-            vsTessInstBuf = vsTess->GetBuffer( 1 );
+            vsTessInstRawCB = vsTess->GetBuffer( 1 ).GetRawBuffer();
+            hsTessFrameRawCB = hsTess->GetBuffer( 0 ).GetRawBuffer();
+            dsTessFrameRawCB = dsTess->GetBuffer( 0 ).GetRawBuffer();
+            hsTessParamsRawCB = hsTess->GetBuffer( 2 ).GetRawBuffer();
+            dsTessParamsRawCB = dsTess->GetBuffer( 2 ).GetRawBuffer();
         }
 
 
@@ -8329,12 +8337,21 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
                 if ( wantTess != tessActive ) {
                     if ( wantTess ) {
                         if ( !tessFrameBound ) {
-                            vsTessInstBuf.Update( &tessInstCB ).Bind();
-                            hsTess->GetBuffer( 0 ).Update( &tessFrameCB ).Bind();
-                            dsTess->GetBuffer( 0 ).Update( &tessFrameCB ).Bind();
+                            if ( vsTessInstRawCB ) {
+                                vsTessInstRawCB->UpdateBuffer( &tessInstCB, sizeof( tessInstCB ) );
+                                vsTessInstRawCB->BindToVertexShader( 1 );
+                            }
+                            if ( hsTessFrameRawCB ) {
+                                hsTessFrameRawCB->UpdateBuffer( &tessFrameCB, sizeof( tessFrameCB ) );
+                                hsTessFrameRawCB->BindToHullShader( 0 );
+                            }
+                            if ( dsTessFrameRawCB ) {
+                                dsTessFrameRawCB->UpdateBuffer( &tessFrameCB, sizeof( tessFrameCB ) );
+                                dsTessFrameRawCB->BindToDomainShader( 0 );
+                            }
                             tessFrameBound = true;
-                        } else {
-                            vsTessInstBuf.Bind();
+                        } else if ( vsTessInstRawCB ) {
+                            vsTessInstRawCB->BindToVertexShader( 1 );
                         }
                         vsTess->Apply();
                         hsTess->Apply();
@@ -8356,8 +8373,14 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
                 }
                 if ( wantTess && matTess != lastTessFactor ) {
                     struct { float MaterialTessellation; float Pad[3]; } tessParams = { matTess, { 0.0f, 0.0f, 0.0f } };
-                    hsTess->GetBuffer( 2 ).Update( &tessParams ).Bind();
-                    dsTess->GetBuffer( 2 ).Update( &tessParams ).Bind();
+                    if ( hsTessParamsRawCB ) {
+                        hsTessParamsRawCB->UpdateBuffer( &tessParams, sizeof( tessParams ) );
+                        hsTessParamsRawCB->BindToHullShader( 2 );
+                    }
+                    if ( dsTessParamsRawCB ) {
+                        dsTessParamsRawCB->UpdateBuffer( &tessParams, sizeof( tessParams ) );
+                        dsTessParamsRawCB->BindToDomainShader( 2 );
+                    }
                     lastTessFactor = matTess;
                 }
 
