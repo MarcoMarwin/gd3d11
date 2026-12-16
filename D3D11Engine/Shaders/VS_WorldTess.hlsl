@@ -2,6 +2,12 @@
 // VS_WorldTess.hlsl - Vertex Shader for Terrain/Rock Phong Tessellation
 //--------------------------------------------------------------------------------------
 
+cbuffer TessParams : register( b2 )
+{
+    float  g_MaterialTessellation;
+    float3 g_TessPad;
+};
+
 struct VS_INPUT
 {
     float3 vPosition     : POSITION;
@@ -11,6 +17,7 @@ struct VS_INPUT
     float4 vDiffuse      : DIFFUSE;
     float3 vSmoothNormal : TEXCOORD2;
     float  fTessWeight   : TEXCOORD3;
+    float3 vSmoothOffset : TEXCOORD4;
 };
 
 struct VS_OUTPUT
@@ -35,7 +42,7 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     VS_OUTPUT Output;
 
     // DrawWorldMesh vertices and normals are already in World Space
-    Output.vWorldPos       = Input.vPosition;
+    Output.vWorldPos       = Input.vPosition + Input.vSmoothOffset * saturate( g_MaterialTessellation );
     Output.vVertexNormalWS = SafeNormalize( Input.vNormal );
     Output.vSmoothNormalWS = SafeNormalize( Input.vSmoothNormal );
     Output.vTexcoord       = Input.vTex1;

@@ -8267,6 +8267,7 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
         bool tessFrameBound = false;
         float lastTessFactor = -1.0f;
         VS_ExConstantBuffer_PerFrame tessFrameCB = {};
+        D3D11ConstantBuffer* vsTessParamsRawCB = nullptr;
         D3D11ConstantBuffer* hsTessFrameRawCB = nullptr;
         D3D11ConstantBuffer* dsTessFrameRawCB = nullptr;
         D3D11ConstantBuffer* hsTessParamsRawCB = nullptr;
@@ -8282,6 +8283,7 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
             tessFrameCB.PrevViewProj = m_PrevViewProjMatrix;
             tessFrameCB.UnjitteredViewProj = TemporalState ? TemporalState->GetUnjitteredViewProj() : tessFrameCB.ViewProj;
 
+            vsTessParamsRawCB = vsTess->GetBuffer( 2 ).GetRawBuffer();
             hsTessFrameRawCB = hsTess->GetBuffer( 0 ).GetRawBuffer();
             dsTessFrameRawCB = dsTess->GetBuffer( 0 ).GetRawBuffer();
             hsTessParamsRawCB = hsTess->GetBuffer( 2 ).GetRawBuffer();
@@ -8357,7 +8359,7 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
                             tessFrameBound = true;
                         }
                         vsTess->Apply();
-                        UINT tessStride = 16;
+                        UINT tessStride = 28; // sizeof(WorldTessVertex)
                         UINT tessOffset = 0;
                         GetContext()->IASetVertexBuffers( 1, 1, meshInfo->MeshTessellationBuffer->GetVertexBuffer().GetAddressOf(), &tessStride, &tessOffset );
                         hsTess->Apply();
@@ -8376,6 +8378,10 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
                 }
                 if ( wantTess && matTess != lastTessFactor ) {
                     struct { float MaterialTessellation; float Pad[3]; } tessParams = { matTess, { 0.0f, 0.0f, 0.0f } };
+                    if ( vsTessParamsRawCB ) {
+                        vsTessParamsRawCB->UpdateBuffer( &tessParams, sizeof( tessParams ) );
+                        vsTessParamsRawCB->BindToVertexShader( 2 );
+                    }
                     if ( hsTessParamsRawCB ) {
                         hsTessParamsRawCB->UpdateBuffer( &tessParams, sizeof( tessParams ) );
                         hsTessParamsRawCB->BindToHullShader( 2 );
