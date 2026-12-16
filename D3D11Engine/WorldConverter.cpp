@@ -309,13 +309,10 @@ static void BuildWrappedTessellationBuffer(
     }
 
     struct PosAccum {
-        float3 RefNormal = float3( 0.0f, 1.0f, 0.0f );
         float3 NormalSum = float3( 0.0f, 0.0f, 0.0f );
         float3 NeighborPosSum = float3( 0.0f, 0.0f, 0.0f );
         uint32_t NeighborCount = 0;
         float MinTessWeight = 1.0f;
-        float MinDotN = 1.0f;
-        bool HasRefNormal = false;
     };
 
     std::vector<float> perVertexWeight( wrappedVertices.size(), 0.0f );
@@ -361,17 +358,9 @@ static void BuildWrappedTessellationBuffer(
         const float lenSq = v.Normal.x * v.Normal.x + v.Normal.y * v.Normal.y + v.Normal.z * v.Normal.z;
         if ( lenSq > 1e-6f ) {
             const float invLen = 1.0f / std::sqrt( lenSq );
-            const float3 n( v.Normal.x * invLen, v.Normal.y * invLen, v.Normal.z * invLen );
-            if ( !acc.HasRefNormal ) {
-                acc.RefNormal = n;
-                acc.HasRefNormal = true;
-            } else {
-                const float dotN = n.x * acc.RefNormal.x + n.y * acc.RefNormal.y + n.z * acc.RefNormal.z;
-                acc.MinDotN = (std::min)( acc.MinDotN, dotN );
-            }
-            acc.NormalSum.x += n.x;
-            acc.NormalSum.y += n.y;
-            acc.NormalSum.z += n.z;
+            acc.NormalSum.x += v.Normal.x * invLen;
+            acc.NormalSum.y += v.Normal.y * invLen;
+            acc.NormalSum.z += v.Normal.z * invLen;
         }
     }
 
@@ -417,32 +406,20 @@ static void BuildWrappedTessellationBuffer(
             smoothN = float3( acc.NormalSum.x * invSum, acc.NormalSum.y * invSum, acc.NormalSum.z * invSum );
         }
 
-        float weight = 0.0f;
-        if ( acc.MinTessWeight > 0.001f ) {
-            // Soft crease bevel: full 1.0 up to ~60 deg (dot >= 0.50), smoothly tapering to 0.45 around 90..105 deg (dot = -0.25),
-            // and down to 0.0 only on extreme overhangs (> ~105 deg). Architecture transitions (MinTessWeight == 0) remain locked at 0.0.
-            float creaseScale = 1.0f;
-            if ( acc.MinDotN < -0.25f ) {
-                const float overhangT = std::clamp( (acc.MinDotN + 0.75f) / 0.50f, 0.0f, 1.0f );
-                creaseScale = 0.45f * overhangT;
-            } else if ( acc.MinDotN < 0.50f ) {
-                const float bevelT = std::clamp( (acc.MinDotN + 0.25f) / 0.75f, 0.0f, 1.0f );
-                creaseScale = 0.45f + 0.55f * bevelT;
-            }
-            weight = acc.MinTessWeight * creaseScale;
-        }
+        // Pure Materials.json control: round all edges unconditionally when all touching materials allow tessellation.
+        const float weight = (acc.MinTessWeight > 0.001f) ? acc.MinTessWeight : 0.0f;
         float3 smoothOffset( 0.0f, 0.0f, 0.0f );
         if ( weight > 0.001f && acc.NeighborCount > 0 ) {
             const float invCount = 1.0f / static_cast<float>(acc.NeighborCount);
             const float avgX = acc.NeighborPosSum.x * invCount;
             const float avgY = acc.NeighborPosSum.y * invCount;
             const float avgZ = acc.NeighborPosSum.z * invCount;
-            const float scale = 0.38f * weight;
+            const float scale = 0.45f * weight;
             float dx = (avgX - v.Position.x) * scale;
             float dy = (avgY - v.Position.y) * scale;
             float dz = (avgZ - v.Position.z) * scale;
             const float dispSq = dx * dx + dy * dy + dz * dz;
-            constexpr float maxDisp = 24.0f; // Cap vertex relaxation at 24cm to preserve collision fidelity
+            constexpr float maxDisp = 35.0f; // Cap vertex relaxation at 35cm to keep geometry natural
             if ( dispSq > maxDisp * maxDisp ) {
                 const float clampScale = maxDisp / std::sqrt( dispSq );
                 dx *= clampScale;

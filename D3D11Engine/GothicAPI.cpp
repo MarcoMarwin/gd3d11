@@ -881,68 +881,6 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
         return value;
     }
 
-    float DetectSoftSurfaceFromTextureName( std::string name ) {
-        name = ToLowerMaterialName( std::move( name ) );
-        if ( name.empty() ) {
-            return 0.0f;
-        }
-        if ( name.find( "water" ) != std::string::npos
-            || name.find( "wasser" ) != std::string::npos
-            || name.find( "wood" ) != std::string::npos
-            || name.find( "holz" ) != std::string::npos
-            || name.find( "roof" ) != std::string::npos
-            || name.find( "dach" ) != std::string::npos
-            || name.find( "wall" ) != std::string::npos
-            || name.find( "wand" ) != std::string::npos
-            || name.find( "stone" ) != std::string::npos
-            || name.find( "rock" ) != std::string::npos
-            || name.find( "metal" ) != std::string::npos
-            || name.find( "bark" ) != std::string::npos
-            || name.find( "window" ) != std::string::npos
-            || name.find( "body" ) != std::string::npos
-            || name.find( "armor" ) != std::string::npos
-            || name.find( "head" ) != std::string::npos
-            || name.find( "skin" ) != std::string::npos ) {
-            return 0.0f;
-        }
-        if ( name.find( "snow" ) != std::string::npos
-            || name.find( "schnee" ) != std::string::npos
-            || name.find( "glacier" ) != std::string::npos
-            || name.find( "eisfeld" ) != std::string::npos ) {
-            return 1.0f;
-        }
-        if ( name.find( "sand" ) != std::string::npos
-            || name.find( "strand" ) != std::string::npos
-            || name.find( "beach" ) != std::string::npos
-            || name.find( "dune" ) != std::string::npos
-            || name.find( "duene" ) != std::string::npos
-            || name.find( "desert" ) != std::string::npos
-            || name.find( "wueste" ) != std::string::npos
-            || name.find( "swamp" ) != std::string::npos
-            || name.find( "sumpf" ) != std::string::npos
-            || name.find( "mud" ) != std::string::npos
-            || name.find( "matsch" ) != std::string::npos
-            || name.find( "moor" ) != std::string::npos ) {
-            return 1.0f;
-        }
-        if ( name.find( "sand" ) != std::string::npos
-            || name.find( "strand" ) != std::string::npos
-            || name.find( "beach" ) != std::string::npos
-            || name.find( "dune" ) != std::string::npos
-            || name.find( "duene" ) != std::string::npos
-            || name.find( "desert" ) != std::string::npos
-            || name.find( "wueste" ) != std::string::npos
-            || name.find( "asche" ) != std::string::npos
-            || (name.find( "ash" ) != std::string::npos
-                && name.find( "splash" ) == std::string::npos
-                && name.find( "wash" ) == std::string::npos
-                && name.find( "trash" ) == std::string::npos
-                && name.find( "flash" ) == std::string::npos) ) {
-            return 0.70f;
-        }
-        return 0.0f;
-    }
-
     void ApplyMaterialCompatibility( MaterialInfo::Buffer& buffer ) {
         MaterialInfo defaults;
         buffer.SpecularIntensity = ClampMaterialScalar( buffer.SpecularIntensity, defaults.buffer.SpecularIntensity, 0.0f, 1.0f );
@@ -952,11 +890,9 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
         buffer.WetGroundSSRStrength = ClampMaterialScalar( buffer.WetGroundSSRStrength, defaults.buffer.WetGroundSSRStrength, 0.0f, 1.0f );
         buffer.Padding0 = 0.0f;
         buffer.Padding1 = 0.0f;
-        if ( !std::isfinite( buffer.Padding2 ) || buffer.Padding2 < -0.5f ) {
-            buffer.Padding2 = (buffer.Padding2 < -0.5f && std::isfinite( buffer.Padding2 )) ? -1.0f : 0.0f;
-        } else {
-            buffer.Padding2 = std::clamp( buffer.Padding2, 0.0f, 2.0f );
-        }
+        buffer.Padding2 = (!std::isfinite( buffer.Padding2 ) || buffer.Padding2 <= 0.0f)
+            ? 0.0f
+            : std::clamp( buffer.Padding2, 0.0f, 2.0f );
         buffer.Color = float4( 1, 1, 1, 1 );
     }
 
@@ -1048,7 +984,7 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
             const auto& member = value[keyName];
             if ( member.IsNumber() ) {
                 const float v = member.GetFloat();
-                buffer.Padding2 = (v <= 0.0f) ? -1.0f : std::clamp( v, 0.05f, 1.0f );
+                buffer.Padding2 = (v <= 0.0f) ? 0.0f : std::clamp( v, 0.05f, 1.0f );
                 return true;
             }
             if ( member.IsString() ) {
@@ -1060,7 +996,7 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
                 } else if ( s == "light" || s == "soil" || s == "earth" || s == "grass" ) {
                     buffer.Padding2 = 0.35f;
                 } else if ( s == "none" || s == "hard" || s == "off" ) {
-                    buffer.Padding2 = -1.0f;
+                    buffer.Padding2 = 0.0f;
                 }
                 return true;
             }
@@ -1273,17 +1209,10 @@ void MaterialInfo::LoadFromFile( const std::string_view name ) {
         auto it = Engine::GAPI->MaterialDatabase.find( keyName );
         if ( it != Engine::GAPI->MaterialDatabase.end() ) {
             buffer = it->second;
-            // Respect explicit footprintSurface from materials.json. Only the automatic
-            // texture-name fallback avoids surfaces that can form puddles.
-            if ( buffer.Padding2 == 0.0f && buffer.WetGroundSSRStrength <= 0.001f ) {
-                buffer.Padding2 = DetectSoftSurfaceFromTextureName( std::string( name ) );
-            }
             return;
         }
     }
-    buffer.Padding2 = buffer.WetGroundSSRStrength > 0.001f
-        ? 0.0f
-        : DetectSoftSurfaceFromTextureName( std::string( name ) );
+    buffer.Padding2 = 0.0f;
 }
 
 void GothicAPI::LoadMaterialDatabase() {
@@ -8959,9 +8888,6 @@ void GothicAPI::UpdateFootprints() {
         if ( groundMat ) {
             if ( zCTexture* groundTex = groundMat->GetAniTexture() ) {
                 if ( const MaterialInfo* mi = GetMaterialInfoFrom( groundTex ) ) {
-                    if ( mi->buffer.Padding2 < -0.5f ) {
-                        return false;
-                    }
                     if ( mi->buffer.Padding2 > 0.01f ) {
                         return true;
                     }

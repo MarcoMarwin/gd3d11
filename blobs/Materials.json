@@ -1,4 +1,4 @@
-﻿{
+{
     "version": 1,
     "readme": {
         "de": [
@@ -7,7 +7,13 @@
             "Materialschluessel ist der Texturname ohne Dateiendung.",
             "Normalmaps liegen unter system/GD3D11/textures/replacements/Normalmaps_<Name>/.",
             "Displacementmaps fuer POM liegen unter system/GD3D11/textures/replacements/Displacementmaps_<Name>/.",
-            "Optionales Feld footprintDepth (0.0 = aus, z. B. 0.35 Erde/Gras, 0.7 Sand, 1.0 Schlamm/Schnee) steuert die Fussspur-Tiefe."
+            "specularIntensity (0.0 .. 1.0): Staerke des Glanzlichts (0.0 = matt, 1.0 = stark glaenzend).",
+            "specularPower (1.0 .. 256.0): Schaerfe des Glanzlichts (klein = breiter Schimmer, gross = harter Glanzpunkt).",
+            "normalmapStrength (0.0 .. 3.0): Staerke der Normalmap-Oberflaechenstruktur (1.0 = Standard).",
+            "displacementFactor (0.0 .. 1.0): Tiefe fuer Parallax Occlusion Mapping (POM, benoetigt Displacementmap).",
+            "wetGroundSSRStrength (0.0 .. 1.0): Staerke von Regenpfuetzen-/Nassboden-Reflexionen (0.0 = aus).",
+            "Optionales Feld footprintDepth (0.0 .. 1.0; 0.0 = aus, z. B. 0.35 Erde/Gras, 0.7 Sand, 1.0 Schlamm/Schnee) steuert die Fussspur-Tiefe.",
+            "Optionales Feld tessellation (0.0 .. 1.0; 0.0 = aus/Architektur, z. B. 0.40 Boden/Gras/Wege, 0.85 Felsen/Klippen) steuert Unterteilung und Kantenabrundung."
         ],
         "en": [
             "This materials.json is the renderer's material source.",
@@ -15,7 +21,13 @@
             "The material key is the texture name without file extension.",
             "Normal maps live in system/GD3D11/textures/replacements/Normalmaps_<Name>/.",
             "Displacement maps for POM live in system/GD3D11/textures/replacements/Displacementmaps_<Name>/.",
-            "Optional field footprintDepth (0.0 = off, e.g. 0.35 earth/grass, 0.7 sand, 1.0 mud/snow) controls footprint depth."
+            "specularIntensity (0.0 .. 1.0): Specular highlight intensity (0.0 = matte, 1.0 = glossy).",
+            "specularPower (1.0 .. 256.0): Specular highlight sharpness (low = broad sheen, high = tight highlight).",
+            "normalmapStrength (0.0 .. 3.0): Normal map surface relief strength (1.0 = default).",
+            "displacementFactor (0.0 .. 1.0): Parallax Occlusion Mapping (POM) depth (requires displacement map).",
+            "wetGroundSSRStrength (0.0 .. 1.0): Rain puddle / wet-ground reflection strength (0.0 = off).",
+            "Optional field footprintDepth (0.0 .. 1.0; 0.0 = off, e.g. 0.35 earth/grass, 0.7 sand, 1.0 mud/snow) controls footprint depth.",
+            "Optional field tessellation (0.0 .. 1.0; 0.0 = off/architecture, e.g. 0.40 earth/grass/paths, 0.85 rocks/cliffs) controls subdivision and edge rounding."
         ]
     },
     "materials": {
