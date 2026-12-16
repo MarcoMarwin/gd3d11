@@ -3401,7 +3401,7 @@ XRESULT D3D11GraphicsEngine::DrawVertexBufferIndexed( D3D11VertexBuffer* vb,
         UINT uStride = sizeof( ExVertexStruct );
         Context->IASetVertexBuffers( 0, 1, vb->GetVertexBuffer().GetAddressOf(), &uStride, &offset );
 
-        Context->IASetIndexBuffer( ib->GetVertexBuffer().Get(), VERTEX_INDEX_DXGI_FORMAT, 0 );
+        D3D11PipelineStateCache::SetIndexBuffer( Context.Get(), ib->GetVertexBuffer().Get(), VERTEX_INDEX_DXGI_FORMAT, 0 );
     }
 
     if ( numIndices ) {
@@ -3429,7 +3429,7 @@ XRESULT D3D11GraphicsEngine::DrawVertexBufferIndexedUINT(
         UINT offset = 0;
         UINT uStride = sizeof( ExVertexStruct );
         Context->IASetVertexBuffers( 0, 1, vb->GetVertexBuffer().GetAddressOf(), &uStride, &offset );
-        Context->IASetIndexBuffer( ib->GetVertexBuffer().Get(), DXGI_FORMAT_R32_UINT, 0 );
+        D3D11PipelineStateCache::SetIndexBuffer( Context.Get(), ib->GetVertexBuffer().Get(), DXGI_FORMAT_R32_UINT, 0 );
     }
 
     if ( numIndices ) {
@@ -3500,7 +3500,7 @@ XRESULT D3D11GraphicsEngine::DrawVertexBufferInstancedIndexed(
         UINT uStride = sizeof( ExVertexStruct );
         Context->IASetVertexBuffers( 0, 1, vb->GetVertexBuffer().GetAddressOf(), &uStride, &offset );
 
-        Context->IASetIndexBuffer( ib->GetVertexBuffer().Get(), VERTEX_INDEX_DXGI_FORMAT, 0 );
+        D3D11PipelineStateCache::SetIndexBuffer( Context.Get(), ib->GetVertexBuffer().Get(), VERTEX_INDEX_DXGI_FORMAT, 0 );
     }
 
     if ( numIndices ) {
@@ -3973,7 +3973,7 @@ XRESULT  D3D11GraphicsEngine::DrawSkeletalVertexNormals( SkeletalVobInfo* vi,
             UINT uStride = sizeof( ExSkelVertexStruct );
             GetContext()->IASetVertexBuffers( 0, 1, vb->GetVertexBuffer().GetAddressOf(), &uStride, &offset );
 
-            Context->IASetIndexBuffer( ib->GetVertexBuffer().Get(), VERTEX_INDEX_DXGI_FORMAT, 0 );
+            D3D11PipelineStateCache::SetIndexBuffer( Context.Get(), ib->GetVertexBuffer().Get(), VERTEX_INDEX_DXGI_FORMAT, 0 );
 
             // Draw the mesh
             GetContext()->DrawIndexed( numIndices, 0, 0 );
@@ -4117,7 +4117,7 @@ XRESULT D3D11GraphicsEngine::DrawSkeletalMesh( SkeletalVobInfo* vi,
             UINT uStride = sizeof( ExSkelVertexStruct );
             Context->IASetVertexBuffers( 0, 1, vb->GetVertexBuffer().GetAddressOf(), &uStride, &offset );
 
-            Context->IASetIndexBuffer( ib->GetVertexBuffer().Get(), VERTEX_INDEX_DXGI_FORMAT, 0 );
+            D3D11PipelineStateCache::SetIndexBuffer( Context.Get(), ib->GetVertexBuffer().Get(), VERTEX_INDEX_DXGI_FORMAT, 0 );
 
             // Draw the mesh
             Context->DrawIndexed( numIndices, 0, 0 );
@@ -4229,7 +4229,7 @@ XRESULT D3D11GraphicsEngine::DrawSkeletalMesh_Layered( SkeletalVobInfo* vi,
             UINT uStride = sizeof( ExSkelVertexStruct );
             Context->IASetVertexBuffers( 0, 1, vb->GetVertexBuffer().GetAddressOf(), &uStride, &offset );
 
-            Context->IASetIndexBuffer( ib->GetVertexBuffer().Get(), VERTEX_INDEX_DXGI_FORMAT, 0 );
+            D3D11PipelineStateCache::SetIndexBuffer( Context.Get(), ib->GetVertexBuffer().Get(), VERTEX_INDEX_DXGI_FORMAT, 0 );
 
             // Draw the mesh
             Context->DrawIndexedInstanced( numIndices, 6, 0, 0, 0 );
@@ -4258,7 +4258,7 @@ XRESULT D3D11GraphicsEngine::DrawInstanced(
     };
     GetContext()->IASetVertexBuffers( 0, 2, buffers, uStride, offset );
 
-    Context->IASetIndexBuffer( ib->GetVertexBuffer().Get(), VERTEX_INDEX_DXGI_FORMAT, 0 );
+    D3D11PipelineStateCache::SetIndexBuffer( Context.Get(), ib->GetVertexBuffer().Get(), VERTEX_INDEX_DXGI_FORMAT, 0 );
 
     unsigned int max =
         Engine::GAPI->GetRendererState().RendererSettings.MaxNumFaces * 3;
@@ -4775,7 +4775,7 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
                             UINT uStride = sizeof( ExSkelVertexStruct );
                             Context->IASetVertexBuffers( 0, 1, vb->GetVertexBuffer().GetAddressOf(), &uStride, &offset );
 
-                            Context->IASetIndexBuffer( ib->GetVertexBuffer().Get(), VERTEX_INDEX_DXGI_FORMAT, 0 );
+                            D3D11PipelineStateCache::SetIndexBuffer( Context.Get(), ib->GetVertexBuffer().Get(), VERTEX_INDEX_DXGI_FORMAT, 0 );
 
                             // Draw the mesh
                             if ( useLayeredShadowPath ) {
@@ -5297,7 +5297,7 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
 
             // Bind IB (only when changed)
             if ( mi->MeshIndexBuffer && mi->MeshIndexBuffer != lastIB ) {
-                Context->IASetIndexBuffer( mi->MeshIndexBuffer->GetVertexBuffer().Get(), VERTEX_INDEX_DXGI_FORMAT, 0 );
+                D3D11PipelineStateCache::SetIndexBuffer( Context.Get(), mi->MeshIndexBuffer->GetVertexBuffer().Get(), VERTEX_INDEX_DXGI_FORMAT, 0 );
                 lastIB = mi->MeshIndexBuffer;
             }
 
@@ -7466,12 +7466,8 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
 
                     case GothicRendererSettings::SHARPEN_CAS:
                         {
-                            if ( auto casTemp = GetPfxRenderer()->GetBackbufferTempBuffer() ) {
-                                auto _ = RecordGraphicsEvent( GE_NAME( "ApplyCAS" ) );
-                                PfxRenderer->RenderCAS( ldrTarget->GetShaderResView(), GetBackbufferResolution(), Backbuffer->GetRenderTargetView(), GetBackbufferResolution(), *casTemp );
-                            } else {
-                                PfxRenderer->CopyTextureToRTV( ldrTarget->GetShaderResView(), Backbuffer->GetRenderTargetView() );
-                            }
+                            auto _ = RecordGraphicsEvent( GE_NAME( "ApplyCAS" ) );
+                            PfxRenderer->RenderCAS( ldrTarget->GetShaderResView(), GetBackbufferResolution(), Backbuffer->GetRenderTargetView(), GetBackbufferResolution() );
                         }
                         break;
                     }
@@ -7909,7 +7905,7 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
 
     MeshInfo* meshInfo = Engine::GAPI->GetWrappedWorldMesh();
     if ( meshInfo && meshInfo->MeshIndexBuffer ) {
-        GetContext()->IASetIndexBuffer( meshInfo->MeshIndexBuffer->GetVertexBuffer().Get(), DXGI_FORMAT_R32_UINT, 0 );
+        D3D11PipelineStateCache::SetIndexBuffer( GetContext().Get(), meshInfo->MeshIndexBuffer->GetVertexBuffer().Get(), DXGI_FORMAT_R32_UINT, 0 );
     }
 
     struct WorldMeshKey {
@@ -8032,9 +8028,26 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
         sortAndAppendTransparencyMeshes( portalTransparencyMeshes, FrameTransparencyMeshesPortal );
     }
     constexpr float closeDistanceSq = 10000.0f * 10000.0f;
-    auto CompareMesh = [closeDistanceSq]( const std::pair<WorldMeshKey, MeshDrawRange>& a, const std::pair<WorldMeshKey, MeshDrawRange>& b ) -> bool {
+    const auto& rendererSettings = Engine::GAPI->GetRendererState().RendererSettings;
+    const bool groupWorldMeshByTess = !FeatureLevel10Compatibility
+        && !isZPrepass
+        && !noTextures
+        && !rendererSettings.GetEffectiveDoZPrepass()
+        && rendererSettings.GetEffectiveTerrainTessellation()
+        && meshInfo
+        && meshInfo->MeshVertexBuffer
+        && meshInfo->MeshTessellationBuffer;
+
+    auto CompareMesh = [closeDistanceSq, groupWorldMeshByTess]( const std::pair<WorldMeshKey, MeshDrawRange>& a, const std::pair<WorldMeshKey, MeshDrawRange>& b ) -> bool {
         if ( a.first.AlphaLevel != b.first.AlphaLevel )
             return a.first.AlphaLevel < b.first.AlphaLevel;
+
+        if ( groupWorldMeshByTess ) {
+            const bool aTess = (a.first.Info != nullptr) && (a.first.Info->Tessellation > 0.001f);
+            const bool bTess = (b.first.Info != nullptr) && (b.first.Info->Tessellation > 0.001f);
+            if ( aTess != bTess )
+                return !aTess; // Draw non-tessellated first, then tessellated (minimizes HS/DS switches)
+        }
 
         const bool aIsClose = a.first.DistanceSq <= closeDistanceSq;
         const bool bIsClose = b.first.DistanceSq <= closeDistanceSq;
@@ -8058,7 +8071,6 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
     };
     std::sort( meshList.begin(), meshList.end(), CompareMesh );
 
-    const auto& rendererSettings = Engine::GAPI->GetRendererState().RendererSettings;
     const bool hasWorldDepthPrepass = rendererSettings.GetEffectiveDoZPrepass()
         && rendererSettings.RendererMode == GothicRendererSettings::RM_Deferred;
     const bool runDepthPrepass = hasWorldDepthPrepass || isZPrepass;
@@ -8352,8 +8364,8 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
                         dsTess->Apply();
                         D3D11PipelineStateCache::SetPrimitiveTopology( GetContext().Get(), D3D11_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST );
                     } else {
-                        GetContext()->HSSetShader( nullptr, nullptr, 0 );
-                        GetContext()->DSSetShader( nullptr, nullptr, 0 );
+                        D3D11PipelineStateCache::SetHullShader( GetContext().Get(), nullptr );
+                        D3D11PipelineStateCache::SetDomainShader( GetContext().Get(), nullptr );
                         ID3D11Buffer* nullVB = nullptr;
                         UINT zero = 0;
                         GetContext()->IASetVertexBuffers( 1, 1, &nullVB, &zero, &zero );
@@ -8381,8 +8393,8 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
         }
 
         if ( tessActive ) {
-            GetContext()->HSSetShader( nullptr, nullptr, 0 );
-            GetContext()->DSSetShader( nullptr, nullptr, 0 );
+            D3D11PipelineStateCache::SetHullShader( GetContext().Get(), nullptr );
+            D3D11PipelineStateCache::SetDomainShader( GetContext().Get(), nullptr );
             ID3D11Buffer* nullVB = nullptr;
             UINT zero = 0;
             GetContext()->IASetVertexBuffers( 1, 1, &nullVB, &zero, &zero );
@@ -9793,7 +9805,7 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh_Indirect(
             "ShadowWorldMeshIndirectArgs" );
 
         if ( shadowIndirectAlloc.Buffer ) {
-            Context->IASetIndexBuffer( wrappedWorldMesh->MeshShadowIndexBuffer->GetVertexBuffer().Get(), DXGI_FORMAT_R32_UINT, 0 );
+            D3D11PipelineStateCache::SetIndexBuffer( Context.Get(), wrappedWorldMesh->MeshShadowIndexBuffer->GetVertexBuffer().Get(), DXGI_FORMAT_R32_UINT, 0 );
 
             drawMultiIndexedInstancedIndirect( Context.Get(),
                 static_cast<unsigned int>( opaqueDrawArgs.size() ),
@@ -9822,7 +9834,7 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh_Indirect(
         const bool isRainShadowWorldPass = !linearDepth && (alphaRef > 0.70f);
         bool lastTexPermeable = false;
         Context->PSSetShaderResources( 0, 3, s_nullSRVs );
-        Context->IASetIndexBuffer( wrappedWorldMesh->MeshIndexBuffer->GetVertexBuffer().Get(), DXGI_FORMAT_R32_UINT, 0 );
+        D3D11PipelineStateCache::SetIndexBuffer( Context.Get(), wrappedWorldMesh->MeshIndexBuffer->GetVertexBuffer().Get(), DXGI_FORMAT_R32_UINT, 0 );
 
         for ( const auto& entry : alphaMeshes ) {
             zCTexture* tex = entry.Texture;
@@ -9856,7 +9868,7 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh_Indirect(
         UINT offset = 0;
         UINT uStride = sizeof( ExVertexStruct );
         Context->IASetVertexBuffers( 0, 1, wrappedWorldMesh->MeshVertexBuffer->GetVertexBuffer().GetAddressOf(), &uStride, &offset );
-        Context->IASetIndexBuffer( wrappedWorldMesh->MeshIndexBuffer->GetVertexBuffer().Get(), DXGI_FORMAT_R32_UINT, 0 );
+        D3D11PipelineStateCache::SetIndexBuffer( Context.Get(), wrappedWorldMesh->MeshIndexBuffer->GetVertexBuffer().Get(), DXGI_FORMAT_R32_UINT, 0 );
         if ( !linearDepth ) {
             D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
         }
@@ -9957,12 +9969,36 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh(
             // Unbind PS
             D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
         }
-        Context->IASetIndexBuffer( wrappedWorldMesh->MeshShadowIndexBuffer->GetVertexBuffer().Get(), DXGI_FORMAT_R32_UINT, 0 );
+        D3D11PipelineStateCache::SetIndexBuffer( Context.Get(), wrappedWorldMesh->MeshShadowIndexBuffer->GetVertexBuffer().Get(), DXGI_FORMAT_R32_UINT, 0 );
 
+        static std::vector<std::pair<UINT, UINT>> mergedShadowRanges;
+        mergedShadowRanges.clear();
+        mergedShadowRanges.reserve( opaqueMeshes.size() );
         for ( auto mesh : opaqueMeshes ) {
-            DrawVertexBufferIndexedUINT( nullptr, nullptr,
-                GetShadowAwareIndexCount( mesh, false ),
-                mesh->BaseShadowIndexLocation );
+            const UINT count = GetShadowAwareIndexCount( mesh, false );
+            if ( count > 0 ) {
+                mergedShadowRanges.emplace_back( mesh->BaseShadowIndexLocation, count );
+            }
+        }
+        if ( !mergedShadowRanges.empty() ) {
+            std::sort( mergedShadowRanges.begin(), mergedShadowRanges.end(),
+                []( const std::pair<UINT, UINT>& a, const std::pair<UINT, UINT>& b ) {
+                    return a.first < b.first;
+                } );
+            size_t writeIdx = 0;
+            for ( size_t readIdx = 1; readIdx < mergedShadowRanges.size(); ++readIdx ) {
+                auto& tail = mergedShadowRanges[writeIdx];
+                const auto& cur = mergedShadowRanges[readIdx];
+                if ( tail.first + tail.second == cur.first ) {
+                    tail.second += cur.second;
+                } else {
+                    mergedShadowRanges[++writeIdx] = cur;
+                }
+            }
+            mergedShadowRanges.resize( writeIdx + 1 );
+            for ( const auto& range : mergedShadowRanges ) {
+                DrawVertexBufferIndexedUINT( nullptr, nullptr, range.second, range.first );
+            }
         }
     }
 
@@ -9980,7 +10016,7 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh(
         bool lastTexPermeable = false;
 
         Context->PSSetShaderResources( 0, 3, s_nullSRVs );
-        Context->IASetIndexBuffer( wrappedWorldMesh->MeshIndexBuffer->GetVertexBuffer().Get(), DXGI_FORMAT_R32_UINT, 0 );
+        D3D11PipelineStateCache::SetIndexBuffer( Context.Get(), wrappedWorldMesh->MeshIndexBuffer->GetVertexBuffer().Get(), DXGI_FORMAT_R32_UINT, 0 );
 
         for ( const auto& [tex, mesh] : alphaMeshes ) {
             bool textureReady = tex == lastTex;
@@ -10013,7 +10049,7 @@ void D3D11GraphicsEngine::ShadowPass_DrawWorldMesh(
         if ( !linearDepth ) {
             D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
         }
-        Context->IASetIndexBuffer( wrappedWorldMesh->MeshIndexBuffer->GetVertexBuffer().Get(), DXGI_FORMAT_R32_UINT, 0 );
+        D3D11PipelineStateCache::SetIndexBuffer( Context.Get(), wrappedWorldMesh->MeshIndexBuffer->GetVertexBuffer().Get(), DXGI_FORMAT_R32_UINT, 0 );
         for ( auto mesh : waterMeshes ) {
             DrawVertexBufferIndexedUINT( nullptr, nullptr,
                 static_cast<unsigned int>( mesh->Indices.size() ),
@@ -10551,7 +10587,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
 
             GetContext()->IASetVertexBuffers( 0, 1, buffers, uStride, offset );
 
-            Context->IASetIndexBuffer( ib->GetVertexBuffer().Get(), VERTEX_INDEX_DXGI_FORMAT, 0 );
+            D3D11PipelineStateCache::SetIndexBuffer( Context.Get(), ib->GetVertexBuffer().Get(), VERTEX_INDEX_DXGI_FORMAT, 0 );
 
             unsigned int max =
                 Engine::GAPI->GetRendererState().RendererSettings.MaxNumFaces * 3;
@@ -13810,7 +13846,7 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
         decalAlloc.Buffer->GetVertexBuffer().Get()
     };
     Context->IASetVertexBuffers( 0, 2, vbs, strides, offsets );
-    Context->IASetIndexBuffer( QuadIndexBuffer->GetVertexBuffer().Get(), VERTEX_INDEX_DXGI_FORMAT, 0 );
+    D3D11PipelineStateCache::SetIndexBuffer( Context.Get(), QuadIndexBuffer->GetVertexBuffer().Get(), VERTEX_INDEX_DXGI_FORMAT, 0 );
 
     GhostAlphaConstantBuffer gacb = {};
     gacb.GA_ViewportSize = float2( Engine::GraphicsEngine->GetResolution().x, Engine::GraphicsEngine->GetResolution().y );

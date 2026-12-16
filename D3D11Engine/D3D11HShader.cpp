@@ -5,6 +5,7 @@
 #include <d3dcompiler.h>
 
 #include "D3D11GraphicsEngineBase.h"
+#include "D3D11PipelineStateCache.h"
 #include "Engine.h"
 #include "GothicAPI.h"
 #include "D3D11ShaderManager.h"
@@ -41,7 +42,7 @@ XRESULT D3D11HShader::LoadShader( const char* file, const char* entryPoint, cons
 
 /** Applies the shader. */
 XRESULT D3D11HShader::Apply() {
-    reinterpret_cast<D3D11GraphicsEngineBase*>(Engine::GraphicsEngine)->GetContext()->HSSetShader( HullShader.Get(), nullptr, 0 );
+    D3D11PipelineStateCache::SetHullShader( reinterpret_cast<D3D11GraphicsEngineBase*>(Engine::GraphicsEngine)->GetContext().Get(), HullShader.Get() );
     return XR_SUCCESS;
 }
 

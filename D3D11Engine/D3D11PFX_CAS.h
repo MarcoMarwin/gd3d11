@@ -12,8 +12,7 @@ public:
 
     /** Applies CAS sharpening */
     XRESULT Apply( const Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& input, INT2 inputSize,
-        const Microsoft::WRL::ComPtr<ID3D11RenderTargetView>&  target, INT2 outputSize,
-        RenderToTextureBuffer& intermediateBuffer );
+        const Microsoft::WRL::ComPtr<ID3D11RenderTargetView>& target, INT2 outputSize );
     /** Sets sharpening intensity (0.0 = no sharpening, 1.0 = max sharpening) */
     void SetSharpness( float sharpness );
 

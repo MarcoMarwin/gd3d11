@@ -310,8 +310,8 @@ static void BuildWrappedTessellationBuffer(
         float3 RefNormal = float3( 0.0f, 1.0f, 0.0f );
         float3 NormalSum = float3( 0.0f, 0.0f, 0.0f );
         float MinTessWeight = 1.0f;
+        float MinDotN = 1.0f;
         bool HasRefNormal = false;
-        bool HasCrease = false;
     };
 
     std::vector<float> perVertexWeight( wrappedVertices.size(), 0.0f );
@@ -361,10 +361,7 @@ static void BuildWrappedTessellationBuffer(
                 acc.HasRefNormal = true;
             } else {
                 const float dotN = n.x * acc.RefNormal.x + n.y * acc.RefNormal.y + n.z * acc.RefNormal.z;
-                if ( dotN < 0.50f ) {
-                    // Sharp crease (> ~60 deg): lock edge to 0 so 90-deg walls/stairs never pillow or crack.
-                    acc.HasCrease = true;
-                }
+                acc.MinDotN = (std::min)( acc.MinDotN, dotN );
             }
             acc.NormalSum.x += n.x;
             acc.NormalSum.y += n.y;
@@ -387,7 +384,20 @@ static void BuildWrappedTessellationBuffer(
             smoothN = float3( acc.NormalSum.x * invSum, acc.NormalSum.y * invSum, acc.NormalSum.z * invSum );
         }
 
-        const float weight = (acc.HasCrease || acc.MinTessWeight <= 0.001f) ? 0.0f : acc.MinTessWeight;
+        float weight = 0.0f;
+        if ( acc.MinTessWeight > 0.001f ) {
+            // Soft crease bevel: full 1.0 up to ~60 deg (dot >= 0.50), smoothly tapering to 0.30 around 90..105 deg (dot = -0.25),
+            // and down to 0.0 only on extreme overhangs (> ~105 deg). Architecture transitions (MinTessWeight == 0) remain locked at 0.0.
+            float creaseScale = 1.0f;
+            if ( acc.MinDotN < -0.25f ) {
+                const float overhangT = std::clamp( (acc.MinDotN + 0.75f) / 0.50f, 0.0f, 1.0f );
+                creaseScale = 0.30f * overhangT;
+            } else if ( acc.MinDotN < 0.50f ) {
+                const float bevelT = std::clamp( (acc.MinDotN + 0.25f) / 0.75f, 0.0f, 1.0f );
+                creaseScale = 0.30f + 0.70f * bevelT;
+            }
+            weight = acc.MinTessWeight * creaseScale;
+        }
         tessVerts[vi].SmoothNormal = smoothN;
         tessVerts[vi].TessWeight = weight;
     }

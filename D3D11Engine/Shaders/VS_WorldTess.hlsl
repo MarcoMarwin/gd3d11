@@ -8,7 +8,7 @@ struct VS_INPUT
     float3 vNormal       : NORMAL;
     float2 vTex1         : TEXCOORD0;
     float2 vTex2         : TEXCOORD1;
-    uint   dwColor       : DIFFUSE;
+    float4 vDiffuse      : DIFFUSE;
     float3 vSmoothNormal : TEXCOORD2;
     float  fTessWeight   : TEXCOORD3;
 };
@@ -30,16 +30,6 @@ float3 SafeNormalize( float3 v )
     return (lenSq > 1e-12f) ? (v * rsqrt( lenSq )) : float3( 0.0f, 1.0f, 0.0f );
 }
 
-float4 UnpackDiffuseColor( uint c )
-{
-    return float4(
-        ((c >> 16) & 0xFF) / 255.0f,
-        ((c >> 8)  & 0xFF) / 255.0f,
-        ( c        & 0xFF) / 255.0f,
-        ((c >> 24) & 0xFF) / 255.0f
-    );
-}
-
 VS_OUTPUT VSMain( VS_INPUT Input )
 {
     VS_OUTPUT Output;
@@ -50,7 +40,7 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     Output.vSmoothNormalWS = SafeNormalize( Input.vSmoothNormal );
     Output.vTexcoord       = Input.vTex1;
     Output.vTexcoord2      = Input.vTex2;
-    Output.vDiffuse        = UnpackDiffuseColor( Input.dwColor );
+    Output.vDiffuse        = Input.vDiffuse;
     Output.vTessWeight     = Input.fTessWeight;
 
     return Output;

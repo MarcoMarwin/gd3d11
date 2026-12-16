@@ -4,6 +4,7 @@
 #include "D3D11LegacyDeferredShading.h"
 
 #include "D3D11GraphicsEngine.h"
+#include "D3D11PipelineStateCache.h"
 #include "D3D11Effect.h"
 #include "RenderToTextureBuffer.h"
 #include "D3D11PointLight.h"
@@ -110,6 +111,19 @@ XRESULT D3D11LegacyDeferredShading::DrawPointlightLights(
     context->PSSetSamplers( 0, 1, &linearSampler );
     if ( D3D11ShadowMap* shadowMaps = graphicsEngine->GetShadowMaps() ) {
         shadowMaps->BindSampler( context.Get(), 2 );
+    }
+
+    const auto& sphereMeshes = graphicsEngine->InverseUnitSphereMesh ? graphicsEngine->InverseUnitSphereMesh->GetMeshes() : std::vector<MeshInfo*>{};
+    MeshInfo* singleSphereMesh = (sphereMeshes.size() == 1
+        && sphereMeshes[0]
+        && sphereMeshes[0]->MeshVertexBuffer
+        && sphereMeshes[0]->MeshIndexBuffer) ? sphereMeshes[0] : nullptr;
+    if ( singleSphereMesh ) {
+        UINT vbOffset = 0;
+        UINT vbStride = sizeof( ExVertexStruct );
+        context->IASetVertexBuffers( 0, 1, singleSphereMesh->MeshVertexBuffer->GetVertexBuffer().GetAddressOf(), &vbStride, &vbOffset );
+        D3D11PipelineStateCache::SetIndexBuffer( context.Get(), singleSphereMesh->MeshIndexBuffer->GetVertexBuffer().Get(), sizeof( VERTEX_INDEX ) == 2 ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT, 0 );
+        D3D11PipelineStateCache::SetPrimitiveTopology( context.Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
     }
 
     for ( auto const& light : lights ) {
@@ -236,7 +250,11 @@ XRESULT D3D11LegacyDeferredShading::DrawPointlightLights(
                 static_cast<D3D11PointLight*>(light->LightShadowBuffers.get())->OnRenderLight();
         }
 
-        graphicsEngine->InverseUnitSphereMesh->DrawMesh();
+        if ( singleSphereMesh ) {
+            context->DrawIndexed( static_cast<UINT>(singleSphereMesh->Indices.size()), 0, 0 );
+        } else {
+            graphicsEngine->InverseUnitSphereMesh->DrawMesh();
+        }
 
         Engine::GAPI->GetRendererState().RendererInfo.FrameDrawnLights++;
     }
