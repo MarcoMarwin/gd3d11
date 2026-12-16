@@ -12,12 +12,14 @@ cbuffer Matrices_PerFrame : register( b0 )
 cbuffer TessParams : register( b2 )
 {
 	float  g_MaterialTessellation;
-	float3 g_TessPad;
+	uint   g_TessDebugFlags;
+	float2 g_TessPad;
 };
 
 struct VS_TO_HS
 {
 	float3 vWorldPos       : WORLDPOS;
+	float4 vClipPos        : CLIPPOS;
 	float3 vSmoothNormalWS : SMOOTHNORMAL;
 	float3 vVertexNormalWS : VERTEXNORMAL;
 	float2 vTexcoord       : TEXCOORD0;
@@ -53,6 +55,15 @@ float ComputeEdgeTessFactor( VS_TO_HS a, VS_TO_HS b, float3 camPos )
 HS_CONSTANT_OUTPUT HSConstants( InputPatch<VS_TO_HS, 3> patch, uint PatchID : SV_PrimitiveID )
 {
 	HS_CONSTANT_OUTPUT Output;
+
+	if ( (g_TessDebugFlags & 2u) != 0u )
+	{
+		Output.Edges[0] = 1.0f;
+		Output.Edges[1] = 1.0f;
+		Output.Edges[2] = 1.0f;
+		Output.Inside = 1.0f;
+		return Output;
+	}
 
 	float3 camPos = mul( float4(0.0f, 0.0f, 0.0f, 1.0f), frame.M_InvView ).xyz;
 

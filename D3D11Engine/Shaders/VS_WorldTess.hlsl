@@ -4,9 +4,21 @@
 
 #include "Globals_VS_ExConstants.h"
 
+cbuffer Matrices_PerFrame : register( b0 )
+{
+	VS_ExConstantBuffer_PerFrame frame;
+};
+
 cbuffer Matrices_PerInstances : register( b1 )
 {
 	VS_ExConstantBuffer_PerInstance cbInstance;
+};
+
+cbuffer TessParams : register( b2 )
+{
+	float  g_MaterialTessellation;
+	uint   g_TessDebugFlags;
+	float2 g_TessPad;
 };
 
 struct VS_INPUT
@@ -23,6 +35,7 @@ struct VS_INPUT
 struct VS_TO_HS
 {
 	float3 vWorldPos       : WORLDPOS;
+	float4 vClipPos        : CLIPPOS;
 	float3 vSmoothNormalWS : SMOOTHNORMAL;
 	float3 vVertexNormalWS : VERTEXNORMAL;
 	float2 vTexcoord       : TEXCOORD0;
@@ -41,14 +54,26 @@ VS_TO_HS VSMain( VS_INPUT Input )
 {
 	VS_TO_HS Output;
 
-	Output.vWorldPos = mul( float4(Input.vPosition, 1.0f), cbInstance.M_World ).xyz;
+	float3 worldPos = mul( float4(Input.vPosition, 1.0f), cbInstance.M_World ).xyz;
+	Output.vWorldPos = worldPos;
+	Output.vClipPos = mul( float4(worldPos, 1.0f), frame.M_ViewProj );
 	Output.vVertexNormalWS = SafeNormalize( mul( Input.vNormal, (float3x3)cbInstance.M_World ) );
-	Output.vSmoothNormalWS = SafeNormalize( mul( Input.vSmoothNormal, (float3x3)cbInstance.M_World ) );
+
+	if ( (g_TessDebugFlags & 8u) != 0u )
+	{
+		Output.vSmoothNormalWS = float3( 0.0f, 1.0f, 0.0f );
+		Output.vTessWeight = 1.0f;
+	}
+	else
+	{
+		Output.vSmoothNormalWS = SafeNormalize( mul( Input.vSmoothNormal, (float3x3)cbInstance.M_World ) );
+		Output.vTessWeight = Input.vTessWeight;
+	}
+
 	Output.vTexcoord = Input.vTex1;
 	Output.vTexcoord2 = Input.vTex2;
 	Output.vDiffuse = Input.vDiffuse;
 	Output.vDiffuse.a = Input.vDiffuse.a * cbInstance.M_Color.a;
-	Output.vTessWeight = Input.vTessWeight;
 
 	return Output;
 }
