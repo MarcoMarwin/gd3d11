@@ -148,8 +148,8 @@ double SpectrumK( double kx, double kz, const SpectrumParams& p ) {
 
 Cascades CascadesFor( int quality ) {
     Cascades cs;
-    static constexpr float Low3[3] = { 250.0f, 50.0f, 10.0f };
-    static constexpr float Four[4] = { 310.0f, 87.0f, 23.0f, 6.0f };
+    static constexpr float Low3[3] = { 140.0f, 38.0f, 10.0f };
+    static constexpr float Four[4] = { 160.0f, 52.0f, 18.0f, 7.5f };
     if ( quality <= 0 ) {
         cs.size = 128;
         cs.count = 3;

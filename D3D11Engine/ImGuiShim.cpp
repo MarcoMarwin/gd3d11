@@ -1569,7 +1569,7 @@ void ImGuiShim::RenderSettingsWindow()
         const float f11CloseButtonSize = ImGui::GetFrameHeight();
         const float f11CloseButtonX = std::max(
             0.0f, ImGui::GetWindowContentRegionMax().x - f11CloseButtonSize );
-        const std::string versionText = std::string( Tr( "D3D11 Version ", u8"D3D11-Version ", u8"Wersja D3D11 ", u8"\u0412\u0435\u0440\u0441\u0438\u044F D3D11 " ) ) + VERSION_NUMBER;
+        const std::string versionText = "D3D11 Remaster v2.8";
         const ImVec2 versionTextSize = ImGui::CalcTextSize( versionText.c_str() );
         const char* advancedButtonText = Tr(
             "Advanced ...",
@@ -2725,6 +2725,7 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"F\u00FCgt feine Relief- und Tiefendetails auf Oberfl\u00E4chen hinzu.",
                 u8"Dodaje wypuk\u0142o\u015B\u0107 i g\u0142\u0119bi\u0119 powierzchniom.",
                 u8"\u0414\u043E\u0431\u0430\u0432\u043B\u044F\u0435\u0442 \u0440\u0435\u043B\u044C\u0435\u0444 \u0438 \u0433\u043B\u0443\u0431\u0438\u043D\u0443 \u043F\u043E\u0432\u0435\u0440\u0445\u043D\u043E\u0441\u0442\u044F\u043C." ) );
+            ImGui::Dummy( { buttonWidth.x, buttonWidth.y } );
             ImGui::SameLine();
 
             const float rightGroupWidth = controlWidth;

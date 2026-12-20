@@ -284,6 +284,9 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
         float3 shadowNormalWS = dot(fpPerturbWS, fpPerturbWS) > 1e-8f
             ? normalize(wsNormal + fpPerturbWS)
             : wsNormal;
+        if (twoSidedBacklitMaterial > 0.5f) {
+            shadowNormalWS = normalize(lerp(shadowNormalWS, float3(0.0f, 1.0f, 0.0f), 0.75f));
+        }
         litPixel = PLS_ComputeShadowedDaylightLighting(
             diffuse.rgb, shadowNormalWS, snowNormalVS, mainLightDir,
             lightColor, SQ_ShadowStrength, sunStrength, shadowAO, worldAO,

@@ -46,6 +46,7 @@ float2 parallax_occlusion_mapping( float3 N, float3 viewPosition, Texture2D heig
 
     float3x3 tbn = cotangent_frame( normalize(N), -viewPosition, texcoord );
     float3 viewDirTS = mul( tbn, normalize(-viewPosition) );
+    viewDirTS.xy = -viewDirTS.xy; // match cotangent_frame sign convention used in perturb_normal
     if ( viewDirTS.z < 0.0f )
         viewDirTS = -viewDirTS;
 
@@ -58,18 +59,18 @@ float2 parallax_occlusion_mapping( float3 N, float3 viewPosition, Texture2D heig
 
     float2 currentUV = texcoord;
     float currentLayerDepth = 0.0f;
-    float currentHeight = heightMap.SampleGrad( samplerState, currentUV, uvGradientX, uvGradientY ).r;
+    float currentHeight = 1.0f - heightMap.SampleGrad( samplerState, currentUV, uvGradientX, uvGradientY ).r;
 
     [loop]
     for ( int step = 0; step < 20 && currentLayerDepth < currentHeight; ++step )
     {
         currentUV -= deltaUV;
         currentLayerDepth += layerDepth;
-        currentHeight = heightMap.SampleGrad( samplerState, currentUV, uvGradientX, uvGradientY ).r;
+        currentHeight = 1.0f - heightMap.SampleGrad( samplerState, currentUV, uvGradientX, uvGradientY ).r;
     }
 
     const float2 previousUV = currentUV + deltaUV;
-    const float previousHeight = heightMap.SampleGrad( samplerState, previousUV, uvGradientX, uvGradientY ).r;
+    const float previousHeight = 1.0f - heightMap.SampleGrad( samplerState, previousUV, uvGradientX, uvGradientY ).r;
     const float afterDepth = currentHeight - currentLayerDepth;
     const float beforeDepth = previousHeight - (currentLayerDepth - layerDepth);
     const float interpolation = saturate( afterDepth / (afterDepth - beforeDepth + 0.00001f) );

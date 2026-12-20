@@ -1230,6 +1230,9 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         wf = normalize(wf / max(wf.y, 0.2f) + swell);
         ws = normalize(ws / max(ws.y, 0.2f) + swell);
     }
+    // Compute world-space pixel footprint outside dynamic branch (matches Kirides) so grazing angles pick proper mips.
+    float2 oceanFootprintXZ = abs(ddx(Input.vWorldPosition.xz)) + abs(ddy(Input.vWorldPosition.xz));
+    float oceanFootprintM = max(max(oceanFootprintXZ.x, oceanFootprintXZ.y) / OceanUnitsPerMetre, 0.02f);
     // Blend FFT ocean waves in open water smoothly into our ShoreField coast surf
     float oceanFoam = 0.0f;
     [branch] if (isOcean && OI_Ready > 0.5f && waterTopSide > 0.5f)
@@ -1237,17 +1240,19 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         float2 oceanWeights = OceanShoreWeights(coast.depth, coast.distance);
         if (oceanWeights.x > 0.001f || oceanWeights.y > 0.001f)
         {
-            float oceanFootprintM = max(waterViewDistance / max(RI_ViewportSize.y, 1.0f) * 0.02f, 0.02f);
             OceanSurfaceSample oceanSample = OceanEvaluate(Input.vWorldPosition.xz, oceanFootprintM, oceanWeights, OI_Drift);
             float flatness = smoothstep(0.64278761f, 0.77714596f, abs(normalize(Input.vNormalWS).y));
-            float oceanBlend = saturate(max(oceanWeights.x, oceanWeights.y * 0.65f)) * flatness;
+            float oceanBlend = saturate(max(oceanWeights.x, oceanWeights.y * 0.85f)) * flatness;
+            // Stronger, clearly readable wave amplitude up close, smoothly calmed in the distance against flicker
+            float distanceCalm = lerp(1.0f, 0.35f, smoothstep(4000.0f, 22000.0f, waterViewDistance));
+            float oceanSlopeGain = 1.55f * distanceCalm;
             float3 fftNormal = normalize(float3(
-                -oceanSample.slope.x * 0.90f + waterRainNormalDistortion.x,
+                -oceanSample.slope.x * oceanSlopeGain + waterRainNormalDistortion.x,
                 1.0f,
-                -oceanSample.slope.y * 0.90f + waterRainNormalDistortion.y));
+                -oceanSample.slope.y * oceanSlopeGain + waterRainNormalDistortion.y));
             float3 fftWithSwell = normalize(fftNormal / max(fftNormal.y, 0.25f) + swell);
             wf = normalize(lerp(wf, fftWithSwell, oceanBlend));
-            ws = normalize(lerp(ws, fftWithSwell, oceanBlend * 0.75f));
+            ws = normalize(lerp(ws, fftWithSwell, oceanBlend * 0.80f));
             oceanFoam = oceanSample.foam;
         }
     }

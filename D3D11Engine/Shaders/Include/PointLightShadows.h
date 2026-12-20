@@ -546,10 +546,7 @@ float3 PLS_ApplyWinterSnowCoverWithExposure(
 
     // Sculpted wind-dune & snow-grain relief shading + cool powder albedo matching landed flakes.
     float reliefTint = lerp( 0.90f, 1.0f, lerp( surfaceRelief, 1.0f, snowCover * 0.82f ) );
-    float driftWave0 = sin( wsPosition.x * 0.0285f + wsPosition.z * 0.0115f );
-    float driftWave1 = sin( wsPosition.x * 0.114f - wsPosition.z * 0.068f + driftWave0 * 1.4f );
-    float windDriftShade = 1.0f + (driftWave0 * 0.035f + driftWave1 * 0.018f) * smoothstep( 0.35f, 0.90f, snowCover ) * (1.0f - foliageFactor);
-    float3 snowAlbedo = float3( 0.81f, 0.83f, 0.85f ) * grainShade * reliefTint * windDriftShade;
+    float3 snowAlbedo = float3( 0.81f, 0.83f, 0.85f ) * grainShade * reliefTint;
     outSnowCover = snowCover;
     return lerp( baseDiffuse, snowAlbedo, snowCover );
 }
