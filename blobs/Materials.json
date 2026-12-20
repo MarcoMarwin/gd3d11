@@ -5,12 +5,12 @@
                "Diese materials.json ist die Materialquelle des Renderers.",
                "Neue oder geaenderte Texturwerte werden direkt hier in materials.json eingetragen.",
                "Materialschluessel ist der Texturname ohne Dateiendung.",
-               "Normalmaps liegen unter system/Remaster/textures/replacements/Normalmaps_\u003cName\u003e/.",
-               "Displacementmaps fuer POM liegen unter system/Remaster/textures/replacements/Displacementmaps_\u003cName\u003e/.",
+               "Normalmaps: system/Remaster/textures/replacements/Normalmaps_\u003cName\u003e/\u003cTexturname\u003e_normal.dds (DirectX/D3D11-Format, Y- / gruener Kanal nach unten; bei OpenGL-Y+-Maps G-Kanal invertieren).",
+               "Displacementmaps (POM): system/Remaster/textures/replacements/Displacementmaps_\u003cName\u003e/\u003cTexturname\u003e_disp.dds (Graustufen im R-Kanal, linear/nicht-sRGB; 0.0/schwarz = hoch, 1.0/weiss = tief; benoetigt aktive Normalmap).",
                "specularIntensity (0.0 .. 1.0): Staerke des Glanzlichts (0.0 = matt, 1.0 = stark glaenzend).",
                "specularPower (1.0 .. 256.0): Schaerfe des Glanzlichts (klein = breiter Schimmer, gross = harter Glanzpunkt).",
-               "normalmapStrength (0.0 .. 3.0): Staerke der Normalmap-Oberflaechenstruktur (1.0 = Standard).",
-               "displacementFactor (0.0 .. 1.0): Tiefe fuer Parallax Occlusion Mapping (POM, benoetigt Displacementmap).",
+               "normalmapStrength (0.0 .. 3.0): Staerke der Normalmap-Oberflaechenstruktur (1.0 = Standard, 0.0 = deaktiviert).",
+               "displacementFactor (0.0 .. 1.0): Tiefe fuer Parallax Occlusion Mapping (POM, benoetigt Displacementmap und Normalmap).",
                "wetGroundSSRStrength (0.0 .. 1.0): Staerke von Regenpfuetzen-/Nassboden-Reflexionen (0.0 = aus).",
                "Optionales Feld footprintDepth (0.0 .. 1.0; 0.0 = aus, z. B. 0.35 Erde/Gras, 0.7 Sand, 1.0 Schlamm/Schnee) steuert die Fussspur-Tiefe.",
                "Optionales Feld smoothNormals (0.0 .. 1.0; 0.0 = aus/Architektur, z. B. 0.40 Boden/Gras/Wege, 0.85 Felsen/Klippen) steuert weiche Beleuchtung an Terrain-Kanten (ohne Geometrie-Aenderung)."
@@ -19,12 +19,12 @@
                "This materials.json is the renderer\u0027s material source.",
                "Add or edit texture values directly in this materials.json.",
                "The material key is the texture name without file extension.",
-               "Normal maps live in system/Remaster/textures/replacements/Normalmaps_\u003cName\u003e/.",
-               "Displacement maps for POM live in system/Remaster/textures/replacements/Displacementmaps_\u003cName\u003e/.",
+               "Normal maps: system/Remaster/textures/replacements/Normalmaps_\u003cName\u003e/\u003cTextureName\u003e_normal.dds (DirectX/D3D11 format, Y- / green channel down; invert G channel for OpenGL Y+ maps).",
+               "Displacement maps (POM): system/Remaster/textures/replacements/Displacementmaps_\u003cName\u003e/\u003cTextureName\u003e_disp.dds (grayscale in R channel, linear/non-sRGB; 0.0/black = high, 1.0/white = deep; requires active normal map).",
                "specularIntensity (0.0 .. 1.0): Specular highlight intensity (0.0 = matte, 1.0 = glossy).",
                "specularPower (1.0 .. 256.0): Specular highlight sharpness (low = broad sheen, high = tight highlight).",
-               "normalmapStrength (0.0 .. 3.0): Normal map surface relief strength (1.0 = default).",
-               "displacementFactor (0.0 .. 1.0): Parallax Occlusion Mapping (POM) depth (requires displacement map).",
+               "normalmapStrength (0.0 .. 3.0): Normal map surface relief strength (1.0 = default, 0.0 = disabled).",
+               "displacementFactor (0.0 .. 1.0): Parallax Occlusion Mapping (POM) depth (requires displacement map and normal map).",
                "wetGroundSSRStrength (0.0 .. 1.0): Rain puddle / wet-ground reflection strength (0.0 = off).",
                "Optional field footprintDepth (0.0 .. 1.0; 0.0 = off, e.g. 0.35 earth/grass, 0.7 sand, 1.0 mud/snow) controls footprint depth.",
                "Optional field smoothNormals (0.0 .. 1.0; 0.0 = off/architecture, e.g. 0.40 earth/grass/paths, 0.85 rocks/cliffs) controls smooth lighting across terrain edges (no geometry change)."
@@ -280,8 +280,8 @@
            "AVATAR_EGG":  {
                     "specularIntensity":  0.2,
                     "specularPower":  42.0,
-                    "normalmapStrength":  1.1,
-                    "displacementFactor":  0.0,
+                    "normalmapStrength":  0,
+                    "displacementFactor":  0,
                     "wetGroundSSRStrength":  0.1
                   },
            "AW_LEAVES_02":  {
@@ -434,8 +434,8 @@
            "BLOODKAI":  {
                    "specularIntensity":  0.04,
                    "specularPower":  15,
-                   "normalmapStrength":  0.0,
-                   "displacementFactor":  0.0,
+                   "normalmapStrength":  0,
+                   "displacementFactor":  0,
                    "wetGroundSSRStrength":  0.0
                  },
            "BLO_BODY_V0":  {
@@ -1464,15 +1464,15 @@
            "FEMALEBODY_1":  {
                      "specularIntensity":  0.02,
                      "specularPower":  10,
-                     "normalmapStrength":  0.8,
-                     "displacementFactor":  0.0,
+                     "normalmapStrength":  0,
+                     "displacementFactor":  0,
                      "wetGroundSSRStrength":  0.1
                    },
            "FEMALEBODY_2":  {
                      "specularIntensity":  0.02,
                      "specularPower":  10,
-                     "normalmapStrength":  0.8,
-                     "displacementFactor":  0.0,
+                     "normalmapStrength":  0,
+                     "displacementFactor":  0,
                      "wetGroundSSRStrength":  0.1
                    },
            "FIRESMOKE_DARK":  {
@@ -2079,7 +2079,7 @@
                           "specularIntensity":  0.02,
                           "specularPower":  10,
                           "normalmapStrength":  1,
-                          "displacementFactor":  0.0,
+                          "displacementFactor":  0.25,
                           "wetGroundSSRStrength":  0.1,
                           "footprintDepth":  0.35,
                           "smoothNormals":  0.4
@@ -2088,7 +2088,7 @@
                             "specularIntensity":  0.02,
                             "specularPower":  10,
                             "normalmapStrength":  1,
-                            "displacementFactor":  0.0,
+                            "displacementFactor":  0.25,
                             "wetGroundSSRStrength":  0.1,
                             "footprintDepth":  0.35,
                             "smoothNormals":  0.4
@@ -6205,8 +6205,8 @@
            "NW_ANVILSD_01":  {
                       "specularIntensity":  0.45,
                       "specularPower":  80.0,
-                      "normalmapStrength":  1.1,
-                      "displacementFactor":  0.0,
+                      "normalmapStrength":  0,
+                      "displacementFactor":  0,
                       "wetGroundSSRStrength":  0.1
                     },
            "NW_ASPENBRANCH_01":  {
@@ -7694,7 +7694,7 @@
                            "specularIntensity":  0.06,
                            "specularPower":  25,
                            "normalmapStrength":  1.25,
-                           "displacementFactor":  0.0,
+                           "displacementFactor":  0.45,
                            "wetGroundSSRStrength":  0.1
                          },
            "NW_MISC_OILLAMP_01":  {
@@ -8456,22 +8456,22 @@
            "NW_NATG3":  {
                    "specularIntensity":  0.2,
                    "specularPower":  42.0,
-                   "normalmapStrength":  1.1,
-                   "displacementFactor":  0.0,
+                   "normalmapStrength":  0,
+                   "displacementFactor":  0,
                    "wetGroundSSRStrength":  0.0
                  },
            "NW_NATG3_OLD":  {
                      "specularIntensity":  0.2,
                      "specularPower":  42.0,
-                     "normalmapStrength":  1.1,
-                     "displacementFactor":  0.0,
+                     "normalmapStrength":  0,
+                     "displacementFactor":  0,
                      "wetGroundSSRStrength":  0.0
                    },
            "NW_NATG7":  {
                    "specularIntensity":  0.2,
                    "specularPower":  42.0,
-                   "normalmapStrength":  1.1,
-                   "displacementFactor":  0.0,
+                   "normalmapStrength":  0,
+                   "displacementFactor":  0,
                    "wetGroundSSRStrength":  0.0
                  },
            "NW_NATURE_ACKER_01":  {
@@ -9513,7 +9513,7 @@
                                   "specularIntensity":  0.02,
                                   "specularPower":  10,
                                   "normalmapStrength":  1,
-                                  "displacementFactor":  0.0,
+                                  "displacementFactor":  0.25,
                                   "wetGroundSSRStrength":  0.1,
                                   "footprintDepth":  0.35,
                                   "smoothNormals":  0.4
@@ -9615,8 +9615,8 @@
            "NW_ROCKSGRASS_01":  {
                        "specularIntensity":  0.02,
                        "specularPower":  10,
-                       "normalmapStrength":  1.25,
-                       "displacementFactor":  0.0,
+                       "normalmapStrength":  0,
+                       "displacementFactor":  0,
                        "wetGroundSSRStrength":  0.1,
                        "smoothNormals":  0.85
                      },
@@ -9749,22 +9749,22 @@
            "NW_SEQ_EGG_SIGN_01":  {
                         "specularIntensity":  0.2,
                         "specularPower":  42.0,
-                        "normalmapStrength":  1.1,
-                        "displacementFactor":  0.0,
+                        "normalmapStrength":  0,
+                        "displacementFactor":  0,
                         "wetGroundSSRStrength":  0.0
                       },
            "NW_SEQ_EGG_SIGN_02":  {
                         "specularIntensity":  0.2,
                         "specularPower":  42.0,
-                        "normalmapStrength":  1.1,
-                        "displacementFactor":  0.0,
+                        "normalmapStrength":  0,
+                        "displacementFactor":  0,
                         "wetGroundSSRStrength":  0.0
                       },
            "NW_SEQ_GRASSPATH_01_XL":  {
                           "specularIntensity":  0.02,
                           "specularPower":  10,
                           "normalmapStrength":  1,
-                          "displacementFactor":  0.0,
+                          "displacementFactor":  0.25,
                           "wetGroundSSRStrength":  0.1,
                           "footprintDepth":  0.35,
                           "smoothNormals":  0.4
@@ -9773,7 +9773,7 @@
                             "specularIntensity":  0.02,
                             "specularPower":  10,
                             "normalmapStrength":  1,
-                            "displacementFactor":  0.0,
+                            "displacementFactor":  0.25,
                             "wetGroundSSRStrength":  0.1,
                             "footprintDepth":  0.35,
                             "smoothNormals":  0.4
@@ -10570,7 +10570,7 @@
                            "specularIntensity":  0.04,
                            "specularPower":  15,
                            "normalmapStrength":  1,
-                           "displacementFactor":  0,
+                           "displacementFactor":  0.3,
                            "wetGroundSSRStrength":  0.1
                          },
            "NW_SEQ_MISC_WALL_01":  {
@@ -10649,8 +10649,8 @@
            "NW_SEQ_NATURE_CACTUS_02":  {
                            "specularIntensity":  0.2,
                            "specularPower":  42.0,
-                           "normalmapStrength":  1.1,
-                           "displacementFactor":  0.0,
+                           "normalmapStrength":  0,
+                           "displacementFactor":  0,
                            "wetGroundSSRStrength":  0.1
                          },
            "NW_SEQ_NATURE_CACTUS_03":  {
@@ -11187,15 +11187,15 @@
            "NW_SHIP_FLAG_01":  {
                        "specularIntensity":  0.2,
                        "specularPower":  42.0,
-                       "normalmapStrength":  0.8,
-                       "displacementFactor":  0.0,
+                       "normalmapStrength":  0,
+                       "displacementFactor":  0,
                        "wetGroundSSRStrength":  0.0
                      },
            "NW_SHIP_FLAG_02":  {
                        "specularIntensity":  0.2,
                        "specularPower":  42.0,
-                       "normalmapStrength":  0.8,
-                       "displacementFactor":  0.0,
+                       "normalmapStrength":  0,
+                       "displacementFactor":  0,
                        "wetGroundSSRStrength":  0.0
                      },
            "NW_SHIP_HULL_01":  {
@@ -12069,8 +12069,8 @@
            "NW_XARDAS_BLOOD_02":  {
                         "specularIntensity":  0.2,
                         "specularPower":  42.0,
-                        "normalmapStrength":  1.2,
-                        "displacementFactor":  0.0,
+                        "normalmapStrength":  0,
+                        "displacementFactor":  0,
                         "wetGroundSSRStrength":  0.1
                       },
            "NW_XARDAS_DUNGEONFLOOR_01":  {
@@ -12588,7 +12588,7 @@
                         "specularIntensity":  0.02,
                         "specularPower":  10,
                         "normalmapStrength":  1.15,
-                        "displacementFactor":  0.0,
+                        "displacementFactor":  0.25,
                         "wetGroundSSRStrength":  0.1,
                         "footprintDepth":  0.35,
                         "smoothNormals":  0.4
@@ -15081,7 +15081,7 @@
                          "specularIntensity":  0.02,
                          "specularPower":  10,
                          "normalmapStrength":  1.15,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.4,
                          "wetGroundSSRStrength":  0.1
                        },
            "OWODFLGRASSDAWOOD":  {
@@ -15114,7 +15114,7 @@
                             "specularIntensity":  0.02,
                             "specularPower":  10,
                             "normalmapStrength":  1.25,
-                            "displacementFactor":  0.0,
+                            "displacementFactor":  0.4,
                             "wetGroundSSRStrength":  0.1,
                             "smoothNormals":  0.85
                           },
@@ -15122,7 +15122,7 @@
                            "specularIntensity":  0.02,
                            "specularPower":  10,
                            "normalmapStrength":  1.25,
-                           "displacementFactor":  0.0,
+                           "displacementFactor":  0.4,
                            "wetGroundSSRStrength":  0.1,
                            "smoothNormals":  0.85
                          },
@@ -15130,7 +15130,7 @@
                               "specularIntensity":  0.02,
                               "specularPower":  10,
                               "normalmapStrength":  1.25,
-                              "displacementFactor":  0.0,
+                              "displacementFactor":  0.4,
                               "wetGroundSSRStrength":  0.1,
                               "smoothNormals":  0.85
                             },
@@ -15324,7 +15324,7 @@
                              "specularIntensity":  0.02,
                              "specularPower":  10,
                              "normalmapStrength":  1.25,
-                             "displacementFactor":  0.0,
+                             "displacementFactor":  0.4,
                              "wetGroundSSRStrength":  0.1,
                              "smoothNormals":  0.85
                            },
@@ -15408,7 +15408,7 @@
                             "specularIntensity":  0.02,
                             "specularPower":  10,
                             "normalmapStrength":  1.25,
-                            "displacementFactor":  0.0,
+                            "displacementFactor":  0.4,
                             "wetGroundSSRStrength":  0.1,
                             "smoothNormals":  0.85
                           },
@@ -15425,7 +15425,7 @@
                             "specularIntensity":  0.02,
                             "specularPower":  10,
                             "normalmapStrength":  1.25,
-                            "displacementFactor":  0.0,
+                            "displacementFactor":  0.4,
                             "wetGroundSSRStrength":  0.1,
                             "smoothNormals":  0.85
                           },
@@ -15433,7 +15433,7 @@
                              "specularIntensity":  0.02,
                              "specularPower":  10,
                              "normalmapStrength":  1.25,
-                             "displacementFactor":  0.0,
+                             "displacementFactor":  0.4,
                              "wetGroundSSRStrength":  0.1,
                              "smoothNormals":  0.85
                            },
@@ -15466,7 +15466,7 @@
                             "specularIntensity":  0.02,
                             "specularPower":  10,
                             "normalmapStrength":  1.25,
-                            "displacementFactor":  0.0,
+                            "displacementFactor":  0.4,
                             "wetGroundSSRStrength":  0.1,
                             "smoothNormals":  0.85
                           },
@@ -15525,7 +15525,7 @@
                              "specularIntensity":  0.02,
                              "specularPower":  10,
                              "normalmapStrength":  1.25,
-                             "displacementFactor":  0.0,
+                             "displacementFactor":  0.4,
                              "wetGroundSSRStrength":  0.1,
                              "smoothNormals":  0.85
                            },
@@ -15533,7 +15533,7 @@
                             "specularIntensity":  0.02,
                             "specularPower":  10,
                             "normalmapStrength":  1.25,
-                            "displacementFactor":  0.0,
+                            "displacementFactor":  0.4,
                             "wetGroundSSRStrength":  0.1,
                             "smoothNormals":  0.85
                           },
@@ -15541,7 +15541,7 @@
                              "specularIntensity":  0.02,
                              "specularPower":  10,
                              "normalmapStrength":  1.25,
-                             "displacementFactor":  0.0,
+                             "displacementFactor":  0.4,
                              "wetGroundSSRStrength":  0.1,
                              "smoothNormals":  0.85
                            },
@@ -16683,77 +16683,77 @@
                            "specularIntensity":  0.05,
                            "specularPower":  15,
                            "normalmapStrength":  1.1,
-                           "displacementFactor":  0.0,
+                           "displacementFactor":  0.25,
                            "wetGroundSSRStrength":  0.3
                          },
            "OW_SURFACE_DRYGROUND_01A":  {
                            "specularIntensity":  0.05,
                            "specularPower":  15,
                            "normalmapStrength":  1.1,
-                           "displacementFactor":  0.0,
+                           "displacementFactor":  0.25,
                            "wetGroundSSRStrength":  0.3
                          },
            "OW_SURFACE_ENDPATH_01":  {
                           "specularIntensity":  0.05,
                           "specularPower":  15,
                           "normalmapStrength":  1.1,
-                          "displacementFactor":  0.0,
+                          "displacementFactor":  0.25,
                           "wetGroundSSRStrength":  0.4
                         },
            "OW_SURFACE_ENDPATH_02":  {
                           "specularIntensity":  0.05,
                           "specularPower":  15,
                           "normalmapStrength":  1.1,
-                          "displacementFactor":  0.0,
+                          "displacementFactor":  0.25,
                           "wetGroundSSRStrength":  0.4
                         },
            "OW_SURFACE_FORESTGROUND_01":  {
                             "specularIntensity":  0.05,
                             "specularPower":  15,
                             "normalmapStrength":  1.1,
-                            "displacementFactor":  0.0,
+                            "displacementFactor":  0.25,
                             "wetGroundSSRStrength":  0.3
                           },
            "OW_SURFACE_GRASSPATH_01":  {
                            "specularIntensity":  0.02,
                            "specularPower":  10,
                            "normalmapStrength":  1.1,
-                           "displacementFactor":  0.0,
+                           "displacementFactor":  0.25,
                            "wetGroundSSRStrength":  0.1
                          },
            "OW_SURFACE_GRASSSTONESPATH_01":  {
                               "specularIntensity":  0.02,
                               "specularPower":  10,
                               "normalmapStrength":  1.25,
-                              "displacementFactor":  0.0,
+                              "displacementFactor":  0.4,
                               "wetGroundSSRStrength":  0.1
                             },
            "OW_SURFACE_GRASSSTONESPATH_02":  {
                               "specularIntensity":  0.02,
                               "specularPower":  10,
                               "normalmapStrength":  1.25,
-                              "displacementFactor":  0.0,
+                              "displacementFactor":  0.4,
                               "wetGroundSSRStrength":  0.1
                             },
            "OW_SURFACE_GRASSSTONES_01":  {
                             "specularIntensity":  0.02,
                             "specularPower":  10,
                             "normalmapStrength":  1.25,
-                            "displacementFactor":  0.0,
+                            "displacementFactor":  0.4,
                             "wetGroundSSRStrength":  0.1
                           },
            "OW_SURFACE_GRASSSTONES_02":  {
                             "specularIntensity":  0.02,
                             "specularPower":  10,
                             "normalmapStrength":  1.25,
-                            "displacementFactor":  0.0,
+                            "displacementFactor":  0.4,
                             "wetGroundSSRStrength":  0.1
                           },
            "OW_SURFACE_GRASSSTONES_06":  {
                             "specularIntensity":  0.02,
                             "specularPower":  10,
                             "normalmapStrength":  1.25,
-                            "displacementFactor":  0.0,
+                            "displacementFactor":  0.4,
                             "wetGroundSSRStrength":  0.1
                           },
            "OW_SURFACE_GRASS_01":  {
@@ -16767,21 +16767,21 @@
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.3
                        },
            "OW_SURFACE_GROUND_02":  {
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.3
                        },
            "OW_SURFACE_MOUNTAINBLACK_01":  {
                              "specularIntensity":  0.06,
                              "specularPower":  25,
                              "normalmapStrength":  1.1,
-                             "displacementFactor":  0.0,
+                             "displacementFactor":  0.4,
                              "wetGroundSSRStrength":  0.1,
                              "smoothNormals":  0.85
                            },
@@ -16789,7 +16789,7 @@
                             "specularIntensity":  0.06,
                             "specularPower":  25,
                             "normalmapStrength":  1.1,
-                            "displacementFactor":  0.0,
+                            "displacementFactor":  0.4,
                             "wetGroundSSRStrength":  0.1,
                             "smoothNormals":  0.85
                           },
@@ -16797,7 +16797,7 @@
                           "specularIntensity":  0.06,
                           "specularPower":  25,
                           "normalmapStrength":  1.1,
-                          "displacementFactor":  0.0,
+                          "displacementFactor":  0.4,
                           "wetGroundSSRStrength":  0.1,
                           "smoothNormals":  0.85
                         },
@@ -16805,7 +16805,7 @@
                           "specularIntensity":  0.06,
                           "specularPower":  25,
                           "normalmapStrength":  1.1,
-                          "displacementFactor":  0.0,
+                          "displacementFactor":  0.4,
                           "wetGroundSSRStrength":  0.1,
                           "smoothNormals":  0.85
                         },
@@ -16813,7 +16813,7 @@
                           "specularIntensity":  0.06,
                           "specularPower":  25,
                           "normalmapStrength":  1.1,
-                          "displacementFactor":  0.0,
+                          "displacementFactor":  0.4,
                           "wetGroundSSRStrength":  0.1,
                           "smoothNormals":  0.85
                         },
@@ -16821,35 +16821,35 @@
                                "specularIntensity":  0.05,
                                "specularPower":  15,
                                "normalmapStrength":  1.1,
-                               "displacementFactor":  0.0,
+                               "displacementFactor":  0.25,
                                "wetGroundSSRStrength":  0.3
                              },
            "OW_SURFACE_PATHDARKGROUND_01":  {
                              "specularIntensity":  0.05,
                              "specularPower":  15,
                              "normalmapStrength":  1.1,
-                             "displacementFactor":  0.0,
+                             "displacementFactor":  0.25,
                              "wetGroundSSRStrength":  0.3
                            },
            "OW_SURFACE_PATHGREENSTONES_01":  {
                               "specularIntensity":  0.06,
                               "specularPower":  25,
                               "normalmapStrength":  1.25,
-                              "displacementFactor":  0.0,
+                              "displacementFactor":  0.4,
                               "wetGroundSSRStrength":  0.4
                             },
            "OW_SURFACE_PATH_14":  {
                         "specularIntensity":  0.05,
                         "specularPower":  15,
                         "normalmapStrength":  1.1,
-                        "displacementFactor":  0.0,
+                        "displacementFactor":  0.25,
                         "wetGroundSSRStrength":  0.4
                       },
            "OW_SURFACE_ROCK_02":  {
                         "specularIntensity":  0.06,
                         "specularPower":  25,
                         "normalmapStrength":  1.25,
-                        "displacementFactor":  0.0,
+                        "displacementFactor":  0.45,
                         "wetGroundSSRStrength":  0.1,
                         "smoothNormals":  0.85
                       },
@@ -16864,224 +16864,224 @@
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.1
                        },
            "OW_SURFACE_TRANS_02":  {
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.1
                        },
            "OW_SURFACE_TRANS_03":  {
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.1
                        },
            "OW_SURFACE_TRANS_04":  {
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.1
                        },
            "OW_SURFACE_TRANS_05":  {
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.1
                        },
            "OW_SURFACE_TRANS_06":  {
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.1
                        },
            "OW_SURFACE_TRANS_07":  {
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.1
                        },
            "OW_SURFACE_TRANS_08":  {
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.1
                        },
            "OW_SURFACE_TRANS_12":  {
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.1
                        },
            "OW_SURFACE_TRANS_13":  {
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.1
                        },
            "OW_SURFACE_TRANS_14":  {
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.1
                        },
            "OW_SURFACE_TRANS_16":  {
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.1
                        },
            "OW_SURFACE_TRANS_17":  {
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.1
                        },
            "OW_SURFACE_TRANS_18":  {
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.1
                        },
            "OW_SURFACE_TRANS_19":  {
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.1
                        },
            "OW_SURFACE_TRANS_20":  {
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.1
                        },
            "OW_SURFACE_TRANS_21":  {
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.1
                        },
            "OW_SURFACE_TRANS_22":  {
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.1
                        },
            "OW_SURFACE_TRANS_23":  {
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.1
                        },
            "OW_SURFACE_TRANS_24":  {
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.1
                        },
            "OW_SURFACE_TRANS_25":  {
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.1
                        },
            "OW_SURFACE_TRANS_26":  {
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.1
                        },
            "OW_SURFACE_TRANS_27":  {
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.1
                        },
            "OW_SURFACE_TRANS_28":  {
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.1
                        },
            "OW_SURFACE_TRANS_29":  {
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.1
                        },
            "OW_SURFACE_TRANS_30":  {
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.1
                        },
            "OW_SURFACE_TRANS_31":  {
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.1
                        },
            "OW_SURFACE_TRANS_32":  {
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.1
                        },
            "OW_SURFACE_TRANS_33":  {
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.1
                        },
            "OW_SURFACE_TRANS_34":  {
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.1
                        },
            "OW_SURFACE_TRANS_35":  {
                          "specularIntensity":  0.05,
                          "specularPower":  15,
                          "normalmapStrength":  1.1,
-                         "displacementFactor":  0.0,
+                         "displacementFactor":  0.25,
                          "wetGroundSSRStrength":  0.1
                        },
            "OW_SURFACE_TRANS_DRYGROUND_01_TO_01A":  {
                                  "specularIntensity":  0.05,
                                  "specularPower":  15,
                                  "normalmapStrength":  1.1,
-                                 "displacementFactor":  0.0,
+                                 "displacementFactor":  0.25,
                                  "wetGroundSSRStrength":  0.3,
                                  "footprintDepth":  0.35
                                },
@@ -17089,91 +17089,91 @@
                              "specularIntensity":  0.05,
                              "specularPower":  15,
                              "normalmapStrength":  1.1,
-                             "displacementFactor":  0.0,
+                             "displacementFactor":  0.25,
                              "wetGroundSSRStrength":  0.4
                            },
            "OW_SURFACE_VOLCANOPATH_01":  {
                             "specularIntensity":  0.05,
                             "specularPower":  15,
                             "normalmapStrength":  1.1,
-                            "displacementFactor":  0.0,
+                            "displacementFactor":  0.25,
                             "wetGroundSSRStrength":  0.4
                           },
            "OW_SURFACE_VOLCANOPATH_02":  {
                             "specularIntensity":  0.05,
                             "specularPower":  15,
                             "normalmapStrength":  1.1,
-                            "displacementFactor":  0.0,
+                            "displacementFactor":  0.25,
                             "wetGroundSSRStrength":  0.4
                           },
            "OW_SURFACE_WASTELANDPATH_02":  {
                              "specularIntensity":  0.05,
                              "specularPower":  15,
                              "normalmapStrength":  1.1,
-                             "displacementFactor":  0.0,
+                             "displacementFactor":  0.25,
                              "wetGroundSSRStrength":  0.4
                            },
            "OW_SURFACE_WASTELANDPATH_05":  {
                              "specularIntensity":  0.05,
                              "specularPower":  15,
                              "normalmapStrength":  1.1,
-                             "displacementFactor":  0.0,
+                             "displacementFactor":  0.25,
                              "wetGroundSSRStrength":  0.4
                            },
            "OW_SURFACE_WASTELANDTPATH_01":  {
                              "specularIntensity":  0.05,
                              "specularPower":  15,
                              "normalmapStrength":  1.1,
-                             "displacementFactor":  0.0,
+                             "displacementFactor":  0.25,
                              "wetGroundSSRStrength":  0.4
                            },
            "OW_SURFACE_WASTELAND_01":  {
                            "specularIntensity":  0.05,
                            "specularPower":  15,
                            "normalmapStrength":  1.1,
-                           "displacementFactor":  0.0,
+                           "displacementFactor":  0.25,
                            "wetGroundSSRStrength":  0.1
                          },
            "OW_SURFACE_WASTELAND_02":  {
                            "specularIntensity":  0.05,
                            "specularPower":  15,
                            "normalmapStrength":  1.1,
-                           "displacementFactor":  0.0,
+                           "displacementFactor":  0.25,
                            "wetGroundSSRStrength":  0.1
                          },
            "OW_SURFACE_WASTELAND_03":  {
                            "specularIntensity":  0.05,
                            "specularPower":  15,
                            "normalmapStrength":  1.1,
-                           "displacementFactor":  0.0,
+                           "displacementFactor":  0.25,
                            "wetGroundSSRStrength":  0.1
                          },
            "OW_SURFACE_WASTELAND_04":  {
                            "specularIntensity":  0.05,
                            "specularPower":  15,
                            "normalmapStrength":  1.1,
-                           "displacementFactor":  0.0,
+                           "displacementFactor":  0.25,
                            "wetGroundSSRStrength":  0.1
                          },
            "OW_SURFACE_WASTELAND_05":  {
                            "specularIntensity":  0.05,
                            "specularPower":  15,
                            "normalmapStrength":  1.1,
-                           "displacementFactor":  0.0,
+                           "displacementFactor":  0.25,
                            "wetGroundSSRStrength":  0.1
                          },
            "OW_SURFACE_WASTELAND_07":  {
                            "specularIntensity":  0.05,
                            "specularPower":  15,
                            "normalmapStrength":  1.1,
-                           "displacementFactor":  0.0,
+                           "displacementFactor":  0.25,
                            "wetGroundSSRStrength":  0.1
                          },
            "OW_SURFACE_WSTELANDPATH_03":  {
                             "specularIntensity":  0.05,
                             "specularPower":  15,
                             "normalmapStrength":  1.1,
-                            "displacementFactor":  0.0,
+                            "displacementFactor":  0.25,
                             "wetGroundSSRStrength":  0.4
                           },
            "OW_SWAMPDRAGON_MOUNTAIN_03":  {
@@ -18784,29 +18784,29 @@
            "ZOM_HEAD_V0_C0":  {
                       "specularIntensity":  0.05,
                       "specularPower":  15,
-                      "normalmapStrength":  0.8,
-                      "displacementFactor":  0.0,
+                      "normalmapStrength":  0,
+                      "displacementFactor":  0,
                       "wetGroundSSRStrength":  0.1
                     },
            "ZOM_HEAD_V0_C1":  {
                       "specularIntensity":  0.05,
                       "specularPower":  15,
-                      "normalmapStrength":  0.8,
-                      "displacementFactor":  0.0,
+                      "normalmapStrength":  0,
+                      "displacementFactor":  0,
                       "wetGroundSSRStrength":  0.1
                     },
            "ZOM_HEAD_V1_C0":  {
                       "specularIntensity":  0.05,
                       "specularPower":  15,
-                      "normalmapStrength":  0.8,
-                      "displacementFactor":  0.0,
+                      "normalmapStrength":  0,
+                      "displacementFactor":  0,
                       "wetGroundSSRStrength":  0.1
                     },
            "ZOM_HEAD_V1_C1":  {
                       "specularIntensity":  0.05,
                       "specularPower":  15,
-                      "normalmapStrength":  0.8,
-                      "displacementFactor":  0.0,
+                      "normalmapStrength":  0,
+                      "displacementFactor":  0,
                       "wetGroundSSRStrength":  0.1
                     },
            "ZWEIGE":  {

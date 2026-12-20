@@ -1151,12 +1151,6 @@ XRESULT D3D11ShaderManager::DeleteShaders() {
     for ( auto& shader : CShaders ) {
         shader.reset();
     }
-    for ( auto& shader : HShaders ) {
-        shader.reset();
-    }
-    for ( auto& shader : DShaders ) {
-        shader.reset();
-    }
 
     return XR_SUCCESS;
 }

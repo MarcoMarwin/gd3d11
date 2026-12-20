@@ -154,11 +154,11 @@ bool D3D11Ocean::Update( D3D11GraphicsEngine& engine, const GothicRendererSettin
     surface.Refresh( 2, seaState, windAngle, waveScale, choppiness, 1 );   // D3D11: Medium (256^2) max for 32-bit address space
     const int quality = surface.Quality();
     if ( quality < 0 ) return false;
-    auto& csSpectrum = sm.GetCShader( CShaderID::CS_OceanSpectrum );
-    auto& csEvolve = sm.GetCShader( CShaderID::CS_OceanEvolve );
-    auto& csResolve = sm.GetCShader( CShaderID::CS_OceanResolve );
-    auto& csMip = sm.GetCShader( CShaderID::CS_OceanMip );
-    auto& csFft = sm.GetCShader( quality == 0 ? CShaderID::CS_OceanFFT128 : CShaderID::CS_OceanFFT256 );
+    auto csSpectrum = sm.GetCShader( CShaderID::CS_OceanSpectrum );
+    auto csEvolve = sm.GetCShader( CShaderID::CS_OceanEvolve );
+    auto csResolve = sm.GetCShader( CShaderID::CS_OceanResolve );
+    auto csMip = sm.GetCShader( CShaderID::CS_OceanMip );
+    auto csFft = sm.GetCShader( quality == 0 ? CShaderID::CS_OceanFFT128 : CShaderID::CS_OceanFFT256 );
     if ( !csSpectrum || !csEvolve || !csResolve || !csMip || !csFft ) return false;
     if ( m_Failed && quality == m_Quality ) return false;
 
