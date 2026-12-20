@@ -494,7 +494,7 @@ XRESULT D3D11Effect::LoadRainResources()
     path.resize( MAX_PATH );
     path.resize(GetModuleFileNameA( nullptr, path.data(), path.size()-1 ));
 
-    std::filesystem::path basePath = std::filesystem::path( path ).parent_path() / "GD3D11" / "Textures";
+    std::filesystem::path basePath = std::filesystem::path( path ).parent_path() / "Remaster" / "Textures";
 
     if ( !RainTextureArray.Get() ) {
         HRESULT hr = S_OK;
@@ -988,9 +988,9 @@ HRESULT LoadTextureArray( Microsoft::WRL::ComPtr<ID3D11Device1> pd3dDevice, Micr
     // First, try to load from the single packed DDS file via VDFS
     std::string singleFilePath = "";
     if ( strstr( sTexturePrefix, "Raindrops" ) ) {
-        singleFilePath = R"(\system\GD3D11\Textures\raindrops.dds)";
+        singleFilePath = R"(\system\Remaster\Textures\raindrops.dds)";
     } else if ( strstr( sTexturePrefix, "Snowflakes" ) ) {
-        singleFilePath = R"(\system\GD3D11\Textures\SnowFlakes.dds)";
+        singleFilePath = R"(\system\Remaster\Textures\SnowFlakes.dds)";
     }
 
     if ( !singleFilePath.empty() ) {

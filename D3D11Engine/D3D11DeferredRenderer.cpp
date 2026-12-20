@@ -176,7 +176,9 @@ bool D3D11DeferredRenderer::BindShaderForTexture( D3D11ShaderManager& shaderMana
     bool linZ = (Engine::GAPI->GetRendererState().GraphicsState.FF_GSwitches & GSWITCH_LINEAR_DEPTH) != 0;
     const bool normalmapsEnabled = Engine::GAPI->GetRendererState().RendererSettings.AllowNormalmaps;
     MyDirectDrawSurface7* surface = texture ? texture->GetSurface() : nullptr;
-    const bool hasNormalmap = normalmapsEnabled && surface && surface->GetNormalmap() != nullptr;
+    const MaterialInfo* materialInfo = (normalmapsEnabled && texture) ? Engine::GAPI->GetMaterialInfoFrom( texture ) : nullptr;
+    const bool materialAllowsNormalmap = !materialInfo || materialInfo->buffer.NormalmapStrength > 0.0001f;
+    const bool hasNormalmap = normalmapsEnabled && materialAllowsNormalmap && surface && surface->GetNormalmap() != nullptr;
     const bool useNormalmapShader = hasNormalmap;
     const bool hasFxMap = hasNormalmap && surface && surface->GetFxMap();
 

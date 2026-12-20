@@ -43,7 +43,7 @@ namespace {
                     if ( TryLoadFromDirectory( dir, dllName ) ) {
                         return true;
                     }
-                    if ( TryLoadFromDirectory( dir + L"GD3D11\\Bin", dllName ) ) {
+                    if ( TryLoadFromDirectory( dir + L"Remaster\\Bin", dllName ) ) {
                         return true;
                     }
                 }
@@ -54,7 +54,7 @@ namespace {
         const DWORD cwdLen = GetCurrentDirectoryW( MAX_PATH, cwd );
         if ( cwdLen > 0 && cwdLen < MAX_PATH ) {
             std::wstring baseDir( cwd, cwdLen );
-            if ( TryLoadFromDirectory( baseDir + L"\\GD3D11\\Bin", dllName ) ) {
+            if ( TryLoadFromDirectory( baseDir + L"\\Remaster\\Bin", dllName ) ) {
                 return true;
             }
         }

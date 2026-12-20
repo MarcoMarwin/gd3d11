@@ -14,8 +14,6 @@ public:
     D3D11ConstantBuffer* BindToPixelShader( int slot );
     D3D11ConstantBuffer* BindToGeometryShader( int slot );
     D3D11ConstantBuffer* BindToComputeShader( int slot );
-    D3D11ConstantBuffer* BindToHullShader( int slot );
-    D3D11ConstantBuffer* BindToDomainShader( int slot );
 
     /** Binds the constantbuffer */
     Microsoft::WRL::ComPtr<ID3D11Buffer>& Get() { return Buffer; }

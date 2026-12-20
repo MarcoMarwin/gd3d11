@@ -44,23 +44,23 @@ runs:
       run: |
         $relDir = "${{ steps.calc-path.outputs.release-dir }}"
         $artifactDir = "${{ steps.calc-path.outputs.download-dir }}"
-        $binDir = "$relDir/GD3D11/Bin"
+        $binDir = "$relDir/Remaster/Bin"
 
         New-Item -Path $binDir -ItemType Directory -Force
         
-        Copy-Item -Path "D3D11Engine/Shaders" -Destination "$relDir/GD3D11/Shaders/" -Recurse -Force
-        $xeGtaoShaderLicense = "$relDir/GD3D11/Shaders/XeGTAO/LICENSE.txt"
+        Copy-Item -Path "D3D11Engine/Shaders" -Destination "$relDir/Remaster/Shaders/" -Recurse -Force
+        $xeGtaoShaderLicense = "$relDir/Remaster/Shaders/XeGTAO/LICENSE.txt"
         if (Test-Path -Path $xeGtaoShaderLicense) {
           Remove-Item -Path $xeGtaoShaderLicense -Force
         }
-        Copy-Item -Path "blobs/Fonts" -Destination "$relDir/GD3D11/Fonts/" -Recurse -Force
-        Copy-Item -Path "blobs/Licences.txt" -Destination "$relDir/GD3D11/Licences.txt" -Force
-        Copy-Item -Path "blobs/Materials.json" -Destination "$relDir/GD3D11/Materials.json" -Force
-        Copy-Item -Path "blobs/Footsteps.json" -Destination "$relDir/GD3D11/Footsteps.json" -Force
-        Copy-Item -Path "blobs/Meshes" -Destination "$relDir/GD3D11/Meshes/" -Recurse -Force
-        Copy-Item -Path "blobs/Textures" -Destination "$relDir/GD3D11/Textures/" -Recurse -Force
+        Copy-Item -Path "blobs/Fonts" -Destination "$relDir/Remaster/Fonts/" -Recurse -Force
+        Copy-Item -Path "blobs/Licences.txt" -Destination "$relDir/Remaster/Licences.txt" -Force
+        Copy-Item -Path "blobs/Materials.json" -Destination "$relDir/Remaster/Materials.json" -Force
+        Copy-Item -Path "blobs/Footsteps.json" -Destination "$relDir/Remaster/Footsteps.json" -Force
+        Copy-Item -Path "blobs/Meshes" -Destination "$relDir/Remaster/Meshes/" -Recurse -Force
+        Copy-Item -Path "blobs/Textures" -Destination "$relDir/Remaster/Textures/" -Recurse -Force
         Copy-Item -Path "blobs/libs/*" -Destination "$binDir/" -Recurse -Force
-        Copy-Item -Path "blobs/bin/wine-d2d1.dll" -Destination "$relDir/GD3D11/Bin/d2d1.dll" -Force
+        Copy-Item -Path "blobs/bin/wine-d2d1.dll" -Destination "$relDir/Remaster/Bin/d2d1.dll" -Force
 
         Copy-Item -Path "$artifactDir/*" -Destination $binDir -Force
         Move-Item -Path "$binDir/ddraw.dll" -Destination "$relDir/" -Force

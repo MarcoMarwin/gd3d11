@@ -279,7 +279,7 @@ void XeGTAO_MainPass( const uint2 pixCoord, lpfloat sliceCount, lpfloat stepsPer
 
     // Move center pixel slightly towards camera to avoid imprecision artifacts due to depth buffer imprecision; offset depends on depth texture format used
 #ifdef XE_GTAO_FP32_DEPTHS
-    viewspaceZ *= 0.99999;     // this is good for FP32 depth buffer
+    viewspaceZ *= 0.99960;     // calibrated for FP32 depth buffer to avoid excessive foliage self-occlusion
 #else
     viewspaceZ *= 0.99920;     // this is good for FP16 depth buffer
 #endif
@@ -500,7 +500,7 @@ void XeGTAO_MainPass( const uint2 pixCoord, lpfloat sliceCount, lpfloat stepsPer
                 shc1 = lerp( lowHorizonCos1, shc1, weight1 ); // this would be more correct but too expensive: cos(lerp( acos(lowHorizonCos1), acos(shc1), weight1 ));
 
                 // thickness heuristic - see "4.3 Implementation details, Height-field assumption considerations"
-#if 0   // (disabled, not used) this should match the paper
+#if 1   // enabled to prevent thin foliage cards/branches from over-occluding like solid walls
                 lpfloat newhorizonCos0 = max( horizonCos0, shc0 );
                 lpfloat newhorizonCos1 = max( horizonCos1, shc1 );
                 horizonCos0 = (horizonCos0 > shc0)?( lerp( newhorizonCos0, shc0, thinOccluderCompensation ) ):( newhorizonCos0 );

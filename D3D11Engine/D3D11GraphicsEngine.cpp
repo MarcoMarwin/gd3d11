@@ -5,9 +5,8 @@
 
 #include "AlignedAllocator.h"
 #include "D3D11Effect.h"
+#include "D3D11Ocean.h"
 #include "D3D11GShader.h"
-#include "D3D11HShader.h"
-#include "D3D11DShader.h"
 #include "D3D11LineRenderer.h"
 #include "D3D11PShader.h"
 #include "D3D11PfxRenderer.h"
@@ -975,7 +974,7 @@ ID3D11ShaderResourceView* D3D11GraphicsEngine::GetWindowGlassReplacementSRV() {
     }
 
     const std::filesystem::path replacementPath = std::filesystem::absolute(
-        R"(system\GD3D11\Textures\City_Window.dds)" );
+        R"(system\Remaster\Textures\City_Window.dds)" );
     if ( !Toolbox::FileExists( replacementPath.string() ) ) {
         static bool reportedMissing = false;
         if ( !reportedMissing ) {
@@ -1893,15 +1892,15 @@ XRESULT D3D11GraphicsEngine::Init() {
     SetActiveVertexShader( VShaderID::VS_Ex );
 
     DistortionTexture = std::make_unique<D3D11Texture>();
-    DistortionTexture->Init( "system\\GD3D11\\Textures\\Distortion.dds" );
+    DistortionTexture->Init( "system\\Remaster\\Textures\\Distortion.dds" );
     BlueNoiseTexture = std::make_unique<D3D11Texture>();
-    BlueNoiseTexture->Init( "system\\GD3D11\\Textures\\BlueNoise.dds" );
+    BlueNoiseTexture->Init( "system\\Remaster\\Textures\\BlueNoise.dds" );
     WhiteTexture = std::make_unique<D3D11Texture>();
     uint32_t whitePixel = 0xFFFFFFFF;
     WhiteTexture->Init( {1,1}, D3D11Texture::ETextureFormat::TF_B8G8R8A8, 1, &whitePixel, "FULL_WHITE_ALPHA_OPAQUE.static-memory");
 
     InverseUnitSphereMesh = new GMesh;
-    InverseUnitSphereMesh->LoadMesh( "system\\GD3D11\\meshes\\icoSphere.obj" );
+    InverseUnitSphereMesh->LoadMesh( "system\\Remaster\\meshes\\icoSphere.obj" );
 
     // Create distance-buffers
     D3D11ConstantBuffer* infiniteRangeConstantBuffer;
@@ -8028,26 +8027,9 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
         sortAndAppendTransparencyMeshes( portalTransparencyMeshes, FrameTransparencyMeshesPortal );
     }
     constexpr float closeDistanceSq = 10000.0f * 10000.0f;
-    const auto& rendererSettings = Engine::GAPI->GetRendererState().RendererSettings;
-    const bool groupWorldMeshByTess = !FeatureLevel10Compatibility
-        && !isZPrepass
-        && !noTextures
-        && !rendererSettings.GetEffectiveDoZPrepass()
-        && rendererSettings.GetEffectiveTerrainTessellation()
-        && meshInfo
-        && meshInfo->MeshVertexBuffer
-        && meshInfo->MeshTessellationBuffer;
-
-    auto CompareMesh = [closeDistanceSq, groupWorldMeshByTess]( const std::pair<WorldMeshKey, MeshDrawRange>& a, const std::pair<WorldMeshKey, MeshDrawRange>& b ) -> bool {
+    auto CompareMesh = [closeDistanceSq]( const std::pair<WorldMeshKey, MeshDrawRange>& a, const std::pair<WorldMeshKey, MeshDrawRange>& b ) -> bool {
         if ( a.first.AlphaLevel != b.first.AlphaLevel )
             return a.first.AlphaLevel < b.first.AlphaLevel;
-
-        if ( groupWorldMeshByTess ) {
-            const bool aTess = (a.first.Info != nullptr) && (a.first.Info->Tessellation > 0.001f);
-            const bool bTess = (b.first.Info != nullptr) && (b.first.Info->Tessellation > 0.001f);
-            if ( aTess != bTess )
-                return !aTess; // Draw non-tessellated first, then tessellated (minimizes HS/DS switches)
-        }
 
         const bool aIsClose = a.first.DistanceSq <= closeDistanceSq;
         const bool bIsClose = b.first.DistanceSq <= closeDistanceSq;
@@ -8071,6 +8053,7 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
     };
     std::sort( meshList.begin(), meshList.end(), CompareMesh );
 
+    const auto& rendererSettings = Engine::GAPI->GetRendererState().RendererSettings;
     const bool hasWorldDepthPrepass = rendererSettings.GetEffectiveDoZPrepass()
         && rendererSettings.RendererMode == GothicRendererSettings::RM_Deferred;
     const bool runDepthPrepass = hasWorldDepthPrepass || isZPrepass;
@@ -8242,53 +8225,6 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
         MaterialInfo* lastInfo = nullptr;
         bool lastSnowMatGroup = false;
 
-        const auto& rsTess = Engine::GAPI->GetRendererState().RendererSettings;
-        std::shared_ptr<D3D11VShader> vsTess;
-        std::shared_ptr<D3D11HShader> hsTess;
-        std::shared_ptr<D3D11DShader> dsTess;
-        bool canUseTerrainTess = !FeatureLevel10Compatibility
-            && !isZPrepass
-            && !noTextures
-            && !rsTess.GetEffectiveDoZPrepass()
-            && rsTess.GetEffectiveTerrainTessellation()
-            && meshInfo
-            && meshInfo->MeshVertexBuffer
-            && meshInfo->MeshTessellationBuffer;
-        if ( canUseTerrainTess ) {
-            vsTess = ShaderManager->GetVShader( VShaderID::VS_WorldTess );
-            hsTess = ShaderManager->GetHShader( HShaderID::HS_WorldTess );
-            dsTess = ShaderManager->GetDShader( DShaderID::DS_WorldTess );
-            if ( !vsTess || !hsTess || !dsTess ) {
-                canUseTerrainTess = false;
-            }
-        }
-
-        bool tessActive = false;
-        bool tessFrameBound = false;
-        float lastTessFactor = -1.0f;
-        VS_ExConstantBuffer_PerFrame tessFrameCB = {};
-        D3D11ConstantBuffer* hsTessFrameRawCB = nullptr;
-        D3D11ConstantBuffer* dsTessFrameRawCB = nullptr;
-        D3D11ConstantBuffer* hsTessParamsRawCB = nullptr;
-        D3D11ConstantBuffer* dsTessParamsRawCB = nullptr;
-        if ( canUseTerrainTess ) {
-            auto& view = Engine::GAPI->GetRendererState().TransformState.TransformView;
-            auto& proj = Engine::GAPI->GetProjectionMatrix();
-            tessFrameCB.View = view;
-            XMStoreFloat4x4( &tessFrameCB.InvView, XMMatrixInverse( nullptr, XMLoadFloat4x4( &view ) ) );
-            tessFrameCB.Projection = proj;
-            XMMATRIX vp = XMMatrixMultiply( XMLoadFloat4x4( &proj ), XMLoadFloat4x4( &view ) );
-            XMStoreFloat4x4( &tessFrameCB.ViewProj, vp );
-            tessFrameCB.PrevViewProj = m_PrevViewProjMatrix;
-            tessFrameCB.UnjitteredViewProj = TemporalState ? TemporalState->GetUnjitteredViewProj() : tessFrameCB.ViewProj;
-
-            hsTessFrameRawCB = hsTess->GetBuffer( 0 ).GetRawBuffer();
-            dsTessFrameRawCB = dsTess->GetBuffer( 0 ).GetRawBuffer();
-            hsTessParamsRawCB = hsTess->GetBuffer( 2 ).GetRawBuffer();
-            dsTessParamsRawCB = dsTess->GetBuffer( 2 ).GetRawBuffer();
-        }
-
-
         for ( size_t i = 0; i < numMeshes; i++ ) {
             auto const& mesh = meshList[i];
 
@@ -8341,65 +8277,9 @@ XRESULT D3D11GraphicsEngine::DrawWorldMesh( bool noTextures ) {
             }
 
             if ( Engine::GAPI->GetRendererState().RendererSettings.DrawWorldMesh > 2 ) {
-                const float matTess = (canUseTerrainTess && mesh.first.Info) ? mesh.first.Info->Tessellation : 0.0f;
-                const bool wantTess = matTess > 0.001f;
-                if ( wantTess != tessActive ) {
-                    if ( wantTess ) {
-                        if ( !tessFrameBound ) {
-                            if ( hsTessFrameRawCB ) {
-                                hsTessFrameRawCB->UpdateBuffer( &tessFrameCB, sizeof( tessFrameCB ) );
-                                hsTessFrameRawCB->BindToHullShader( 0 );
-                            }
-                            if ( dsTessFrameRawCB ) {
-                                dsTessFrameRawCB->UpdateBuffer( &tessFrameCB, sizeof( tessFrameCB ) );
-                                dsTessFrameRawCB->BindToDomainShader( 0 );
-                            }
-                            tessFrameBound = true;
-                        }
-                        vsTess->Apply();
-                        UINT tessStride = 16; // sizeof(WorldTessVertex)
-                        UINT tessOffset = 0;
-                        GetContext()->IASetVertexBuffers( 1, 1, meshInfo->MeshTessellationBuffer->GetVertexBuffer().GetAddressOf(), &tessStride, &tessOffset );
-                        hsTess->Apply();
-                        dsTess->Apply();
-                        D3D11PipelineStateCache::SetPrimitiveTopology( GetContext().Get(), D3D11_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST );
-                    } else {
-                        D3D11PipelineStateCache::SetHullShader( GetContext().Get(), nullptr );
-                        D3D11PipelineStateCache::SetDomainShader( GetContext().Get(), nullptr );
-                        ID3D11Buffer* nullVB = nullptr;
-                        UINT zero = 0;
-                        GetContext()->IASetVertexBuffers( 1, 1, &nullVB, &zero, &zero );
-                        ActiveVS->Apply();
-                        D3D11PipelineStateCache::SetPrimitiveTopology( GetContext().Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
-                    }
-                    tessActive = wantTess;
-                }
-                if ( wantTess && matTess != lastTessFactor ) {
-                    struct { float MaterialTessellation; float Pad[3]; } tessParams = { matTess, { 0.0f, 0.0f, 0.0f } };
-                    if ( hsTessParamsRawCB ) {
-                        hsTessParamsRawCB->UpdateBuffer( &tessParams, sizeof( tessParams ) );
-                        hsTessParamsRawCB->BindToHullShader( 2 );
-                    }
-                    if ( dsTessParamsRawCB ) {
-                        dsTessParamsRawCB->UpdateBuffer( &tessParams, sizeof( tessParams ) );
-                        dsTessParamsRawCB->BindToDomainShader( 2 );
-                    }
-                    lastTessFactor = matTess;
-                }
-
                 DrawVertexBufferIndexedUINT( nullptr, nullptr,
                     mesh.second.IndexCount, mesh.second.Mesh->BaseIndexLocation + mesh.second.IndexOffset );
             }
-        }
-
-        if ( tessActive ) {
-            D3D11PipelineStateCache::SetHullShader( GetContext().Get(), nullptr );
-            D3D11PipelineStateCache::SetDomainShader( GetContext().Get(), nullptr );
-            ID3D11Buffer* nullVB = nullptr;
-            UINT zero = 0;
-            GetContext()->IASetVertexBuffers( 1, 1, &nullVB, &zero, &zero );
-            ActiveVS->Apply();
-            D3D11PipelineStateCache::SetPrimitiveTopology( GetContext().Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
         }
     }
 
@@ -8589,6 +8469,11 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
     const bool isOutdoor = Engine::GAPI->GetLoadedWorldInfo()
         && Engine::GAPI->GetLoadedWorldInfo()->BspTree
         && Engine::GAPI->GetLoadedWorldInfo()->BspTree->GetBspTreeMode() == zBSP_MODE_OUTDOOR;
+
+    if ( !Ocean ) {
+        Ocean = std::make_unique<D3D11Ocean>();
+    }
+    const bool oceanReady = isOutdoor && Ocean->Update( *this, rendererSettings );
     const bool compositionHeightFog = rendererSettings.DrawFog && isOutdoor;
 
     if ( (compositionHeightFog || godRaysSRV) && PfxRenderer && GetDepthBufferCopy() && GetDepthBufferCopy()->GetShaderResView() ) {
@@ -8682,6 +8567,23 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
         FillWaterDisplacementInfo( wdcb );
         ActivePS->GetBuffer( "WaterDisplacementInfo" ).Update( &wdcb ).Bind();
 
+        struct OceanInfoConstantBuffer {
+            float4 OI_Tile;
+            float OI_Drift;
+            float OI_Texels;
+            float OI_Ready;
+            float OI_Pad;
+        };
+        OceanInfoConstantBuffer oicb = {};
+        if ( oceanReady ) {
+            const auto& cascades = Ocean->Cascades();
+            oicb.OI_Tile = float4( cascades.c[0].length, cascades.c[1].length, cascades.c[2].length, cascades.c[3].length );
+            oicb.OI_Drift = OceanFFT::GetSurface().WindDrift();
+            oicb.OI_Texels = static_cast<float>( cascades.size );
+            oicb.OI_Ready = 1.0f;
+        }
+        ActivePS->GetBuffer( "OceanInfo" ).Update( &oicb ).Bind();
+
         // Bind the simple reflection cube as a safe fallback. The water shader controls
         // its visibility: full strength when Water Effects or dynamic SSR are off,
         // and only in masked/missing SSR areas when dynamic SSR is active.
@@ -8705,8 +8607,11 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
             GetContext()->PSSetShaderResources( 9, 1, &nullSRV );
         }
 
-        ID3D11ShaderResourceView* nullSRV10 = nullptr;
-        GetContext()->PSSetShaderResources( 10, 1, &nullSRV10 );
+        ID3D11ShaderResourceView* oceanSRVs[2] = {
+            oceanReady ? Ocean->DispSRV() : nullptr,
+            oceanReady ? Ocean->DerivSRV() : nullptr
+        };
+        GetContext()->PSSetShaderResources( 10, 2, oceanSRVs );
 
         const bool useWaterMDI = !FeatureLevel10Compatibility
             && Engine::GAPI->GetRendererState().RendererSettings.DebugSettings.FeatureSet.UseMDI
@@ -8752,7 +8657,7 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
         GetContext()->PSSetSamplers( 1, 2, restoredSamplers );
     }
 
-    GetContext()->PSSetShaderResources( 0, 11, s_nullSRVs );
+    GetContext()->PSSetShaderResources( 0, 12, s_nullSRVs );
 
     GetContext()->OMSetRenderTargets( 1, HDRBackBuffer->GetRenderTargetView().GetAddressOf(),
         DepthStencilBuffer->GetDepthStencilView().Get() );
@@ -13644,6 +13549,10 @@ void D3D11GraphicsEngine::DrawDecalList( const std::vector<zCVob*>& decals, bool
             if ( !texture->HasAlphaChannel() ) {
                 alphaFunc = zMAT_ALPHA_FUNC_NONE;
             }
+        } else if ( alphaFunc == zMAT_ALPHA_FUNC_NONE && texture->HasAlphaChannel() ) {
+            // Legacy spacer worlds sometimes leave transparent decals on NONE, which
+            // pushes them into the G-buffer lighting pass and makes them appear overly dark.
+            alphaFunc = zMAT_ALPHA_FUNC_BLEND;
         }
 
         if ( lighting && !(alphaFunc == zMAT_ALPHA_FUNC_NONE || alphaFunc == zMAT_ALPHA_FUNC_TEST) )
@@ -15185,7 +15094,7 @@ void D3D11GraphicsEngine::UpdateFootprintTrackMap() {
 
             for ( UINT i = 0; i < batchCount; ++i ) {
                 const auto& st = pendingStamps[offset + i];
-                const int profileInt = std::clamp( static_cast<int>(std::lround( st.ProfileType )), 0, 5 );
+                const int profileInt = std::clamp( static_cast<int>(std::lround( st.ProfileType )), 0, 9 );
                 const float packedFlags = ((st.IsRightFoot > 0.5f) ? 1.0f : 0.0f) + static_cast<float>(profileInt * 2);
                 stampsCB.StampsPosHeading[i] = XMFLOAT4( st.Position.x, st.Position.y, st.Position.z, st.HeadingRadians );
                 stampsCB.StampsParams[i] = XMFLOAT4( st.Scale, st.Strength, packedFlags, st.SurfaceY * 0.01f );

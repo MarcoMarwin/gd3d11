@@ -65,13 +65,17 @@ static const float2 kQuadCorners[4] = {
     float2(  1.0f,  1.0f )
 };
 
-static const float2 kProfileHalfExtents[6] = {
+static const float2 kProfileHalfExtents[10] = {
     float2( 9.5f, 18.0f ),  // 0: Humanoid boot sole
-    float2( 22.0f, 26.0f ), // 1: Heavy giant stomp (Troll / Golem / Dragon)
+    float2( 22.0f, 26.0f ), // 1: Heavy giant stomp (Dragon)
     float2( 15.0f, 18.0f ), // 2: Quadruped paw pad + toes
     float2( 16.0f, 23.0f ), // 3: Two-toed claw + rear spur (Scavenger / Draconian)
     float2( 16.5f, 23.0f ), // 4: Reptilian / avian 3-toed claw
-    float2( 17.5f, 21.0f )  // 5: Arthropod / insectoid tarsal print (Giantbug / Crawler)
+    float2( 17.5f, 21.0f ), // 5: Arthropod / insectoid tarsal print (Giantbug / Crawler)
+    float2( 15.0f, 22.0f ), // 6: Bare foot with five toes (Orc / Goblin / Zombie)
+    float2( 11.5f, 14.5f ), // 7: Cloven hoof (Sheep / Boar)
+    float2( 22.0f, 25.5f ), // 8: Huge round sole with blunt toes (Troll / Golem)
+    float2( 10.5f, 19.0f )  // 9: Bony narrow skeleton foot (Skeleton)
 };
 
 PS_STAMP_INPUT VSMainStamp( uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID )
@@ -86,7 +90,7 @@ PS_STAMP_INPUT VSMainStamp( uint vertexID : SV_VertexID, uint instanceID : SV_In
     float2 rightXZ = float2( c, -s );
 
     uint flags = (uint)round( max( params.z, 0.0f ) );
-    uint profileType = min( (flags >> 1u) & 7u, 5u );
+    uint profileType = min( (flags >> 1u) & 15u, 9u );
     float2 baseExtents = kProfileHalfExtents[profileType] * params.x;
 
     float2 localCorner = kQuadCorners[vertexID];
@@ -216,11 +220,64 @@ void EvaluateArthropodPrint( float2 p, float footMirror, out float depth, out fl
     rim = smoothstep( 0.66f, 0.96f, arthropodDist ) * (1.0f - smoothstep( 0.96f, 1.36f, arthropodDist )) * 0.88f;
 }
 
+void EvaluateBareFoot( float2 p, float footMirror, out float depth, out float rim )
+{
+    // Broad bare foot sole, heel and five arced toes (Orc / Goblin / Zombie)
+    p.x *= footMirror;
+    float sole = EllipseDist( p, float2( -0.04f, 0.06f ), float2( 0.44f, 0.36f ) );
+    float heel = EllipseDist( p, float2( 0.0f, -0.36f ), float2( 0.30f, 0.26f ) );
+    float toes = EllipseDist( p, float2( -0.36f, 0.50f ), float2( 0.16f, 0.18f ) );
+    toes = min( toes, EllipseDist( p, float2( -0.10f, 0.58f ), float2( 0.12f, 0.15f ) ) );
+    toes = min( toes, EllipseDist( p, float2(  0.12f, 0.54f ), float2( 0.11f, 0.14f ) ) );
+    toes = min( toes, EllipseDist( p, float2(  0.30f, 0.46f ), float2( 0.10f, 0.13f ) ) );
+    toes = min( toes, EllipseDist( p, float2(  0.44f, 0.34f ), float2( 0.09f, 0.12f ) ) );
+    float footDist = SmoothMin( SmoothMin( sole, heel, 0.18f ), toes, 0.08f );
+    depth = 1.0f - smoothstep( 0.30f, 0.94f, footDist );
+    rim = smoothstep( 0.66f, 0.96f, footDist ) * (1.0f - smoothstep( 0.96f, 1.32f, footDist )) * 0.94f;
+}
+
+void EvaluateClovenHoof( float2 p, out float depth, out float rim )
+{
+    // Two cloven crescent halves with deeper front tips (Sheep / Boar)
+    float leftHalf = EllipseDist( p, float2( -0.26f, 0.04f ), float2( 0.21f, 0.52f ) );
+    float rightHalf = EllipseDist( p, float2(  0.26f, 0.04f ), float2( 0.21f, 0.52f ) );
+    float hoofDist = min( leftHalf, rightHalf );
+    float frontWeight = lerp( 0.72f, 1.05f, saturate( p.y * 0.65f + 0.50f ) );
+    depth = saturate( (1.0f - smoothstep( 0.32f, 0.96f, hoofDist )) * frontWeight );
+    rim = smoothstep( 0.68f, 0.98f, hoofDist ) * (1.0f - smoothstep( 0.98f, 1.36f, hoofDist )) * 0.96f;
+}
+
+void EvaluateRoundStomp( float2 p, out float depth, out float rim )
+{
+    // Huge round sole with three blunt front toes (Troll / Golem)
+    float sole = EllipseDist( p, float2( 0.0f, -0.08f ), float2( 0.56f, 0.50f ) );
+    float t1 = EllipseDist( p, float2( -0.34f, 0.48f ), float2( 0.19f, 0.20f ) );
+    float t2 = EllipseDist( p, float2(  0.00f, 0.54f ), float2( 0.20f, 0.21f ) );
+    float t3 = EllipseDist( p, float2(  0.34f, 0.48f ), float2( 0.19f, 0.20f ) );
+    float roundDist = SmoothMin( sole, min( t1, min( t2, t3 ) ), 0.14f );
+    depth = 1.0f - smoothstep( 0.36f, 0.95f, roundDist );
+    rim = smoothstep( 0.72f, 0.98f, roundDist ) * (1.0f - smoothstep( 0.98f, 1.32f, roundDist )) * 1.08f;
+}
+
+void EvaluateBoneFoot( float2 p, float footMirror, out float depth, out float rim )
+{
+    // Narrow bony heel, thin midfoot and three skeletal toes (Skeleton)
+    p.x *= footMirror;
+    float heel = EllipseDist( p, float2( 0.0f, -0.44f ), float2( 0.22f, 0.24f ) );
+    float mid = EllipseDist( p, float2( 0.0f, 0.02f ), float2( 0.24f, 0.28f ) );
+    float t1 = CapsuleDist( p, float2( -0.08f, 0.14f ), float2( -0.26f, 0.64f ) ) / 0.095f;
+    float t2 = CapsuleDist( p, float2(  0.00f, 0.16f ), float2(  0.02f, 0.68f ) ) / 0.095f;
+    float t3 = CapsuleDist( p, float2(  0.10f, 0.14f ), float2(  0.28f, 0.58f ) ) / 0.085f;
+    float boneDist = SmoothMin( SmoothMin( heel, mid, 0.16f ), min( t1, min( t2, t3 ) ), 0.10f );
+    depth = 1.0f - smoothstep( 0.30f, 0.95f, boneDist );
+    rim = smoothstep( 0.66f, 0.96f, boneDist ) * (1.0f - smoothstep( 0.96f, 1.34f, boneDist )) * 0.85f;
+}
+
 float4 PSMainStamp( PS_STAMP_INPUT input ) : SV_TARGET
 {
     uint flags = (uint)round( max( input.Params.y, 0.0f ) );
     float footMirror = ((flags & 1u) != 0u) ? -1.0f : 1.0f;
-    uint profileType = min( (flags >> 1u) & 7u, 5u );
+    uint profileType = min( (flags >> 1u) & 15u, 9u );
 
     float depth = 0.0f;
     float rim = 0.0f;
@@ -234,6 +291,14 @@ float4 PSMainStamp( PS_STAMP_INPUT input ) : SV_TARGET
         EvaluateThreeToedClaw( input.LocalUV, footMirror, depth, rim );
     else if ( profileType == 5u )
         EvaluateArthropodPrint( input.LocalUV, footMirror, depth, rim );
+    else if ( profileType == 6u )
+        EvaluateBareFoot( input.LocalUV, footMirror, depth, rim );
+    else if ( profileType == 7u )
+        EvaluateClovenHoof( input.LocalUV, depth, rim );
+    else if ( profileType == 8u )
+        EvaluateRoundStomp( input.LocalUV, depth, rim );
+    else if ( profileType == 9u )
+        EvaluateBoneFoot( input.LocalUV, footMirror, depth, rim );
     else
         EvaluateHumanoidBoot( input.LocalUV, footMirror, depth, rim );
 

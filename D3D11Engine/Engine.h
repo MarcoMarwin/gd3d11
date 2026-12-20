@@ -8,7 +8,7 @@ class GothicAPI;
 class ImGuiShim;
 class ThreadPool;
 
-__declspec(selectany) const char* ENGINE_BASE_DIR = "system\\GD3D11\\";
+__declspec(selectany) const char* ENGINE_BASE_DIR = "system\\Remaster\\";
 
 __declspec(selectany) const char* VERSION_STRING = "Version " VERSION_NUMBER;
 

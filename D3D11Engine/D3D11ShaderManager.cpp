@@ -4,8 +4,6 @@
 #include "D3D11PShader.h"
 #include "D3D11GShader.h"
 #include "D3D11CShader.h"
-#include "D3D11HShader.h"
-#include "D3D11DShader.h"
 #include "D3D11ConstantBuffer.h"
 #include "GothicGraphicsState.h"
 #include "ConstantBufferStructs.h"
@@ -74,9 +72,9 @@ namespace {
 
     std::string GetShaderDiskCachePath() {
         if ( Engine::GAPI ) {
-            return Engine::GAPI->GetStartDirectory() + "\\system\\GD3D11\\ShaderCache.bin";
+            return Engine::GAPI->GetStartDirectory() + "\\system\\Remaster\\ShaderCache.bin";
         }
-        return "system\\GD3D11\\ShaderCache.bin";
+        return "system\\Remaster\\ShaderCache.bin";
     }
 
     bool ReadFileBytes( const std::filesystem::path& path, std::vector<uint8_t>& outBytes ) {
@@ -335,8 +333,6 @@ D3D11ShaderManager::D3D11ShaderManager()
     , PShaders( static_cast<size_t>(PShaderID::COUNT) )
     , GShaders( static_cast<size_t>(GShaderID::COUNT) )
     , CShaders( static_cast<size_t>(CShaderID::COUNT) )
-    , HShaders( static_cast<size_t>(HShaderID::COUNT) )
-    , DShaders( static_cast<size_t>(DShaderID::COUNT) )
     , ShaderCategoriesToReloadNextFrame( ShaderCategory::None )
 {
 }
@@ -899,11 +895,25 @@ XRESULT D3D11ShaderManager::Init() {
             .with_macros(shadowMacroBuilder)
             .with_category( ShaderCategory::LightsAndShadows ) );
 
-        // Terrain Phong Tessellation (SM 5.0 only)
-        Shaders.push_back( ShaderInfo::make<VShaderID::VS_WorldTess>( "VS_WorldTess.hlsl" )
-            .with_layout( VERTEX_INPUT_LAYOUT_WORLD_TESS ) );
-        Shaders.push_back( ShaderInfo::make<HShaderID::HS_WorldTess>( "HS_WorldTess.hlsl" ) );
-        Shaders.push_back( ShaderInfo::make<DShaderID::DS_WorldTess>( "DS_WorldTess.hlsl" ) );
+        // FFT Ocean Simulation (SM 5.0 compute shaders)
+        Shaders.push_back( ShaderInfo::make<CShaderID::CS_OceanSpectrum>( "CS_Ocean.hlsl" )
+            .with_macros( { { "OCEAN_PASS_SPECTRUM", "1" } } )
+            .with_category( ShaderCategory::Water ) );
+        Shaders.push_back( ShaderInfo::make<CShaderID::CS_OceanEvolve>( "CS_Ocean.hlsl" )
+            .with_macros( { { "OCEAN_PASS_EVOLVE", "1" } } )
+            .with_category( ShaderCategory::Water ) );
+        Shaders.push_back( ShaderInfo::make<CShaderID::CS_OceanFFT128>( "CS_Ocean.hlsl" )
+            .with_macros( { { "OCEAN_PASS_FFT", "1" }, { "OCEAN_N", "128" }, { "OCEAN_LOG2N", "7" } } )
+            .with_category( ShaderCategory::Water ) );
+        Shaders.push_back( ShaderInfo::make<CShaderID::CS_OceanFFT256>( "CS_Ocean.hlsl" )
+            .with_macros( { { "OCEAN_PASS_FFT", "1" }, { "OCEAN_N", "256" }, { "OCEAN_LOG2N", "8" } } )
+            .with_category( ShaderCategory::Water ) );
+        Shaders.push_back( ShaderInfo::make<CShaderID::CS_OceanResolve>( "CS_Ocean.hlsl" )
+            .with_macros( { { "OCEAN_PASS_RESOLVE", "1" } } )
+            .with_category( ShaderCategory::Water ) );
+        Shaders.push_back( ShaderInfo::make<CShaderID::CS_OceanMip>( "CS_Ocean.hlsl" )
+            .with_macros( { { "OCEAN_PASS_MIP", "1" } } )
+            .with_category( ShaderCategory::Water ) );
     }
 
     return XR_SUCCESS;
@@ -917,7 +927,7 @@ static size_t ComputeShaderHash( const ShaderInfo& si ) {
     size_t h = 0;
 
     // Hash file last-modified timestamp
-    std::string fullPath = Engine::GAPI->GetStartDirectory() + "\\system\\GD3D11\\Shaders\\" + si.fileName;
+    std::string fullPath = Engine::GAPI->GetStartDirectory() + "\\system\\Remaster\\Shaders\\" + si.fileName;
     std::error_code ec;
     auto lwt = std::filesystem::last_write_time( std::filesystem::path( fullPath ), ec );
     if ( !ec ) {
@@ -957,8 +967,6 @@ XRESULT D3D11ShaderManager::CompileShader( ShaderInfo& si ) {
         case ShaderType::Pixel:      return IsPShaderKnown( si.shaderIndex );
         case ShaderType::Geometry:   return IsGShaderKnown( si.shaderIndex );
         case ShaderType::Compute:    return IsCShaderKnown( si.shaderIndex );
-        case ShaderType::Hull:       return IsHShaderKnown( si.shaderIndex );
-        case ShaderType::Domain:     return IsDShaderKnown( si.shaderIndex );
         default: return false;
         }
     };
@@ -975,7 +983,7 @@ XRESULT D3D11ShaderManager::CompileShader( ShaderInfo& si ) {
     compileMakros.push_back( { "FEATURE_LEVEL_10", FeatureLevel10Compatibility ? "1" : "0" } );
 
     //Check if shader src-file exists
-    std::string fileName = Engine::GAPI->GetStartDirectory() + "\\system\\GD3D11\\Shaders\\" + si.fileName;
+    std::string fileName = Engine::GAPI->GetStartDirectory() + "\\system\\Remaster\\Shaders\\" + si.fileName;
     std::error_code ec;
     if ( std::filesystem::exists(fileName, ec)) {
         //Check shader's type
@@ -986,7 +994,7 @@ XRESULT D3D11ShaderManager::CompileShader( ShaderInfo& si ) {
                 if ( Engine::GAPI->GetRendererState().RendererSettings.EnableDebugLog )
                     LogInfo() << "Reloading shader: " << si.name;
 
-                if ( XR_SUCCESS != vs->LoadShader( si, compileMakros, ("system\\GD3D11\\Shaders\\" + si.fileName).c_str() ) ) {
+                if ( XR_SUCCESS != vs->LoadShader( si, compileMakros, ("system\\Remaster\\Shaders\\" + si.fileName).c_str() ) ) {
                     LogError() << "Failed to reload shader: " << si.fileName;
 
                     delete vs;
@@ -998,7 +1006,7 @@ XRESULT D3D11ShaderManager::CompileShader( ShaderInfo& si ) {
                 if ( Engine::GAPI->GetRendererState().RendererSettings.EnableDebugLog )
                     LogInfo() << "Loading shader: " << si.name;
 
-                XLE( vs->LoadShader( si, compileMakros, ("system\\GD3D11\\Shaders\\" + si.fileName).c_str() ) );
+                XLE( vs->LoadShader( si, compileMakros, ("system\\Remaster\\Shaders\\" + si.fileName).c_str() ) );
                 UpdateVShader( si.shaderIndex, vs );
                 si.compiledHash = newHash;
             }
@@ -1009,7 +1017,7 @@ XRESULT D3D11ShaderManager::CompileShader( ShaderInfo& si ) {
                 if ( Engine::GAPI->GetRendererState().RendererSettings.EnableDebugLog )
                     LogInfo() << "Reloading shader: " << si.name;
 
-                if ( XR_SUCCESS != ps->LoadShader( si, compileMakros, ("system\\GD3D11\\Shaders\\" + si.fileName).c_str() ) ) {
+                if ( XR_SUCCESS != ps->LoadShader( si, compileMakros, ("system\\Remaster\\Shaders\\" + si.fileName).c_str() ) ) {
                     LogError() << "Failed to reload shader: " << si.fileName;
 
                     delete ps;
@@ -1021,7 +1029,7 @@ XRESULT D3D11ShaderManager::CompileShader( ShaderInfo& si ) {
                 if ( Engine::GAPI->GetRendererState().RendererSettings.EnableDebugLog )
                     LogInfo() << "Loading shader: " << si.name;
 
-                XLE( ps->LoadShader( si, compileMakros, ("system\\GD3D11\\Shaders\\" + si.fileName).c_str() ) );
+                XLE( ps->LoadShader( si, compileMakros, ("system\\Remaster\\Shaders\\" + si.fileName).c_str() ) );
                 UpdatePShader( si.shaderIndex, ps );
                 si.compiledHash = newHash;
             }
@@ -1032,7 +1040,7 @@ XRESULT D3D11ShaderManager::CompileShader( ShaderInfo& si ) {
                 if ( Engine::GAPI->GetRendererState().RendererSettings.EnableDebugLog )
                     LogInfo() << "Reloading shader: " << si.name;
 
-                if ( XR_SUCCESS != gs->LoadShader( ("system\\GD3D11\\Shaders\\" + si.fileName).c_str(), compileMakros, si.layout != 0, si.layout ) ) {
+                if ( XR_SUCCESS != gs->LoadShader( ("system\\Remaster\\Shaders\\" + si.fileName).c_str(), compileMakros, si.layout != 0, si.layout ) ) {
                     LogError() << "Failed to reload shader: " << si.fileName;
 
                     delete gs;
@@ -1045,7 +1053,7 @@ XRESULT D3D11ShaderManager::CompileShader( ShaderInfo& si ) {
                 if ( Engine::GAPI->GetRendererState().RendererSettings.EnableDebugLog )
                     LogInfo() << "Loading shader: " << si.name;
 
-                XLE( gs->LoadShader( ("system\\GD3D11\\Shaders\\" + si.fileName).c_str(), compileMakros, si.layout != 0, si.layout ) );
+                XLE( gs->LoadShader( ("system\\Remaster\\Shaders\\" + si.fileName).c_str(), compileMakros, si.layout != 0, si.layout ) );
                 UpdateGShader( si.shaderIndex, gs );
                 si.compiledHash = newHash;
             }
@@ -1056,7 +1064,7 @@ XRESULT D3D11ShaderManager::CompileShader( ShaderInfo& si ) {
                 if ( Engine::GAPI->GetRendererState().RendererSettings.EnableDebugLog )
                     LogInfo() << "Reloading shader: " << si.name;
 
-                if ( XR_SUCCESS != cs->LoadShader( ("system\\GD3D11\\Shaders\\" + si.fileName).c_str(), !si.entryPoint.empty() ? si.entryPoint.c_str() : nullptr, compileMakros ) ) {
+                if ( XR_SUCCESS != cs->LoadShader( ("system\\Remaster\\Shaders\\" + si.fileName).c_str(), !si.entryPoint.empty() ? si.entryPoint.c_str() : nullptr, compileMakros ) ) {
                     LogError() << "Failed to reload shader: " << si.fileName;
 
                     delete cs;
@@ -1068,52 +1076,8 @@ XRESULT D3D11ShaderManager::CompileShader( ShaderInfo& si ) {
                 if ( Engine::GAPI->GetRendererState().RendererSettings.EnableDebugLog )
                     LogInfo() << "Loading shader: " << si.name;
 
-                XLE( cs->LoadShader( ("system\\GD3D11\\Shaders\\" + si.fileName).c_str(), !si.entryPoint.empty() ? si.entryPoint.c_str() : nullptr, compileMakros ) );
+                XLE( cs->LoadShader( ("system\\Remaster\\Shaders\\" + si.fileName).c_str(), !si.entryPoint.empty() ? si.entryPoint.c_str() : nullptr, compileMakros ) );
                 UpdateCShader( si.shaderIndex, cs );
-                si.compiledHash = newHash;
-            }
-        } else if ( si.type == ShaderType::Hull ) {
-            D3D11HShader* hs = new D3D11HShader();
-            if ( IsHShaderKnown( si.shaderIndex ) ) {
-                if ( Engine::GAPI->GetRendererState().RendererSettings.EnableDebugLog )
-                    LogInfo() << "Reloading shader: " << si.name;
-
-                if ( XR_SUCCESS != hs->LoadShader( ("system\\GD3D11\\Shaders\\" + si.fileName).c_str(), !si.entryPoint.empty() ? si.entryPoint.c_str() : nullptr, compileMakros ) ) {
-                    LogError() << "Failed to reload shader: " << si.fileName;
-
-                    delete hs;
-                } else {
-                    UpdateHShader( si.shaderIndex, hs );
-                    si.compiledHash = newHash;
-                }
-            } else {
-                if ( Engine::GAPI->GetRendererState().RendererSettings.EnableDebugLog )
-                    LogInfo() << "Loading shader: " << si.name;
-
-                XLE( hs->LoadShader( ("system\\GD3D11\\Shaders\\" + si.fileName).c_str(), !si.entryPoint.empty() ? si.entryPoint.c_str() : nullptr, compileMakros ) );
-                UpdateHShader( si.shaderIndex, hs );
-                si.compiledHash = newHash;
-            }
-        } else if ( si.type == ShaderType::Domain ) {
-            D3D11DShader* ds = new D3D11DShader();
-            if ( IsDShaderKnown( si.shaderIndex ) ) {
-                if ( Engine::GAPI->GetRendererState().RendererSettings.EnableDebugLog )
-                    LogInfo() << "Reloading shader: " << si.name;
-
-                if ( XR_SUCCESS != ds->LoadShader( ("system\\GD3D11\\Shaders\\" + si.fileName).c_str(), !si.entryPoint.empty() ? si.entryPoint.c_str() : nullptr, compileMakros ) ) {
-                    LogError() << "Failed to reload shader: " << si.fileName;
-
-                    delete ds;
-                } else {
-                    UpdateDShader( si.shaderIndex, ds );
-                    si.compiledHash = newHash;
-                }
-            } else {
-                if ( Engine::GAPI->GetRendererState().RendererSettings.EnableDebugLog )
-                    LogInfo() << "Loading shader: " << si.name;
-
-                XLE( ds->LoadShader( ("system\\GD3D11\\Shaders\\" + si.fileName).c_str(), !si.entryPoint.empty() ? si.entryPoint.c_str() : nullptr, compileMakros ) );
-                UpdateDShader( si.shaderIndex, ds );
                 si.compiledHash = newHash;
             }
         }
@@ -1135,10 +1099,6 @@ XRESULT D3D11ShaderManager::LoadShaders( ShaderCategory categories ) {
             shaderTypeCategory = ShaderCategory::Geometry;
         } else if ( si.type == ShaderType::Compute ) {
             shaderTypeCategory = ShaderCategory::Compute;
-        } else if ( si.type == ShaderType::Hull ) {
-            shaderTypeCategory = ShaderCategory::Hull;
-        } else if ( si.type == ShaderType::Domain ) {
-            shaderTypeCategory = ShaderCategory::Domain;
         }
 
         // Check if shader type matches requested categories

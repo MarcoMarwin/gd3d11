@@ -263,10 +263,10 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
         return std::clamp( tri / 0.35f, 0.0f, 1.0f );
     }
 
-    constexpr const char* MATERIALS_JSON_PATH = "system\\GD3D11\\Materials.json";
-    constexpr const char* MATERIALS_JSON_VDFS_PATH = R"(\system\GD3D11\Materials.json)";
-    constexpr const char* FOOTSTEPS_JSON_PATH = "system\\GD3D11\\Footsteps.json";
-    constexpr const char* FOOTSTEPS_JSON_VDFS_PATH = R"(\system\GD3D11\Footsteps.json)";
+    constexpr const char* MATERIALS_JSON_PATH = "system\\Remaster\\Materials.json";
+    constexpr const char* MATERIALS_JSON_VDFS_PATH = R"(\system\Remaster\Materials.json)";
+    constexpr const char* FOOTSTEPS_JSON_PATH = "system\\Remaster\\Footsteps.json";
+    constexpr const char* FOOTSTEPS_JSON_VDFS_PATH = R"(\system\Remaster\Footsteps.json)";
 
     std::string ToLowerMaterialName( std::string name ) {
         for ( char& c : name ) {
@@ -964,7 +964,7 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
         return false;
     }
 
-    bool ReadJsonMaterial( const rapidjson::Value& value, MaterialInfo::Buffer& out, float* outTessellation = nullptr ) {
+    bool ReadJsonMaterial( const rapidjson::Value& value, MaterialInfo::Buffer& out, float* outSmoothNormals = nullptr ) {
         if ( !value.IsObject() ) {
             return false;
         }
@@ -1007,10 +1007,10 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
             && !readFootprintMember( "footprintSurface" ) ) {
             readFootprintMember( "FootprintSurface" );
         }
-        if ( outTessellation ) {
-            float tess = 0.0f;
-            if ( ReadJsonFloat( value, "tessellation", "Tessellation", tess ) ) {
-                *outTessellation = std::clamp( tess, 0.0f, 1.0f );
+        if ( outSmoothNormals ) {
+            float smooth = 0.0f;
+            if ( ReadJsonFloat( value, "smoothNormals", "SmoothNormals", smooth ) ) {
+                *outSmoothNormals = std::clamp( smooth, 0.0f, 1.0f );
             }
         }
 
@@ -1034,7 +1034,7 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
     bool ParseMaterialsJson(
         const std::string& jsonText,
         gtl::flat_hash_map<std::string, MaterialInfo::Buffer>& database,
-        gtl::flat_hash_map<std::string, float>* tessellationDatabase = nullptr ) {
+        gtl::flat_hash_map<std::string, float>* smoothNormalsDatabase = nullptr ) {
         rapidjson::Document doc;
         doc.Parse( jsonText.c_str(), jsonText.size() );
         if ( doc.HasParseError() || !doc.IsObject() ) {
@@ -1054,14 +1054,14 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
                 continue;
             }
             MaterialInfo::Buffer buffer;
-            float tessellation = 0.0f;
-            if ( !ReadJsonMaterial( it->value, buffer, &tessellation ) ) {
+            float smoothNormals = 0.0f;
+            if ( !ReadJsonMaterial( it->value, buffer, &smoothNormals ) ) {
                 continue;
             }
             const std::string keyName = ToLowerMaterialName( std::string( it->name.GetString(), it->name.GetStringLength() ) );
             database[keyName] = buffer;
-            if ( tessellationDatabase && tessellation > 0.0f ) {
-                (*tessellationDatabase)[keyName] = tessellation;
+            if ( smoothNormalsDatabase && smoothNormals > 0.0f ) {
+                (*smoothNormalsDatabase)[keyName] = smoothNormals;
             }
             ++loaded;
         }
@@ -1074,10 +1074,10 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
 
     bool LoadMaterialsJsonDatabase(
         gtl::flat_hash_map<std::string, MaterialInfo::Buffer>& database,
-        gtl::flat_hash_map<std::string, float>* tessellationDatabase = nullptr ) {
+        gtl::flat_hash_map<std::string, float>* smoothNormalsDatabase = nullptr ) {
         std::string jsonText;
         if ( LoadTextFile( MATERIALS_JSON_PATH, jsonText ) || LoadVdfsTextFile( MATERIALS_JSON_VDFS_PATH, jsonText ) ) {
-            return ParseMaterialsJson( jsonText, database, tessellationDatabase );
+            return ParseMaterialsJson( jsonText, database, smoothNormalsDatabase );
         }
         return false;
     }
@@ -1102,6 +1102,10 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
             if ( p == "claw2" || p == "3" ) return 3.0f;
             if ( p == "claw3" || p == "4" ) return 4.0f;
             if ( p == "insect" || p == "arthropod" || p == "spider" || p == "5" ) return 5.0f;
+            if ( p == "barefoot" || p == "bare" || p == "6" ) return 6.0f;
+            if ( p == "hoof" || p == "cloven" || p == "7" ) return 7.0f;
+            if ( p == "round" || p == "stomp" || p == "8" ) return 8.0f;
+            if ( p == "bones" || p == "skeleton" || p == "9" ) return 9.0f;
         }
         return 0.0f;
     }
@@ -1195,7 +1199,7 @@ bool IsLegacyWaterRingTexture( zCTexture* texture ) {
 
 /** Material editing is centralized in materials.json. Legacy per-texture material writes are ignored. */
 void MaterialInfo::WriteToFile( const std::string& name ) {
-    LogInfo() << "SaveMaterialInfo ignored for '" << name << "': edit system\\GD3D11\\Materials.json instead.";
+    LogInfo() << "SaveMaterialInfo ignored for '" << name << "': edit system\\Remaster\\Materials.json instead.";
 }
 /** Loads this info from materials.json only. */
 void MaterialInfo::LoadFromFile( const std::string_view name ) {
@@ -1204,8 +1208,8 @@ void MaterialInfo::LoadFromFile( const std::string_view name ) {
     }
     if ( Engine::GAPI ) {
         const std::string keyName = ToLowerMaterialName( std::string( name ) );
-        auto tessIt = Engine::GAPI->MaterialTessellationDatabase.find( keyName );
-        Tessellation = (tessIt != Engine::GAPI->MaterialTessellationDatabase.end()) ? tessIt->second : 0.0f;
+        auto smoothIt = Engine::GAPI->MaterialSmoothNormalsDatabase.find( keyName );
+        SmoothNormals = (smoothIt != Engine::GAPI->MaterialSmoothNormalsDatabase.end()) ? smoothIt->second : 0.0f;
         auto it = Engine::GAPI->MaterialDatabase.find( keyName );
         if ( it != Engine::GAPI->MaterialDatabase.end() ) {
             buffer = it->second;
@@ -1222,13 +1226,13 @@ void GothicAPI::LoadMaterialDatabase() {
 
     MaterialDatabaseLoaded = true;
     MaterialDatabase.clear();
-    MaterialTessellationDatabase.clear();
+    MaterialSmoothNormalsDatabase.clear();
 
-    LoadMaterialsJsonDatabase( MaterialDatabase, &MaterialTessellationDatabase );
+    LoadMaterialsJsonDatabase( MaterialDatabase, &MaterialSmoothNormalsDatabase );
 }
 
 void GothicAPI::SaveMaterialDatabase() {
-    LogInfo() << "SaveMaterialDatabase ignored: edit system\\GD3D11\\Materials.json directly.";
+    LogInfo() << "SaveMaterialDatabase ignored: edit system\\Remaster\\Materials.json directly.";
 }
 
 void GothicAPI::LoadFootprintDatabase() {
@@ -2117,7 +2121,7 @@ void GothicAPI::OnGeometryLoaded( zCBspTree* tree ) {
     }
 
     bool indoorLocation = (LoadedWorldInfo->BspTree->GetBspTreeMode() == zBSP_MODE_INDOOR);
-    std::string worldStr = "system\\GD3D11\\meshes\\WLD_" + LoadedWorldInfo->WorldName + ".obj";
+    std::string worldStr = "system\\Remaster\\meshes\\WLD_" + LoadedWorldInfo->WorldName + ".obj";
     // Convert world to our own format
 #ifdef BUILD_GOTHIC_2_6_fix
     WorldConverter::ConvertWorldMesh( &polys[0], polys.size(), &WorldSections, LoadedWorldInfo.get(), &WrappedWorldMesh, indoorLocation );
@@ -2318,9 +2322,9 @@ void GothicAPI::LoadRendererWorldSettings( GothicRendererSettings& s )
     auto gameName = GetGameName();
     std::string zenFolder;
     if ( gameName == "Original" ) {
-        zenFolder = "system\\GD3D11\\ZENResources\\";
+        zenFolder = "system\\Remaster\\ZENResources\\";
     } else {
-        zenFolder = "system\\GD3D11\\ZENResources\\" + gameName + "\\";
+        zenFolder = "system\\Remaster\\ZENResources\\" + gameName + "\\";
     }
     if ( !Toolbox::FolderExists( zenFolder ) ) {
         LogInfo() << "Custom ZEN-Resources. Directory not found: " << zenFolder;
@@ -9618,7 +9622,6 @@ XRESULT GothicAPI::SaveMenuSettings( const std::string& file ) {
     WritePrivateProfileStringA( "Effects", "Advanced_WeatherWetReflections", std::to_string( s.WeatherWetReflections ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "Advanced_WeatherSnowCover", std::to_string( static_cast<int>(s.GetEffectiveSnowCoverMode()) ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "SurfaceDetail", std::to_string( s.AllowNormalmaps ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Effects", "TerrainTessellation", std::to_string( s.EnableTerrainTessellation ? TRUE : FALSE ).c_str(), ini.c_str() );
 
     // [Shadows]
     const auto storedShadowQuality = GothicRendererSettings::ShadowQualityOrDefault(
@@ -9774,8 +9777,6 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
             "Effects", "SurfaceDetail", ds.AllowNormalmaps, ini );
         s.AllowNormalmaps = surfaceDetail;
         s.EnableParallaxOcclusionMapping = surfaceDetail;
-        s.EnableTerrainTessellation = GetPrivateProfileBoolA(
-            "Effects", "TerrainTessellation", ds.EnableTerrainTessellation, ini );
 
         if ( !s.AreGodRaysEnabled() ) s.GodRayStrength = 0.0f;
         if ( !s.EnableDoF ) s.DoFBokehRadius = 0.0f;
@@ -10323,7 +10324,7 @@ bool GothicAPI::CheckNormalmapFilesOld() {
         the directory itself (".") and FindNextFile() will fail with ERROR_FILE_NOT_FOUND. **/
 
     WIN32_FIND_DATAA data;
-    HANDLE f = FindFirstFile( "system\\GD3D11\\Textures\\Replacements\\*.dds", &data );
+    HANDLE f = FindFirstFile( "system\\Remaster\\Textures\\Replacements\\*.dds", &data );
     if ( !FindNextFile( f, &data ) ) {
         return false;
     }
@@ -10332,14 +10333,14 @@ bool GothicAPI::CheckNormalmapFilesOld() {
 
     // Inform the user that Normalmaps are in another folder since X16. 
     // Also quickly copy them over to the new location so they don't have to redownload everything
-    MessageBox( nullptr, "Normalmaps are now handled differently. They are now stored in 'GD3D11\\Textures\\replacements\\Normalmaps_MODNAME' and "
+    MessageBox( nullptr, "Normalmaps are now handled differently. They are now stored in 'Remaster\\Textures\\replacements\\Normalmaps_MODNAME' and "
         "will automatically be downloaded from our servers in the game.\n"
         "\n"
         "The old normalmaps will be moved to the new location. You should however go and delete everything in the replacements-folder"
         " if you have installed normalmaps for any Mod (Like L'Hiver) and let GD3D11 download them again for you.", "Something has changed...", MB_OK | MB_TOPMOST );
 
-    system( "mkdir system\\GD3D11\\Textures\\Replacements\\Normalmaps_Original" );
-    system( "move /Y system\\GD3D11\\Textures\\Replacements\\*.dds system\\GD3D11\\Textures\\Replacements\\Normalmaps_Original" );
+    system( "mkdir system\\Remaster\\Textures\\Replacements\\Normalmaps_Original" );
+    system( "move /Y system\\Remaster\\Textures\\Replacements\\*.dds system\\Remaster\\Textures\\Replacements\\Normalmaps_Original" );
 
     return true;
 }

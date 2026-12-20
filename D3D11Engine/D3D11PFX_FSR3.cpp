@@ -131,7 +131,7 @@ bool D3D11PFX_FSR3::Init( const INT2& maxInputSize, const INT2& maxOutputSize ) 
         return false;
     }
     if ( !EnsureFidelityFXLoaded() ) {
-        LogError() << "FSR3: Failed to load FidelityFX DLLs from GD3D11\\Bin.";
+        LogError() << "FSR3: Failed to load FidelityFX DLLs from Remaster\\Bin.";
         return false;
     }
 

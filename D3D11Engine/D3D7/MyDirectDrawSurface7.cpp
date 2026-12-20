@@ -190,7 +190,7 @@ void MyDirectDrawSurface7::LoadAdditionalResources( zCTexture* ownedTexture ) {
     thread_local std::string tmpFilename;
     if ( !nrmmapTexture ) {
         replacementsFolder.resize( 0 );
-        replacementsFolder.append("system\\GD3D11\\textures\\replacements\\Normalmaps_").append(std::to_string(j));
+        replacementsFolder.append("system\\Remaster\\textures\\replacements\\Normalmaps_").append(std::to_string(j));
         while ( !nrmmapTexture && Toolbox::FolderExists( replacementsFolder ) ) {
             tmpFilename.resize( 0 );
             tmpFilename.append(replacementsFolder).append("\\").append(TextureName).append("_normal.dds");
@@ -205,10 +205,10 @@ void MyDirectDrawSurface7::LoadAdditionalResources( zCTexture* ownedTexture ) {
             }
             j++;
             replacementsFolder.resize( 0 );
-            replacementsFolder.append("system\\GD3D11\\textures\\replacements\\Normalmaps_").append(std::to_string(j));
+            replacementsFolder.append("system\\Remaster\\textures\\replacements\\Normalmaps_").append(std::to_string(j));
         }
         tmpFilename.resize( 0 );
-        tmpFilename.append("system\\GD3D11\\textures\\replacements\\Normalmaps_").append(Engine::GAPI->GetGameName()).append("\\").append(TextureName).append("_normal.dds");
+        tmpFilename.append("system\\Remaster\\textures\\replacements\\Normalmaps_").append(Engine::GAPI->GetGameName()).append("\\").append(TextureName).append("_normal.dds");
         if ( !nrmmapTexture && Toolbox::FileExists( tmpFilename ) ) {
             // Create the texture object this is linked with
             Engine::GraphicsEngine->CreateTexture( &nrmmapTexture );
@@ -222,7 +222,7 @@ void MyDirectDrawSurface7::LoadAdditionalResources( zCTexture* ownedTexture ) {
     if ( !fxMapTexture ) {
         j = 0;
         replacementsFolder.resize( 0 );
-        replacementsFolder.append("system\\GD3D11\\textures\\replacements\\Normalmaps_").append(std::to_string(j));
+        replacementsFolder.append("system\\Remaster\\textures\\replacements\\Normalmaps_").append(std::to_string(j));
         while ( !fxMapTexture && Toolbox::FolderExists( replacementsFolder ) ) {
             tmpFilename.resize( 0 );
             tmpFilename.append(replacementsFolder).append("\\").append(TextureName).append("_fx.dds");
@@ -237,10 +237,10 @@ void MyDirectDrawSurface7::LoadAdditionalResources( zCTexture* ownedTexture ) {
             }
             j++;
             replacementsFolder.resize( 0 );
-            replacementsFolder.append("system\\GD3D11\\textures\\replacements\\Normalmaps_").append(std::to_string(j));
+            replacementsFolder.append("system\\Remaster\\textures\\replacements\\Normalmaps_").append(std::to_string(j));
         }
         tmpFilename.resize( 0 );
-        tmpFilename.append("system\\GD3D11\\textures\\replacements\\Normalmaps_").append(Engine::GAPI->GetGameName()).append("\\").append(TextureName).append("_fx.dds");
+        tmpFilename.append("system\\Remaster\\textures\\replacements\\Normalmaps_").append(Engine::GAPI->GetGameName()).append("\\").append(TextureName).append("_fx.dds");
         if ( !fxMapTexture && Toolbox::FileExists( tmpFilename ) ) {
             // Create the texture object this is linked with
             Engine::GraphicsEngine->CreateTexture( &fxMapTexture );
@@ -254,7 +254,7 @@ void MyDirectDrawSurface7::LoadAdditionalResources( zCTexture* ownedTexture ) {
     if ( nrmmapTexture && allowDisplacementMap ) {
         j = 0;
         replacementsFolder.clear();
-        replacementsFolder.append("system\\GD3D11\\textures\\replacements\\Displacementmaps_").append(std::to_string(j));
+        replacementsFolder.append("system\\Remaster\\textures\\replacements\\Displacementmaps_").append(std::to_string(j));
         while ( !displacementTexture && Toolbox::FolderExists( replacementsFolder ) ) {
             tmpFilename.clear();
             tmpFilename.append(replacementsFolder).append("\\").append(TextureName).append("_disp.dds");
@@ -268,11 +268,11 @@ void MyDirectDrawSurface7::LoadAdditionalResources( zCTexture* ownedTexture ) {
             }
             j++;
             replacementsFolder.clear();
-            replacementsFolder.append("system\\GD3D11\\textures\\replacements\\Displacementmaps_").append(std::to_string(j));
+            replacementsFolder.append("system\\Remaster\\textures\\replacements\\Displacementmaps_").append(std::to_string(j));
         }
 
         tmpFilename.clear();
-        tmpFilename.append("system\\GD3D11\\textures\\replacements\\Displacementmaps_")
+        tmpFilename.append("system\\Remaster\\textures\\replacements\\Displacementmaps_")
             .append(Engine::GAPI->GetGameName()).append("\\").append(TextureName).append("_disp.dds");
         if ( !displacementTexture && Toolbox::FileExists( tmpFilename ) ) {
             Engine::GraphicsEngine->CreateTexture( &displacementTexture );

@@ -1548,7 +1548,6 @@ struct GothicRendererSettings {
     E_WeatherSystem WeatherSystem = WEATHER_STANDARD;
     bool WeatherWetReflections = true;
     E_SnowCoverMode WeatherSnowCoverMode = SNOW_COVER_ON;
-    bool EnableTerrainTessellation = false;
 
     void ApplyWeatherSystemSettings() {
         WeatherSystem = WeatherSystemOrDefault( static_cast<int>(WeatherSystem) );
@@ -1687,10 +1686,6 @@ struct GothicRendererSettings {
 
     bool GetEffectiveFootsteps() const {
         return !AdvancedPerformanceOptions || EnableFootsteps;
-    }
-
-    bool GetEffectiveTerrainTessellation() const {
-        return EnableTerrainTessellation;
     }
 
     bool GetEffectiveRain() const {

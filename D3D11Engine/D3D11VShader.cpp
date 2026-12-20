@@ -181,20 +181,6 @@ namespace {
         { "INSTANCE_PREV_WORLD_MATRIX", 3, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 48, D3D11_INPUT_PER_INSTANCE_DATA, 1 },
     };
 
-    static const D3D11_INPUT_ELEMENT_DESC layoutWorldTess[] =
-    {
-        // Per-vertex data (Slot 0) - ExVertexStruct
-        { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 },
-        { "NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 },
-        { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 },
-        { "TEXCOORD", 1, DXGI_FORMAT_R32G32_FLOAT, 0, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 },
-        { "DIFFUSE", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 },
-
-        // Per-vertex tessellation data (Slot 1) - WorldTessVertex
-        { "TEXCOORD", 2, DXGI_FORMAT_R32G32B32_FLOAT, 1, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
-        { "TEXCOORD", 3, DXGI_FORMAT_R32_FLOAT, 1, 12, D3D11_INPUT_PER_VERTEX_DATA, 0 },
-    };
-
     static const std::map<EVERTEX_INPUT_LAYOUT, std::pair<const D3D11_INPUT_ELEMENT_DESC*, size_t>> lookupTable {
         { VERTEX_INPUT_LAYOUT_1, {layout1, std::size( layout1 )} },
         { VERTEX_INPUT_LAYOUT_3_VS_ExSkeletal, {layout3, std::size( layout3 )} },
@@ -208,7 +194,6 @@ namespace {
         { VERTEX_INPUT_LAYOUT_14_VS_ExNodeInstanced_NoMotion, {layout14NoMotion, std::size( layout14NoMotion )} },
         { VERTEX_INPUT_LAYOUT_15_VS_DecalInstanced, {layout15, std::size( layout15 )} },
         { VERTEX_INPUT_LAYOUT_POS_ONLY, {layoutPosOnly, std::size( layoutPosOnly )} },
-        { VERTEX_INPUT_LAYOUT_WORLD_TESS, {layoutWorldTess, std::size( layoutWorldTess )} },
     };
 }
 

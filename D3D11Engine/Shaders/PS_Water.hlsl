@@ -48,6 +48,15 @@ cbuffer WaterDisplacementInfo : register(b4)
     float4 WD_Params;
 };
 
+cbuffer OceanInfo : register(b5)
+{
+    float4 OI_Tile;
+    float  OI_Drift;
+    float  OI_Texels;
+    float  OI_Ready;
+    float  OI_Pad;
+};
+
 float LinearizeWaterDepth(float d)
 {
     if (d <= 0.000001f) return 1000000.0f;
@@ -67,6 +76,15 @@ Texture2D TX_Scene : register(t5);
 Texture2D TX_LowClouds : register(t6);
 Texture2D TX_MaterialClass : register(t7);
 Texture2D TX_WaterCoverage : register(t8);
+Texture2DArray<float4> TX_OceanDisp : register(t10);
+Texture2DArray<float4> TX_OceanDeriv : register(t11);
+
+#define OceanTile OI_Tile
+#define OceanUnitsPerMetre 100.0f
+#define OceanTexels OI_Texels
+#define OceanFetchDisp(c, uv, lod) TX_OceanDisp.SampleLevel(SS_Linear, float3(uv, (float)(c)), lod)
+#define OceanFetchDeriv(c, uv, lod) TX_OceanDeriv.SampleLevel(SS_Linear, float3(uv, (float)(c)), lod)
+#include <include/OceanSurface.hlsl>
 
 static const float WATER_DEEP_WATER_DEPTH = 100.0f;
 static const float WATER_SHORE_RING_RADIUS = 75.0f;
@@ -1201,15 +1219,37 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     surf.stretch = 1.0f;
     bool fieldOn = WM_ShoreFieldState > 0.5f;
     bool isOcean = WM_IsOceanWater > 0.5f;
+    float3 swell = 0.0f;
     [branch] if (fieldOn && waterTopSide > 0.5f)
     {
         coast = WaterReadShore(Input.vWorldPosition.xz);
         surf = WaterSurfAt(coast, Input.vWorldPosition.xz, RI_Time, isOcean);
         float swellDistanceFade = 1.0f - smoothstep(4500.0f, 9500.0f, waterViewDistance);
         float flatness = smoothstep(0.64278761f, 0.77714596f, abs(normalize(Input.vNormalWS).y));
-        float3 swell = float3(-surf.swellSlope.x, 0.0f, -surf.swellSlope.y) * (flatness * swellDistanceFade);
+        swell = float3(-surf.swellSlope.x, 0.0f, -surf.swellSlope.y) * (flatness * swellDistanceFade);
         wf = normalize(wf / max(wf.y, 0.2f) + swell);
         ws = normalize(ws / max(ws.y, 0.2f) + swell);
+    }
+    // Blend FFT ocean waves in open water smoothly into our ShoreField coast surf
+    float oceanFoam = 0.0f;
+    [branch] if (isOcean && OI_Ready > 0.5f && waterTopSide > 0.5f)
+    {
+        float2 oceanWeights = OceanShoreWeights(coast.depth, coast.distance);
+        if (oceanWeights.x > 0.001f || oceanWeights.y > 0.001f)
+        {
+            float oceanFootprintM = max(waterViewDistance / max(RI_ViewportSize.y, 1.0f) * 0.02f, 0.02f);
+            OceanSurfaceSample oceanSample = OceanEvaluate(Input.vWorldPosition.xz, oceanFootprintM, oceanWeights, OI_Drift);
+            float flatness = smoothstep(0.64278761f, 0.77714596f, abs(normalize(Input.vNormalWS).y));
+            float oceanBlend = saturate(max(oceanWeights.x, oceanWeights.y * 0.65f)) * flatness;
+            float3 fftNormal = normalize(float3(
+                -oceanSample.slope.x * 0.90f + waterRainNormalDistortion.x,
+                1.0f,
+                -oceanSample.slope.y * 0.90f + waterRainNormalDistortion.y));
+            float3 fftWithSwell = normalize(fftNormal / max(fftNormal.y, 0.25f) + swell);
+            wf = normalize(lerp(wf, fftWithSwell, oceanBlend));
+            ws = normalize(lerp(ws, fftWithSwell, oceanBlend * 0.75f));
+            oceanFoam = oceanSample.foam;
+        }
     }
     float3 sceneClean = TX_Scene.Sample(SS_Clamp, screenUV).rgb;
     float3 sceneRefr = TX_Scene.Sample(SS_Clamp, distUV).rgb;
@@ -2258,6 +2298,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             {
                 foamAmount = WaterBandFoamAmount(Input.vWorldPosition.xz, localDepth, RI_Time, true, 0.0f);
             }
+            foamAmount = max(foamAmount, saturate(oceanFoam * 0.85f));
 
             [branch] if (foamAmount > 0.005f)
             {

@@ -55,6 +55,7 @@ class GMesh;
 struct MeshInfo;
 struct RenderToTextureBuffer;
 class D3D11Effect;
+class D3D11Ocean;
 
 struct AlphaMeshData {
     MeshKey mk;
@@ -383,6 +384,7 @@ public:
     
     /** Effects wrapper */
     std::unique_ptr<D3D11Effect> Effects;
+    std::unique_ptr<D3D11Ocean> Ocean;
 
     D3D11PfxRenderer* GetPfxRenderer() const { return PfxRenderer.get(); }
     D3D11Texture* GetDistortionTexture() const { return DistortionTexture.get(); }

@@ -5,8 +5,6 @@
 #include "D3D11PShader.h"
 #include "D3D11GShader.h"
 #include "D3D11CShader.h"
-#include "D3D11HShader.h"
-#include "D3D11DShader.h"
 #include <functional>
 #include <type_traits>
 #include <string_view>
@@ -15,7 +13,7 @@
 struct ShaderInfo {
 public:
     std::string name;				//Shader's name, used for debug logging
-    std::string fileName;			//Shader's filename (without 'system\\GD3D11\\Shaders\\')
+    std::string fileName;			//Shader's filename (without 'system\\Remaster\\Shaders\\')
     ShaderType type;				//Shader's type: Vertex, Pixel, Geometry, Compute
     std::string entryPoint;			//Shader's entry point function name
     size_t shaderIndex;				//Per-type enum index (e.g. VShaderID/PShaderID cast to size_t)
@@ -62,8 +60,6 @@ private:
         if constexpr ( std::is_same_v<EnumT, PShaderID> )  return ShaderType::Pixel;
         if constexpr ( std::is_same_v<EnumT, GShaderID> )  return ShaderType::Geometry;
         if constexpr ( std::is_same_v<EnumT, CShaderID> )  return ShaderType::Compute;
-        if constexpr ( std::is_same_v<EnumT, HShaderID> )  return ShaderType::Hull;
-        if constexpr ( std::is_same_v<EnumT, DShaderID> )  return ShaderType::Domain;
     }
 
     template<typename EnumT>
@@ -72,8 +68,6 @@ private:
         if constexpr ( std::is_same_v<EnumT, PShaderID> )  return "PSMain";
         if constexpr ( std::is_same_v<EnumT, GShaderID> )  return "GSMain";
         if constexpr ( std::is_same_v<EnumT, CShaderID> )  return "CSMain";
-        if constexpr ( std::is_same_v<EnumT, HShaderID> )  return "HSMain";
-        if constexpr ( std::is_same_v<EnumT, DShaderID> )  return "DSMain";
     }
 };
 
@@ -106,8 +100,6 @@ public:
     std::shared_ptr<D3D11PShader> GetPShader( PShaderID id ) { return PShaders[static_cast<size_t>(id)]; }
     std::shared_ptr<D3D11GShader> GetGShader( GShaderID id ) { return GShaders[static_cast<size_t>(id)]; }
     std::shared_ptr<D3D11CShader> GetCShader( CShaderID id ) { return CShaders[static_cast<size_t>(id)]; }
-    std::shared_ptr<D3D11HShader> GetHShader( HShaderID id ) { return HShaders[static_cast<size_t>(id)]; }
-    std::shared_ptr<D3D11DShader> GetDShader( DShaderID id ) { return DShaders[static_cast<size_t>(id)]; }
 
 private:
     XRESULT CompileShader( ShaderInfo& si );
@@ -116,15 +108,11 @@ private:
     void UpdatePShader( size_t index, D3D11PShader* shader ) { std::unique_lock<std::mutex> lock( _PShaderMutex );  PShaders[index].reset( shader ); }
     void UpdateGShader( size_t index, D3D11GShader* shader ) { std::unique_lock<std::mutex> lock( _GShaderMutex );  GShaders[index].reset( shader ); }
     void UpdateCShader( size_t index, D3D11CShader* shader ) { std::unique_lock<std::mutex> lock( _CShaderMutex );  CShaders[index].reset( shader ); }
-    void UpdateHShader( size_t index, D3D11HShader* shader ) { std::unique_lock<std::mutex> lock( _HShaderMutex );  HShaders[index].reset( shader ); }
-    void UpdateDShader( size_t index, D3D11DShader* shader ) { std::unique_lock<std::mutex> lock( _DShaderMutex );  DShaders[index].reset( shader ); }
 
     bool IsVShaderKnown( size_t index ) { std::unique_lock<std::mutex> lock( _VShaderMutex ); return VShaders[index] != nullptr; }
     bool IsPShaderKnown( size_t index ) { std::unique_lock<std::mutex> lock( _PShaderMutex ); return PShaders[index] != nullptr; }
     bool IsGShaderKnown( size_t index ) { std::unique_lock<std::mutex> lock( _GShaderMutex ); return GShaders[index] != nullptr; }
     bool IsCShaderKnown( size_t index ) { std::unique_lock<std::mutex> lock( _CShaderMutex ); return CShaders[index] != nullptr; }
-    bool IsHShaderKnown( size_t index ) { std::unique_lock<std::mutex> lock( _HShaderMutex ); return HShaders[index] != nullptr; }
-    bool IsDShaderKnown( size_t index ) { std::unique_lock<std::mutex> lock( _DShaderMutex ); return DShaders[index] != nullptr; }
 
 private:
     std::vector<ShaderInfo> Shaders;							//Initial shader list for loading
@@ -132,15 +120,11 @@ private:
     std::vector<std::shared_ptr<D3D11PShader>> PShaders;
     std::vector<std::shared_ptr<D3D11GShader>> GShaders;
     std::vector<std::shared_ptr<D3D11CShader>> CShaders;
-    std::vector<std::shared_ptr<D3D11HShader>> HShaders;
-    std::vector<std::shared_ptr<D3D11DShader>> DShaders;
 
     std::mutex _VShaderMutex;
     std::mutex _PShaderMutex;
     std::mutex _GShaderMutex;
     std::mutex _CShaderMutex;
-    std::mutex _HShaderMutex;
-    std::mutex _DShaderMutex;
 
     /** Shader categories to reload next frame (OR-ed together from multiple calls) */
     ShaderCategory ShaderCategoriesToReloadNextFrame;

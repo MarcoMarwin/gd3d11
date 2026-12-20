@@ -16,7 +16,7 @@
 #include "BspPortalCuller.h"
 #include "SpatialBVH.h"
 
-static const char* MENU_SETTINGS_FILE = "system\\GD3D11\\Settings.ini";
+static const char* MENU_SETTINGS_FILE = "system\\Remaster\\Settings.ini";
 const float INDOOR_LIGHT_DISTANCE_SCALE_FACTOR = 0.5f;
 
 class zCFlash;
@@ -199,7 +199,7 @@ struct MaterialInfo {
 		buffer.SpecularIntensity = 0.1f;
 		buffer.SpecularPower = 60.0f;
 		buffer.NormalmapStrength = 1.0f;
-		buffer.DisplacementFactor = 1.0f;
+		buffer.DisplacementFactor = 0.35f;
 		buffer.WetGroundSSRStrength = 1.0f;
 		buffer.Padding0 = 0.0f;
 		buffer.Padding1 = 0.0f;
@@ -241,7 +241,7 @@ struct MaterialInfo {
 	PShaderID PixelShader;
 	EMaterialType MaterialType;
 	Buffer buffer;
-	float Tessellation = 0.0f;
+	float SmoothNormals = 0.0f;
 
 	bool IsSame( MaterialInfo* other ) {
 		if ( other == nullptr )
@@ -1176,7 +1176,7 @@ private:
 
     /** In-memory material database loaded exclusively from editable materials.json */
     gtl::flat_hash_map<std::string, MaterialInfo::Buffer> MaterialDatabase;
-    gtl::flat_hash_map<std::string, float> MaterialTessellationDatabase;
+    gtl::flat_hash_map<std::string, float> MaterialSmoothNormalsDatabase;
     bool MaterialDatabaseLoaded = false;
     void LoadMaterialDatabase();
     void SaveMaterialDatabase();

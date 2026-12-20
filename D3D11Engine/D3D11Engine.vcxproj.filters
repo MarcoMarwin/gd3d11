@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="16.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <Filter Include="Engine">
@@ -381,12 +381,8 @@
     <ClInclude Include="D3D11GShader.h">
       <Filter>Engine\D3D11</Filter>
     </ClInclude>
-    <ClInclude Include="D3D11HShader.h">
-      <Filter>Engine\D3D11</Filter>
-    </ClInclude>
-    <ClInclude Include="D3D11DShader.h">
-      <Filter>Engine\D3D11</Filter>
-    </ClInclude>
+    <ClInclude Include="D3D11Ocean.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="OceanSpectrum.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="D3D11Effect.h">
       <Filter>Engine\D3D11</Filter>
     </ClInclude>
@@ -706,12 +702,8 @@
     <ClCompile Include="D3D11GShader.cpp">
       <Filter>Engine\D3D11</Filter>
     </ClCompile>
-    <ClCompile Include="D3D11HShader.cpp">
-      <Filter>Engine\D3D11</Filter>
-    </ClCompile>
-    <ClCompile Include="D3D11DShader.cpp">
-      <Filter>Engine\D3D11</Filter>
-    </ClCompile>
+    <ClCompile Include="D3D11Ocean.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="OceanSpectrum.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="D3D11Effect.cpp">
       <Filter>Engine\D3D11</Filter>
     </ClCompile>

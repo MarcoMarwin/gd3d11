@@ -40,7 +40,7 @@ float2 parallax_occlusion_mapping( float3 N, float3 viewPosition, Texture2D heig
 
     // Fade POM out before distant surfaces become sub-pixel sized.
     float distanceFade = saturate( (3500.0f - length(viewPosition)) / 1000.0f );
-    float heightScale = 0.025f * clamp(strength, 0.0f, 4.0f) * distanceFade;
+    float heightScale = 0.025f * clamp(strength, 0.0f, 1.0f) * distanceFade;
     if ( heightScale <= 0.0001f )
         return texcoord;
 

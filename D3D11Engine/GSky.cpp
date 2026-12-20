@@ -111,7 +111,7 @@ XRESULT GSky::AddSkyTexture( const std::string& file ) {
 /** Loads the sky resources */
 XRESULT GSky::LoadSkyResources() {
     SkyDome = std::make_unique<GMesh>();
-    SkyDome->LoadMesh( "system\\GD3D11\\meshes\\unitSphere.obj" );
+    SkyDome->LoadMesh( "system\\Remaster\\meshes\\unitSphere.obj" );
 
     LogInfo() << "Loading sky textures...";
 
@@ -122,14 +122,14 @@ XRESULT GSky::LoadSkyResources() {
     switch ( DaySkyTexture ) {
     case ESkyTexture::ST_OldWorld:
         XLE( CloudTexture->Init(
-            "system\\GD3D11\\Textures\\SkyDay_G1.dds" ) );
+            "system\\Remaster\\Textures\\SkyDay_G1.dds" ) );
         Atmosphere.WaveLengths = float3( 0.54f, 0.56f, 0.60f );
         break;
 
     case ESkyTexture::ST_NewWorld:
     default:
         XLE( CloudTexture->Init(
-            "system\\GD3D11\\Textures\\SkyDay.dds" ) );
+            "system\\Remaster\\Textures\\SkyDay.dds" ) );
         Atmosphere.WaveLengths = float3( 0.63f, 0.57f, 0.50f );
         break;
     }
@@ -139,17 +139,17 @@ XRESULT GSky::LoadSkyResources() {
     D3D11Texture* rainCloudTex;
     XLE( Engine::GraphicsEngine->CreateTexture( &rainCloudTex ) );
     RainCloudTexture.reset( rainCloudTex );
-    XLE( RainCloudTexture->Init( "system\\GD3D11\\Textures\\RainCloud.dds" ) );
+    XLE( RainCloudTexture->Init( "system\\Remaster\\Textures\\RainCloud.dds" ) );
 
     D3D11Texture* nightTex;
     XLE( Engine::GraphicsEngine->CreateTexture( &nightTex ) );
     NightTexture.reset( nightTex );
 
-    XLE( NightTexture->Init( "system\\GD3D11\\Textures\\starsh.dds" ) );
+    XLE( NightTexture->Init( "system\\Remaster\\Textures\\starsh.dds" ) );
     D3D11Texture* moonTex;
     XLE( Engine::GraphicsEngine->CreateTexture( &moonTex ) );
     MoonTexture.reset( moonTex );
-    XLE( MoonTexture->Init( "system\\GD3D11\\Textures\\Moon.dds" ) );
+    XLE( MoonTexture->Init( "system\\Remaster\\Textures\\Moon.dds" ) );
 
     VERTEX_INDEX indices[] = { 0, 1, 2, 3, 4, 5 };
     SkyPlane = std::make_unique<MeshInfo>();
@@ -173,12 +173,12 @@ void GSky::SetSkyTexture( ESkyTexture texture ) {
     // Load the specific new texture
     switch ( texture ) {
     case ESkyTexture::ST_NewWorld:
-        XLE( CloudTexture->Init( "system\\GD3D11\\Textures\\SkyDay.dds" ) );
+        XLE( CloudTexture->Init( "system\\Remaster\\Textures\\SkyDay.dds" ) );
         Atmosphere.WaveLengths = float3( 0.63f, 0.57f, 0.50f );
         break;
 
     case ESkyTexture::ST_OldWorld:
-        XLE( CloudTexture->Init( "system\\GD3D11\\Textures\\SkyDay_G1.dds" ) );
+        XLE( CloudTexture->Init( "system\\Remaster\\Textures\\SkyDay_G1.dds" ) );
         Atmosphere.WaveLengths = float3( 0.54f, 0.56f, 0.60f );
         break;
     }
@@ -193,13 +193,13 @@ void GSky::SetCustomCloudAndNightTexture( int idx, bool isNightTexture, bool isO
             D3D11Texture* nightTex;
             XLE( Engine::GraphicsEngine->CreateTexture( &nightTex ) );
             NightTexture.reset( nightTex );
-            XLE( NightTexture->Init( "system\\GD3D11\\Textures\\starsh.dds" ) );
+            XLE( NightTexture->Init( "system\\Remaster\\Textures\\starsh.dds" ) );
         } else {
             SetSkyTexture( isOldWorld ? ESkyTexture::ST_OldWorld : ESkyTexture::ST_NewWorld );
         }
     } else {
         std::string textureFile;
-        textureFile.append( "system\\GD3D11\\Textures\\CustomSky\\" )
+        textureFile.append( "system\\Remaster\\Textures\\CustomSky\\" )
             .append( isNightTexture ? "SkyNight_G" : "SkyDay_G" )
             .append( std::to_string( isOldWorld ? 1 : 2 ) )
             .append( "_" )
@@ -232,7 +232,7 @@ void GSky::SetCustomSkyTexture_ZenGin( bool isNightTexture, zCTexture* texture, 
             D3D11Texture* nightTex;
             XLE( Engine::GraphicsEngine->CreateTexture( &nightTex ) );
             NightTexture.reset( nightTex );
-            XLE( NightTexture->Init( "system\\GD3D11\\Textures\\starsh.dds" ) );
+            XLE( NightTexture->Init( "system\\Remaster\\Textures\\starsh.dds" ) );
             NightTexture_Zen = nullptr;
         } else {
             SetSkyTexture( isOldWorld ? ESkyTexture::ST_OldWorld : ESkyTexture::ST_NewWorld );

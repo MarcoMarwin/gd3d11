@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" ToolsVersion="16.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="G2_Debug|Win32">
@@ -878,13 +878,13 @@ copy "$(OutDir)$(TargetName).pdb" "$(G1_SYSTEM_PATH)\ddraw.pdb"</Command>
     <ClInclude Include="MeshOptimizeCache.h" />
     <ClInclude Include="ShaderCacheHash.h" />
     <ClInclude Include="D3D11CShader.h" />
-    <ClInclude Include="D3D11DShader.h" />
     <ClInclude Include="D3D11DXVK.h" />
     <ClInclude Include="D3D11Effect.h" />
+    <ClInclude Include="D3D11Ocean.h" />
+    <ClInclude Include="OceanSpectrum.h" />
     <ClInclude Include="D3D11GraphicsEngine.h" />
     <ClInclude Include="D3D11GraphicsEngineBase.h" />
     <ClInclude Include="D3D11GShader.h" />
-    <ClInclude Include="D3D11HShader.h" />
     <ClInclude Include="D3D11IGDEXT.h" />
     <ClInclude Include="D3D11IndirectBuffer.h" />
     <ClInclude Include="D3D11LineRenderer.h" />
@@ -1054,12 +1054,12 @@ copy "$(OutDir)$(TargetName).pdb" "$(G1_SYSTEM_PATH)\ddraw.pdb"</Command>
     <ClCompile Include="D3D11AGS.cpp" />
     <ClCompile Include="D3D11ConstantBuffer.cpp" />
     <ClCompile Include="D3D11CShader.cpp" />
-    <ClCompile Include="D3D11DShader.cpp" />
     <ClCompile Include="D3D11Effect.cpp" />
+    <ClCompile Include="D3D11Ocean.cpp" />
+    <ClCompile Include="OceanSpectrum.cpp" />
     <ClCompile Include="D3D11GraphicsEngine.cpp" />
     <ClCompile Include="D3D11GraphicsEngineBase.cpp" />
     <ClCompile Include="D3D11GShader.cpp" />
-    <ClCompile Include="D3D11HShader.cpp" />
     <ClCompile Include="D3D11IGDEXT.cpp" />
     <ClCompile Include="D3D11IndirectBuffer.cpp" />
     <ClCompile Include="D3D11LineRenderer.cpp" />
