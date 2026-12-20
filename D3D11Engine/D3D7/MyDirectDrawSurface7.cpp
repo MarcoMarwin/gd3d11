@@ -184,103 +184,64 @@ void MyDirectDrawSurface7::LoadAdditionalResources( zCTexture* ownedTexture ) {
     }
     file.reset();
 
-    // Check for normalmap in our mods folder first, then in the original games
-    int j = 0;
-    thread_local std::string replacementsFolder;
+    // Priority 1: system\Remaster\textures\replacements\<Pack>
+    // Priority 2: system\GD3D11\textures\replacements\<Pack> (only if that exact pack folder does not exist under Remaster).
+    thread_local std::string remasterFolder;
+    thread_local std::string legacyFolder;
     thread_local std::string tmpFilename;
-    if ( !nrmmapTexture ) {
-        replacementsFolder.resize( 0 );
-        replacementsFolder.append("system\\Remaster\\textures\\replacements\\Normalmaps_").append(std::to_string(j));
-        while ( !nrmmapTexture && Toolbox::FolderExists( replacementsFolder ) ) {
-            tmpFilename.resize( 0 );
-            tmpFilename.append(replacementsFolder).append("\\").append(TextureName).append("_normal.dds");
-            if ( Toolbox::FileExists( tmpFilename ) ) {
-                // Create the texture object this is linked with
-                Engine::GraphicsEngine->CreateTexture( &nrmmapTexture );
-                if ( XR_SUCCESS != nrmmapTexture->Init( tmpFilename ) ) {
-                    SAFE_DELETE( nrmmapTexture );
-                    LogWarn() << "Failed to load normalmap: " << tmpFilename;
-                }
-                break; // No need to check the other folders
-            }
-            j++;
-            replacementsFolder.resize( 0 );
-            replacementsFolder.append("system\\Remaster\\textures\\replacements\\Normalmaps_").append(std::to_string(j));
-        }
-        tmpFilename.resize( 0 );
-        tmpFilename.append("system\\Remaster\\textures\\replacements\\Normalmaps_").append(Engine::GAPI->GetGameName()).append("\\").append(TextureName).append("_normal.dds");
-        if ( !nrmmapTexture && Toolbox::FileExists( tmpFilename ) ) {
-            // Create the texture object this is linked with
-            Engine::GraphicsEngine->CreateTexture( &nrmmapTexture );
-            if ( XR_SUCCESS != nrmmapTexture->Init( tmpFilename ) ) {
-                SAFE_DELETE( nrmmapTexture );
-                LogWarn() << "Failed to load normalmap: " << tmpFilename;
-            }
-        }
-    }
+    auto tryLoadFromPackFolder = [&]( const char* packPrefix, const std::string& packSuffix, const char* fileSuffix, const char* label, D3D11Texture*& outTex, bool& outAnyFolderExists ) -> bool {
+        remasterFolder.clear();
+        remasterFolder.append( "system\\Remaster\\textures\\replacements\\" ).append( packPrefix ).append( packSuffix );
+        const bool remasterExists = Toolbox::FolderExists( remasterFolder );
 
-    if ( !fxMapTexture ) {
-        j = 0;
-        replacementsFolder.resize( 0 );
-        replacementsFolder.append("system\\Remaster\\textures\\replacements\\Normalmaps_").append(std::to_string(j));
-        while ( !fxMapTexture && Toolbox::FolderExists( replacementsFolder ) ) {
-            tmpFilename.resize( 0 );
-            tmpFilename.append(replacementsFolder).append("\\").append(TextureName).append("_fx.dds");
-            if ( Toolbox::FileExists( tmpFilename ) ) {
-                // Create the texture object this is linked with
-                Engine::GraphicsEngine->CreateTexture( &fxMapTexture );
-                if ( XR_SUCCESS != fxMapTexture->Init( tmpFilename ) ) {
-                    SAFE_DELETE( fxMapTexture );
-                    LogWarn() << "Failed to load fxMap: " << tmpFilename;
-                }
-                break; // No need to check the other folders
-            }
-            j++;
-            replacementsFolder.resize( 0 );
-            replacementsFolder.append("system\\Remaster\\textures\\replacements\\Normalmaps_").append(std::to_string(j));
-        }
-        tmpFilename.resize( 0 );
-        tmpFilename.append("system\\Remaster\\textures\\replacements\\Normalmaps_").append(Engine::GAPI->GetGameName()).append("\\").append(TextureName).append("_fx.dds");
-        if ( !fxMapTexture && Toolbox::FileExists( tmpFilename ) ) {
-            // Create the texture object this is linked with
-            Engine::GraphicsEngine->CreateTexture( &fxMapTexture );
-            if ( XR_SUCCESS != fxMapTexture->Init( tmpFilename ) ) {
-                SAFE_DELETE( fxMapTexture );
-                LogWarn() << "Failed to load fxMap: " << tmpFilename;
-            }
-        }
-    }
+        legacyFolder.clear();
+        legacyFolder.append( "system\\GD3D11\\textures\\replacements\\" ).append( packPrefix ).append( packSuffix );
+        const bool legacyExists = !remasterExists && Toolbox::FolderExists( legacyFolder );
 
-    if ( nrmmapTexture && allowDisplacementMap ) {
-        j = 0;
-        replacementsFolder.clear();
-        replacementsFolder.append("system\\Remaster\\textures\\replacements\\Displacementmaps_").append(std::to_string(j));
-        while ( !displacementTexture && Toolbox::FolderExists( replacementsFolder ) ) {
-            tmpFilename.clear();
-            tmpFilename.append(replacementsFolder).append("\\").append(TextureName).append("_disp.dds");
-            if ( Toolbox::FileExists( tmpFilename ) ) {
-                Engine::GraphicsEngine->CreateTexture( &displacementTexture );
-                if ( XR_SUCCESS != displacementTexture->Init( tmpFilename ) ) {
-                    SAFE_DELETE( displacementTexture );
-                    LogWarn() << "Failed to load displacement map: " << tmpFilename;
-                }
+        outAnyFolderExists = remasterExists || legacyExists;
+        if ( !outAnyFolderExists ) {
+            return false;
+        }
+
+        const std::string& activeFolder = remasterExists ? remasterFolder : legacyFolder;
+        tmpFilename.clear();
+        tmpFilename.append( activeFolder ).append( "\\" ).append( TextureName ).append( fileSuffix );
+        if ( !Toolbox::FileExists( tmpFilename ) ) {
+            return false;
+        }
+
+        Engine::GraphicsEngine->CreateTexture( &outTex );
+        if ( XR_SUCCESS != outTex->Init( tmpFilename ) ) {
+            SAFE_DELETE( outTex );
+            LogWarn() << "Failed to load " << label << ": " << tmpFilename;
+        }
+        return true;
+    };
+
+    auto tryLoadReplacementMap = [&]( const char* packPrefix, const char* fileSuffix, const char* label, D3D11Texture*& outTex ) {
+        int j = 0;
+        bool anyFolderExists = false;
+        while ( !outTex ) {
+            if ( tryLoadFromPackFolder( packPrefix, std::to_string( j ), fileSuffix, label, outTex, anyFolderExists ) || !anyFolderExists ) {
                 break;
             }
             j++;
-            replacementsFolder.clear();
-            replacementsFolder.append("system\\Remaster\\textures\\replacements\\Displacementmaps_").append(std::to_string(j));
         }
+        if ( !outTex ) {
+            tryLoadFromPackFolder( packPrefix, Engine::GAPI->GetGameName(), fileSuffix, label, outTex, anyFolderExists );
+        }
+    };
 
-        tmpFilename.clear();
-        tmpFilename.append("system\\Remaster\\textures\\replacements\\Displacementmaps_")
-            .append(Engine::GAPI->GetGameName()).append("\\").append(TextureName).append("_disp.dds");
-        if ( !displacementTexture && Toolbox::FileExists( tmpFilename ) ) {
-            Engine::GraphicsEngine->CreateTexture( &displacementTexture );
-            if ( XR_SUCCESS != displacementTexture->Init( tmpFilename ) ) {
-                SAFE_DELETE( displacementTexture );
-                LogWarn() << "Failed to load displacement map: " << tmpFilename;
-            }
-        }
+    if ( !nrmmapTexture ) {
+        tryLoadReplacementMap( "Normalmaps_", "_normal.dds", "normalmap", nrmmapTexture );
+    }
+
+    if ( !fxMapTexture ) {
+        tryLoadReplacementMap( "Normalmaps_", "_fx.dds", "fxMap", fxMapTexture );
+    }
+
+    if ( nrmmapTexture && allowDisplacementMap ) {
+        tryLoadReplacementMap( "Displacementmaps_", "_disp.dds", "displacement map", displacementTexture );
     }
 
     Normalmap = nrmmapTexture;

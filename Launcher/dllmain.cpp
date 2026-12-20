@@ -10,12 +10,12 @@
 enum { GOTHIC1_EXECUTABLE = 0, GOTHIC1A_EXECUTABLE = 1, GOTHIC2_EXECUTABLE = 2, GOTHIC2A_EXECUTABLE = 3, GOTHIC1_SPACERNET = 4, GOTHIC2_SPACERNET = 5, INVALID_EXECUTABLE = -1 };
 
 std::map<int, std::string> dllBinFiles = {
-    { GOTHIC1_EXECUTABLE, "\\GD3D11\\bin\\g1" },
-    { GOTHIC1A_EXECUTABLE, "\\GD3D11\\bin\\g1a" },
-    { GOTHIC2_EXECUTABLE, "\\GD3D11\\bin\\g2" },
-    { GOTHIC2A_EXECUTABLE, "\\GD3D11\\bin\\g2a" },
-    { GOTHIC1_SPACERNET, "\\GD3D11\\bin\\g1_spacer" },
-    { GOTHIC2_SPACERNET, "\\GD3D11\\bin\\g2_spacer" }
+    { GOTHIC1_EXECUTABLE, "\\Remaster\\bin\\g1" },
+    { GOTHIC1A_EXECUTABLE, "\\Remaster\\bin\\g1a" },
+    { GOTHIC2_EXECUTABLE, "\\Remaster\\bin\\g2" },
+    { GOTHIC2A_EXECUTABLE, "\\Remaster\\bin\\g2a" },
+    { GOTHIC1_SPACERNET, "\\Remaster\\bin\\g1_spacer" },
+    { GOTHIC2_SPACERNET, "\\Remaster\\bin\\g2_spacer" }
 };
 
 struct ddraw_dll {

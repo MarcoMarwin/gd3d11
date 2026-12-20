@@ -339,7 +339,7 @@
       </AssemblyDebug>
     </Link>
     <CustomBuildStep>
-      <Command>copy "Shaders\*" "$(G2_SYSTEM_PATH)\GD3D11\Shaders\"
+      <Command>copy "Shaders\*" "$(G2_SYSTEM_PATH)\Remaster\Shaders\"
 copy "$(OutDir)$(TargetName)$(TargetExt)" "$(G2_SYSTEM_PATH)\ddraw.dll"
 copy "$(OutDir)$(TargetName).pdb" "$(G2_SYSTEM_PATH)\ddraw.pdb"</Command>
       <Outputs>xxx</Outputs>
@@ -388,7 +388,7 @@ copy "$(OutDir)$(TargetName).pdb" "$(G2_SYSTEM_PATH)\ddraw.pdb"</Command>
       <LinkTimeCodeGeneration>UseLinkTimeCodeGeneration</LinkTimeCodeGeneration>
     </Link>
     <CustomBuildStep>
-      <Command>copy "Shaders\*" "$(G2_SYSTEM_PATH)\GD3D11\Shaders\"
+      <Command>copy "Shaders\*" "$(G2_SYSTEM_PATH)\Remaster\Shaders\"
 copy "$(OutDir)$(TargetName)$(TargetExt)" "$(G2_SYSTEM_PATH)\ddraw.dll"
 copy "$(OutDir)$(TargetName).pdb" "$(G2_SYSTEM_PATH)\ddraw.pdb"</Command>
       <Outputs>xxx</Outputs>
@@ -434,7 +434,7 @@ copy "$(OutDir)$(TargetName).pdb" "$(G2_SYSTEM_PATH)\ddraw.pdb"</Command>
       <LinkTimeCodeGeneration>UseLinkTimeCodeGeneration</LinkTimeCodeGeneration>
     </Link>
     <CustomBuildStep>
-      <Command>copy "Shaders\*" "$(G2_SYSTEM_PATH)\GD3D11\Shaders\"
+      <Command>copy "Shaders\*" "$(G2_SYSTEM_PATH)\Remaster\Shaders\"
 copy "$(OutDir)$(TargetName)$(TargetExt)" "$(G2_SYSTEM_PATH)\ddraw.dll"
 copy "$(OutDir)$(TargetName).pdb" "$(G2_SYSTEM_PATH)\ddraw.pdb"</Command>
       <Outputs>xxx</Outputs>
@@ -484,7 +484,7 @@ copy "$(OutDir)$(TargetName).pdb" "$(G2_SYSTEM_PATH)\ddraw.pdb"</Command>
       </AssemblyDebug>
     </Link>
     <CustomBuildStep>
-      <Command>copy "Shaders\*" "$(G2_SYSTEM_PATH)\GD3D11\Shaders\"
+      <Command>copy "Shaders\*" "$(G2_SYSTEM_PATH)\Remaster\Shaders\"
 copy "$(OutDir)$(TargetName)$(TargetExt)" "$(G2_SYSTEM_PATH)\ddraw.dll"
 copy "$(OutDir)$(TargetName).pdb" "$(G2_SYSTEM_PATH)\ddraw.pdb"</Command>
       <Outputs>xxx</Outputs>
@@ -534,7 +534,7 @@ copy "$(OutDir)$(TargetName).pdb" "$(G2_SYSTEM_PATH)\ddraw.pdb"</Command>
       </AssemblyDebug>
     </Link>
     <CustomBuildStep>
-      <Command>Xcopy "Shaders\*" "$(G2_SYSTEM_PATH)\GD3D11\Shaders" /y /s
+      <Command>Xcopy "Shaders\*" "$(G2_SYSTEM_PATH)\Remaster\Shaders" /y /s
 copy "$(OutDir)$(TargetName)$(TargetExt)" "$(G2_SYSTEM_PATH)\ddraw.dll"
 copy "$(OutDir)$(TargetName).pdb" "$(G2_SYSTEM_PATH)\ddraw.pdb"</Command>
       <Outputs>xxx</Outputs>
@@ -574,7 +574,7 @@ copy "$(OutDir)$(TargetName).pdb" "$(G2_SYSTEM_PATH)\ddraw.pdb"</Command>
       </AdditionalLibraryDirectories>
     </Link>
     <CustomBuildStep>
-      <Command>copy "Shaders\*" "$(G1_SYSTEM_PATH)\GD3D11\Shaders\"
+      <Command>copy "Shaders\*" "$(G1_SYSTEM_PATH)\Remaster\Shaders\"
 copy "$(OutDir)$(TargetName)$(TargetExt)" "$(G1_SYSTEM_PATH)\ddraw.dll"
 copy "$(OutDir)$(TargetName).pdb" "$(G1_SYSTEM_PATH)\ddraw.pdb"</Command>
       <Outputs>xxx</Outputs>
@@ -614,7 +614,7 @@ copy "$(OutDir)$(TargetName).pdb" "$(G1_SYSTEM_PATH)\ddraw.pdb"</Command>
       </AdditionalLibraryDirectories>
     </Link>
     <CustomBuildStep>
-      <Command>copy "Shaders\*" "$(G1_SYSTEM_PATH)\GD3D11\Shaders\"
+      <Command>copy "Shaders\*" "$(G1_SYSTEM_PATH)\Remaster\Shaders\"
 copy "$(OutDir)$(TargetName)$(TargetExt)" "$(G1_SYSTEM_PATH)\ddraw.dll"
 copy "$(OutDir)$(TargetName).pdb" "$(G1_SYSTEM_PATH)\ddraw.pdb"</Command>
       <Outputs>xxx</Outputs>
@@ -655,7 +655,7 @@ copy "$(OutDir)$(TargetName).pdb" "$(G1_SYSTEM_PATH)\ddraw.pdb"</Command>
       <StripPrivateSymbols>$(OutDir)$(TargetName)-stripped.pdb</StripPrivateSymbols>
     </Link>
     <CustomBuildStep>
-      <Command>copy "Shaders\*" "$(G1_SYSTEM_PATH)\GD3D11\Shaders\"
+      <Command>copy "Shaders\*" "$(G1_SYSTEM_PATH)\Remaster\Shaders\"
 copy "$(OutDir)$(TargetName)$(TargetExt)" "$(G1_SYSTEM_PATH)\ddraw.dll"
 copy "$(OutDir)$(TargetName).pdb" "$(G1_SYSTEM_PATH)\ddraw.pdb"</Command>
       <Outputs>xxx</Outputs>
@@ -696,7 +696,7 @@ copy "$(OutDir)$(TargetName).pdb" "$(G1_SYSTEM_PATH)\ddraw.pdb"</Command>
       <StripPrivateSymbols>$(OutDir)$(TargetName)-stripped.pdb</StripPrivateSymbols>
     </Link>
     <CustomBuildStep>
-      <Command>copy "Shaders\*" "$(G1_SYSTEM_PATH)\GD3D11\Shaders\"
+      <Command>copy "Shaders\*" "$(G1_SYSTEM_PATH)\Remaster\Shaders\"
 copy "$(OutDir)$(TargetName)$(TargetExt)" "$(G1_SYSTEM_PATH)\ddraw.dll"
 copy "$(OutDir)$(TargetName).pdb" "$(G1_SYSTEM_PATH)\ddraw.pdb"</Command>
       <Outputs>xxx</Outputs>
@@ -733,7 +733,7 @@ copy "$(OutDir)$(TargetName).pdb" "$(G1_SYSTEM_PATH)\ddraw.pdb"</Command>
       <EnableCOMDATFolding>false</EnableCOMDATFolding>
     </Link>
     <CustomBuildStep>
-      <Command>Xcopy "Shaders\*" "$(G2_SYSTEM_PATH)\GD3D11\Shaders" /y /s
+      <Command>Xcopy "Shaders\*" "$(G2_SYSTEM_PATH)\Remaster\Shaders" /y /s
 copy "$(OutDir)$(TargetName)$(TargetExt)" "$(G2_SYSTEM_PATH)\ddraw.dll"
 copy "$(OutDir)$(TargetName).pdb" "$(G2_SYSTEM_PATH)\ddraw.pdb"</Command>
       <Outputs>xxx</Outputs>
@@ -770,7 +770,7 @@ copy "$(OutDir)$(TargetName).pdb" "$(G2_SYSTEM_PATH)\ddraw.pdb"</Command>
       <EnableCOMDATFolding>false</EnableCOMDATFolding>
     </Link>
     <CustomBuildStep>
-      <Command>copy "Shaders\*" "$(G2_SYSTEM_PATH)\GD3D11\Shaders\"
+      <Command>copy "Shaders\*" "$(G2_SYSTEM_PATH)\Remaster\Shaders\"
 copy "$(OutDir)$(TargetName)$(TargetExt)" "$(G2_SYSTEM_PATH)\ddraw.dll"
 copy "$(OutDir)$(TargetName).pdb" "$(G2_SYSTEM_PATH)\ddraw.pdb"</Command>
       <Outputs>xxx</Outputs>
@@ -804,7 +804,7 @@ copy "$(OutDir)$(TargetName).pdb" "$(G2_SYSTEM_PATH)\ddraw.pdb"</Command>
       <DelayLoadDLLs>d3dcompiler_47.dll;ffx_backend_dx11_x86.dll;ffx_fsr3upscaler_x86.dll</DelayLoadDLLs>
     </Link>
     <CustomBuildStep>
-      <Command>copy "Shaders\*" "$(G2_SYSTEM_PATH)\GD3D11\Shaders\"
+      <Command>copy "Shaders\*" "$(G2_SYSTEM_PATH)\Remaster\Shaders\"
 copy "$(OutDir)$(TargetName)$(TargetExt)" "$(G2_SYSTEM_PATH)\ddraw.dll"
 copy "$(OutDir)$(TargetName).pdb" "$(G2_SYSTEM_PATH)\ddraw.pdb"</Command>
       <Outputs>xxx</Outputs>
@@ -840,7 +840,7 @@ copy "$(OutDir)$(TargetName).pdb" "$(G2_SYSTEM_PATH)\ddraw.pdb"</Command>
       <EnableCOMDATFolding>false</EnableCOMDATFolding>
     </Link>
     <CustomBuildStep>
-      <Command>Xcopy "Shaders\*" "$(G1_SYSTEM_PATH)\GD3D11\Shaders" /y /s
+      <Command>Xcopy "Shaders\*" "$(G1_SYSTEM_PATH)\Remaster\Shaders" /y /s
 copy "$(OutDir)$(TargetName)$(TargetExt)" "$(G1_SYSTEM_PATH)\ddraw.dll"
 copy "$(OutDir)$(TargetName).pdb" "$(G1_SYSTEM_PATH)\ddraw.pdb"</Command>
       <Outputs>xxx</Outputs>

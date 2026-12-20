@@ -14566,7 +14566,7 @@ void D3D11GraphicsEngine::SaveScreenshot() {
     GetDateFormat( LOCALE_SYSTEM_DEFAULT, 0, nullptr, "yyyy-MM-dd", date, 50 );
     GetTimeFormat( LOCALE_SYSTEM_DEFAULT, 0, nullptr, "hh-mm-ss", time, 50 );
 
-    std::string name = "system\\screenshots\\GD3D11_" + std::string( date ) +
+    std::string name = "system\\screenshots\\Remaster_" + std::string( date ) +
         "__" + std::string( time ) + ".jpg";
 
     LogInfo() << "Saving screenshot to: " << name;
