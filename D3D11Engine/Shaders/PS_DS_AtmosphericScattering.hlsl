@@ -297,6 +297,28 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
                 lightColor, SQ_ShadowStrength, sunStrength, shadowAO, worldAO,
                 sun, spec, specMod );
         }
+
+        // Overcast sky-hemisphere & shelter modeling when direct sun fades under rain/snow/clouds
+        float overcastAtmosphere = smoothstep(0.0f, 1.0f, saturate(max(max(saturate(AC_RainFXWeight), saturate(AC_SnowWeight)), GetRainCloudTransitionWeight()))) * (1.0f - sun * 0.85f);
+        if (overcastAtmosphere > 0.001f)
+        {
+            float skyHemi = lerp(0.86f, 1.09f, saturate(wsNormal.y * 0.5f + 0.5f));
+            float skyVis = 1.0f;
+            float4 rainClip = mul(float4(wsPosition, 1.0f), SQ_RainViewProj);
+            if (abs(rainClip.w) > 1e-5f)
+            {
+                rainClip.xyz /= rainClip.www;
+                float2 rainUV = rainClip.xy * float2(0.5f, -0.5f) + float2(0.5f, 0.5f);
+                float inRainBounds = step(0.01f, rainUV.x) * step(rainUV.x, 0.99f)
+                    * step(0.01f, rainUV.y) * step(rainUV.y, 0.99f)
+                    * step(0.0f, rainClip.z) * step(rainClip.z, 1.0f);
+                float sampledVis = TX_RainShadowmap.SampleCmpLevelZero(SS_Comp, saturate(rainUV), rainClip.z - 0.0015f);
+                skyVis = lerp(1.0f, sampledVis, inRainBounds);
+            }
+            float skyShelter = lerp(0.85f, 1.03f, skyVis);
+            float3 skyCoolTint = lerp(float3(0.97f, 0.99f, 1.03f), float3(1.0f, 1.0f, 1.0f), saturate(wsNormal.y * 0.5f + 0.5f));
+            litPixel *= lerp(float3(1.0f, 1.0f, 1.0f), skyCoolTint * (skyHemi * skyShelter), overcastAtmosphere);
+        }
     }
 
 	float sssSunWeight = saturate((AC_LightPos.y + 0.08f) * 3.0f) * AC_SunVisibility * GetRainSkyVisibility();

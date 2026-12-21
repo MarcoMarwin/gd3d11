@@ -135,11 +135,13 @@ DS_OUTPUT DSMain( PatchTess t, float3 bary : SV_DomainLocation, const OutputPatc
 	float4 field = OceanShoreFieldAt( pos.xz );
 	float2 weights = OceanShoreWeights( field.y, field.x );
 	float flatness = smoothstep( 0.64278761f, 0.77714596f, abs( wnrm.y ) );
-	float waveScale = saturate( OT_WaveParams.x ) * flatness * lerp( 1.0f, 1.35f, saturate( OT_WaveParams.z ) );
+	float waveScale = saturate( OT_WaveParams.x ) * flatness * lerp( 1.0f, 1.12f, saturate( OT_WaveParams.z ) );
 
 	if ( waveScale > 0.001f && (weights.x > 0.001f || weights.y > 0.001f) )
 	{
-		float footprintM = max( dist * 0.0014f * kOceanPixelsPerEdge / OceanUnitsPerMetre, 0.02f );
+		// Filter out high-frequency short ripples from 3D vertex displacement so the ocean
+		// forms smooth, widely-spaced swells while fine surface ripples stay in the pixel shader.
+		float footprintM = max( dist * 0.0014f * kOceanPixelsPerEdge / OceanUnitsPerMetre, 1.80f );
 		OceanSurfaceSample s = OceanEvaluate( pos.xz, footprintM, weights, OT_Params.w );
 		pos += s.offset * waveScale;
 	}

@@ -10498,9 +10498,8 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
     }
 
     const Frustum* worldMeshShadowFrustum = currentFrustum;
-    const bool allowSunWindowCutouts = (params.CascadeIndex >= 0)
-        && RenderingStage == DES_SHADOWMAP
-        && IsSunDaylightActive();
+    const bool allowShadowWindowCutouts = (RenderingStage == DES_SHADOWMAP)
+        && ((params.CascadeIndex >= 0 && IsSunDaylightActive()) || params.CascadeIndex < 0);
 
     if ( Engine::GAPI->GetRendererState().RendererSettings.DrawWorldMesh ) {
         TracyD3D11ZoneCGX( "Shadows::DrawWorldMesh" );
@@ -10518,12 +10517,12 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
                 && wrappedWorldMesh->MeshIndexBuffer
                 && wrappedWorldMesh->MeshShadowIndexBuffer
                 ) {
-                ShadowPass_DrawWorldMesh_Indirect( visibleSections, worldMeshShadowFrustum, params.IncludeWater, allowSunWindowCutouts );
+                ShadowPass_DrawWorldMesh_Indirect( visibleSections, worldMeshShadowFrustum, params.IncludeWater, allowShadowWindowCutouts );
             } else {
-                ShadowPass_DrawWorldMesh( visibleSections, worldMeshShadowFrustum, params.IncludeWater, allowSunWindowCutouts );
+                ShadowPass_DrawWorldMesh( visibleSections, worldMeshShadowFrustum, params.IncludeWater, allowShadowWindowCutouts );
             }
         } else {
-            ShadowPass_DrawWorldMesh( visibleSections, worldMeshShadowFrustum, params.IncludeWater, allowSunWindowCutouts );
+            ShadowPass_DrawWorldMesh( visibleSections, worldMeshShadowFrustum, params.IncludeWater, allowShadowWindowCutouts );
         }
     }
 

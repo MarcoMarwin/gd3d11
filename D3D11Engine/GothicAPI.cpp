@@ -1877,13 +1877,9 @@ void GothicAPI::SetEnableGothicInput( bool value ) {
 
 }
 
-void GothicAPI::ReapplyGothicInputBlockIfActive() {
+void GothicAPI::EnsureMenuInputBlocked() {
 #ifndef BUILD_SPACER
 #ifndef BUILD_SPACER_NET
-    if ( !Engine::ImGuiHandle || !Engine::ImGuiHandle->GetIsActive() ) {
-        return;
-    }
-
     if ( zCInput* input = zCInput::GetInput() ) {
         input->SetDeviceEnabled( 2, 0 );
         input->SetDeviceEnabled( 1, 0 );
@@ -5700,22 +5696,10 @@ LRESULT GothicAPI::OnWindowMessage( HWND hWnd, UINT msg, WPARAM wParam, LPARAM l
         }
     }
 
-    LRESULT result = 0;
     if ( OriginalGothicWndProc ) {
-        result = CallWindowProc( (WNDPROC)OriginalGothicWndProc, hWnd, msg, wParam, lParam );
-    } else {
-        result = DefWindowProc( hWnd, msg, wParam, lParam );
+        return CallWindowProc( (WNDPROC)OriginalGothicWndProc, hWnd, msg, wParam, lParam );
     }
-
-    if ( Engine::ImGuiHandle->GetIsActive()
-        && ((msg == WM_ACTIVATE && LOWORD( wParam ) != WA_INACTIVE)
-            || (msg == WM_ACTIVATEAPP && wParam != FALSE)
-            || msg == WM_SETFOCUS) ) {
-        // OriginalGothicWndProc re-acquires DirectInput mouse/keyboard in exclusive mode on focus gain,
-        // which suppresses WM_LBUTTONDOWN/UP for ImGui while F11 is open. Re-unacquire without changing disableCounter.
-        ReapplyGothicInputBlockIfActive();
-    }
-    return result;
+    return DefWindowProc( hWnd, msg, wParam, lParam );
 }
 
 /** Recursive helper function to draw the BSP-Tree */

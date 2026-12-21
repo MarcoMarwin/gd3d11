@@ -721,6 +721,10 @@ void ImGuiShim::RenderLoop()
         return;
     }
 
+    if ( GetBlockGameInput() && OutputWindow && GetForegroundWindow() == OutputWindow ) {
+        Engine::GAPI->EnsureMenuInputBlocked();
+    }
+
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
 
@@ -832,6 +836,9 @@ bool ImGuiShim::GetBlockGameInput()
 LRESULT ImGuiShim::OnWindowMessage( HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam )
 {
     if ( msg == WM_KILLFOCUS && Initiated ) {
+        if ( GetCapture() == hWnd ) {
+            ReleaseCapture();
+        }
         ImGuiIO& io = ImGui::GetIO();
         io.ClearInputKeys();
         io.AddMousePosEvent( -FLT_MAX, -FLT_MAX );
@@ -2744,11 +2751,29 @@ void ImGuiShim::RenderSettingsWindow()
             ImGui::BeginGroup();
 
             const bool hasNormalmaps = !Engine::GAPI || Engine::GAPI->HasAvailableNormalmaps();
-            const char* noNormalmapsTooltip = Tr(
-                "No normalmaps found, so this feature cannot be enabled.",
-                "Keine Normalmaps gefunden, daher kann die Funktion nicht aktiviert werden.",
-                u8"Nie znaleziono normalmap, dlatego nie mo\u017Cna w\u0142\u0105czy\u0107 tej funkcji.",
-                u8"\u041A\u0430\u0440\u0442\u044B \u043D\u043E\u0440\u043C\u0430\u043B\u0435\u0439 \u043D\u0435 \u043D\u0430\u0439\u0434\u0435\u043D\u044B, \u043F\u043E\u044D\u0442\u043E\u043C\u0443 \u044D\u0442\u0443 \u0444\u0443\u043D\u043A\u0446\u0438\u044E \u043D\u0435\u043B\u044C\u0437\u044F \u0432\u043A\u043B\u044E\u0447\u0438\u0442\u044C." );
+            const char* surfaceToggleTooltip = Tr(
+                "Adds fine surface relief and depth.",
+                u8"F\u00FCgt feine Relief- und Tiefendetails auf Oberfl\u00E4chen hinzu.",
+                u8"Dodaje wypuk\u0142o\u015B\u0107 i g\u0142\u0119bi\u0119 powierzchniom.",
+                u8"\u0414\u043E\u0431\u0430\u0432\u043B\u044F\u0435\u0442 \u0440\u0435\u043B\u044C\u0435\u0444 \u0438 \u0433\u043B\u0443\u0431\u0438\u043D\u0443 \u043F\u043E\u0432\u0435\u0440\u0445\u043D\u043E\u0441\u0442\u044F\u043C." );
+            const char* surfaceSliderTooltip = Tr(
+                "Adjusts the intensity of normal and displacement maps.",
+                u8"Passt die St\u00E4rke von Normalmaps und Displacementmaps an.",
+                u8"Reguluje si\u0142\u0119 map normalnych i przemieszcze\u0144.",
+                u8"\u041D\u0430\u0441\u0442\u0440\u0430\u0438\u0432\u0430\u0435\u0442 \u0441\u0438\u043B\u0443 \u043A\u0430\u0440\u0442 \u043D\u043E\u0440\u043C\u0430\u043B\u0435\u0439 \u0438 \u0441\u043C\u0435\u0449\u0435\u043D\u0438\u044F." );
+            const char* noNormalmapsNote = Tr(
+                "NOTE: No normalmaps found, so this feature cannot be enabled.",
+                "HINWEIS: Keine Normalmaps gefunden, daher kann die Funktion nicht aktiviert werden.",
+                u8"UWAGA: Nie znaleziono normalmap, dlatego nie mo\u017Cna w\u0142\u0105czy\u0107 tej funkcji.",
+                u8"\u041F\u0420\u0418\u041C\u0415\u0427\u0410\u041D\u0418\u0415: \u041A\u0430\u0440\u0442\u044B \u043D\u043E\u0440\u043C\u0430\u043B\u0435\u0439 \u043D\u0435 \u043D\u0430\u0439\u0434\u0435\u043D\u044B, \u043F\u043E\u044D\u0442\u043E\u043C\u0443 \u044D\u0442\u0443 \u0444\u0443\u043D\u043A\u0446\u0438\u044E \u043D\u0435\u043B\u044C\u0437\u044F \u0432\u043A\u043B\u044E\u0447\u0438\u0442\u044C." );
+            std::string surfaceToggleCombined;
+            std::string surfaceSliderCombined;
+            if ( !hasNormalmaps ) {
+                surfaceToggleCombined = std::string( surfaceToggleTooltip ) + "\n\n" + noNormalmapsNote;
+                surfaceSliderCombined = std::string( surfaceSliderTooltip ) + "\n\n" + noNormalmapsNote;
+            }
+            const char* effectiveToggleTooltip = hasNormalmaps ? surfaceToggleTooltip : surfaceToggleCombined.c_str();
+            const char* effectiveSliderTooltip = hasNormalmaps ? surfaceSliderTooltip : surfaceSliderCombined.c_str();
             ImGui::BeginDisabled( !hasNormalmaps );
 
             const bool prevAllowNormalmaps = settings.AllowNormalmaps;
@@ -2756,7 +2781,7 @@ void ImGuiShim::RenderSettingsWindow()
             float uiSurfaceStrength = 0.0f;
             ImText( Tr( "Surface Detail", u8"Oberfl\u00E4chendetail", u8"Detale powierzchni", u8"\u0420\u0435\u043B\u044C\u0435\u0444 \u043F\u043E\u0432\u0435\u0440\u0445\u043D\u043E\u0441\u0442\u0435\u0439" ), { buttonWidth.x - toggleWidth - style.ItemSpacing.x, buttonWidth.y } );
             if ( !hasNormalmaps ) {
-                SetWrappedItemTooltip( noNormalmapsTooltip );
+                SetWrappedItemTooltip( effectiveToggleTooltip );
             }
             ImGui::SameLine();
             if ( CoupledStrengthCheckbox( "##Enable Surface Detail", "SurfaceDetailStrength",
@@ -2770,11 +2795,7 @@ void ImGuiShim::RenderSettingsWindow()
                     Engine::GAPI->ReloadSurfaceDetailMaps();
                 }
             }
-            SetWrappedItemTooltip( hasNormalmaps ? Tr(
-                "Adds fine surface relief and depth.",
-                u8"F\u00FCgt feine Relief- und Tiefendetails auf Oberfl\u00E4chen hinzu.",
-                u8"Dodaje wypuk\u0142o\u015B\u0107 i g\u0142\u0119bi\u0119 powierzchniom.",
-                u8"\u0414\u043E\u0431\u0430\u0432\u043B\u044F\u0435\u0442 \u0440\u0435\u043B\u044C\u0435\u0444 \u0438 \u0433\u043B\u0443\u0431\u0438\u043D\u0443 \u043F\u043E\u0432\u0435\u0440\u0445\u043D\u043E\u0441\u0442\u044F\u043C." ) : noNormalmapsTooltip );
+            SetWrappedItemTooltip( effectiveToggleTooltip );
             ImGui::SameLine();
             ImGui::SetNextItemWidth( standardComboWidth );
             if ( CoupledStrengthSlider( "##SurfaceDetailStrength", "SurfaceDetailStrength",
@@ -2788,11 +2809,7 @@ void ImGuiShim::RenderSettingsWindow()
                     Engine::GAPI->ReloadSurfaceDetailMaps();
                 }
             }
-            SetWrappedItemTooltip( hasNormalmaps ? Tr(
-                "Adjusts the intensity of normal and displacement maps.",
-                u8"Passt die St\u00E4rke von Normalmaps und Displacementmaps an.",
-                u8"Reguluje si\u0142\u0119 map normalnych i przemieszcze\u0144.",
-                u8"\u041D\u0430\u0441\u0442\u0440\u0430\u0438\u0432\u0430\u0435\u0442 \u0441\u0438\u043B\u0443 \u043A\u0430\u0440\u0442 \u043D\u043E\u0440\u043C\u0430\u043B\u0435\u0439 \u0438 \u0441\u043C\u0435\u0449\u0435\u043D\u0438\u044F." ) : noNormalmapsTooltip );
+            SetWrappedItemTooltip( effectiveSliderTooltip );
 
             ImGui::EndDisabled();
 

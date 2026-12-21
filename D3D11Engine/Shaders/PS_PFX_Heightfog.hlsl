@@ -96,7 +96,9 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	HF_GlobalDensity,
 	HF_WeightZNear,
 	HF_WeightZFar);
-	float activeWeatherFog = saturate(AC_RainFXWeight);
+	float overcastCloudFog = GetRainCloudTransitionWeight() * 0.65f;
+	float snowWeatherFog = saturate(AC_SnowWeight);
+	float activeWeatherFog = saturate(max(max(AC_RainFXWeight, snowWeatherFog), overcastCloudFog));
 	float nightTimeBlend = smoothstep(0.0f, 1.0f, saturate(-AC_LightPos.y * 4.0f))
 	* saturate(AC_EnableNightAtmosphere)
 	* saturate(AC_NightFogEnabled);
@@ -145,10 +147,12 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	HF_RainWeightZFar);
 	float3 finalWorldFogColor = saturate(worldFogColor / darknessFactor);
 	float3 nightRainVeilColor = nightFogColor / 2.0f;
-	float3 rainVeilColor = lerp(HF_RainFogColor, nightRainVeilColor, nightTimeBlend);
+	float3 dayRainVeilColor = lerp(HF_RainFogColor * float3(0.95f, 0.98f, 1.04f), float3(0.42f, 0.46f, 0.52f), snowWeatherFog * 0.55f);
+	float3 rainVeilColor = lerp(dayRainVeilColor, nightRainVeilColor, nightTimeBlend);
 	float reducedRainFogOpacity = saturate(rainFog) * 0.75f;
-	float rainVeilBase = lerp(0.040f, 0.17f, nightTimeBlend);
-	float rainVeilDistance = lerp(smoothstep(800.0f, 3500.0f, worldFogGeometryDistance), 1.0f, skyPixel);
+	float dayRainVeilBase = lerp(0.085f, 0.075f, snowWeatherFog);
+	float rainVeilBase = lerp(dayRainVeilBase, 0.17f, nightTimeBlend);
+	float rainVeilDistance = lerp(smoothstep(1000.0f, 5200.0f, worldFogGeometryDistance), 1.0f, skyPixel);
 	float effectiveRainVeilBase = rainVeilBase * rainVeilDistance;
 	float rainFogOpacity = max(reducedRainFogOpacity, effectiveRainVeilBase) * activeWeatherFog;
 	float worldFogEventPresent = step(0.0001f, HF_FogOverride);
