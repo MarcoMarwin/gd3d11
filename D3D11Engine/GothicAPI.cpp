@@ -1877,6 +1877,32 @@ void GothicAPI::SetEnableGothicInput( bool value ) {
 
 }
 
+void GothicAPI::ReapplyGothicInputBlockIfActive() {
+#ifndef BUILD_SPACER
+#ifndef BUILD_SPACER_NET
+    if ( !Engine::ImGuiHandle || !Engine::ImGuiHandle->GetIsActive() ) {
+        return;
+    }
+
+    if ( zCInput* input = zCInput::GetInput() ) {
+        input->SetDeviceEnabled( 2, 0 );
+        input->SetDeviceEnabled( 1, 0 );
+    }
+
+    IDirectInputDevice7A* dInputMouse = *reinterpret_cast<IDirectInputDevice7A**>(GothicMemoryLocations::GlobalObjects::DInput7DeviceMouse);
+    IDirectInputDevice7A* dInputKeyboard = *reinterpret_cast<IDirectInputDevice7A**>(GothicMemoryLocations::GlobalObjects::DInput7DeviceKeyboard);
+    if ( dInputMouse ) {
+        dInputMouse->Unacquire();
+    }
+    if ( dInputKeyboard ) {
+        dInputKeyboard->Unacquire();
+    }
+
+    while ( ShowCursor( true ) < 0 );
+#endif
+#endif
+}
+
 
 
 /** Called when the window got set */
@@ -5682,8 +5708,12 @@ LRESULT GothicAPI::OnWindowMessage( HWND hWnd, UINT msg, WPARAM wParam, LPARAM l
     }
 
     if ( Engine::ImGuiHandle->GetIsActive()
-        && (msg == WM_ACTIVATE || msg == WM_ACTIVATEAPP || msg == WM_SETFOCUS) ) {
-        Engine::GraphicsEngine->OnWindowMessage( hWnd, WM_WINDOWPOSCHANGED, 0, 0 );
+        && ((msg == WM_ACTIVATE && LOWORD( wParam ) != WA_INACTIVE)
+            || (msg == WM_ACTIVATEAPP && wParam != FALSE)
+            || msg == WM_SETFOCUS) ) {
+        // OriginalGothicWndProc re-acquires DirectInput mouse/keyboard in exclusive mode on focus gain,
+        // which suppresses WM_LBUTTONDOWN/UP for ImGui while F11 is open. Re-unacquire without changing disableCounter.
+        ReapplyGothicInputBlockIfActive();
     }
     return result;
 }

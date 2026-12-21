@@ -257,6 +257,11 @@ XRESULT D3D11GraphicsEngineBase::SetActiveGShader( GShaderID shader ) {
     return XR_SUCCESS;
 }
 
+XRESULT D3D11GraphicsEngineBase::SetActiveHDShader( HDShaderID shader ) {
+    ActiveHDS = ShaderManager->GetHDShader( shader );
+    return XR_SUCCESS;
+}
+
 /** Updates the transformsCB with new values from the GAPI */
 void D3D11GraphicsEngineBase::UpdateTransformsCB() {
     const XMFLOAT4X4& view = Engine::GAPI->GetRendererState().TransformState.TransformView;

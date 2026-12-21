@@ -1594,7 +1594,10 @@ void D3D11GraphicsEngine::DrawWindowReveals() {
     SetupVS_ExConstantBuffer();
     SetupVS_ExPerInstanceConstantBuffer();
 
-    BindShaderForTexture( nullptr );
+    SetActivePixelShader( PShaderID::PS_Diffuse );
+    if ( ActivePS ) {
+        ActivePS->Apply();
+    }
     MaterialInfo::Buffer materialBuffer{};
     materialBuffer.SpecularIntensity = 0.05f;
     materialBuffer.SpecularPower = 20.0f;
@@ -8612,6 +8615,103 @@ void D3D11GraphicsEngine::SetupWaterVertexPipeline() {
         Engine::GAPI->GetWrappedWorldMesh()->MeshIndexBuffer, 0, 0 );
 }
 
+bool D3D11GraphicsEngine::PrepareOceanTessellation( ConstantBufferAllocation& outAlloc, ID3D11ShaderResourceView*& outShoreSrv ) {
+    outAlloc = {};
+    outShoreSrv = nullptr;
+
+    const bool isOutdoor = Engine::GAPI->GetLoadedWorldInfo()
+        && Engine::GAPI->GetLoadedWorldInfo()->BspTree
+        && Engine::GAPI->GetLoadedWorldInfo()->BspTree->GetBspTreeMode() == zBSP_MODE_OUTDOOR;
+    if ( !isOutdoor || FeatureLevel10Compatibility || !Ocean || !Ocean->Ready()
+        || !ShaderManager->GetVShader( VShaderID::VS_OceanTess )
+        || !ShaderManager->GetHDShader( HDShaderID::HD_OceanTess ) ) {
+        return false;
+    }
+
+    const XMFLOAT4X4& view = Engine::GAPI->GetRendererState().TransformState.TransformView;
+    const XMFLOAT4X4& proj = Engine::GAPI->GetProjectionMatrix();
+    struct OceanTessConstants {
+        XMFLOAT4X4 OT_View;
+        XMFLOAT4X4 OT_ViewProj;
+        float4 OT_Camera;
+        float4 OT_Tile;
+        float4 OT_ShoreMap;
+        float4 OT_Params;
+        float4 OT_WaveParams;
+    } ot = {};
+    ot.OT_View = view;
+    XMStoreFloat4x4( &ot.OT_ViewProj, XMMatrixMultiply( XMLoadFloat4x4( &proj ), XMLoadFloat4x4( &view ) ) );
+    const XMFLOAT3 camPos = Engine::GAPI->GetCameraPosition();
+    ot.OT_Camera = float4( camPos.x, camPos.y, camPos.z, Engine::GAPI->GetTimeSeconds() );
+    const auto& cascades = Ocean->Cascades();
+    ot.OT_Tile = float4( cascades.c[0].length, cascades.c[1].length, cascades.c[2].length, cascades.c[3].length );
+    if ( ShoreField* shoreField = Engine::GAPI->GetShoreField() ) {
+        ot.OT_ShoreMap = float4( shoreField->GetMapping() );
+        outShoreSrv = shoreField->GetTexture()->GetShaderResourceView().Get();
+        ot.OT_Params.z = 1.0f;
+    }
+    ot.OT_Params.x = static_cast<float>( cascades.size );
+    ot.OT_Params.y = 100.0f;
+    ot.OT_Params.w = OceanFFT::GetSurface().WindDrift();
+
+    float stormBoost = 0.0f;
+    if ( GSky* sky = Engine::GAPI->GetSky() ) {
+        const auto& acb = sky->GetAtmosphereCB();
+        const float liquidRain = std::clamp( acb.AC_Pad12, 0.0f, 1.0f );
+        const float snow = std::clamp( acb.AC_Pad13, 0.0f, 1.0f );
+        const float cloud = std::clamp( (acb.AC_Pad5.x - 0.30f) / 0.60f, 0.0f, 1.0f );
+        const float stormCloud = cloud * (1.0f - snow);
+        stormBoost = std::clamp( std::max( liquidRain, stormCloud * 0.45f ), 0.0f, 1.0f );
+    }
+    ot.OT_WaveParams = float4( 1.0f, 1.0f, stormBoost, 0.0f );
+    auto* cbPool = GetDynamicConstantBufferPool();
+    if ( !cbPool ) {
+        return false;
+    }
+    outAlloc = cbPool->Allocate( &ot, sizeof( ot ) );
+    return outAlloc.pBuffer != nullptr;
+}
+
+void D3D11GraphicsEngine::BindOceanTessellation( const ConstantBufferAllocation& alloc, ID3D11ShaderResourceView* shoreSrv ) {
+    SetActiveVertexShader( VShaderID::VS_OceanTess );
+    SetupVS_ExMeshDrawCall();
+    SetupVS_ExConstantBuffer();
+    const auto& rendererSettings = Engine::GAPI->GetRendererState().RendererSettings;
+    const float totalTime = Engine::GAPI->GetTotalTime();
+    WaterAnimationTimeConstantBuffer waterTimes = {};
+    waterTimes.M_TotalTime = totalTime;
+    waterTimes.M_WaterWaveTime = rendererSettings.GetEffectiveWaterAnimation() ? totalTime : 0.0f;
+    ActiveVS->GetBuffer( "Matrices_PerInstances" ).Update( &waterTimes, sizeof( waterTimes ) ).Bind();
+
+    SetActiveHDShader( HDShaderID::HD_OceanTess );
+    if ( ActiveHDS ) {
+        ActiveHDS->Apply();
+        ActiveHDS->BindPooledBuffer( 0, alloc );
+    }
+    ID3D11ShaderResourceView* dsSrvs[3] = {
+        Ocean->DispSRV(),
+        Ocean->DerivSRV(),
+        shoreSrv
+    };
+    Context->DSSetShaderResources( 0, 3, dsSrvs );
+    ID3D11SamplerState* dsSamplers[2] = {
+        DefaultSamplerState.Get(),
+        ClampSamplerState.Get()
+    };
+    Context->DSSetSamplers( 0, 2, dsSamplers );
+    D3D11PipelineStateCache::SetPrimitiveTopology( Context.Get(), D3D11_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST );
+}
+
+void D3D11GraphicsEngine::UnbindOceanTessellation() {
+    D3D11HDShader::Unbind();
+    ID3D11ShaderResourceView* nullDsSrvs[3] = { nullptr, nullptr, nullptr };
+    Context->DSSetShaderResources( 0, 3, nullDsSrvs );
+    SetActiveVertexShader( VShaderID::VS_ExWater );
+    SetupVS_ExMeshDrawCall();
+    SetupVS_ExConstantBuffer();
+    D3D11PipelineStateCache::SetPrimitiveTopology( Context.Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+}
+
 void D3D11GraphicsEngine::PrepareWaterZPrepass( ID3D11RenderTargetView* waterCoverageRTV ) {
     m_WaterZPrepassReady = false;
     m_WaterDrawArgs.clear();
@@ -8703,18 +8803,46 @@ void D3D11GraphicsEngine::PrepareWaterZPrepass( ID3D11RenderTargetView* waterCov
     } else {
         GetContext()->OMSetRenderTargets( 0, nullptr,
             DepthStencilBuffer->GetDepthStencilView().Get() );
+        ActivePS = nullptr;
         D3D11PipelineStateCache::SetPixelShader( GetContext().Get(), nullptr );
     }
 
+    const auto& rendererSettings = Engine::GAPI->GetRendererState().RendererSettings;
+    const bool isOutdoor = Engine::GAPI->GetLoadedWorldInfo()
+        && Engine::GAPI->GetLoadedWorldInfo()->BspTree
+        && Engine::GAPI->GetLoadedWorldInfo()->BspTree->GetBspTreeMode() == zBSP_MODE_OUTDOOR;
+    if ( !Ocean ) {
+        Ocean = std::make_unique<D3D11Ocean>();
+    }
+    if ( isOutdoor ) {
+        Ocean->Update( *this, rendererSettings );
+    }
+
+    ConstantBufferAllocation oceanTessAlloc = {};
+    ID3D11ShaderResourceView* oceanShoreSrv = nullptr;
+    const bool oceanTessEnabled = PrepareOceanTessellation( oceanTessAlloc, oceanShoreSrv );
+
     const bool useWaterMDI = !FeatureLevel10Compatibility
-        && Engine::GAPI->GetRendererState().RendererSettings.DebugSettings.FeatureSet.UseMDI
+        && rendererSettings.DebugSettings.FeatureSet.UseMDI
         && WaterIndirectBuffer && WaterIndirectBuffer->GetIndirectBuffer();
 
     if ( regularWaterDrawCount > 0 && useWaterMDI ) {
-        DrawMultiIndexedInstancedIndirect( Context.Get(),
-            regularWaterDrawCount,
-            WaterIndirectBuffer->GetIndirectBuffer().Get(),
-            0, argStride );
+        bool tessBound = false;
+        for ( const WaterTextureBatch& batch : m_WaterBatches ) {
+            const bool wantTess = oceanTessEnabled && IsOceanWaterTexture( batch.texture );
+            if ( wantTess != tessBound ) {
+                if ( wantTess ) BindOceanTessellation( oceanTessAlloc, oceanShoreSrv );
+                else UnbindOceanTessellation();
+                tessBound = wantTess;
+            }
+            DrawMultiIndexedInstancedIndirect( Context.Get(),
+                batch.drawCount,
+                WaterIndirectBuffer->GetIndirectBuffer().Get(),
+                batch.argsOffset * argStride, argStride );
+        }
+        if ( tessBound ) {
+            UnbindOceanTessellation();
+        }
     } else if ( regularWaterDrawCount > 0 ) {
         // FL10 fallback: direct DrawIndexed per mesh
         for ( unsigned int i = 0; i < regularWaterDrawCount; ++i ) {
@@ -8763,10 +8891,7 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
         && Engine::GAPI->GetLoadedWorldInfo()->BspTree
         && Engine::GAPI->GetLoadedWorldInfo()->BspTree->GetBspTreeMode() == zBSP_MODE_OUTDOOR;
 
-    if ( !Ocean ) {
-        Ocean = std::make_unique<D3D11Ocean>();
-    }
-    const bool oceanReady = isOutdoor && Ocean->Update( *this, rendererSettings );
+    const bool oceanReady = isOutdoor && Ocean && Ocean->Ready();
     const bool compositionHeightFog = rendererSettings.DrawFog && isOutdoor;
 
     if ( (compositionHeightFog || godRaysSRV) && PfxRenderer && GetDepthBufferCopy() && GetDepthBufferCopy()->GetShaderResView() ) {
@@ -8910,9 +9035,21 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
             && Engine::GAPI->GetRendererState().RendererSettings.DebugSettings.FeatureSet.UseMDI
             && WaterIndirectBuffer && WaterIndirectBuffer->GetIndirectBuffer();
 
+        ConstantBufferAllocation oceanTessAlloc = {};
+        ID3D11ShaderResourceView* oceanShoreSrv = nullptr;
+        const bool oceanTessEnabled = PrepareOceanTessellation( oceanTessAlloc, oceanShoreSrv );
+
         if ( useWaterMDI ) {
             // MDI path: one MDI call per texture batch
+            bool tessBound = false;
             for ( const auto& batch : m_WaterBatches ) {
+                const bool wantTess = oceanTessEnabled && IsOceanWaterTexture( batch.texture );
+                if ( wantTess != tessBound ) {
+                    if ( wantTess ) BindOceanTessellation( oceanTessAlloc, oceanShoreSrv );
+                    else UnbindOceanTessellation();
+                    tessBound = wantTess;
+                }
+
                 batch.texture->CacheIn( -1 );
                 batch.texture->Bind( 0 );
 
@@ -8924,6 +9061,9 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
                     batch.drawCount,
                     WaterIndirectBuffer->GetIndirectBuffer().Get(),
                     batch.argsOffset * argStride, argStride );
+            }
+            if ( tessBound ) {
+                UnbindOceanTessellation();
             }
         } else {
             // FL10 fallback: per-texture loop with direct DrawIndexed

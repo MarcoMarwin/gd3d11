@@ -9,6 +9,7 @@ enum class ShaderType : byte
     Pixel = 2,
     Geometry = 3,
     Compute = 4,
+    HullDomain = 5,
 };
 enum class ShaderCategory : uint32_t {
     None = 0,
@@ -18,7 +19,8 @@ enum class ShaderCategory : uint32_t {
     Pixel = 1 << 1,
     Geometry = 1 << 2,
     Compute = 1 << 3,
-    AllTypes = Vertex | Pixel | Geometry | Compute,
+    HullDomain = 1 << 4,
+    AllTypes = Vertex | Pixel | Geometry | Compute | HullDomain,
 
     // Shader content categories
     LightsAndShadows = 1 << 8,

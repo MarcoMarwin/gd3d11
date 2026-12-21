@@ -544,6 +544,7 @@ public:
 
     /** Sets the current input state. Keeps an internal count of how many times it was disabled. */
     void SetEnableGothicInput( bool value );
+    void ReapplyGothicInputBlockIfActive();
 
     /** Returns the midpoint of the current world */
     WorldInfo* GetLoadedWorldInfo() { return LoadedWorldInfo.get(); }

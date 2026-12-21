@@ -10,6 +10,7 @@ class D3D11PShader;
 class D3D11VShader;
 class D3D11Texture;
 class D3D11GShader;
+class D3D11HDShader;
 
 struct RenderToTextureBuffer;
 struct RenderToDepthStencilBuffer;
@@ -99,6 +100,7 @@ public:
     auto GetActivePS() -> auto& { return ActivePS; }
     auto GetActiveVS() -> auto& { return ActiveVS; }
     auto GetActiveGS() -> auto& { return ActiveGS; }
+    auto GetActiveHDS() -> auto& { return ActiveHDS; }
     auto SetActivePS(std::shared_ptr<D3D11PShader>& ps) -> auto& { return ActivePS = ps; }
 
     /** Returns the current resolution */
@@ -119,6 +121,7 @@ public:
     XRESULT SetActivePixelShader( PShaderID shader ) override;
     XRESULT SetActiveVertexShader( VShaderID shader ) override;
     virtual XRESULT SetActiveGShader( GShaderID shader );
+    virtual XRESULT SetActiveHDShader( HDShaderID shader );
 
     void ResetPresentPending() { PresentPending = false; }
 
@@ -171,6 +174,7 @@ protected:
     std::shared_ptr<D3D11VShader> ActiveVS;
     std::shared_ptr<D3D11PShader> ActivePS;
     std::shared_ptr<D3D11GShader> ActiveGS;
+    std::shared_ptr<D3D11HDShader> ActiveHDS;
 
     /** FixedFunction-State render states */
     Microsoft::WRL::ComPtr<ID3D11RasterizerState> FFRasterizerState;

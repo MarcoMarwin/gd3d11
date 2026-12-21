@@ -869,10 +869,10 @@ struct GothicRendererSettings {
 
         GothicUIScale = 1.0f;
         LimitLightIntesity = true;
-        AllowNormalmaps = false;
-        EnableParallaxOcclusionMapping = true; // Preset selection for Surface Detail; inactive while AllowNormalmaps is false.
+        AllowNormalmaps = true;
+        EnableParallaxOcclusionMapping = true;
         ParallaxOcclusionStrength = 1.0f;
-        SurfaceDetailStrength = 0.0f;
+        SurfaceDetailStrength = 1.0f;
         AdvancedDisplacementMapsEnabled = true;
         NormalmapConvention = NORMALMAP_DIRECTX;
         DisplacementPolarity = DISPLACEMENT_STANDARD;
@@ -1567,7 +1567,7 @@ struct GothicRendererSettings {
     bool WeatherWetReflections = true;
     E_SnowCoverMode WeatherSnowCoverMode = SNOW_COVER_ON;
     /** Appended at end to keep existing field offsets stable: Surface Detail strength & Advanced Normalmap/Displacement controls. */
-    float SurfaceDetailStrength = 0.0f;
+    float SurfaceDetailStrength = 1.0f;
     bool AdvancedDisplacementMapsEnabled = true;
     E_NormalmapConvention NormalmapConvention = NORMALMAP_DIRECTX;
     E_DisplacementPolarity DisplacementPolarity = DISPLACEMENT_STANDARD;

@@ -1242,11 +1242,11 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             OceanSurfaceSample oceanSample = OceanEvaluate(Input.vWorldPosition.xz, oceanFootprintM, oceanWeights, OI_Drift);
             float flatness = smoothstep(0.64278761f, 0.77714596f, abs(normalize(Input.vNormalWS).y));
             float oceanBlend = saturate(max(oceanWeights.x, oceanWeights.y * 0.85f)) * flatness;
-            // Stronger, clearly readable wave amplitude up close, smoothly calmed in the distance,
-            // at grazing angles, and on coarse upscaler pixel footprints (e.g. FSR 3 Performance/Ultra Performance)
-            float distanceCalm = lerp(1.0f, 0.14f, smoothstep(3500.0f, 18000.0f, waterViewDistance));
-            float grazingCalm = lerp(0.20f, 1.0f, smoothstep(0.03f, 0.28f, abs(viewDirection.y)));
-            float footprintCalm = 1.0f / (1.0f + max(oceanFootprintM - 0.04f, 0.0f) * 1.35f);
+            // Stronger, clearly readable wave amplitude up close, keeping natural swell visible in the distance
+            // while still protecting against sub-pixel shimmer at grazing angles and coarse FSR 3 footprints.
+            float distanceCalm = lerp(1.0f, 0.50f, smoothstep(4500.0f, 22000.0f, waterViewDistance));
+            float grazingCalm = lerp(0.38f, 1.0f, smoothstep(0.02f, 0.25f, abs(viewDirection.y)));
+            float footprintCalm = 1.0f / (1.0f + max(oceanFootprintM - 0.04f, 0.0f) * 0.85f);
             float stormCloud = saturate((AC_CloudOvercastWeight - 0.30f) / 0.60f) * (1.0f - saturate(AC_SnowWeight));
             float stormBoost = saturate(max(AC_LiquidRainWeight, stormCloud * 0.45f));
             float oceanSlopeGain = lerp(1.80f, 2.05f, stormBoost) * distanceCalm * grazingCalm * footprintCalm;
@@ -1299,7 +1299,8 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     // Das Fallback nutzt bei Tag und Nacht die dynamische Himmels-Cubemap (cube).
     // Bei Regen bleibt die Wolkenzeichnung und der Kontrast der Cubemap voll erhalten,
     // statt durch flaechigen Grauschlamm oder leuchtendes Zyan trueb und milchig zu wirken.
-    float3 dayRain = cube * lerp(1.0f, 0.88f, rainAmount);
+    float oceanWeatherCalm = saturate(max(rainAmount, GetRainCloudTransitionWeight() * 0.75f));
+    float3 dayRain = cube * lerp(1.0f, 0.80f, oceanWeatherCalm);
     float3 clearNight = cube;
     float nightFogBrightness = lerp(1.0f, max(0.0f, AC_NightFogBrightness), saturate(AC_EnableNightAtmosphere));
     float3 nightFogTone = float3(0.048f, 0.072f, 0.108f) * nightFogBrightness;
@@ -1743,8 +1744,9 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         // Fresnel controls strength, while confidence controls only coverage.
         // Smooth sky selection prevents contour bands where wave slopes cross horizon grazing angles.
         float oceanSkySelected = smoothstep(0.0f, 0.35f, oceanSkyAvailability) * (1.0f - oceanGeometryCoverage);
+        float oceanRainFresnelLift = saturate(max(rainAmount, GetRainCloudTransitionWeight() * 0.65f)) * (1.0f - nightAmount);
         float oceanBaseFresnel = lerp(
-            0.035f,
+            lerp(0.035f, 0.075f, oceanRainFresnelLift),
             0.94f,
             SmootherStep01(saturate(reflectFresnel)));
         float oceanFresnel = lerp(oceanBaseFresnel, max(oceanBaseFresnel, 0.085f), oceanSkySelected);
@@ -1978,9 +1980,20 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         float3 legacySceneClean = TX_Scene.Sample(SS_Clamp, lerp(legacyDistUV, screenUV, pow(1.0f - legacyShallowDepth, 20.0f))).rgb;
 
         // Harmonize waterfall diffuse color with surrounding legacy river water (subtle tint without heavy green cast):
-        float3 riverWaterTone = lerp(float3(1.0f, 1.0f, 1.0f), normalize(float3(legacyScatter.r, legacyScatter.g * 0.82f, legacyScatter.b * 1.05f)) * 1.15f, 0.50f);
+        float3 riverScatter = float3(legacyScatter.r, legacyScatter.g * 0.82f, legacyScatter.b * 1.05f);
+        float3 riverWaterNorm = riverScatter * rsqrt(max(dot(riverScatter, riverScatter), 1e-6f));
+        float3 riverWaterTone = lerp(float3(1.0f, 1.0f, 1.0f), riverWaterNorm * 1.15f, 0.50f);
         float3 tintedWaterfallDiffuse = lerp(legacyDiffuse, legacyDiffuse * riverWaterTone, 0.16f);
         legacyDiffuse = lerp(legacyDiffuse, tintedWaterfallDiffuse, waterfallSurfaceMask);
+        float waterfallSnow = saturate(AC_SnowWeight);
+        float waterfallOvercast = smoothstep(0.0f, 1.0f, saturate(max(max(rainAmount, waterfallSnow), GetRainCloudTransitionWeight())));
+        float waterfallDiffuseLuma = dot(legacyDiffuse, WATER_LUMA_WEIGHTS);
+        float3 waterfallWeatherTarget = lerp(waterfallDiffuseLuma.xxx, legacyDiffuse, 0.34f)
+            * lerp(float3(0.50f, 0.53f, 0.56f), float3(0.56f, 0.59f, 0.63f), waterfallSnow);
+        legacyDiffuse = lerp(
+            legacyDiffuse,
+            waterfallWeatherTarget,
+            waterfallSurfaceMask * waterfallOvercast * (1.0f - nightAmount * 0.65f));
 
         legacyScene = lerp(legacyScene, legacyDiffuse, 0.73f * max(pow(legacyFresnel, 8.0f), 0.5f));
         float legacySsrFresnel = lerp(0.55f, 0.80f, saturate(pow(1.0f - saturate(dot(-viewDirection, legacyWavesFres)), 2.0f)));
@@ -2316,12 +2329,15 @@ PS_OUTPUT PSMain(PS_INPUT Input)
                 relief = lerp(1.0f, relief, lerp(0.9f, 0.35f, rainAmount));
                 float3 waterHue = min(finalColor / max(dot(finalColor, WATER_LUMA_WEIGHTS), 0.02f), 2.0f);
                 float3 body = lerp(lerp(1.0f, waterHue, 0.35f) * 0.80f, lerp(1.0f, waterHue, 0.12f), foam.thickness);
-                float3 sunTint = lerp(float3(1.0f, 0.80f, 0.62f), float3(1.0f, 1.0f, 1.0f), max(saturate(AC_LightPos.y * 3.0f), max(rainAmount, GetRainCloudTransitionWeight())));
+                float foamSnow = saturate(AC_SnowWeight);
+                float foamOvercast = smoothstep(0.0f, 1.0f, saturate(max(max(rainAmount, foamSnow), GetRainCloudTransitionWeight())));
+                float3 sunTint = lerp(float3(1.0f, 0.80f, 0.62f), float3(1.0f, 1.0f, 1.0f), max(saturate(AC_LightPos.y * 3.0f), foamOvercast));
                 float3 dayFoam = ApplyAtmosphericScatteringGround(Input.vWorldPosition, WATER_FOAM_ALBEDO * sunTint * lerp(0.58f, 1.0f, saturate(AC_LightPos.y * 2.0f)));
-                dayFoam = lerp(dayFoam, dot(dayFoam, WATER_LUMA_WEIGHTS).xxx * 0.85f, rainAmount * 0.5f);
+                float3 foamOvercastTint = lerp(float3(0.52f, 0.54f, 0.56f), float3(0.60f, 0.63f, 0.67f), foamSnow);
+                dayFoam = lerp(dayFoam, dot(dayFoam, WATER_LUMA_WEIGHTS).xxx * foamOvercastTint, foamOvercast);
                 float3 nightFoam = WATER_FOAM_ALBEDO * (float3(0.035f, 0.045f, 0.07f) + cube * 0.12f);
                 float3 foamLight = lerp(dayFoam, nightFoam, nightAmount);
-                float sparkle = pow(saturate(dot(reflect(viewDirection, foamNormal), sunDir)), 60.0f) * 0.20f * saturate(AC_LightPos.y * 3.0f) * foam.thickness;
+                float sparkle = pow(saturate(dot(reflect(viewDirection, foamNormal), sunDir)), 60.0f) * 0.20f * saturate(AC_LightPos.y * 3.0f) * foam.thickness * (1.0f - foamOvercast);
                 float3 foamColor = foamLight * relief * body + sparkle;
 
                 // Blickwinkelstabiler Ufer-Fadeout mit 3D-Polygon-Schnittkantenschutz:

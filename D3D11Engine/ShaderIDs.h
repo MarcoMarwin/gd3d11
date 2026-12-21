@@ -7,6 +7,7 @@ enum class VShaderID : size_t {
     VS_ExNode,
     VS_Decal,
     VS_ExWater,
+    VS_OceanTess,
     VS_ParticlePoint,
     VS_ParticlePointShaded,
     VS_ExWS,
@@ -150,5 +151,10 @@ enum class CShaderID : size_t {
     CS_OceanFFT256,
     CS_OceanResolve,
     CS_OceanMip,
+    COUNT
+};
+
+enum class HDShaderID : size_t {
+    HD_OceanTess,
     COUNT
 };

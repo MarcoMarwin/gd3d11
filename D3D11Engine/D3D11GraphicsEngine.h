@@ -333,6 +333,9 @@ public:
     /** Draws the given mesh infos as water */
     void PrepareWaterZPrepass( ID3D11RenderTargetView* waterCoverageRTV );
     void SetupWaterVertexPipeline();
+    bool PrepareOceanTessellation( ConstantBufferAllocation& outAlloc, ID3D11ShaderResourceView*& outShoreSrv );
+    void BindOceanTessellation( const ConstantBufferAllocation& alloc, ID3D11ShaderResourceView* shoreSrv );
+    void UnbindOceanTessellation();
     void DrawWaterSurfaces() override;
     void DrawWaterSurfaces( ID3D11RenderTargetView* waterMaskRTV,
                             ID3D11RenderTargetView* fsr3ReactiveMaskRTV = nullptr,

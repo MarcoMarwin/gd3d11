@@ -4,6 +4,7 @@
 #include "D3D11PShader.h"
 #include "D3D11GShader.h"
 #include "D3D11CShader.h"
+#include "D3D11HDShader.h"
 #include "D3D11ConstantBuffer.h"
 #include "GothicGraphicsState.h"
 #include "ConstantBufferStructs.h"
@@ -333,6 +334,7 @@ D3D11ShaderManager::D3D11ShaderManager()
     , PShaders( static_cast<size_t>(PShaderID::COUNT) )
     , GShaders( static_cast<size_t>(GShaderID::COUNT) )
     , CShaders( static_cast<size_t>(CShaderID::COUNT) )
+    , HDShaders( static_cast<size_t>(HDShaderID::COUNT) )
     , ShaderCategoriesToReloadNextFrame( ShaderCategory::None )
 {
 }
@@ -451,6 +453,13 @@ XRESULT D3D11ShaderManager::Init() {
             list.push_back( {"SHD_WATERANI", "0"} );
 #endif
         }) );
+
+    Shaders.push_back( ShaderInfo::make<VShaderID::VS_OceanTess>( "VS_OceanTess.hlsl" )
+        .with_layout( VERTEX_INPUT_LAYOUT_1 )
+        .with_category( ShaderCategory::Water ) );
+
+    Shaders.push_back( ShaderInfo::make<HDShaderID::HD_OceanTess>( "OceanTess.hlsl" )
+        .with_category( ShaderCategory::Water ) );
 
     Shaders.push_back( ShaderInfo::make<VShaderID::VS_ParticlePoint>( "VS_ParticlePoint.hlsl" )
         .with_layout( VERTEX_INPUT_LAYOUT_11_VS_ParticlePoint ) );
@@ -967,6 +976,7 @@ XRESULT D3D11ShaderManager::CompileShader( ShaderInfo& si ) {
         case ShaderType::Pixel:      return IsPShaderKnown( si.shaderIndex );
         case ShaderType::Geometry:   return IsGShaderKnown( si.shaderIndex );
         case ShaderType::Compute:    return IsCShaderKnown( si.shaderIndex );
+        case ShaderType::HullDomain: return IsHDShaderKnown( si.shaderIndex );
         default: return false;
         }
     };
@@ -1080,6 +1090,27 @@ XRESULT D3D11ShaderManager::CompileShader( ShaderInfo& si ) {
                 UpdateCShader( si.shaderIndex, cs );
                 si.compiledHash = newHash;
             }
+        } else if ( si.type == ShaderType::HullDomain ) {
+            D3D11HDShader* hds = new D3D11HDShader();
+            if ( IsHDShaderKnown( si.shaderIndex ) ) {
+                if ( Engine::GAPI->GetRendererState().RendererSettings.EnableDebugLog )
+                    LogInfo() << "Reloading shader: " << si.name;
+
+                if ( XR_SUCCESS != hds->LoadShader( ("system\\Remaster\\Shaders\\" + si.fileName).c_str(), compileMakros ) ) {
+                    LogError() << "Failed to reload shader: " << si.fileName;
+                    delete hds;
+                } else {
+                    UpdateHDShader( si.shaderIndex, hds );
+                    si.compiledHash = newHash;
+                }
+            } else {
+                if ( Engine::GAPI->GetRendererState().RendererSettings.EnableDebugLog )
+                    LogInfo() << "Loading shader: " << si.name;
+
+                XLE( hds->LoadShader( ("system\\Remaster\\Shaders\\" + si.fileName).c_str(), compileMakros ) );
+                UpdateHDShader( si.shaderIndex, hds );
+                si.compiledHash = newHash;
+            }
         }
     }
     return XR_SUCCESS;
@@ -1099,6 +1130,8 @@ XRESULT D3D11ShaderManager::LoadShaders( ShaderCategory categories ) {
             shaderTypeCategory = ShaderCategory::Geometry;
         } else if ( si.type == ShaderType::Compute ) {
             shaderTypeCategory = ShaderCategory::Compute;
+        } else if ( si.type == ShaderType::HullDomain ) {
+            shaderTypeCategory = ShaderCategory::HullDomain;
         }
 
         // Check if shader type matches requested categories
@@ -1149,6 +1182,9 @@ XRESULT D3D11ShaderManager::DeleteShaders() {
         shader.reset();
     }
     for ( auto& shader : CShaders ) {
+        shader.reset();
+    }
+    for ( auto& shader : HDShaders ) {
         shader.reset();
     }
 

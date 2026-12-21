@@ -137,7 +137,7 @@ bool D3D11Ocean::Update( D3D11GraphicsEngine& engine, const GothicRendererSettin
 
     // Derive dynamic sea state from our weather system (calm sun/snow -> building clouds -> rough liquid rain/storm)
     float seaState = 1.35f;
-    float windAngle = 0.45f;
+    float windAngle = 135.0f;
     float waveScale = 1.45f;
     float choppiness = 1.10f;
     if ( GSky* sky = Engine::GAPI ? Engine::GAPI->GetSky() : nullptr ) {

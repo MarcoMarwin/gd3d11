@@ -217,7 +217,7 @@ float4 ApplySceneParticleLightingEx(
 
 	const float cloudOvercast = GetRainCloudTransitionWeight();
 	float overcastWeather = waterParticle
-		? max(saturate(AC_RainFXWeight), cloudOvercast)
+		? max(max(saturate(AC_RainFXWeight), saturate(AC_SnowWeight)), cloudOvercast)
 		: max(saturate(AC_RainFXWeight), cloudOvercast * 0.65f);
 	float outdoorMask = waterParticle ? max(saturate(outdoorExposure), 0.80f) : saturate(outdoorExposure);
 	float outdoorWeather = overcastWeather * outdoorMask;
@@ -263,20 +263,20 @@ float4 ApplySceneParticleLightingEx(
 	if (dayRainFactor > 0.0001f)
 	{
 		float luma = dot(color.rgb, float3(0.2126f, 0.7152f, 0.0722f));
-		float desatAmount = (groundFog || smokeParticle) ? 0.74f : (waterParticle ? 0.88f : 0.30f);
+		float desatAmount = (groundFog || smokeParticle) ? 0.74f : (waterParticle ? 0.76f : 0.30f);
 		color.rgb = lerp(color.rgb, float3(luma, luma, luma), dayRainFactor * desatAmount);
 		if (!waterParticle)
 			color.rgb *= lerp(float3(1.0f, 1.0f, 1.0f), float3(0.91f, 0.94f, 0.99f), dayRainFactor);
-		float rainDimFloor = waterParticle ? 0.26f : ((groundFog || smokeParticle) ? 0.62f : 0.66f);
+		float snowShare = saturate(AC_Pad6);
+		float rainDimFloor = waterParticle ? lerp(0.36f, 0.42f, snowShare) : ((groundFog || smokeParticle) ? 0.62f : 0.66f);
 		color.rgb *= lerp(1.0f, rainDimFloor, dayRainFactor);
 
 		if (groundFog || smokeParticle || waterParticle)
 		{
-			float snowShare = saturate(AC_Pad6);
 			float3 weatherVeil = waterParticle
-				? float3(0.19f, 0.19f, 0.185f) * lerp(1.0f, 0.25f, night)
+				? lerp(float3(0.24f, 0.25f, 0.26f), float3(0.29f, 0.31f, 0.34f), snowShare) * lerp(1.0f, 0.25f, night)
 				: lerp(float3(0.36f, 0.39f, 0.42f), float3(0.46f, 0.49f, 0.54f), snowShare) * lerp(1.0f, 0.25f, night);
-			float veilBlend = (groundFog || smokeParticle) ? 0.30f : 0.44f;
+			float veilBlend = (groundFog || smokeParticle) ? 0.30f : 0.38f;
 			float distMist = (viewDistance > 400.0f)
 				? saturate((viewDistance - 400.0f) / 4500.0f) * 0.48f
 				: 0.0f;
