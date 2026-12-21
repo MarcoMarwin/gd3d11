@@ -5674,11 +5674,18 @@ LRESULT GothicAPI::OnWindowMessage( HWND hWnd, UINT msg, WPARAM wParam, LPARAM l
         }
     }
 
+    LRESULT result = 0;
     if ( OriginalGothicWndProc ) {
-        return CallWindowProc( (WNDPROC)OriginalGothicWndProc, hWnd, msg, wParam, lParam );
+        result = CallWindowProc( (WNDPROC)OriginalGothicWndProc, hWnd, msg, wParam, lParam );
     } else {
-        return DefWindowProc( hWnd, msg, wParam, lParam );
+        result = DefWindowProc( hWnd, msg, wParam, lParam );
     }
+
+    if ( Engine::ImGuiHandle->GetIsActive()
+        && (msg == WM_ACTIVATE || msg == WM_ACTIVATEAPP || msg == WM_SETFOCUS) ) {
+        Engine::GraphicsEngine->OnWindowMessage( hWnd, WM_WINDOWPOSCHANGED, 0, 0 );
+    }
+    return result;
 }
 
 /** Recursive helper function to draw the BSP-Tree */
@@ -8142,16 +8149,182 @@ void GothicAPI::ReloadSurfaceDetailMaps() {
     if ( Engine::IsShuttingDown() || !RendererState.RendererSettings.AllowNormalmaps )
         return;
 
-    std::lock_guard<std::mutex> lock( SurfacesMutex );
-    for ( const auto& entry : SurfacesByName ) {
-        MyDirectDrawSurface7* surface = entry.second;
-        if ( !surface || surface->IsMovieSurface() || surface->GetNormalmap() != nullptr )
-            continue;
+    bool foundAny = false;
+    {
+        std::lock_guard<std::mutex> lock( SurfacesMutex );
+        for ( const auto& entry : SurfacesByName ) {
+            MyDirectDrawSurface7* surface = entry.second;
+            if ( !surface || surface->IsMovieSurface() )
+                continue;
 
-        if ( zCTexture* tex = surface->GetGothicTexture() ) {
-            surface->LoadAdditionalResources( tex );
+            if ( surface->GetNormalmap() != nullptr ) {
+                foundAny = true;
+                continue;
+            }
+
+            if ( zCTexture* tex = surface->GetGothicTexture() ) {
+                surface->LoadAdditionalResources( tex );
+                if ( surface->GetNormalmap() != nullptr ) {
+                    foundAny = true;
+                }
+            }
         }
     }
+
+    if ( foundAny ) {
+        m_HasAvailableNormalmaps = true;
+        m_NormalmapsChecked = true;
+    } else {
+        RefreshAvailableNormalmapsCache();
+    }
+}
+
+void GothicAPI::RefreshAvailableNormalmapsCache() {
+    m_NormalmapsChecked = true;
+
+    // 1. Check already loaded surfaces.
+    {
+        std::lock_guard<std::mutex> lock( SurfacesMutex );
+        for ( const auto& entry : SurfacesByName ) {
+            const MyDirectDrawSurface7* surface = entry.second;
+            if ( surface && !surface->IsMovieSurface() && surface->GetNormalmap() != nullptr ) {
+                m_HasAvailableNormalmaps = true;
+                return;
+            }
+        }
+    }
+
+    // 2. Check filesystem replacement roots by priority tier (remaster > gd3d11).
+    // If a higher-priority tier has normalmaps_* folders, lower tiers are excluded.
+    static const char* const kPrio1Roots[] = {
+        "system\\remaster\\textures\\replacements\\",
+        "system\\remaster\\replacements\\"
+    };
+    static const char* const kPrio2Roots[] = {
+        "system\\gd3d11\\textures\\replacements\\",
+        "system\\gd3d11\\replacements\\"
+    };
+
+    auto folderHasNormalmapDds = []( const std::string& folderPath ) -> bool {
+        WIN32_FIND_DATAA fileData;
+        HANDLE hFile = FindFirstFileA( (folderPath + "\\*_normal.dds").c_str(), &fileData );
+        if ( hFile == INVALID_HANDLE_VALUE ) {
+            return false;
+        }
+        bool found = false;
+        do {
+            if ( !(fileData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ) {
+                found = true;
+                break;
+            }
+        } while ( FindNextFileA( hFile, &fileData ) );
+        FindClose( hFile );
+        return found;
+    };
+
+    const std::string& gameName = GetGameName();
+    auto checkTierNormalmaps = [&]( const char* const* roots, size_t rootCount, bool& outTierHasPack ) -> bool {
+        outTierHasPack = false;
+        for ( size_t r = 0; r < rootCount; r++ ) {
+            const char* root = roots[r];
+            if ( !Toolbox::FolderExists( root ) ) {
+                continue;
+            }
+            for ( const char* prefix : { "normalmaps_", "displacementmaps_" } ) {
+                if ( Toolbox::FolderExists( std::string( root ) + prefix + "0" )
+                    || Toolbox::FolderExists( std::string( root ) + prefix + gameName ) ) {
+                    outTierHasPack = true;
+                    break;
+                }
+            }
+            WIN32_FIND_DATAA dirData;
+            HANDLE hDir = FindFirstFileA( (std::string( root ) + "normalmaps_*").c_str(), &dirData );
+            if ( hDir == INVALID_HANDLE_VALUE ) {
+                continue;
+            }
+            bool found = false;
+            do {
+                if ( (dirData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+                    && std::strcmp( dirData.cFileName, "." ) != 0
+                    && std::strcmp( dirData.cFileName, ".." ) != 0 ) {
+                    outTierHasPack = true;
+                    if ( folderHasNormalmapDds( std::string( root ) + dirData.cFileName ) ) {
+                        found = true;
+                        break;
+                    }
+                }
+            } while ( FindNextFileA( hDir, &dirData ) );
+            FindClose( hDir );
+            if ( found ) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    bool prio1HasFolder = false;
+    if ( checkTierNormalmaps( kPrio1Roots, std::size( kPrio1Roots ), prio1HasFolder ) ) {
+        m_HasAvailableNormalmaps = true;
+        return;
+    }
+    if ( prio1HasFolder ) {
+        m_HasAvailableNormalmaps = false;
+        return;
+    }
+
+    bool prio2HasFolder = false;
+    if ( checkTierNormalmaps( kPrio2Roots, std::size( kPrio2Roots ), prio2HasFolder ) ) {
+        m_HasAvailableNormalmaps = true;
+        return;
+    }
+    if ( prio2HasFolder ) {
+        m_HasAvailableNormalmaps = false;
+        return;
+    }
+
+    // 3. Fallback: check VDFS roots for any resident texture if normalmaps were disabled at load time.
+    static const char* const kVdfsRoots[] = {
+        "\\_work\\data\\textures\\replacements\\",
+        "\\_work\\data\\replacements\\"
+    };
+    std::vector<std::string> textureNames;
+    {
+        std::lock_guard<std::mutex> lock( SurfacesMutex );
+        textureNames.reserve( SurfacesByName.size() );
+        for ( const auto& entry : SurfacesByName ) {
+            if ( entry.second && !entry.second->IsMovieSurface() ) {
+                textureNames.push_back( entry.first );
+            }
+        }
+    }
+    for ( const std::string& texName : textureNames ) {
+        for ( const char* vdfsRoot : kVdfsRoots ) {
+            const std::string directPath = std::string( vdfsRoot ) + texName + "_normal.dds";
+            if ( auto f = zFILE_VDFS::Create( directPath.c_str() ); f && f->Exists() ) {
+                m_HasAvailableNormalmaps = true;
+                return;
+            }
+            const std::string pack0Path = std::string( vdfsRoot ) + "normalmaps_0\\" + texName + "_normal.dds";
+            if ( auto f = zFILE_VDFS::Create( pack0Path.c_str() ); f && f->Exists() ) {
+                m_HasAvailableNormalmaps = true;
+                return;
+            }
+            const std::string packGamePath = std::string( vdfsRoot ) + "normalmaps_" + gameName + "\\" + texName + "_normal.dds";
+            if ( auto f = zFILE_VDFS::Create( packGamePath.c_str() ); f && f->Exists() ) {
+                m_HasAvailableNormalmaps = true;
+                return;
+            }
+        }
+    }
+
+    m_HasAvailableNormalmaps = false;
+}
+
+bool GothicAPI::HasAvailableNormalmaps() {
+    if ( !m_NormalmapsChecked ) {
+        RefreshAvailableNormalmapsCache();
+    }
+    return m_HasAvailableNormalmaps;
 }
 
 zCTexture* GothicAPI::GetParticleLightingTextureReplacement(
@@ -9623,10 +9796,11 @@ XRESULT GothicAPI::SaveMenuSettings( const std::string& file ) {
     WritePrivateProfileStringA( "Effects", "Advanced_WeatherSnowCover", std::to_string( static_cast<int>(s.GetEffectiveSnowCoverMode()) ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "SurfaceDetail", std::to_string( s.AllowNormalmaps ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "SurfaceDetailStrength", float_to_string( s.SurfaceDetailStrength, 2 ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Effects", "Advanced_Normalmaps", std::to_string( s.AdvancedNormalmapsEnabled ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "Advanced_NormalmapStrength", float_to_string( s.AdvancedNormalmapStrength, 2 ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "Advanced_NormalmapFormat", std::to_string( static_cast<int>(
         GothicRendererSettings::NormalmapConventionOrDefault( static_cast<int>(s.NormalmapConvention) )) ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "Advanced_DisplacementMaps", std::to_string( s.AdvancedDisplacementMapsEnabled ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "Advanced_DisplacementStrength", float_to_string( s.AdvancedDisplacementStrength, 2 ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "Advanced_DisplacementMode", std::to_string( static_cast<int>(
         GothicRendererSettings::DisplacementPolarityOrDefault( static_cast<int>(s.DisplacementPolarity) )) ).c_str(), ini.c_str() );
 
@@ -9800,19 +9974,24 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
         s.AdvancedBacklitVegetation = ds.AdvancedBacklitVegetation;
         s.HeroAffectsObjects = true;
         s.EnableFootsteps = ds.EnableFootsteps;
-        s.AdvancedNormalmapsEnabled = true;
         s.AdvancedDisplacementMapsEnabled = true;
         s.NormalmapConvention = GothicRendererSettings::NORMALMAP_DIRECTX;
         s.DisplacementPolarity = GothicRendererSettings::DISPLACEMENT_STANDARD;
+        s.AdvancedNormalmapStrength = 1.0f;
+        s.AdvancedDisplacementStrength = 1.0f;
         if ( s.AdvancedPerformanceOptions ) {
-            s.AdvancedNormalmapsEnabled = GetPrivateProfileBoolA(
-                "Effects", "Advanced_Normalmaps", s.AdvancedNormalmapsEnabled, ini );
+            s.AdvancedNormalmapStrength = std::clamp(
+                GetPrivateProfileFloatA( "Effects", "Advanced_NormalmapStrength", s.AdvancedNormalmapStrength, ini ), 0.0f, 2.0f );
             s.NormalmapConvention = GothicRendererSettings::NormalmapConventionOrDefault(
                 GetPrivateProfileIntStrictA( "Effects", "Advanced_NormalmapFormat", static_cast<int>(s.NormalmapConvention), ini ) );
             s.AdvancedDisplacementMapsEnabled = GetPrivateProfileBoolA(
                 "Effects", "Advanced_DisplacementMaps", s.AdvancedDisplacementMapsEnabled, ini );
+            s.AdvancedDisplacementStrength = std::clamp(
+                GetPrivateProfileFloatA( "Effects", "Advanced_DisplacementStrength", s.AdvancedDisplacementStrength, ini ), 0.0f, 2.0f );
             s.DisplacementPolarity = GothicRendererSettings::DisplacementPolarityOrDefault(
                 GetPrivateProfileIntStrictA( "Effects", "Advanced_DisplacementMode", static_cast<int>(s.DisplacementPolarity), ini ) );
+            if ( !s.AllowNormalmaps ) s.AdvancedNormalmapStrength = 0.0f;
+            if ( !s.AdvancedDisplacementMapsEnabled ) s.AdvancedDisplacementStrength = 0.0f;
             s.AdvancedCityWindowTransparency = GetPrivateProfileBoolA(
                 "Advanced", "WindowTransparency", s.AdvancedCityWindowTransparency, ini );
             s.AdvancedBacklitVegetation = GetPrivateProfileBoolA(

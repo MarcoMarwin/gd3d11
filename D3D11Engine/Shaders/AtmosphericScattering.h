@@ -531,11 +531,13 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
     float cloudDistanceScale = max(0.45f, AC_LowCloudDistanceScale);
     float nearCloudFadeStart = lerp(14000.0f, 1200.0f, skyPixel) * cloudDistanceScale;
     float nearCloudFadeEnd = lerp(26000.0f, 5500.0f, skyPixel) * cloudDistanceScale;
+    float wispNearFadeStart = lerp(8500.0f, 1200.0f, skyPixel) * cloudDistanceScale;
+    float wispNearFadeEnd = lerp(17500.0f, 5500.0f, skyPixel) * cloudDistanceScale;
     float farCloudFadeStart = 58000.0f * cloudDistanceScale;
     float farCloudFadeEnd = 86000.0f * cloudDistanceScale;
 
     float marchDistance = lerp(min(cameraDistance, 88000.0f), 88000.0f, skyPixel) * cloudDistanceScale;
-    float startDistance = nearCloudFadeStart;
+    float minStartDistance = min(nearCloudFadeStart, wispNearFadeStart);
     float skyHorizonWeight = lerp(1.0f, lerp(0.12f, 1.0f, 1.0f - SmootherStep01(saturate((rayDir.y - 0.20f) / 0.52f))), skyPixel);
 
     // Night horizon mask
@@ -545,7 +547,7 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
         SmootherStep01(saturate((rayDir.y - 0.085f) / 0.220f)),
         nightHorizonMask);
 
-    if (skyHorizonWeight <= 0.001f || nightHorizonClearance <= 0.001f || marchDistance <= startDistance + 200.0f)
+    if (skyHorizonWeight <= 0.001f || nightHorizonClearance <= 0.001f || marchDistance <= minStartDistance + 200.0f)
     {
         return float4(0.0f, 0.0f, 0.0f, 0.0f);
     }
@@ -599,8 +601,8 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
         }
     }
 
-    // Fast 3-layer stacked Ray-Plane clouds sharing one cohesive cloud body + 1-tap sun shadow,
-    // giving genuine 3D thickness and lit/shadowed edges without raymarching or dither noise.
+    // 4-layer stacked clouds: layer 0 provides airy low wisps in front of distant mountains/cliffs,
+    // while layers 1..3 form a cohesive, slightly domain-warped 3D cloud body with lit tops and shadowed bases.
     float cloudScale = max(0.35f, AC_LowCloudScale);
     float invCloudScale = 1.0f / cloudScale;
     float cloudSpeed = max(0.0f, AC_LowCloudSpeed);
@@ -622,48 +624,78 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
     float accumulatedAlpha = 0.0f;
 
     [unroll]
-    for (int layerIdx = 0; layerIdx < 3; ++layerIdx)
+    for (int layerIdx = 0; layerIdx < 4; ++layerIdx)
     {
         if (transmittance <= 0.02f)
         {
             break;
         }
 
-        float heightOffset = (layerIdx == 0) ? 1600.0f : ((layerIdx == 1) ? 3100.0f : 4800.0f);
-        float shapeBias = (layerIdx == 0) ? -0.01f : ((layerIdx == 1) ? 0.03f : -0.05f);
+        const bool isWispLayer = (layerIdx == 0);
+        float heightOffset = isWispLayer ? 1050.0f : ((layerIdx == 1) ? 2000.0f : ((layerIdx == 2) ? 3250.0f : 4650.0f));
+        float shapeBias = isWispLayer ? -0.08f : ((layerIdx == 1) ? -0.02f : ((layerIdx == 2) ? 0.03f : -0.06f));
         float layerHeight = cloudBase + heightOffset * cloudHeightScale;
         float dirDeltaY = layerHeight - cameraWorld.y;
         if (dirDeltaY * rayDir.y <= 0.0f)
         {
             continue;
         }
+        float verticalFadeMin = (isWispLayer ? 250.0f : 500.0f) * cloudHeightScale;
+        float verticalFadeMax = (isWispLayer ? 800.0f : 1800.0f) * cloudHeightScale;
+        float verticalFade = smoothstep(verticalFadeMin, verticalFadeMax, abs(dirDeltaY));
+        if (verticalFade <= 0.001f)
+        {
+            continue;
+        }
         float tHit = dirDeltaY / rayDir.y;
-        if (tHit <= startDistance || tHit >= marchDistance)
+        float activeNearStart = isWispLayer ? wispNearFadeStart : nearCloudFadeStart;
+        float activeNearEnd = isWispLayer ? wispNearFadeEnd : nearCloudFadeEnd;
+        if (tHit <= activeNearStart || tHit >= marchDistance)
         {
             continue;
         }
 
-        float distMask = smoothstep(nearCloudFadeStart, nearCloudFadeEnd, tHit)
+        float distMask = smoothstep(activeNearStart, activeNearEnd, tHit)
             * (1.0f - smoothstep(farCloudFadeStart, farCloudFadeEnd, tHit))
-            * smoothstep(0.0f, 1800.0f, marchDistance - tHit)
-            * horizonFade;
+            * smoothstep(0.0f, 2200.0f, marchDistance - tHit)
+            * horizonFade
+            * verticalFade;
         if (distMask <= 0.001f)
         {
             continue;
         }
 
         float3 hitWorld = cameraWorld + rayDir * tHit;
-        float2 pXZ = (hitWorld.xz + windXZ) * invCloudScale;
-        float macro = LowCloudValueNoise(pXZ * 0.000048f) * 0.65f
-            + LowCloudValueNoise(pXZ * 0.000110f + float2(17.3f, 9.1f)) * 0.35f;
-        // Detail noise adds up to +0.12, so skip only below 0.45 - 0.12 = 0.33 to keep silhouette edges at 0.0
-        if (macro + shapeBias <= 0.33f)
+        float2 layerShift = isWispLayer ? float2(-520.0f, 380.0f) : ((layerIdx == 1) ? float2(0.0f, 0.0f) : ((layerIdx == 2) ? float2(340.0f, -260.0f) : float2(-310.0f, 420.0f)));
+        float2 baseXZ = (hitWorld.xz + windXZ * (isWispLayer ? 1.15f : 1.0f) + layerShift) * invCloudScale;
+        float rotCos = isWispLayer ? 0.966f : ((layerIdx == 1) ? 1.0f : ((layerIdx == 2) ? 0.927f : 0.891f));
+        float rotSin = isWispLayer ? 0.259f : ((layerIdx == 1) ? 0.0f : ((layerIdx == 2) ? 0.375f : -0.454f));
+        float layerScale = isWispLayer ? 1.0f : ((layerIdx == 1) ? 1.0f : ((layerIdx == 2) ? 1.06f : 0.94f));
+        float2 pXZ = float2(
+            baseXZ.x * rotCos - baseXZ.y * rotSin,
+            baseXZ.x * rotSin + baseXZ.y * rotCos) * layerScale;
+        float2 layerSunOffsetXZ = float2(
+            sunOffsetXZ.x * rotCos - sunOffsetXZ.y * rotSin,
+            sunOffsetXZ.x * rotSin + sunOffsetXZ.y * rotCos) * layerScale;
+        if (!isWispLayer && layerIdx >= 2)
+        {
+            float warp = LowCloudValueNoise(pXZ * 0.000032f + float2(11.7f, 23.4f)) - 0.5f;
+            pXZ += float2(warp, -warp * 0.7f) * (1200.0f * (float)(layerIdx - 1));
+        }
+
+        float macroFreq1 = isWispLayer ? 0.000082f : 0.000048f;
+        float macroFreq2 = isWispLayer ? 0.000175f : 0.000110f;
+        float macro = LowCloudValueNoise(pXZ * macroFreq1) * 0.65f
+            + LowCloudValueNoise(pXZ * macroFreq2 + float2(17.3f, 9.1f)) * 0.35f;
+        // Detail noise adds up to +0.12, so skip only below threshold - 0.12 to keep silhouette edges at 0.0
+        float skipThreshold = isWispLayer ? 0.42f : 0.30f;
+        if (macro + shapeBias <= skipThreshold)
         {
             continue;
         }
 
-        float detail = LowCloudValueNoise(pXZ * 0.000240f + float2(43.1f, 5.7f));
-        float density = smoothstep(0.45f, 0.80f, macro + shapeBias + (detail - 0.5f) * 0.24f)
+        float detail = LowCloudValueNoise(pXZ * (isWispLayer ? 0.000320f : 0.000240f) + float2(43.1f, 5.7f));
+        float density = smoothstep(isWispLayer ? 0.54f : 0.42f, isWispLayer ? 0.86f : 0.80f, macro + shapeBias + (detail - 0.5f) * 0.24f)
             * distMask
             * skyHorizonWeight
             * nightHorizonClearance
@@ -674,21 +706,22 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
             continue;
         }
 
-        float sunMacro = LowCloudValueNoise((pXZ + sunOffsetXZ) * 0.000048f);
-        float sunLit = saturate((macro - sunMacro) * 3.0f + 0.55f);
-        float layerHeightT = (float)layerIdx * 0.5f;
-        float selfShadow = saturate(lerp(0.30f, 0.96f, layerHeightT) * lerp(0.64f, 1.16f, sunLit) * (1.0f - saturate(density * 0.30f)));
+        float sunMacro = LowCloudValueNoise((pXZ + layerSunOffsetXZ) * macroFreq1);
+        float sunLit = saturate((macro - sunMacro) * 3.4f + 0.52f);
+        float layerHeightT = isWispLayer ? 0.22f : ((float)(layerIdx - 1) * 0.5f);
+        float baseShadowMin = lerp(0.24f, 0.30f, rainWeight);
+        float selfShadow = saturate(lerp(baseShadowMin, 1.00f, layerHeightT) * lerp(0.62f, 1.18f, sunLit) * (1.0f - saturate(density * 0.28f)));
         float3 cloudColor = lerp(shadowColor, litColor, selfShadow);
 
         float sunHorizonFactor = saturate(lightDir.y * 1.35f + sunsetWarmth * 0.85f);
-        float layerTopWeight = lerp(0.35f, 1.0f, layerHeightT);
+        float layerTopWeight = lerp(0.32f, 1.0f, layerHeightT);
         float sunTopLight = layerTopWeight * dayWeight * sunHorizonFactor * selfShadow * lerp(1.0f, 0.45f, rainWeight) * max(0.0f, AC_LowCloudSunLight);
-        float3 sunRimColor = lerp(float3(0.155f, 0.156f, 0.140f), float3(0.44f, 0.25f, 0.12f), sunsetWarmth);
+        float3 sunRimColor = lerp(float3(0.165f, 0.166f, 0.150f), float3(0.44f, 0.25f, 0.12f), sunsetWarmth);
         float rimScatter = (1.0f - saturate(density * 0.55f)) * pow(saturate(dot(rayDir, lightDir) * 0.5f + 0.5f), 5.0f);
-        cloudColor += sunRimColor * sunTopLight * lerp(0.38f, 0.94f, viewSunForward);
+        cloudColor += sunRimColor * sunTopLight * lerp(0.38f, 0.96f, viewSunForward);
         cloudColor += float3(0.40f, 0.22f, 0.09f) * sunsetWarmth * rimScatter * selfShadow;
 
-        float baseOpacity = (layerIdx == 1) ? 0.84f : ((layerIdx == 0) ? 0.76f : 0.68f);
+        float baseOpacity = isWispLayer ? (0.42f * lerp(1.0f, 0.55f, nightTimeBlend)) : ((layerIdx == 2) ? 0.82f : ((layerIdx == 1) ? 0.74f : 0.66f));
         float layerAlpha = saturate(density * baseOpacity * lerp(0.76f, 0.94f, dayWeight) * lerp(1.0f, 0.92f, nightTimeBlend));
         float weight = layerAlpha * transmittance;
         scattering += cloudColor * weight;

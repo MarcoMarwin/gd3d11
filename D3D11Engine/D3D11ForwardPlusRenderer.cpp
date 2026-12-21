@@ -419,8 +419,9 @@ bool D3D11ForwardPlusRenderer::BindShaderForTexture(
     auto active = activePS;
     auto newShader = activePS;
     const auto& settings = Engine::GAPI->GetRendererState().RendererSettings;
-    const bool normalmapsEnabled = settings.GetEffectiveNormalmaps()
-        && settings.GetEffectiveSurfaceDetailStrength() > 0.0001f;
+    const bool normalmapsEnabled =
+        (settings.GetEffectiveNormalmaps() && settings.GetEffectiveNormalmapStrength() > 0.0001f)
+        || settings.GetEffectiveDisplacementStrength() > 0.0001f;
     MyDirectDrawSurface7* surface = texture ? texture->GetSurface() : nullptr;
     const MaterialInfo* materialInfo = (normalmapsEnabled && texture) ? Engine::GAPI->GetMaterialInfoFrom( texture ) : nullptr;
     const bool materialAllowsNormalmap = !materialInfo || materialInfo->buffer.NormalmapStrength > 0.0001f;

@@ -611,7 +611,7 @@ private:
     std::unique_ptr<D3D11ConstantBuffer> WindowCutoutConstantsBuffer;
     Microsoft::WRL::ComPtr<ID3D11Buffer> WindowRevealVertexBuffer;
     UINT WindowRevealVertexCapacity = 0;
-    zCTexture* WindowRevealTexture = nullptr;
+    std::unique_ptr<D3D11Texture> WindowRevealTexture;
     bool WindowRevealTextureAttempted = false;
     std::vector<CachedWindowCutoutVolume> WindowCutoutVolumeCache;
     uint64_t WindowCutoutCacheGeneration = static_cast<uint64_t>(-1);

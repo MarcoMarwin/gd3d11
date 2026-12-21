@@ -144,104 +144,152 @@ void MyDirectDrawSurface7::LoadAdditionalResources( zCTexture* ownedTexture ) {
     D3D11Texture* nrmmapTexture = nullptr;
     D3D11Texture* displacementTexture = nullptr;
 
-    auto file = zFILE_VDFS::Create( (R"(\_WORK\DATA\TEXTURES\REPLACEMENTS\)" + TextureName + "_NORMAL.DDS").c_str() );
-    if ( file->Exists() ) {
-        auto retOpen = file->Open( false );
-        if ( retOpen == 0 ) {
-            auto size = file->Size();
+    // Priority 1: system\remaster\(textures\)replacements\<pack>
+    // Priority 2: system\gd3d11\(textures\)replacements\<pack>
+    // Priority 3: VDFS \_work\data\(textures\)replacements\
+    static const char* const kPrio1Roots[] = {
+        "system\\remaster\\textures\\replacements\\",
+        "system\\remaster\\replacements\\"
+    };
+    static const char* const kPrio2Roots[] = {
+        "system\\gd3d11\\textures\\replacements\\",
+        "system\\gd3d11\\replacements\\"
+    };
+    static const char* const kVdfsRoots[] = {
+        "\\_work\\data\\textures\\replacements\\",
+        "\\_work\\data\\replacements\\"
+    };
 
-            std::vector<uint8_t> storage( size );
-            // assume single op file read.
-            auto numRead = file->Read( storage.data(), size );
-            Engine::GraphicsEngine->CreateTexture( &nrmmapTexture );
-            if ( XR_SUCCESS != nrmmapTexture->Init( storage.data(), size, TextureName + "_NORMAL.DDS" ) ) {
-                SAFE_DELETE( nrmmapTexture );
-                LogWarn() << "Failed to load normalmap: " << TextureName;
-            }
-
-            auto retClose = file->Close();
-        }
-    }
-    file.reset();
-
-    file = zFILE_VDFS::Create( (R"(\_WORK\DATA\TEXTURES\REPLACEMENTS\)" + TextureName + "_FX.DDS").c_str() );
-    if ( file->Exists() ) {
-        auto retOpen = file->Open( false );
-        if ( retOpen == 0 ) {
-            auto size = file->Size();
-
-            std::vector<uint8_t> storage( size );
-            // assume single op file read.
-            auto numRead = file->Read( storage.data(), size );
-            Engine::GraphicsEngine->CreateTexture( &fxMapTexture );
-            if ( XR_SUCCESS != fxMapTexture->Init( storage.data(), size, TextureName + "_FX.DDS" ) ) {
-                SAFE_DELETE( fxMapTexture );
-                LogWarn() << "Failed to load FX map: " << TextureName;
-            }
-
-            auto retClose = file->Close();
-        }
-    }
-    file.reset();
-
-    // Priority 1: system\Remaster\textures\replacements\<Pack>
-    // Priority 2: system\GD3D11\textures\replacements\<Pack> (only if that exact pack folder does not exist under Remaster).
-    thread_local std::string remasterFolder;
-    thread_local std::string legacyFolder;
+    thread_local std::string tmpFolder;
     thread_local std::string tmpFilename;
-    auto tryLoadFromPackFolder = [&]( const char* packPrefix, const std::string& packSuffix, const char* fileSuffix, const char* label, D3D11Texture*& outTex, bool& outAnyFolderExists ) -> bool {
-        remasterFolder.clear();
-        remasterFolder.append( "system\\Remaster\\textures\\replacements\\" ).append( packPrefix ).append( packSuffix );
-        const bool remasterExists = Toolbox::FolderExists( remasterFolder );
 
-        legacyFolder.clear();
-        legacyFolder.append( "system\\GD3D11\\textures\\replacements\\" ).append( packPrefix ).append( packSuffix );
-        const bool legacyExists = !remasterExists && Toolbox::FolderExists( legacyFolder );
+    auto tryLoadFromDiskRoots = [&]( const char* const* roots, size_t rootCount, const char* packPrefix, const std::string& packSuffix, const char* fileSuffix, const char* label, D3D11Texture*& outTex, bool& outAnyFolderExists ) -> bool {
+        outAnyFolderExists = false;
+        for ( size_t r = 0; r < rootCount; r++ ) {
+            tmpFolder.clear();
+            tmpFolder.append( roots[r] ).append( packPrefix ).append( packSuffix );
+            if ( !Toolbox::FolderExists( tmpFolder ) ) {
+                continue;
+            }
+            outAnyFolderExists = true;
+            tmpFilename.clear();
+            tmpFilename.append( tmpFolder ).append( "\\" ).append( TextureName ).append( fileSuffix );
+            if ( !Toolbox::FileExists( tmpFilename ) ) {
+                continue;
+            }
 
-        outAnyFolderExists = remasterExists || legacyExists;
-        if ( !outAnyFolderExists ) {
+            Engine::GraphicsEngine->CreateTexture( &outTex );
+            if ( XR_SUCCESS != outTex->Init( tmpFilename ) ) {
+                SAFE_DELETE( outTex );
+                LogWarn() << "Failed to load " << label << ": " << tmpFilename;
+            }
+            return true;
+        }
+        return false;
+    };
+
+    auto tryLoadFromVdfsFile = [&]( const std::string& vdfsPath, const char* fileSuffix, const char* label, D3D11Texture*& outTex ) -> bool {
+        auto file = zFILE_VDFS::Create( vdfsPath.c_str() );
+        if ( !file || !file->Exists() ) {
             return false;
         }
-
-        const std::string& activeFolder = remasterExists ? remasterFolder : legacyFolder;
-        tmpFilename.clear();
-        tmpFilename.append( activeFolder ).append( "\\" ).append( TextureName ).append( fileSuffix );
-        if ( !Toolbox::FileExists( tmpFilename ) ) {
-            return false;
+        if ( file->Open( false ) == 0 ) {
+            const auto size = file->Size();
+            std::vector<uint8_t> storage( size );
+            file->Read( storage.data(), size );
+            Engine::GraphicsEngine->CreateTexture( &outTex );
+            if ( XR_SUCCESS != outTex->Init( storage.data(), size, TextureName + fileSuffix ) ) {
+                SAFE_DELETE( outTex );
+                LogWarn() << "Failed to load " << label << ": " << vdfsPath;
+            }
+            file->Close();
         }
-
-        Engine::GraphicsEngine->CreateTexture( &outTex );
-        if ( XR_SUCCESS != outTex->Init( tmpFilename ) ) {
-            SAFE_DELETE( outTex );
-            LogWarn() << "Failed to load " << label << ": " << tmpFilename;
-        }
-        return true;
+        return outTex != nullptr;
     };
 
     auto tryLoadReplacementMap = [&]( const char* packPrefix, const char* fileSuffix, const char* label, D3D11Texture*& outTex ) {
-        int j = 0;
-        bool anyFolderExists = false;
-        while ( !outTex ) {
-            if ( tryLoadFromPackFolder( packPrefix, std::to_string( j ), fileSuffix, label, outTex, anyFolderExists ) || !anyFolderExists ) {
+        const std::string& gameName = Engine::GAPI->GetGameName();
+        auto tryDiskTier = [&]( const char* const* roots, size_t rootCount ) -> bool {
+            int j = 0;
+            bool tierHasAnyPack = false;
+            while ( !outTex ) {
+                bool anyFolderExists = false;
+                if ( tryLoadFromDiskRoots( roots, rootCount, packPrefix, std::to_string( j ), fileSuffix, label, outTex, anyFolderExists ) ) {
+                    return true;
+                }
+                if ( !anyFolderExists ) {
+                    break;
+                }
+                tierHasAnyPack = true;
+                j++;
+            }
+            bool gameFolderExists = false;
+            if ( !outTex && tryLoadFromDiskRoots( roots, rootCount, packPrefix, gameName, fileSuffix, label, outTex, gameFolderExists ) ) {
+                return true;
+            }
+            return tierHasAnyPack || gameFolderExists;
+        };
+
+        auto tierHasAnyReplacementPack = [&]( const char* const* roots, size_t rootCount ) -> bool {
+            for ( size_t r = 0; r < rootCount; r++ ) {
+                for ( const char* prefix : { "normalmaps_", "displacementmaps_" } ) {
+                    tmpFolder.clear();
+                    tmpFolder.append( roots[r] ).append( prefix ).append( "0" );
+                    if ( Toolbox::FolderExists( tmpFolder ) ) {
+                        return true;
+                    }
+                    tmpFolder.clear();
+                    tmpFolder.append( roots[r] ).append( prefix ).append( gameName );
+                    if ( Toolbox::FolderExists( tmpFolder ) ) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        };
+
+        // Priority 1: remaster (excludes Prio 2 & 3 if remaster replacements are present)
+        if ( tierHasAnyReplacementPack( kPrio1Roots, std::size( kPrio1Roots ) ) ) {
+            tryDiskTier( kPrio1Roots, std::size( kPrio1Roots ) );
+            return;
+        }
+
+        // Priority 2: gd3d11 (excludes Prio 3 if gd3d11 replacements are present)
+        if ( tierHasAnyReplacementPack( kPrio2Roots, std::size( kPrio2Roots ) ) ) {
+            tryDiskTier( kPrio2Roots, std::size( kPrio2Roots ) );
+            return;
+        }
+
+        // Priority 3: VDFS (_work\data)
+        for ( const char* vdfsRoot : kVdfsRoots ) {
+            tmpFilename.clear();
+            tmpFilename.append( vdfsRoot ).append( TextureName ).append( fileSuffix );
+            if ( tryLoadFromVdfsFile( tmpFilename, fileSuffix, label, outTex ) ) {
                 break;
             }
-            j++;
-        }
-        if ( !outTex ) {
-            tryLoadFromPackFolder( packPrefix, Engine::GAPI->GetGameName(), fileSuffix, label, outTex, anyFolderExists );
+            tmpFilename.clear();
+            tmpFilename.append( vdfsRoot ).append( packPrefix ).append( "0\\" ).append( TextureName ).append( fileSuffix );
+            if ( tryLoadFromVdfsFile( tmpFilename, fileSuffix, label, outTex ) ) {
+                break;
+            }
+            tmpFilename.clear();
+            tmpFilename.append( vdfsRoot ).append( packPrefix ).append( gameName ).append( "\\" ).append( TextureName ).append( fileSuffix );
+            if ( tryLoadFromVdfsFile( tmpFilename, fileSuffix, label, outTex ) ) {
+                break;
+            }
         }
     };
 
     if ( !nrmmapTexture ) {
-        tryLoadReplacementMap( "Normalmaps_", "_normal.dds", "normalmap", nrmmapTexture );
+        tryLoadReplacementMap( "normalmaps_", "_normal.dds", "normalmap", nrmmapTexture );
     }
 
     if ( !fxMapTexture ) {
-        tryLoadReplacementMap( "Normalmaps_", "_fx.dds", "fxMap", fxMapTexture );
+        tryLoadReplacementMap( "normalmaps_", "_fx.dds", "fxMap", fxMapTexture );
     }
 
     if ( nrmmapTexture && allowDisplacementMap ) {
-        tryLoadReplacementMap( "Displacementmaps_", "_disp.dds", "displacement map", displacementTexture );
+        tryLoadReplacementMap( "displacementmaps_", "_disp.dds", "displacement map", displacementTexture );
     }
 
     Normalmap = nrmmapTexture;

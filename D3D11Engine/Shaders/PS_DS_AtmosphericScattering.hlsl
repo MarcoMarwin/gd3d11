@@ -326,7 +326,10 @@ float4 PSMain(PS_INPUT Input) : SV_TARGET
 	float fresnel = f8*f2;
 	float snowFresnelDamp = 1.0f - saturate(snowCover);
 	float skyRimMask = saturate(wsNormal.y) * (1.0f - npcMaterial);
-    litPixel += lerp(fresnel * litPixel * 0.08f * snowFresnelDamp * skyRimMask, 0.0f, sun);
+	float rimFactor = (vegetationMaterial > 0.5f || twoSidedBacklitMaterial > 0.5f)
+		? 0.5f
+		: (0.08f * skyRimMask);
+    litPixel += lerp(fresnel * litPixel * rimFactor * snowFresnelDamp, 0.0f, sun);
 
 	litPixel = PLS_ApplySunlitFoliageSheen(
 		litPixel, diffuse.rgb, normal, V, wsNormal, lightColor.rgb,

@@ -28,7 +28,7 @@ The required 32-bit Microsoft Visual C++ runtime must be installed.
 1. Download the current GD3D11 release archive from the Releases page of this repository.
 2. Extract the archive into the system directory of Gothic or Gothic II.
 3. Start the game and press F11 to open the renderer menu.
-4. Select Save Settings to store the global configuration in `system\GD3D11\Settings.ini`.
+4. Select Save Settings to store the global configuration in `system\Remaster\Settings.ini`.
 
 Renderer settings apply globally. Resolution, display mode, renderer language, presets, and other F11 options are not stored per world.
 
@@ -42,15 +42,15 @@ Atmosphere, and Rain.
 
 For the original game:
 
-    system\GD3D11\ZENResources\<WORLD>.INI
+    system\Remaster\ZENResources\<WORLD>.INI
 
 For a mod started with -game:MODNAME.INI, where MODNAME is the filename
 without its .INI extension:
 
-    system\GD3D11\ZENResources\<MODNAME>\<WORLD>.INI
+    system\Remaster\ZENResources\<MODNAME>\<WORLD>.INI
 
 The world filename is used without its path and .ZEN extension. These
-overrides are loaded after the global `system\GD3D11\Settings.ini`
+overrides are loaded after the global `system\Remaster\Settings.ini`
 settings, so they affect only the matching world.
 
 Example:
@@ -76,6 +76,18 @@ Example:
     FogColor=71,71,71
     FogDensity=0.00078
 
+## Normal & displacement maps (Surface Detail)
+
+Optional normal and displacement (POM) maps are loaded from replacement folders in the following priority order (a higher-priority tier excludes lower tiers; within a tier, `textures\replacements\` takes precedence over `replacements\`):
+
+1. `system\remaster\textures\replacements\` → `system\remaster\replacements\`
+2. `system\gd3d11\textures\replacements\` → `system\gd3d11\replacements\`
+3. VDFS `\_work\data\textures\replacements\` → `\_work\data\replacements\`
+
+- **Normal maps:** `normalmaps_<Name>\<TextureName>_normal.dds` (default: DirectX Y-; OpenGL Y+ can be selected in **F11 → Advanced**).
+- **Displacement maps (POM):** `displacementmaps_<Name>\<TextureName>_disp.dds` (default: white = raised / black = recessed; invertible in **F11 → Advanced**; requires an active normal map).
+- *Surface Detail* is disabled in the F11 menu when no normal maps are found. Per-texture parameters (`normalmapStrength`, `displacementFactor`) are configured in `Materials.json`.
+
 ## Building
 
 The repository contains Visual Studio project files and CMake presets. The
@@ -100,11 +112,11 @@ profile options are defined in CMakeLists.txt and CMakePresets.json.
 ## Main dependencies
 
 - Microsoft Detours
-- DirectXMath and DirectXTK
+- DirectXMath, DirectXMesh, and DirectXTK
+- Microsoft XAudio2 Redistributable
 - Dear ImGui
 - AMD FidelityFX
 - Intel XeGTAO
-- Assimp
 - meshoptimizer
 - RapidJSON
 - SMAA

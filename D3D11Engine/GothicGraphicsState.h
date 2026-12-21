@@ -873,10 +873,11 @@ struct GothicRendererSettings {
         EnableParallaxOcclusionMapping = true; // Preset selection for Surface Detail; inactive while AllowNormalmaps is false.
         ParallaxOcclusionStrength = 1.0f;
         SurfaceDetailStrength = 0.0f;
-        AdvancedNormalmapsEnabled = true;
         AdvancedDisplacementMapsEnabled = true;
         NormalmapConvention = NORMALMAP_DIRECTX;
         DisplacementPolarity = DISPLACEMENT_STANDARD;
+        AdvancedNormalmapStrength = 1.0f;
+        AdvancedDisplacementStrength = 1.0f;
 
         AllowNumpadKeys = false;
         EnableDebugLog = true;
@@ -1567,10 +1568,11 @@ struct GothicRendererSettings {
     E_SnowCoverMode WeatherSnowCoverMode = SNOW_COVER_ON;
     /** Appended at end to keep existing field offsets stable: Surface Detail strength & Advanced Normalmap/Displacement controls. */
     float SurfaceDetailStrength = 0.0f;
-    bool AdvancedNormalmapsEnabled = true;
     bool AdvancedDisplacementMapsEnabled = true;
     E_NormalmapConvention NormalmapConvention = NORMALMAP_DIRECTX;
     E_DisplacementPolarity DisplacementPolarity = DISPLACEMENT_STANDARD;
+    float AdvancedNormalmapStrength = 1.0f;
+    float AdvancedDisplacementStrength = 1.0f;
 
     void ApplyWeatherSystemSettings() {
         WeatherSystem = WeatherSystemOrDefault( static_cast<int>(WeatherSystem) );
@@ -1720,7 +1722,7 @@ struct GothicRendererSettings {
     }
 
     bool GetEffectiveNormalmaps() const {
-        return AllowNormalmaps && (!AdvancedPerformanceOptions || AdvancedNormalmapsEnabled);
+        return AllowNormalmaps;
     }
 
     bool GetEffectiveDisplacementMaps() const {
@@ -1730,6 +1732,18 @@ struct GothicRendererSettings {
 
     float GetEffectiveSurfaceDetailStrength() const {
         return AllowNormalmaps ? std::clamp( SurfaceDetailStrength, 0.0f, 2.0f ) : 0.0f;
+    }
+
+    float GetEffectiveNormalmapStrength() const {
+        return GetEffectiveSurfaceDetailStrength()
+            * (AdvancedPerformanceOptions ? std::clamp( AdvancedNormalmapStrength, 0.0f, 2.0f ) : 1.0f);
+    }
+
+    float GetEffectiveDisplacementStrength() const {
+        return GetEffectiveDisplacementMaps()
+            ? GetEffectiveSurfaceDetailStrength()
+                * (AdvancedPerformanceOptions ? std::clamp( AdvancedDisplacementStrength, 0.0f, 2.0f ) : 1.0f)
+            : 0.0f;
     }
 
     E_NormalmapConvention GetEffectiveNormalmapConvention() const {

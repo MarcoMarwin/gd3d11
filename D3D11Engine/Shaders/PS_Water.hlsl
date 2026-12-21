@@ -1234,7 +1234,6 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float2 oceanFootprintXZ = abs(ddx(Input.vWorldPosition.xz)) + abs(ddy(Input.vWorldPosition.xz));
     float oceanFootprintM = max(max(oceanFootprintXZ.x, oceanFootprintXZ.y) / OceanUnitsPerMetre, 0.02f);
     // Blend FFT ocean waves in open water smoothly into our ShoreField coast surf
-    float oceanFoam = 0.0f;
     [branch] if (isOcean && OI_Ready > 0.5f && waterTopSide > 0.5f)
     {
         float2 oceanWeights = OceanShoreWeights(coast.depth, coast.distance);
@@ -1243,9 +1242,14 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             OceanSurfaceSample oceanSample = OceanEvaluate(Input.vWorldPosition.xz, oceanFootprintM, oceanWeights, OI_Drift);
             float flatness = smoothstep(0.64278761f, 0.77714596f, abs(normalize(Input.vNormalWS).y));
             float oceanBlend = saturate(max(oceanWeights.x, oceanWeights.y * 0.85f)) * flatness;
-            // Stronger, clearly readable wave amplitude up close, smoothly calmed in the distance against flicker
-            float distanceCalm = lerp(1.0f, 0.35f, smoothstep(4000.0f, 22000.0f, waterViewDistance));
-            float oceanSlopeGain = 1.55f * distanceCalm;
+            // Stronger, clearly readable wave amplitude up close, smoothly calmed in the distance,
+            // at grazing angles, and on coarse upscaler pixel footprints (e.g. FSR 3 Performance/Ultra Performance)
+            float distanceCalm = lerp(1.0f, 0.14f, smoothstep(3500.0f, 18000.0f, waterViewDistance));
+            float grazingCalm = lerp(0.20f, 1.0f, smoothstep(0.03f, 0.28f, abs(viewDirection.y)));
+            float footprintCalm = 1.0f / (1.0f + max(oceanFootprintM - 0.04f, 0.0f) * 1.35f);
+            float stormCloud = saturate((AC_CloudOvercastWeight - 0.30f) / 0.60f) * (1.0f - saturate(AC_SnowWeight));
+            float stormBoost = saturate(max(AC_LiquidRainWeight, stormCloud * 0.45f));
+            float oceanSlopeGain = lerp(1.80f, 2.05f, stormBoost) * distanceCalm * grazingCalm * footprintCalm;
             float3 fftNormal = normalize(float3(
                 -oceanSample.slope.x * oceanSlopeGain + waterRainNormalDistortion.x,
                 1.0f,
@@ -1253,7 +1257,6 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             float3 fftWithSwell = normalize(fftNormal / max(fftNormal.y, 0.25f) + swell);
             wf = normalize(lerp(wf, fftWithSwell, oceanBlend));
             ws = normalize(lerp(ws, fftWithSwell, oceanBlend * 0.80f));
-            oceanFoam = oceanSample.foam;
         }
     }
     float3 sceneClean = TX_Scene.Sample(SS_Clamp, screenUV).rgb;
@@ -2303,7 +2306,6 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             {
                 foamAmount = WaterBandFoamAmount(Input.vWorldPosition.xz, localDepth, RI_Time, true, 0.0f);
             }
-            foamAmount = max(foamAmount, saturate(oceanFoam * 0.85f));
 
             [branch] if (foamAmount > 0.005f)
             {
@@ -2354,7 +2356,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     finalColor = lerp(finalColor, sceneClean, foregroundObjectMask);
     o.color = float4(max(finalColor, 0), 1);
     o.waterMask = maskOut * (1.0f - foregroundObjectMask);
-    o.fsr3ReactiveMask = max(.45f, actorWakeMask * .72f)
+    o.fsr3ReactiveMask = max(0.14f, actorWakeMask * 0.72f)
         * (1.0f - foregroundObjectMask);
     return o;
 }

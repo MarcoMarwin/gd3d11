@@ -174,7 +174,7 @@ static bool MaterialAllowsDisplacement( const MaterialInfo* info ) {
 
 static ID3D11ShaderResourceView* GetMaterialNormalmapSRV( MyDirectDrawSurface7* surface, const MaterialInfo* info ) {
     const auto& settings = Engine::GAPI->GetRendererState().RendererSettings;
-    if ( !surface || !settings.GetEffectiveNormalmaps() || settings.GetEffectiveSurfaceDetailStrength() <= 0.0001f
+    if ( !surface || !settings.GetEffectiveNormalmaps() || settings.GetEffectiveNormalmapStrength() <= 0.0001f
         || !MaterialAllowsNormalmap( info ) || !surface->GetNormalmap() ) {
         return nullptr;
     }
@@ -183,7 +183,7 @@ static ID3D11ShaderResourceView* GetMaterialNormalmapSRV( MyDirectDrawSurface7* 
 
 static ID3D11ShaderResourceView* GetParallaxDisplacementSRV( MyDirectDrawSurface7* surface, const MaterialInfo* info ) {
     const auto& settings = Engine::GAPI->GetRendererState().RendererSettings;
-    if ( !surface || !settings.GetEffectiveDisplacementMaps() || settings.GetEffectiveSurfaceDetailStrength() <= 0.0001f
+    if ( !surface || !settings.GetEffectiveDisplacementMaps() || settings.GetEffectiveDisplacementStrength() <= 0.0001f
         || !MaterialAllowsDisplacement( info ) || !surface->GetDisplacementmap() ) {
         return nullptr;
     }
@@ -205,20 +205,21 @@ static MaterialInfo::Buffer GetEffectiveMaterialBuffer(
     MaterialInfo::Buffer buffer = info ? info->buffer : defaults.buffer;
 
     const auto& settings = Engine::GAPI->GetRendererState().RendererSettings;
-    const float surfaceDetailStrength = settings.GetEffectiveSurfaceDetailStrength();
+    const float normalmapStrength = settings.GetEffectiveNormalmapStrength();
+    const float displacementStrength = settings.GetEffectiveDisplacementStrength();
 
     if ( !surface || !settings.GetEffectiveNormalmaps() || !surface->GetNormalmap()
-        || buffer.NormalmapStrength <= 0.0001f || surfaceDetailStrength <= 0.0001f ) {
+        || buffer.NormalmapStrength <= 0.0001f || normalmapStrength <= 0.0001f ) {
         buffer.NormalmapStrength = 0.0f;
     } else {
-        buffer.NormalmapStrength = std::clamp( buffer.NormalmapStrength * surfaceDetailStrength, 0.0f, 3.0f );
+        buffer.NormalmapStrength = std::clamp( buffer.NormalmapStrength * normalmapStrength, 0.0f, 3.0f );
     }
 
     if ( !surface || !settings.GetEffectiveDisplacementMaps() || !surface->GetDisplacementmap()
-        || buffer.DisplacementFactor <= 0.0001f || surfaceDetailStrength <= 0.0001f ) {
+        || buffer.DisplacementFactor <= 0.0001f || displacementStrength <= 0.0001f ) {
         buffer.DisplacementFactor = 0.0f;
     } else {
-        buffer.DisplacementFactor = std::clamp( buffer.DisplacementFactor * surfaceDetailStrength, 0.0f, 1.0f );
+        buffer.DisplacementFactor = std::clamp( buffer.DisplacementFactor * displacementStrength, 0.0f, 1.0f );
     }
 
     // Transient renderer marker; deliberately not part of Materials.json.
@@ -1372,9 +1373,20 @@ void D3D11GraphicsEngine::DrawWindowReveals() {
 
     if ( !WindowRevealTexture && !WindowRevealTextureAttempted ) {
         WindowRevealTextureAttempted = true;
-        WindowRevealTexture = zCTexture::Load( "NW_CITY_INSIDEWALL_11.TGA" );
+        const std::filesystem::path revealPath = std::filesystem::absolute(
+            R"(system\Remaster\Textures\City_Wood.dds)" );
+        if ( Toolbox::FileExists( revealPath.string() ) ) {
+            auto tex = std::make_unique<D3D11Texture>();
+            if ( XR_SUCCESS == tex->Init( revealPath.string() ) ) {
+                WindowRevealTexture = std::move( tex );
+            } else {
+                LogWarn() << "Failed to load window reveal texture: " << revealPath.string();
+            }
+        } else {
+            LogWarn() << "Window reveal texture is missing: " << revealPath.string();
+        }
     }
-    if ( !WindowRevealTexture || WindowRevealTexture->CacheIn( 0.6f ) != zRES_CACHED_IN ) {
+    if ( !WindowRevealTexture ) {
         return;
     }
 
@@ -1382,7 +1394,7 @@ void D3D11GraphicsEngine::DrawWindowReveals() {
     constexpr float MaxWindowDistanceSq = 12000.0f * 12000.0f;
     constexpr float RevealStartDepth = 1.5f;
     constexpr float RevealDepthLength = 28.0f;
-    constexpr float RevealVEnd = 0.30f;
+    constexpr float RevealUEnd = 0.30f;
     constexpr float TextureWorldScale = 100.0f;
 
     struct RevealCandidate {
@@ -1508,34 +1520,34 @@ void D3D11GraphicsEngine::DrawWindowReveals() {
         const XMVECTOR hw = horizAxis * halfW;
         const XMVECTOR hh = vertAxis * halfH;
 
-        const float uHoriz = (2.0f * halfW) / TextureWorldScale;
-        const float uVert = (2.0f * halfH) / TextureWorldScale;
+        const float vHoriz = (2.0f * halfW) / TextureWorldScale;
+        const float vVert = (2.0f * halfH) / TextureWorldScale;
         constexpr DWORD FrontColor = 0xFFE6E6E6;
         constexpr DWORD BackColor = 0xFF8C8C8C;
 
-        // Top plank (grain left-to-right along U)
+        // Top plank (vertical grain in City_Wood.dds mapped along plank length V)
         emitQuad(
             center - hw + hh + frontOffset, center + hw + hh + frontOffset,
             center + hw + hh + backOffset,  center - hw + hh + backOffset,
-            float2( 0.0f, 0.0f ), float2( uHoriz, 0.0f ), float2( uHoriz, RevealVEnd ), float2( 0.0f, RevealVEnd ),
+            float2( 0.0f, 0.0f ), float2( 0.0f, vHoriz ), float2( RevealUEnd, vHoriz ), float2( RevealUEnd, 0.0f ),
             -vertAxis, FrontColor, BackColor );
-        // Bottom plank (grain left-to-right along U)
+        // Bottom plank (vertical grain in City_Wood.dds mapped along plank length V)
         emitQuad(
             center - hw - hh + frontOffset, center + hw - hh + frontOffset,
             center + hw - hh + backOffset,  center - hw - hh + backOffset,
-            float2( 0.0f, 0.0f ), float2( uHoriz, 0.0f ), float2( uHoriz, RevealVEnd ), float2( 0.0f, RevealVEnd ),
+            float2( 0.0f, 0.0f ), float2( 0.0f, vHoriz ), float2( RevealUEnd, vHoriz ), float2( RevealUEnd, 0.0f ),
             vertAxis, FrontColor, BackColor );
-        // Left post (grain vertical along U)
+        // Left post (vertical grain in City_Wood.dds mapped along post height V)
         emitQuad(
             center - hw - hh + frontOffset, center - hw + hh + frontOffset,
             center - hw + hh + backOffset,  center - hw - hh + backOffset,
-            float2( 0.0f, 0.0f ), float2( uVert, 0.0f ), float2( uVert, RevealVEnd ), float2( 0.0f, RevealVEnd ),
+            float2( 0.0f, 0.0f ), float2( 0.0f, vVert ), float2( RevealUEnd, vVert ), float2( RevealUEnd, 0.0f ),
             horizAxis, FrontColor, BackColor );
-        // Right post (grain vertical along U)
+        // Right post (vertical grain in City_Wood.dds mapped along post height V)
         emitQuad(
             center + hw - hh + frontOffset, center + hw + hh + frontOffset,
             center + hw + hh + backOffset,  center + hw - hh + backOffset,
-            float2( 0.0f, 0.0f ), float2( uVert, 0.0f ), float2( uVert, RevealVEnd ), float2( 0.0f, RevealVEnd ),
+            float2( 0.0f, 0.0f ), float2( 0.0f, vVert ), float2( RevealUEnd, vVert ), float2( RevealUEnd, 0.0f ),
             -horizAxis, FrontColor, BackColor );
     }
 
@@ -1582,9 +1594,21 @@ void D3D11GraphicsEngine::DrawWindowReveals() {
     SetupVS_ExConstantBuffer();
     SetupVS_ExPerInstanceConstantBuffer();
 
-    if ( !BindTextureNRFX( WindowRevealTexture, true ) ) {
-        return;
-    }
+    BindShaderForTexture( nullptr );
+    MaterialInfo::Buffer materialBuffer{};
+    materialBuffer.SpecularIntensity = 0.05f;
+    materialBuffer.SpecularPower = 20.0f;
+    materialBuffer.Color = float4( 1.0f, 1.0f, 1.0f, 0.0f );
+    BindPerObjectMaterialCB( 2, &materialBuffer, sizeof( materialBuffer ) );
+
+    ID3D11ShaderResourceView* srvs[3] = {
+        WindowRevealTexture->GetShaderResourceView().Get(),
+        nullptr,
+        nullptr
+    };
+    ID3D11ShaderResourceView* nullDispSrv = nullptr;
+    Context->PSSetShaderResources( 0, 3, srvs );
+    Context->PSSetShaderResources( 13, 1, &nullDispSrv );
 
     UpdateRenderStates();
     UINT stride = sizeof( ExVertexStruct );
@@ -4807,8 +4831,8 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
     // Ensure we have correct Constantbuffer for eventual Alphatest stuff.
     const PShaderID activeNormalmappedAlphaTest =
         ((Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveNormalmaps()
-          || Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveDisplacementMaps())
-         && Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveSurfaceDetailStrength() > 0.0001f)
+          && Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveNormalmapStrength() > 0.0001f)
+         || Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveDisplacementStrength() > 0.0001f)
         ? PShaderID::PS_DiffuseNormalmappedAlphaTest
         : PShaderID::PS_DiffuseAlphaTest;
     auto cbFFPipelineConstantBuffer = ShaderManager->GetPShader( activeNormalmappedAlphaTest )
@@ -11439,8 +11463,8 @@ XRESULT D3D11GraphicsEngine::DrawVOBsInstanced() {
             // Ensure we have correct Constantbuffer for eventual Alphatest stuff.
             const PShaderID activeNormalmappedAlphaTest =
                 ((Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveNormalmaps()
-                  || Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveDisplacementMaps())
-                 && Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveSurfaceDetailStrength() > 0.0001f)
+                  && Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveNormalmapStrength() > 0.0001f)
+                 || Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveDisplacementStrength() > 0.0001f)
                 ? PShaderID::PS_DiffuseNormalmappedAlphaTest
                 : PShaderID::PS_DiffuseAlphaTest;
             ShaderManager->GetPShader( activeNormalmappedAlphaTest )
@@ -13645,8 +13669,8 @@ bool D3D11GraphicsEngine::BindShaderForTexture( zCTexture* texture,
     bool allowWetNormalFallback ) {
     const auto& rendererSettings = Engine::GAPI->GetRendererState().RendererSettings;
     const bool useNormalmappedShaders =
-        (rendererSettings.GetEffectiveNormalmaps() || rendererSettings.GetEffectiveDisplacementMaps())
-        && rendererSettings.GetEffectiveSurfaceDetailStrength() > 0.0001f;
+        (rendererSettings.GetEffectiveNormalmaps() && rendererSettings.GetEffectiveNormalmapStrength() > 0.0001f)
+        || rendererSettings.GetEffectiveDisplacementStrength() > 0.0001f;
     const PShaderID normalmapped = useNormalmappedShaders
         ? PShaderID::PS_DiffuseNormalmapped : PShaderID::PS_Diffuse;
     const PShaderID normalmappedFxMap = useNormalmappedShaders

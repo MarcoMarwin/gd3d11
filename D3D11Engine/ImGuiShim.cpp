@@ -823,6 +823,30 @@ LRESULT ImGuiShim::OnWindowMessage( HWND hWnd, UINT msg, WPARAM wParam, LPARAM l
         }
     }
 
+    if ( Initiated && (msg == WM_SETFOCUS
+        || (msg == WM_ACTIVATE && LOWORD( wParam ) != WA_INACTIVE)
+        || (msg == WM_ACTIVATEAPP && wParam != FALSE)) ) {
+        ImGuiIO& io = ImGui::GetIO();
+        io.AddFocusEvent( true );
+        io.ClearInputKeys();
+        for ( int i = 0; i < ImGuiMouseButton_COUNT; i++ ) {
+            io.AddMouseButtonEvent( i, false );
+            io.MouseDown[i] = false;
+        }
+        if ( GetCapture() == hWnd ) {
+            ReleaseCapture();
+        }
+        if ( SettingsVisible ) {
+            float clientWidth = 0.0f;
+            float clientHeight = 0.0f;
+            float uiScale = 1.0f;
+            POINT cursorPos = {};
+            if ( GetSettingsUiGeometry( hWnd, clientWidth, clientHeight, uiScale, &cursorPos ) ) {
+                io.AddMousePosEvent( cursorPos.x / uiScale, cursorPos.y / uiScale );
+            }
+        }
+    }
+
     if ( Initiated && GetIsActive() )
     {
         if ( SettingsVisible && IsMouseActionMessage( msg ) ) {
@@ -1091,10 +1115,11 @@ namespace {
         // value is enabled and is not owned by any graphics preset.
         settings.HeroAffectsObjects = true;
         settings.EnableFootsteps = true;
-        settings.AdvancedNormalmapsEnabled = true;
         settings.AdvancedDisplacementMapsEnabled = true;
         settings.NormalmapConvention = GothicRendererSettings::NORMALMAP_DIRECTX;
         settings.DisplacementPolarity = GothicRendererSettings::DISPLACEMENT_STANDARD;
+        settings.AdvancedNormalmapStrength = 1.0f;
+        settings.AdvancedDisplacementStrength = 1.0f;
         settings.ApplyWeatherSystemSettings();
     }
 
@@ -1112,10 +1137,11 @@ struct GraphicsPresetComparable {
     bool EnableGodRays;
     bool AllowNormalmaps;
     float SurfaceDetailStrength;
-    bool AdvancedNormalmapsEnabled;
     bool AdvancedDisplacementMapsEnabled;
     int NormalmapConvention;
     int DisplacementPolarity;
+    float AdvancedNormalmapStrength;
+    float AdvancedDisplacementStrength;
     bool EnableSSR;
     float SSRStrength;
     int GrassDetailsLevel;
@@ -1157,10 +1183,11 @@ GraphicsPresetComparable MakeGraphicsPresetComparable(
         s.EnableGodRays,
         s.AllowNormalmaps,
         s.GetEffectiveSurfaceDetailStrength(),
-        advancedActive ? s.AdvancedNormalmapsEnabled : true,
         advancedActive ? s.AdvancedDisplacementMapsEnabled : true,
         static_cast<int>(s.GetEffectiveNormalmapConvention()),
         static_cast<int>(s.GetEffectiveDisplacementPolarity()),
+        advancedActive ? (s.AllowNormalmaps ? std::clamp( s.AdvancedNormalmapStrength, 0.0f, 2.0f ) : 0.0f) : 1.0f,
+        advancedActive ? (s.AdvancedDisplacementMapsEnabled ? std::clamp( s.AdvancedDisplacementStrength, 0.0f, 2.0f ) : 0.0f) : 1.0f,
         s.EnableSSR,
         s.SSRStrength,
         s.GrassDetailsLevel,
@@ -1196,10 +1223,11 @@ bool GraphicsPresetComparableEqual(
         && a.EnableGodRays == b.EnableGodRays
         && a.AllowNormalmaps == b.AllowNormalmaps
         && a.SurfaceDetailStrength == b.SurfaceDetailStrength
-        && a.AdvancedNormalmapsEnabled == b.AdvancedNormalmapsEnabled
         && a.AdvancedDisplacementMapsEnabled == b.AdvancedDisplacementMapsEnabled
         && a.NormalmapConvention == b.NormalmapConvention
         && a.DisplacementPolarity == b.DisplacementPolarity
+        && std::abs( a.AdvancedNormalmapStrength - b.AdvancedNormalmapStrength ) < 0.0001f
+        && std::abs( a.AdvancedDisplacementStrength - b.AdvancedDisplacementStrength ) < 0.0001f
         && a.EnableSSR == b.EnableSSR
         && a.SSRStrength == b.SSRStrength
         && a.GrassDetailsLevel == b.GrassDetailsLevel
@@ -1267,7 +1295,7 @@ void ApplyGraphicsPresets( GothicRendererSettings& s, bool applyRuntimeUpdates =
         s.OutdoorSmallVobDrawRadius = ObjectDrawDistanceUiToMeters( 5 );
         s.SectionDrawRadius = 5;
         s.textureMaxSize = static_cast<int>(TX_QUALITY::MAX);
-        s.AllowNormalmaps = false;
+        s.AllowNormalmaps = true;
         s.EnableSSR = true;
         s.SSRStrength = 1.0f;
         s.GrassDetailsLevel = 4;
@@ -1417,6 +1445,9 @@ namespace
 void ImGuiShim::OnSettingsOpened() {
     m_centerSettingsWindowFrames = 3;
     ResetStrengthControlMemories();
+    if ( Engine::GAPI ) {
+        Engine::GAPI->RefreshAvailableNormalmapsCache();
+    }
 }
 
 static void SetWrappedItemTooltip( const char* text ) {
@@ -2081,15 +2112,28 @@ void ImGuiShim::RenderSettingsWindow()
                 ImGuiChildFlags_Borders | ImGuiChildFlags_FrameStyle | ImGuiChildFlags_AutoResizeY ) ) {
             ImGui::SeparatorText( Tr( "Surface Detail", u8"Oberfl\u00E4chendetail", u8"Detale powierzchni", u8"\u0420\u0435\u043B\u044C\u0435\u0444 \u043F\u043E\u0432\u0435\u0440\u0445\u043D\u043E\u0441\u0442\u0435\u0439" ) );
             if ( beginAdvancedTable( "##AdvancedSurfaceDetailSettings" ) ) {
-            advancedRow( Tr( "Normalmaps", u8"Normalmaps", u8"Mapy normalnych", u8"\u041A\u0430\u0440\u0442\u044B \u043D\u043E\u0440\u043C\u0430\u043B\u0435\u0439" ) );
-            MenuCheckbox( "##AdvancedNormalmapsEnabled", &settings.AdvancedNormalmapsEnabled );
+            const bool hasNormalmapsAdv = !Engine::GAPI || Engine::GAPI->HasAvailableNormalmaps();
+            ImGui::BeginDisabled( !hasNormalmapsAdv );
+            const bool prevAllowNormalmapsAdv = settings.AllowNormalmaps;
+            settings.AdvancedNormalmapStrength = std::clamp( settings.AdvancedNormalmapStrength, 0.0f, 2.0f );
+            advancedRow( Tr( "Normalmap Strength", u8"Normalmap-St\u00E4rke", u8"Si\u0142a normalmap", u8"\u0421\u0438\u043B\u0430 \u043D\u043E\u0440\u043C\u0430\u043B\u0435\u0439" ) );
+            if ( CoupledStrengthSlider( "##AdvancedNormalmapStrength", "AdvancedNormalmapStrength",
+                    &settings.AllowNormalmaps, &settings.AdvancedNormalmapStrength ) ) {
+                settings.EnableParallaxOcclusionMapping = settings.AllowNormalmaps;
+                if ( settings.AllowNormalmaps && settings.SurfaceDetailStrength <= 0.0f ) {
+                    settings.SurfaceDetailStrength = 1.0f;
+                }
+                if ( !prevAllowNormalmapsAdv && settings.AllowNormalmaps && Engine::GAPI ) {
+                    Engine::GAPI->ReloadSurfaceDetailMaps();
+                }
+            }
             SetWrappedItemTooltip( Tr(
-                "Enables tangent-space normal maps for surface lighting detail.",
-                u8"Aktiviert Normalmaps f\u00FCr feine Beleuchtungsdetails auf Oberfl\u00E4chen.",
-                u8"W\u0142\u0105cza mapy normalnych dla detali o\u015Bwietlenia powierzchni.",
-                u8"\u0412\u043A\u043B\u044E\u0447\u0430\u0435\u0442 \u043A\u0430\u0440\u0442\u044B \u043D\u043E\u0440\u043C\u0430\u043B\u0435\u0439 \u0434\u043B\u044F \u0434\u0435\u0442\u0430\u043B\u0438\u0437\u0430\u0446\u0438\u0438 \u043E\u0441\u0432\u0435\u0449\u0435\u043D\u0438\u044F." ) );
+                "Adjusts normalmap intensity relative to the Surface Detail slider.",
+                u8"Passt die Normalmap-St\u00E4rke relativ zum Regler f\u00FCr Oberfl\u00E4chendetail an.",
+                u8"Reguluje si\u0142\u0119 normalmap wzgl\u0119dem suwaka detali powierzchni.",
+                u8"\u041D\u0430\u0441\u0442\u0440\u0430\u0438\u0432\u0430\u0435\u0442 \u0441\u0438\u043B\u0443 \u043D\u043E\u0440\u043C\u0430\u043B\u0435\u0439 \u043E\u0442\u043D\u043E\u0441\u0438\u0442\u0435\u043B\u044C\u043D\u043E \u0440\u0435\u043B\u044C\u0435\u0444\u0430 \u043F\u043E\u0432\u0435\u0440\u0445\u043D\u043E\u0441\u0442\u0435\u0439." ) );
 
-            ImGui::BeginDisabled( !settings.AdvancedNormalmapsEnabled );
+            ImGui::BeginDisabled( !settings.AllowNormalmaps );
             const std::array<std::pair<const char*, GothicRendererSettings::E_NormalmapConvention>, 2> normalmapFormats = {{
                 { "DirectX", GothicRendererSettings::NORMALMAP_DIRECTX },
                 { "OpenGL", GothicRendererSettings::NORMALMAP_OPENGL }
@@ -2105,15 +2149,25 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"W\u00E4hlt die Gr\u00FCnkanal-Konvention: DirectX (Y-, Standard) oder OpenGL (Y+).",
                 u8"Wybiera konwencj\u0119 kana\u0142u zielonego: DirectX (Y-, domy\u015Blnie) lub OpenGL (Y+).",
                 u8"\u0412\u044B\u0431\u0438\u0440\u0430\u0435\u0442 \u043D\u0430\u043F\u0440\u0430\u0432\u043B\u0435\u043D\u0438\u0435 Y: DirectX (Y-, \u043F\u043E \u0443\u043C\u043E\u043B\u0447\u0430\u043D\u0438\u044E) \u0438\u043B\u0438 OpenGL (Y+)." ) );
-            ImGui::EndDisabled();
 
             advancedRow( Tr( "Displacement Maps", u8"Displacementmaps", u8"Mapy przemieszcze\u0144", u8"\u041A\u0430\u0440\u0442\u044B \u0441\u043C\u0435\u0449\u0435\u043D\u0438\u044F" ) );
-            MenuCheckbox( "##AdvancedDisplacementMapsEnabled", &settings.AdvancedDisplacementMapsEnabled );
+            CoupledStrengthCheckbox( "##AdvancedDisplacementMapsEnabled", "AdvancedDisplacementStrength",
+                &settings.AdvancedDisplacementMapsEnabled, &settings.AdvancedDisplacementStrength, 1.0f );
             SetWrappedItemTooltip( Tr(
                 "Enables Parallax Occlusion Mapping for real 3D surface depth.",
                 u8"Aktiviert Parallax Occlusion Mapping f\u00FCr r\u00E4umliche 3D-Oberfl\u00E4chentiefe.",
                 u8"W\u0142\u0105cza Parallax Occlusion Mapping dla g\u0142\u0119bi 3D powierzchni.",
                 u8"\u0412\u043A\u043B\u044E\u0447\u0430\u0435\u0442 Parallax Occlusion Mapping \u0434\u043B\u044F \u043E\u0431\u044A\u0451\u043C\u043D\u043E\u0433\u043E \u0440\u0435\u043B\u044C\u0435\u0444\u0430." ) );
+
+            settings.AdvancedDisplacementStrength = std::clamp( settings.AdvancedDisplacementStrength, 0.0f, 2.0f );
+            advancedRow( Tr( "Displacement Strength", u8"Displacement-St\u00E4rke", u8"Si\u0142a przemieszcze\u0144", u8"\u0421\u0438\u043B\u0430 \u0441\u043C\u0435\u0449\u0435\u043D\u0438\u044F" ) );
+            CoupledStrengthSlider( "##AdvancedDisplacementStrength", "AdvancedDisplacementStrength",
+                &settings.AdvancedDisplacementMapsEnabled, &settings.AdvancedDisplacementStrength );
+            SetWrappedItemTooltip( Tr(
+                "Adjusts displacement depth relative to the Surface Detail slider.",
+                u8"Passt die Displacement-Tiefe relativ zum Regler f\u00FCr Oberfl\u00E4chendetail an.",
+                u8"Reguluje g\u0142\u0119bi\u0119 przemieszcze\u0144 wzgl\u0119dem suwaka detali powierzchni.",
+                u8"\u041D\u0430\u0441\u0442\u0440\u0430\u0438\u0432\u0430\u0435\u0442 \u0433\u043B\u0443\u0431\u0438\u043D\u0443 \u0441\u043C\u0435\u0449\u0435\u043D\u0438\u044F \u043E\u0442\u043D\u043E\u0441\u0438\u0442\u0435\u043B\u044C\u043D\u043E \u0440\u0435\u043B\u044C\u0435\u0444\u0430 \u043F\u043E\u0432\u0435\u0440\u0445\u043D\u043E\u0441\u0442\u0435\u0439." ) );
 
             ImGui::BeginDisabled( !settings.AdvancedDisplacementMapsEnabled );
             const std::array<std::pair<const char*, GothicRendererSettings::E_DisplacementPolarity>, 2> displacementModes = {{
@@ -2133,6 +2187,8 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"\u0421\u0442\u0430\u043D\u0434\u0430\u0440\u0442: \u0431\u0435\u043B\u044B\u0439 \u0432\u044B\u0448\u0435 / \u0447\u0451\u0440\u043D\u044B\u0439 \u043D\u0438\u0436\u0435. \u0418\u043D\u0432\u0435\u0440\u0442.: \u0447\u0451\u0440\u043D\u044B\u0439 \u0432\u044B\u0448\u0435 / \u0431\u0435\u043B\u044B\u0439 \u043D\u0438\u0436\u0435." ) );
             ImGui::EndDisabled();
 
+            ImGui::EndDisabled();
+            ImGui::EndDisabled();
             ImGui::EndTable();
             }
             }
@@ -2685,12 +2741,18 @@ void ImGuiShim::RenderSettingsWindow()
             ImGui::GetWindowDrawList()->ChannelsSetCurrent( 1 );
             ImGui::BeginGroup();
 
+            const bool hasNormalmaps = !Engine::GAPI || Engine::GAPI->HasAvailableNormalmaps();
+            ImGui::BeginDisabled( !hasNormalmaps );
+
             const bool prevAllowNormalmaps = settings.AllowNormalmaps;
             ImText( Tr( "Surface Detail", u8"Oberfl\u00E4chendetail", u8"Detale powierzchni", u8"\u0420\u0435\u043B\u044C\u0435\u0444 \u043F\u043E\u0432\u0435\u0440\u0445\u043D\u043E\u0441\u0442\u0435\u0439" ), { buttonWidth.x - toggleWidth - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
             if ( CoupledStrengthCheckbox( "##Enable Surface Detail", "SurfaceDetailStrength",
                     &settings.AllowNormalmaps, &settings.SurfaceDetailStrength, 1.0f ) ) {
                 settings.EnableParallaxOcclusionMapping = settings.AllowNormalmaps;
                 if ( !prevAllowNormalmaps && settings.AllowNormalmaps ) {
+                    if ( settings.AdvancedNormalmapStrength <= 0.0f ) {
+                        settings.AdvancedNormalmapStrength = 1.0f;
+                    }
                     Engine::GAPI->ReloadSurfaceDetailMaps();
                 }
             }
@@ -2700,19 +2762,37 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"Dodaje wypuk\u0142o\u015B\u0107 i g\u0142\u0119bi\u0119 powierzchniom.",
                 u8"\u0414\u043E\u0431\u0430\u0432\u043B\u044F\u0435\u0442 \u0440\u0435\u043B\u044C\u0435\u0444 \u0438 \u0433\u043B\u0443\u0431\u0438\u043D\u0443 \u043F\u043E\u0432\u0435\u0440\u0445\u043D\u043E\u0441\u0442\u044F\u043C." ) );
             ImGui::SameLine();
-            ImGui::SetNextItemWidth( standardComboWidth );
-            if ( CoupledStrengthSlider( "##SurfaceDetailStrength", "SurfaceDetailStrength",
-                    &settings.AllowNormalmaps, &settings.SurfaceDetailStrength ) ) {
-                settings.EnableParallaxOcclusionMapping = settings.AllowNormalmaps;
-                if ( !prevAllowNormalmaps && settings.AllowNormalmaps ) {
-                    Engine::GAPI->ReloadSurfaceDetailMaps();
+            if ( hasNormalmaps ) {
+                ImGui::SetNextItemWidth( standardComboWidth );
+                if ( CoupledStrengthSlider( "##SurfaceDetailStrength", "SurfaceDetailStrength",
+                        &settings.AllowNormalmaps, &settings.SurfaceDetailStrength ) ) {
+                    settings.EnableParallaxOcclusionMapping = settings.AllowNormalmaps;
+                    if ( !prevAllowNormalmaps && settings.AllowNormalmaps ) {
+                        if ( settings.AdvancedNormalmapStrength <= 0.0f ) {
+                            settings.AdvancedNormalmapStrength = 1.0f;
+                        }
+                        Engine::GAPI->ReloadSurfaceDetailMaps();
+                    }
                 }
+                SetWrappedItemTooltip( Tr(
+                    "Adjusts the intensity of normal and displacement maps.",
+                    u8"Passt die St\u00E4rke von Normalmaps und Displacementmaps an.",
+                    u8"Reguluje si\u0142\u0119 map normalnych i przemieszcze\u0144.",
+                    u8"\u041D\u0430\u0441\u0442\u0440\u0430\u0438\u0432\u0430\u0435\u0442 \u0441\u0438\u043B\u0443 \u043A\u0430\u0440\u0442 \u043D\u043E\u0440\u043C\u0430\u043B\u0435\u0439 \u0438 \u0441\u043C\u0435\u0449\u0435\u043D\u0438\u044F." ) );
+            } else {
+                ImGui::Button( Tr(
+                    "No normalmaps",
+                    "Keine Normalmaps",
+                    "Brak normalmap",
+                    u8"\u041D\u0435\u0442 \u043D\u043E\u0440\u043C\u0430\u043B\u0435\u0439" ), ImVec2( standardComboWidth, 0.0f ) );
+                SetWrappedItemTooltip( Tr(
+                    "No normalmaps found in the replacement folders.",
+                    "Keine Normalmaps in den Replacement-Ordnern gefunden.",
+                    "Nie znaleziono normalmap w folderach replacements.",
+                    u8"\u041A\u0430\u0440\u0442\u044B \u043D\u043E\u0440\u043C\u0430\u043B\u0435\u0439 \u043D\u0435 \u043D\u0430\u0439\u0434\u0435\u043D\u044B \u0432 \u043F\u0430\u043F\u043A\u0430\u0445 replacements." ) );
             }
-            SetWrappedItemTooltip( Tr(
-                "Adjusts the intensity of normal and displacement maps.",
-                u8"Passt die St\u00E4rke von Normalmaps und Displacementmaps an.",
-                u8"Reguluje si\u0142\u0119 map normalnych i przemieszcze\u0144.",
-                u8"\u041D\u0430\u0441\u0442\u0440\u0430\u0438\u0432\u0430\u0435\u0442 \u0441\u0438\u043B\u0443 \u043A\u0430\u0440\u0442 \u043D\u043E\u0440\u043C\u0430\u043B\u0435\u0439 \u0438 \u0441\u043C\u0435\u0449\u0435\u043D\u0438\u044F." ) );
+
+            ImGui::EndDisabled();
 
             bool godRaysEnabled = settings.EnableGodRays;
             ImText( Tr( "Light Shafts", u8"Lichtstrahlen", u8"Promienie \u015Bwiat\u0142a", u8"\u041B\u0443\u0447\u0438 \u0441\u0432\u0435\u0442\u0430" ), { buttonWidth.x - toggleWidth - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();

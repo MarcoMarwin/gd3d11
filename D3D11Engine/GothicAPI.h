@@ -717,6 +717,10 @@ public:
     /** Loads missing normal/FX/displacement maps for already resident surfaces when Surface Detail is enabled live. */
     void ReloadSurfaceDetailMaps();
 
+    /** Returns true if any normalmaps are resident or found in the replacement search roots. */
+    bool HasAvailableNormalmaps();
+    void RefreshAvailableNormalmapsCache();
+
     /** Returns a texture from the given surface */
     zCTexture* GetTextureBySurface( MyDirectDrawSurface7* surface );
 
@@ -1195,6 +1199,8 @@ private:
     /** Map of textures */
     gtl::flat_hash_map<std::string, MyDirectDrawSurface7*> SurfacesByName;
     mutable std::mutex SurfacesMutex;
+    bool m_HasAvailableNormalmaps = false;
+    bool m_NormalmapsChecked = false;
 
     /** Pre-resolved particle texture pairs used while dynamic particle darkening is active. */
     std::array<MyDirectDrawSurface7*, 4> ParticleDarkSurfaces{};
