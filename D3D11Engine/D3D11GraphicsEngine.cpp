@@ -14525,11 +14525,11 @@ void D3D11GraphicsEngine::CopyDepthStencil() {
 /** Draws underwater effects */
 void D3D11GraphicsEngine::DrawUnderwaterEffects() {
     if ( Engine::IsShuttingDown() || !Engine::GAPI || !Context || !PfxRenderer
-        || !HDRBackBuffer || !DistortionTexture || !DepthBuffer ) {
+        || !HDRBackBuffer || !DistortionTexture || !GetDepthBuffer() ) {
         return;
     }
     auto tempBuffer = PfxRenderer->GetTempBuffer();
-    if ( !tempBuffer.IsValid() ) {
+    if ( !tempBuffer ) {
         return;
     }
 
@@ -14548,19 +14548,19 @@ void D3D11GraphicsEngine::DrawUnderwaterEffects() {
     ricb.RI_Projection = Engine::GAPI->GetProjectionMatrix();
     ricb.RI_ViewportSize = float2( static_cast<float>(Resolution.x), static_cast<float>(Resolution.y) );
     ricb.RI_Time = Engine::GAPI->GetTimeSeconds();
-    ricb.RI_Pad1 = addonWorldOcean ? 1.0f : 0.0f;
+    ricb.RI_Far = addonWorldOcean ? 1.0f : 0.0f;
     ricb.RI_CameraPosition = Engine::GAPI->GetCameraPosition();
 
     if ( auto* cbPool = GetDynamicConstantBufferPool() ) {
         const ConstantBufferAllocation refrAlloc = cbPool->Allocate( &ricb, sizeof( ricb ) );
         if ( refrAlloc.pBuffer ) {
-            Context->PSSetConstantBuffers1( 3, 1, &refrAlloc.pBuffer, &refrAlloc.FirstConstant, &refrAlloc.NumConstants );
+            cbPool->BindPS( 3, refrAlloc );
         }
         if ( GSky* sky = Engine::GAPI->GetSky() ) {
             const AtmosphereConstantBuffer& acb = sky->GetAtmosphereCB();
             const ConstantBufferAllocation atmoAlloc = cbPool->Allocate( &acb, sizeof( acb ) );
             if ( atmoAlloc.pBuffer ) {
-                Context->PSSetConstantBuffers1( 1, 1, &atmoAlloc.pBuffer, &atmoAlloc.FirstConstant, &atmoAlloc.NumConstants );
+                cbPool->BindPS( 1, atmoAlloc );
             }
         }
     }
@@ -14573,7 +14573,7 @@ void D3D11GraphicsEngine::DrawUnderwaterEffects() {
     ps->Apply();
 
     DistortionTexture->BindToPixelShader( 2 );
-    ID3D11ShaderResourceView* depthSRV = DepthBuffer->GetShaderResView().Get();
+    ID3D11ShaderResourceView* depthSRV = GetDepthBuffer()->GetShaderResView().Get();
     Context->PSSetShaderResources( 3, 1, &depthSRV );
 
     PfxRenderer->CopyTextureToRTV( tempBuffer->GetShaderResView(), HDRBackBuffer->GetRenderTargetView(), INT2( 0, 0 ), true );

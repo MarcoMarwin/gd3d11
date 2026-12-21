@@ -30,7 +30,8 @@ namespace {
         }
 
         zCMaterial* material = state->WaterPoly->GetMaterial();
-        const MaterialInfo* info = material ? Engine::GAPI->GetMaterialInfoFrom( material ) : nullptr;
+        zCTexture* texture = material ? material->GetTexture() : nullptr;
+        const MaterialInfo* info = texture ? Engine::GAPI->GetMaterialInfoFrom( texture ) : nullptr;
         if ( !info || info->MaterialType != MaterialInfo::MT_Ocean ) {
             return;
         }
