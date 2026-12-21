@@ -226,12 +226,8 @@ FORWARD_PLUS_PS_OUTPUT PSMain( PS_INPUT Input )
 	float grassBaseProximity = (twoSidedBacklitMaterial > 0.5f && Input.vDiffuse.z < -0.5f)
 		? saturate(-Input.vDiffuse.z - 1.0f)
 		: 0.0f;
-	float npcMaterial = (MI_Color.a < -0.5f && MI_Color.a > -1.5f) ? 1.0f : 0.0f;
-	bool isFoliageAlpha = (twoSidedBacklitMaterial > 0.5f);
-#if ALPHATEST == 1
-	isFoliageAlpha = isFoliageAlpha || (npcMaterial < 0.5f);
-#endif
-	output.vNpcMask = npcMaterial > 0.5f ? 1.0f : (isFoliageAlpha ? 0.25f : 0.0f);
+	float npcMaterial = (MI_Color.a < -0.5f && MI_Color.a > -2.0f) ? 1.0f : 0.0f;
+	output.vNpcMask = npcMaterial;
 	// MI_Color.a is also used as a private draw-class marker. Values below
 	// -0.1 identify all VOB/NPC pixels for water shoreline handling without
 	// changing the existing NPC and two-sided vegetation lighting classes.
@@ -408,12 +404,7 @@ DEFERRED_PS_OUTPUT PSMain( PS_INPUT Input ) : SV_TARGET
 	
 	float deferredSpecIntensity = MI_SpecularIntensity * fx.r;
 	float deferredSpecPower = MI_SpecularPower * fx.g;
-	bool isNpcClass = (MI_Color.a < -0.5f && MI_Color.a > -1.5f);
-	bool isFoliageAlpha = (MI_Color.a < -1.5f);
-#if ALPHATEST == 1
-	isFoliageAlpha = isFoliageAlpha || !isNpcClass;
-#endif
-	output.vNpcMask = isNpcClass ? 1.0f : (isFoliageAlpha ? 0.25f : 0.0f);
+	output.vNpcMask = (MI_Color.a < -0.5f && MI_Color.a > -2.0f) ? 1.0f : 0.0f;
 	// Encode two-sided vegetation and NPC draw classes in the otherwise non-negative
 	// specular-intensity channel while preserving the existing vegetation marker.
 	output.vSI_SP.x = MI_Color.a < -1.5f ? -(deferredSpecIntensity + 3.0f)

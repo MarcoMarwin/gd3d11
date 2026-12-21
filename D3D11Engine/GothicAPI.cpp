@@ -9622,6 +9622,13 @@ XRESULT GothicAPI::SaveMenuSettings( const std::string& file ) {
     WritePrivateProfileStringA( "Effects", "Advanced_WeatherWetReflections", std::to_string( s.WeatherWetReflections ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "Advanced_WeatherSnowCover", std::to_string( static_cast<int>(s.GetEffectiveSnowCoverMode()) ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "SurfaceDetail", std::to_string( s.AllowNormalmaps ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "SurfaceDetailStrength", float_to_string( s.SurfaceDetailStrength, 2 ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "Advanced_Normalmaps", std::to_string( s.AdvancedNormalmapsEnabled ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "Advanced_NormalmapFormat", std::to_string( static_cast<int>(
+        GothicRendererSettings::NormalmapConventionOrDefault( static_cast<int>(s.NormalmapConvention) )) ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "Advanced_DisplacementMaps", std::to_string( s.AdvancedDisplacementMapsEnabled ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "Advanced_DisplacementMode", std::to_string( static_cast<int>(
+        GothicRendererSettings::DisplacementPolarityOrDefault( static_cast<int>(s.DisplacementPolarity) )) ).c_str(), ini.c_str() );
 
     // [Shadows]
     const auto storedShadowQuality = GothicRendererSettings::ShadowQualityOrDefault(
@@ -9777,11 +9784,14 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
             "Effects", "SurfaceDetail", ds.AllowNormalmaps, ini );
         s.AllowNormalmaps = surfaceDetail;
         s.EnableParallaxOcclusionMapping = surfaceDetail;
+        s.SurfaceDetailStrength = std::clamp(
+            GetPrivateProfileFloatA( "Effects", "SurfaceDetailStrength", surfaceDetail ? 1.0f : 0.0f, ini ), 0.0f, 2.0f );
 
         if ( !s.AreGodRaysEnabled() ) s.GodRayStrength = 0.0f;
         if ( !s.EnableDoF ) s.DoFBokehRadius = 0.0f;
         if ( !s.EnableSSR ) s.SSRStrength = 0.0f;
         if ( !s.AreWindEffectsEnabled() ) s.WindEffectsStrength = 0.0f;
+        if ( !s.AllowNormalmaps ) s.SurfaceDetailStrength = 0.0f;
 
         // [Advanced] Master Switch & Additional Features
         s.AdvancedPerformanceOptions = GetPrivateProfileBoolA(
@@ -9790,7 +9800,19 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
         s.AdvancedBacklitVegetation = ds.AdvancedBacklitVegetation;
         s.HeroAffectsObjects = true;
         s.EnableFootsteps = ds.EnableFootsteps;
+        s.AdvancedNormalmapsEnabled = true;
+        s.AdvancedDisplacementMapsEnabled = true;
+        s.NormalmapConvention = GothicRendererSettings::NORMALMAP_DIRECTX;
+        s.DisplacementPolarity = GothicRendererSettings::DISPLACEMENT_STANDARD;
         if ( s.AdvancedPerformanceOptions ) {
+            s.AdvancedNormalmapsEnabled = GetPrivateProfileBoolA(
+                "Effects", "Advanced_Normalmaps", s.AdvancedNormalmapsEnabled, ini );
+            s.NormalmapConvention = GothicRendererSettings::NormalmapConventionOrDefault(
+                GetPrivateProfileIntStrictA( "Effects", "Advanced_NormalmapFormat", static_cast<int>(s.NormalmapConvention), ini ) );
+            s.AdvancedDisplacementMapsEnabled = GetPrivateProfileBoolA(
+                "Effects", "Advanced_DisplacementMaps", s.AdvancedDisplacementMapsEnabled, ini );
+            s.DisplacementPolarity = GothicRendererSettings::DisplacementPolarityOrDefault(
+                GetPrivateProfileIntStrictA( "Effects", "Advanced_DisplacementMode", static_cast<int>(s.DisplacementPolarity), ini ) );
             s.AdvancedCityWindowTransparency = GetPrivateProfileBoolA(
                 "Advanced", "WindowTransparency", s.AdvancedCityWindowTransparency, ini );
             s.AdvancedBacklitVegetation = GetPrivateProfileBoolA(
@@ -10812,6 +10834,7 @@ void GothicAPI::UpdatePrecipitationState() {
         }
     };
 
+    const float prevSnowBlend = SnowWeatherBlend;
     float targetSnowBlend = SnowWeatherBlend;
     if ( winterMode ) {
         if ( rawPrecipWeight > 0.005f || scheduledWeightAtCurr > 0.005f || weather == zTWeather::zTWEATHER_SNOW ) {
@@ -10825,13 +10848,20 @@ void GothicAPI::UpdatePrecipitationState() {
 
     if ( clock.TimeJumped ) {
         ++WeatherTimeJumpSerial;
-        const float destPrecipWeight = (std::max)( rawPrecipWeight, scheduledWeightAtCurr );
-        SnowWeatherBlend = targetSnowBlend;
+        const bool fullRecompute = clock.JumpedBackward || clock.DeltaDays >= 0.85f;
+        const bool sameSnowWindowAtEnd = !fullRecompute && !winterMode && rendererRainWeight <= 0.01f
+            && prevSnowBlend > 0.5f
+            && ((s_hasLastRainWindow && EvaluateScheduledPrecipitationWeight( clock.CurrMasterTime, s_lastRainStart, s_lastRainStop ) > 0.005f)
+                || scheduledWeightAtCurr <= 0.005f);
+        const float jumpEndSnowBlend = sameSnowWindowAtEnd ? prevSnowBlend : targetSnowBlend;
+        const float destPrecipWeight = sameSnowWindowAtEnd
+            ? (std::max)( rendererRainWeight, scheduledWeightAtCurr )
+            : (std::max)( rawPrecipWeight, scheduledWeightAtCurr );
+        SnowWeatherBlend = jumpEndSnowBlend;
         SmoothedPrecipitationWeight = destPrecipWeight;
         LiquidRainFXWeight = SmoothedPrecipitationWeight * (1.0f - SnowWeatherBlend);
         SnowFXWeight = SmoothedPrecipitationWeight * SnowWeatherBlend;
 
-        const bool fullRecompute = clock.JumpedBackward || clock.DeltaDays >= 0.85f;
         float actorJumpSeconds = 0.0f;
         if ( fullRecompute ) {
             SnowAccumulation = 0.0f;
@@ -10854,7 +10884,7 @@ void GothicAPI::UpdatePrecipitationState() {
                 for ( int i = 0; i < kJumpSubsteps; ++i ) {
                     const float tMid = fmodf( startRain + stepDays * (static_cast<float>(i) + 0.5f), 1.0f );
                     const float stepPrecip = (std::max)( rendererRainWeight, EvaluateScheduledPrecipitationWeight( tMid, startRain, stopRain ) );
-                    stepGroundWeather( stepDays, stepPrecip, targetSnowBlend );
+                    stepGroundWeather( stepDays, stepPrecip, jumpEndSnowBlend );
                 }
                 actorJumpSeconds = replayDays * 24.0f * 100.0f;
             }
@@ -10866,12 +10896,17 @@ void GothicAPI::UpdatePrecipitationState() {
                 float schedW = skyController
                     ? EvaluateScheduledPrecipitationWeight( tMid, startRain, stopRain )
                     : 0.0f;
+                float lastSchedW = 0.0f;
                 if ( s_hasLastRainWindow ) {
-                    schedW = (std::max)( schedW, EvaluateScheduledPrecipitationWeight( tMid, s_lastRainStart, s_lastRainStop ) );
+                    lastSchedW = EvaluateScheduledPrecipitationWeight( tMid, s_lastRainStart, s_lastRainStop );
+                    schedW = (std::max)( schedW, lastSchedW );
                 }
-                const float endGothicW = (i == kJumpSubsteps - 1) ? enginePrecipWeight : 0.0f;
+                const float endGothicW = (i == kJumpSubsteps - 1 && !sameSnowWindowAtEnd) ? enginePrecipWeight : 0.0f;
                 const float stepPrecip = (std::max)( rendererRainWeight, (std::max)( schedW, endGothicW ) );
-                stepGroundWeather( stepDays, stepPrecip, targetSnowBlend );
+                const float substepSnowBlend = (!winterMode && rendererRainWeight <= 0.01f && prevSnowBlend > 0.5f && lastSchedW > 0.005f)
+                    ? prevSnowBlend
+                    : jumpEndSnowBlend;
+                stepGroundWeather( stepDays, stepPrecip, substepSnowBlend );
             }
             if ( scheduledWeightAtCurr > 0.005f ) {
                 s_hasLastRainWindow = true;

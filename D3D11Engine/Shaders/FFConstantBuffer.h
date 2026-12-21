@@ -9,6 +9,8 @@ static const int GSWITCH_REFLECTIONS = 8;
 static const int GSWITCH_FSR3_REACTIVE = 32;
 static const int GSWITCH_FSR3_DIALOG_REACTIVE = 64;
 static const int GSWITCH_DISABLE_RAIN_EFFECTS = 128;
+static const int GSWITCH_NORMALMAP_OPENGL = 256;
+static const int GSWITCH_INVERT_DISPLACEMENT = 512;
 
 struct TextureStage
 {

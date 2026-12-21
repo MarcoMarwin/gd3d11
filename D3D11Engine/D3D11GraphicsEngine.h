@@ -592,10 +592,12 @@ private:
     void RebuildWindowCutoutVolumeCache();
     unsigned int UpdateAndBindWindowCutouts( bool daylightPass = false );
     void UnbindWindowCutouts();
+    void DrawWindowReveals();
 
     struct CachedWindowCutoutVolume {
         VobInfo* Vob = nullptr;
         WindowCutoutVolume Volume = {};
+        uint32_t ThinAxis = 2;
     };
 
     std::vector<AlphaMeshData> m_AlphaMeshes;
@@ -607,6 +609,10 @@ private:
     std::unique_ptr<D3D11VertexBuffer> WindMetadataBuffer;
     std::unique_ptr<D3D11Texture> WindowGlassReplacementTexture;
     std::unique_ptr<D3D11ConstantBuffer> WindowCutoutConstantsBuffer;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> WindowRevealVertexBuffer;
+    UINT WindowRevealVertexCapacity = 0;
+    zCTexture* WindowRevealTexture = nullptr;
+    bool WindowRevealTextureAttempted = false;
     std::vector<CachedWindowCutoutVolume> WindowCutoutVolumeCache;
     uint64_t WindowCutoutCacheGeneration = static_cast<uint64_t>(-1);
     std::vector<VobInfo*> m_CollectedCameraVobs;

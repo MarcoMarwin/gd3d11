@@ -315,7 +315,8 @@ void Surface::Refresh( int simulation, float seaState, float windAngleDeg, float
     }
     AdvanceSwell( gameDt );
 
-    m_Seconds += std::min( gameDt, 0.1f );
+    constexpr float OceanTimeScale = 0.50f;
+    m_Seconds += std::min( gameDt, 0.1f ) * OceanTimeScale;
     m_Wrapped = static_cast<float>( std::fmod( m_Seconds, static_cast<double>( RepeatTime ) ) );
     EvolveModes();
     m_Active = true;

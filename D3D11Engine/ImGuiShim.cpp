@@ -1091,6 +1091,10 @@ namespace {
         // value is enabled and is not owned by any graphics preset.
         settings.HeroAffectsObjects = true;
         settings.EnableFootsteps = true;
+        settings.AdvancedNormalmapsEnabled = true;
+        settings.AdvancedDisplacementMapsEnabled = true;
+        settings.NormalmapConvention = GothicRendererSettings::NORMALMAP_DIRECTX;
+        settings.DisplacementPolarity = GothicRendererSettings::DISPLACEMENT_STANDARD;
         settings.ApplyWeatherSystemSettings();
     }
 
@@ -1107,6 +1111,11 @@ struct GraphicsPresetComparable {
     int WindEffectsEnabled;
     bool EnableGodRays;
     bool AllowNormalmaps;
+    float SurfaceDetailStrength;
+    bool AdvancedNormalmapsEnabled;
+    bool AdvancedDisplacementMapsEnabled;
+    int NormalmapConvention;
+    int DisplacementPolarity;
     bool EnableSSR;
     float SSRStrength;
     int GrassDetailsLevel;
@@ -1147,6 +1156,11 @@ GraphicsPresetComparable MakeGraphicsPresetComparable(
         IsWindEffectsControlVisible() ? static_cast<int>( s.WindEffectsEnabled ) : 0,
         s.EnableGodRays,
         s.AllowNormalmaps,
+        s.GetEffectiveSurfaceDetailStrength(),
+        advancedActive ? s.AdvancedNormalmapsEnabled : true,
+        advancedActive ? s.AdvancedDisplacementMapsEnabled : true,
+        static_cast<int>(s.GetEffectiveNormalmapConvention()),
+        static_cast<int>(s.GetEffectiveDisplacementPolarity()),
         s.EnableSSR,
         s.SSRStrength,
         s.GrassDetailsLevel,
@@ -1181,6 +1195,11 @@ bool GraphicsPresetComparableEqual(
         && a.WindEffectsEnabled == b.WindEffectsEnabled
         && a.EnableGodRays == b.EnableGodRays
         && a.AllowNormalmaps == b.AllowNormalmaps
+        && a.SurfaceDetailStrength == b.SurfaceDetailStrength
+        && a.AdvancedNormalmapsEnabled == b.AdvancedNormalmapsEnabled
+        && a.AdvancedDisplacementMapsEnabled == b.AdvancedDisplacementMapsEnabled
+        && a.NormalmapConvention == b.NormalmapConvention
+        && a.DisplacementPolarity == b.DisplacementPolarity
         && a.EnableSSR == b.EnableSSR
         && a.SSRStrength == b.SSRStrength
         && a.GrassDetailsLevel == b.GrassDetailsLevel
@@ -1222,6 +1241,7 @@ void ApplyGraphicsPresets( GothicRendererSettings& s, bool applyRuntimeUpdates =
     s.GodRayStrength = 1.0f;
     s.DoFBokehRadius = 3.5f;
     if ( IsWindEffectsControlVisible() ) s.WindEffectsStrength = 1.0f;
+    s.SurfaceDetailStrength = 1.0f;
 
     switch ( preset ) {
     case GothicRendererSettings::GRAPHICS_LOW:
@@ -1285,6 +1305,7 @@ void ApplyGraphicsPresets( GothicRendererSettings& s, bool applyRuntimeUpdates =
     if ( !s.EnableGodRays ) s.GodRayStrength = 0.0f;
     if ( !s.EnableDoF ) s.DoFBokehRadius = 0.0f;
     if ( IsWindEffectsControlVisible() && !s.AreWindEffectsEnabled() ) s.WindEffectsStrength = 0.0f;
+    if ( !s.AllowNormalmaps ) s.SurfaceDetailStrength = 0.0f;
 
     // Selecting a named graphics preset is a full reset boundary for all
     // Advanced overrides. The profile values become the current effective
@@ -2054,6 +2075,69 @@ void ImGuiShim::RenderSettingsWindow()
             }
             ImGui::EndChild();
 
+            ImGui::SetCursorPosY( ImGui::GetCursorPosY() + 4.0f );
+
+            if ( ImGui::BeginChild( "##AdvancedSurfaceDetailSection", ImVec2( 0.0f, 0.0f ),
+                ImGuiChildFlags_Borders | ImGuiChildFlags_FrameStyle | ImGuiChildFlags_AutoResizeY ) ) {
+            ImGui::SeparatorText( Tr( "Surface Detail", u8"Oberfl\u00E4chendetail", u8"Detale powierzchni", u8"\u0420\u0435\u043B\u044C\u0435\u0444 \u043F\u043E\u0432\u0435\u0440\u0445\u043D\u043E\u0441\u0442\u0435\u0439" ) );
+            if ( beginAdvancedTable( "##AdvancedSurfaceDetailSettings" ) ) {
+            advancedRow( Tr( "Normalmaps", u8"Normalmaps", u8"Mapy normalnych", u8"\u041A\u0430\u0440\u0442\u044B \u043D\u043E\u0440\u043C\u0430\u043B\u0435\u0439" ) );
+            MenuCheckbox( "##AdvancedNormalmapsEnabled", &settings.AdvancedNormalmapsEnabled );
+            SetWrappedItemTooltip( Tr(
+                "Enables tangent-space normal maps for surface lighting detail.",
+                u8"Aktiviert Normalmaps f\u00FCr feine Beleuchtungsdetails auf Oberfl\u00E4chen.",
+                u8"W\u0142\u0105cza mapy normalnych dla detali o\u015Bwietlenia powierzchni.",
+                u8"\u0412\u043A\u043B\u044E\u0447\u0430\u0435\u0442 \u043A\u0430\u0440\u0442\u044B \u043D\u043E\u0440\u043C\u0430\u043B\u0435\u0439 \u0434\u043B\u044F \u0434\u0435\u0442\u0430\u043B\u0438\u0437\u0430\u0446\u0438\u0438 \u043E\u0441\u0432\u0435\u0449\u0435\u043D\u0438\u044F." ) );
+
+            ImGui::BeginDisabled( !settings.AdvancedNormalmapsEnabled );
+            const std::array<std::pair<const char*, GothicRendererSettings::E_NormalmapConvention>, 2> normalmapFormats = {{
+                { "DirectX", GothicRendererSettings::NORMALMAP_DIRECTX },
+                { "OpenGL", GothicRendererSettings::NORMALMAP_OPENGL }
+            }};
+            settings.NormalmapConvention = GothicRendererSettings::NormalmapConventionOrDefault(
+                static_cast<int>(settings.NormalmapConvention) );
+            advancedRow( Tr( "Normalmap Format", u8"Normalmap-Format", u8"Format normalmap", u8"\u0424\u043E\u0440\u043C\u0430\u0442 \u043D\u043E\u0440\u043C\u0430\u043B\u0435\u0439" ) );
+            if ( ImComboBox( "##AdvancedNormalmapFormat", normalmapFormats, &settings.NormalmapConvention ) ) {
+                ImGui::EndCombo();
+            }
+            SetWrappedItemTooltip( Tr(
+                "Selects the green-channel convention: DirectX (Y-, default) or OpenGL (Y+).",
+                u8"W\u00E4hlt die Gr\u00FCnkanal-Konvention: DirectX (Y-, Standard) oder OpenGL (Y+).",
+                u8"Wybiera konwencj\u0119 kana\u0142u zielonego: DirectX (Y-, domy\u015Blnie) lub OpenGL (Y+).",
+                u8"\u0412\u044B\u0431\u0438\u0440\u0430\u0435\u0442 \u043D\u0430\u043F\u0440\u0430\u0432\u043B\u0435\u043D\u0438\u0435 Y: DirectX (Y-, \u043F\u043E \u0443\u043C\u043E\u043B\u0447\u0430\u043D\u0438\u044E) \u0438\u043B\u0438 OpenGL (Y+)." ) );
+            ImGui::EndDisabled();
+
+            advancedRow( Tr( "Displacement Maps", u8"Displacementmaps", u8"Mapy przemieszcze\u0144", u8"\u041A\u0430\u0440\u0442\u044B \u0441\u043C\u0435\u0449\u0435\u043D\u0438\u044F" ) );
+            MenuCheckbox( "##AdvancedDisplacementMapsEnabled", &settings.AdvancedDisplacementMapsEnabled );
+            SetWrappedItemTooltip( Tr(
+                "Enables Parallax Occlusion Mapping for real 3D surface depth.",
+                u8"Aktiviert Parallax Occlusion Mapping f\u00FCr r\u00E4umliche 3D-Oberfl\u00E4chentiefe.",
+                u8"W\u0142\u0105cza Parallax Occlusion Mapping dla g\u0142\u0119bi 3D powierzchni.",
+                u8"\u0412\u043A\u043B\u044E\u0447\u0430\u0435\u0442 Parallax Occlusion Mapping \u0434\u043B\u044F \u043E\u0431\u044A\u0451\u043C\u043D\u043E\u0433\u043E \u0440\u0435\u043B\u044C\u0435\u0444\u0430." ) );
+
+            ImGui::BeginDisabled( !settings.AdvancedDisplacementMapsEnabled );
+            const std::array<std::pair<const char*, GothicRendererSettings::E_DisplacementPolarity>, 2> displacementModes = {{
+                { Tr( "Standard", u8"Standard", u8"Standardowy", u8"\u0421\u0442\u0430\u043D\u0434\u0430\u0440\u0442" ), GothicRendererSettings::DISPLACEMENT_STANDARD },
+                { Tr( "Inverted", u8"Invertiert", u8"Odwr\u00F3cony", u8"\u0418\u043D\u0432\u0435\u0440\u0442\u0438\u0440\u043E\u0432\u0430\u043D\u043D\u044B\u0439" ), GothicRendererSettings::DISPLACEMENT_INVERTED }
+            }};
+            settings.DisplacementPolarity = GothicRendererSettings::DisplacementPolarityOrDefault(
+                static_cast<int>(settings.DisplacementPolarity) );
+            advancedRow( Tr( "Displacement Mode", u8"Displacement-Modus", u8"Tryb przemieszcze\u0144", u8"\u0420\u0435\u0436\u0438\u043C \u0441\u043C\u0435\u0449\u0435\u043D\u0438\u044F" ) );
+            if ( ImComboBox( "##AdvancedDisplacementMode", displacementModes, &settings.DisplacementPolarity ) ) {
+                ImGui::EndCombo();
+            }
+            SetWrappedItemTooltip( Tr(
+                "Standard: white is raised / black is recessed. Inverted: black is raised / white is recessed.",
+                u8"Standard: Wei\u00DF ist erhaben / Schwarz ist vertieft. Invertiert: Schwarz ist erhaben / Wei\u00DF ist vertieft.",
+                u8"Standardowy: bia\u0142y wypuk\u0142y / czarny wkl\u0119s\u0142y. Odwr\u00F3cony: czarny wypuk\u0142y / bia\u0142y wkl\u0119s\u0142y.",
+                u8"\u0421\u0442\u0430\u043D\u0434\u0430\u0440\u0442: \u0431\u0435\u043B\u044B\u0439 \u0432\u044B\u0448\u0435 / \u0447\u0451\u0440\u043D\u044B\u0439 \u043D\u0438\u0436\u0435. \u0418\u043D\u0432\u0435\u0440\u0442.: \u0447\u0451\u0440\u043D\u044B\u0439 \u0432\u044B\u0448\u0435 / \u0431\u0435\u043B\u044B\u0439 \u043D\u0438\u0436\u0435." ) );
+            ImGui::EndDisabled();
+
+            ImGui::EndTable();
+            }
+            }
+            ImGui::EndChild();
+
             ImGui::EndDisabled();
 
             }
@@ -2601,6 +2685,35 @@ void ImGuiShim::RenderSettingsWindow()
             ImGui::GetWindowDrawList()->ChannelsSetCurrent( 1 );
             ImGui::BeginGroup();
 
+            const bool prevAllowNormalmaps = settings.AllowNormalmaps;
+            ImText( Tr( "Surface Detail", u8"Oberfl\u00E4chendetail", u8"Detale powierzchni", u8"\u0420\u0435\u043B\u044C\u0435\u0444 \u043F\u043E\u0432\u0435\u0440\u0445\u043D\u043E\u0441\u0442\u0435\u0439" ), { buttonWidth.x - toggleWidth - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
+            if ( CoupledStrengthCheckbox( "##Enable Surface Detail", "SurfaceDetailStrength",
+                    &settings.AllowNormalmaps, &settings.SurfaceDetailStrength, 1.0f ) ) {
+                settings.EnableParallaxOcclusionMapping = settings.AllowNormalmaps;
+                if ( !prevAllowNormalmaps && settings.AllowNormalmaps ) {
+                    Engine::GAPI->ReloadSurfaceDetailMaps();
+                }
+            }
+            SetWrappedItemTooltip( Tr(
+                "Adds fine surface relief and depth.",
+                u8"F\u00FCgt feine Relief- und Tiefendetails auf Oberfl\u00E4chen hinzu.",
+                u8"Dodaje wypuk\u0142o\u015B\u0107 i g\u0142\u0119bi\u0119 powierzchniom.",
+                u8"\u0414\u043E\u0431\u0430\u0432\u043B\u044F\u0435\u0442 \u0440\u0435\u043B\u044C\u0435\u0444 \u0438 \u0433\u043B\u0443\u0431\u0438\u043D\u0443 \u043F\u043E\u0432\u0435\u0440\u0445\u043D\u043E\u0441\u0442\u044F\u043C." ) );
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth( standardComboWidth );
+            if ( CoupledStrengthSlider( "##SurfaceDetailStrength", "SurfaceDetailStrength",
+                    &settings.AllowNormalmaps, &settings.SurfaceDetailStrength ) ) {
+                settings.EnableParallaxOcclusionMapping = settings.AllowNormalmaps;
+                if ( !prevAllowNormalmaps && settings.AllowNormalmaps ) {
+                    Engine::GAPI->ReloadSurfaceDetailMaps();
+                }
+            }
+            SetWrappedItemTooltip( Tr(
+                "Adjusts the intensity of normal and displacement maps.",
+                u8"Passt die St\u00E4rke von Normalmaps und Displacementmaps an.",
+                u8"Reguluje si\u0142\u0119 map normalnych i przemieszcze\u0144.",
+                u8"\u041D\u0430\u0441\u0442\u0440\u0430\u0438\u0432\u0430\u0435\u0442 \u0441\u0438\u043B\u0443 \u043A\u0430\u0440\u0442 \u043D\u043E\u0440\u043C\u0430\u043B\u0435\u0439 \u0438 \u0441\u043C\u0435\u0449\u0435\u043D\u0438\u044F." ) );
+
             bool godRaysEnabled = settings.EnableGodRays;
             ImText( Tr( "Light Shafts", u8"Lichtstrahlen", u8"Promienie \u015Bwiat\u0142a", u8"\u041B\u0443\u0447\u0438 \u0441\u0432\u0435\u0442\u0430" ), { buttonWidth.x - toggleWidth - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
             if ( CoupledStrengthCheckbox( "##Enable Godrays", "GodRayStrength",
@@ -2711,21 +2824,6 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"Simuliert 3D-Wellen und K\u00FCstenbrandung mit Schaum.",
                 u8"Symuluje tr\u00F3jwymiarowe fale i przybrze\u017Cn\u0105 pian\u0119.",
                 u8"\u0421\u0438\u043C\u0443\u043B\u0438\u0440\u0443\u0435\u0442 3D-\u0432\u043E\u043B\u043D\u044B \u0438 \u043F\u0440\u0438\u0431\u043E\u0439 \u0441 \u043F\u0435\u043D\u043E\u0439." ) );
-            ImGui::SameLine();
-
-            ImText( Tr( "Surface Detail", u8"Oberfl\u00E4chendetail", u8"Detale powierzchni", u8"\u0420\u0435\u043B\u044C\u0435\u0444 \u043F\u043E\u0432\u0435\u0440\u0445\u043D\u043E\u0441\u0442\u0435\u0439" ), { controlWidth - toggleWidth - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
-            if ( MenuCheckbox( "##Enable Surface Detail", &settings.AllowNormalmaps ) ) {
-                settings.EnableParallaxOcclusionMapping = settings.AllowNormalmaps;
-                if ( settings.AllowNormalmaps ) {
-                    Engine::GAPI->ReloadSurfaceDetailMaps();
-                }
-            }
-            SetWrappedItemTooltip( Tr(
-                "Adds fine surface relief and depth.",
-                u8"F\u00FCgt feine Relief- und Tiefendetails auf Oberfl\u00E4chen hinzu.",
-                u8"Dodaje wypuk\u0142o\u015B\u0107 i g\u0142\u0119bi\u0119 powierzchniom.",
-                u8"\u0414\u043E\u0431\u0430\u0432\u043B\u044F\u0435\u0442 \u0440\u0435\u043B\u044C\u0435\u0444 \u0438 \u0433\u043B\u0443\u0431\u0438\u043D\u0443 \u043F\u043E\u0432\u0435\u0440\u0445\u043D\u043E\u0441\u0442\u044F\u043C." ) );
-            ImGui::Dummy( { buttonWidth.x, buttonWidth.y } );
             ImGui::SameLine();
 
             const float rightGroupWidth = controlWidth;

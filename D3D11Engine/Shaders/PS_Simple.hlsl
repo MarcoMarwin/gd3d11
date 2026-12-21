@@ -197,6 +197,9 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 
 		// Preserve subtle real-glass mineral substance ("Glasansatz") so straight-on panes
 		// never vanish into empty frames while staying cleanly see-through.
+		float nightFactor = saturate(1.0f - AC_SunVisibility * 1.15f);
+		float moonGlow = saturate(AC_MoonVisibility);
+		float duskOrNight = saturate(max(twilightFactor * 0.75f, nightFactor));
 		float3 glassMineralTint = lerp(float3(0.86f, 0.93f, 0.95f), float3(0.84f, 0.91f, 1.00f), frostExposed);
 		float3 baseGlass = color.rgb * glassTint * glassMineralTint;
 		float borderDist = min(min(paneCellUV.x, 1.0f - paneCellUV.x), min(paneCellUV.y, 1.0f - paneCellUV.y));
@@ -209,41 +212,59 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 		bool moonLightActive = AC_MoonVisibility > AC_SunVisibility;
 		float3 mainLightDir = normalize(SQ_LightDirectionVS);
 		float3 H = normalize(mainLightDir + V);
+		float NoV = saturate(dot(perturbedNormalVS, V));
+		float fresnel = lerp(0.14f, 0.64f, pow(1.0f - NoV, 3.2f));
+		fresnel = saturate(fresnel * lerp(1.0f, 1.18f, max(rainExposed, winterFrostMask * 0.5f)));
+
+		float cloudOvercast = GetRainCloudTransitionWeight();
+		float clearSkyFactor = 1.0f - saturate(max(cloudOvercast, max(rainExposed, winterFrostMask * 0.75f)));
+		float NdotH = saturate(dot(perturbedNormalVS, H));
 		float specExp = lerp(136.0f, 38.0f, saturate(rainExposed + winterFrostMask * 0.45f));
-		float specTerm = pow(saturate(dot(perturbedNormalVS, H)), specExp);
+		float specTerm = pow(NdotH, specExp);
+		float sunCoreTerm = pow(NdotH, 240.0f) * clearSkyFactor;
 
 		float3 litGlass;
 		float3 specHighlight = 0.0f;
 		if (moonLightActive)
 		{
-			litGlass = baseGlass * (SQ_ShadowStrength * sunStrength + float3(0.025f, 0.032f, 0.048f));
-			float moonDirect = saturate(dot(mainLightDir, normalVS) * 0.65f + 0.35f) * shadow * saturate(AC_MoonVisibility);
+			float3 nightAmbientFloor = color.rgb * glassMineralTint * lerp(float3(0.085f, 0.105f, 0.145f), float3(0.115f, 0.140f, 0.195f), moonGlow);
+			litGlass = max(baseGlass * (SQ_ShadowStrength * sunStrength + float3(0.045f, 0.058f, 0.085f)), nightAmbientFloor);
+			float moonDirect = saturate(dot(mainLightDir, normalVS) * 0.65f + 0.35f) * shadow * moonGlow;
 			float3 moonColor = float3(0.46f, 0.60f, 1.0f);
-			litGlass += baseGlass * moonColor * (0.16f * moonDirect);
-			specHighlight = moonColor * (specTerm * 0.22f * shadow * saturate(AC_MoonVisibility) * (1.0f - rainExposed * 0.55f));
+			litGlass += max(baseGlass, color.rgb * glassMineralTint * 0.35f) * moonColor * (0.20f * moonDirect);
+			specHighlight = moonColor * (specTerm * 0.26f * shadow * moonGlow * lerp(0.25f, 1.0f, clearSkyFactor));
 		}
 		else
 		{
 			float sunDirect = saturate(dot(mainLightDir, normalVS) * 0.65f + 0.35f) * shadow * saturate(AC_SunVisibility);
 			litGlass = lerp(baseGlass * SQ_ShadowStrength * sunStrength, baseGlass * lightColor.rgb * lightColor.a, sunDirect);
-			float3 sunSpecColor = lerp(lightColor.rgb, float3(1.00f, 0.68f, 0.38f), twilightFactor * 0.65f);
-			specHighlight = sunSpecColor * (specTerm * lerp(0.95f, 0.38f, rainExposed) * shadow * saturate(AC_SunVisibility));
+			float3 twilightFloor = color.rgb * glassMineralTint * (twilightFactor * float3(0.14f, 0.10f, 0.07f) + nightFactor * float3(0.085f, 0.105f, 0.145f));
+			litGlass = max(litGlass, twilightFloor);
+			float3 sunSpecColor = lerp(lightColor.rgb, float3(1.00f, 0.72f, 0.44f), twilightFactor * 0.65f);
+			float sunSpecIntensity = (specTerm * lerp(0.75f, 0.32f, rainExposed) + sunCoreTerm * lerp(1.15f, 2.25f, fresnel))
+				* shadow * saturate(AC_SunVisibility) * lerp(0.18f, 1.0f, clearSkyFactor);
+			specHighlight = sunSpecColor * sunSpecIntensity;
 		}
 
 		// Crystalline frost veil on cold glass borders during snow
-		float frostAmbient = lerp(0.75f, 0.22f, AC_MoonVisibility > AC_SunVisibility ? saturate(AC_MoonVisibility) : (1.0f - saturate(AC_SunVisibility)));
+		float frostAmbient = lerp(0.75f, 0.22f, moonLightActive ? moonGlow : (1.0f - saturate(AC_SunVisibility)));
 		litGlass = lerp(litGlass, float3(0.78f, 0.85f, 0.94f) * max(sunStrength, frostAmbient * 0.65f), winterFrostMask * 0.65f);
 
 #if WINDOW_POINT_LIGHTS
 		if (FP_ClusterFarZ > 0.0f && abs(vsPosition.z) < 6000.0f)
 		{
-			litGlass += FP_ComputePointLighting(
+			// Keep a neutral glass reflectance floor at dusk/night so PLS_ComputeSpecMod
+			// does not crush torch/lantern specular reflections on dark panes.
+			float3 glassPointBase = lerp(baseGlass, color.rgb * glassMineralTint * 0.72f, duskOrNight * 0.85f);
+			float3 pointLightGlass = FP_ComputePointLighting(
 				wsPosition, vsPosition, perturbedNormalVS,
-				float4(baseGlass, 1.0f),
-				lerp(0.65f, 0.42f, rainExposed),
-				lerp(112.0f, 40.0f, rainExposed),
+				float4(glassPointBase, 1.0f),
+				lerp(0.85f, 0.50f, rainExposed) * lerp(1.0f, 1.45f, fresnel),
+				lerp(140.0f, 44.0f, rainExposed),
 				Input.vPosition.xy, 0.0f, 0.0f, 0.0f,
 				0.0f, 1.0f, 0.0f);
+			litGlass += pointLightGlass * 0.35f;
+			specHighlight += pointLightGlass * lerp(0.55f, 0.95f, fresnel);
 		}
 #endif
 
@@ -251,7 +272,10 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 		float3 skyCube = max(TX_SkyCube.SampleLevel(SS_Cube, reflWS, skyMip).rgb, 0.0f);
 		float skyLuma = dot(skyCube, float3(0.2126f, 0.7152f, 0.0722f));
 		skyCube /= (1.0f + max(0.0f, skyLuma - 0.65f) * 0.42f);
-		float3 groundHorizon = baseGlass * 0.44f + float3(0.035f, 0.040f, 0.048f) * saturate(AC_SunVisibility);
+		skyCube *= lerp(1.0f, 1.35f, duskOrNight * 0.75f);
+		float3 groundHorizon = baseGlass * 0.44f
+			+ lerp(float3(0.024f, 0.030f, 0.044f), float3(0.035f, 0.040f, 0.048f), saturate(AC_SunVisibility))
+			+ twilightFactor * float3(0.045f, 0.028f, 0.015f);
 		float3 envColor = lerp(groundHorizon, skyCube, smoothstep(-0.22f, 0.14f, reflWS.y));
 		envColor = lerp(envColor, envColor * float3(1.12f, 0.86f, 0.66f), twilightFactor * 0.55f);
 
@@ -263,10 +287,6 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 			envColor = lerp(envColor, worldColor, smoothstep(0.05f, 0.72f, worldAlpha));
 		}
 
-		float NoV = saturate(dot(perturbedNormalVS, V));
-		float fresnel = lerp(0.14f, 0.64f, pow(1.0f - NoV, 3.2f));
-		fresnel = saturate(fresnel * lerp(1.0f, 1.18f, max(rainExposed, winterFrostMask * 0.5f)));
-
 		float reflShadowAtten = lerp(0.66f, 1.0f, saturate(shadow));
 		float3 reflected = envColor * reflShadowAtten;
 
@@ -274,7 +294,7 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 		// while preserving transparent clarity into interiors.
 		if (color.a < 0.999f)
 		{
-			float minGlassOpacity = lerp(0.24f, 0.30f, saturate(rainExposed * 0.75f + frostExposed * 0.5f));
+			float minGlassOpacity = lerp(0.24f, 0.30f, saturate(rainExposed * 0.75f + frostExposed * 0.5f)) + duskOrNight * 0.035f;
 			float glassBodyAlpha = max(color.a, minGlassOpacity) + paneRimFrost * 0.06f + winterFrostMask * 0.22f;
 			color.a = saturate(glassBodyAlpha + fresnel * lerp(0.32f, 0.42f, rainExposed));
 		}

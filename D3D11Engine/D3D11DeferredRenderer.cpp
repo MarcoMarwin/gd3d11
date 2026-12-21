@@ -97,6 +97,7 @@ void D3D11DeferredRenderer::AddGeometryPasses( RenderGraph& graph,
             context->OMSetRenderTargets( rtvCount, rtvs, engine.GetDepthBuffer()->GetDepthStencilView().Get() );
 
             Engine::GAPI->DrawWorldMeshNaive();
+            engine.DrawWindowReveals();
 
             engine.SetViewport( ViewportInfo( 0, 0, engine.GetResolution() ) );
 
@@ -174,7 +175,9 @@ bool D3D11DeferredRenderer::BindShaderForTexture( D3D11ShaderManager& shaderMana
     bool blendAdd = zMatAlphaFunc == zMAT_ALPHA_FUNC_ADD;
     bool blendBlend = zMatAlphaFunc == zMAT_ALPHA_FUNC_BLEND;
     bool linZ = (Engine::GAPI->GetRendererState().GraphicsState.FF_GSwitches & GSWITCH_LINEAR_DEPTH) != 0;
-    const bool normalmapsEnabled = Engine::GAPI->GetRendererState().RendererSettings.AllowNormalmaps;
+    const auto& settings = Engine::GAPI->GetRendererState().RendererSettings;
+    const bool normalmapsEnabled = settings.GetEffectiveNormalmaps()
+        && settings.GetEffectiveSurfaceDetailStrength() > 0.0001f;
     MyDirectDrawSurface7* surface = texture ? texture->GetSurface() : nullptr;
     const MaterialInfo* materialInfo = (normalmapsEnabled && texture) ? Engine::GAPI->GetMaterialInfoFrom( texture ) : nullptr;
     const bool materialAllowsNormalmap = !materialInfo || materialInfo->buffer.NormalmapStrength > 0.0001f;

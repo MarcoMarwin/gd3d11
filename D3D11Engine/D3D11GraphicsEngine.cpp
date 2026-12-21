@@ -174,7 +174,8 @@ static bool MaterialAllowsDisplacement( const MaterialInfo* info ) {
 
 static ID3D11ShaderResourceView* GetMaterialNormalmapSRV( MyDirectDrawSurface7* surface, const MaterialInfo* info ) {
     const auto& settings = Engine::GAPI->GetRendererState().RendererSettings;
-    if ( !surface || !settings.AllowNormalmaps || !MaterialAllowsNormalmap( info ) || !surface->GetNormalmap() ) {
+    if ( !surface || !settings.GetEffectiveNormalmaps() || settings.GetEffectiveSurfaceDetailStrength() <= 0.0001f
+        || !MaterialAllowsNormalmap( info ) || !surface->GetNormalmap() ) {
         return nullptr;
     }
     return surface->GetNormalmap()->GetShaderResourceView().Get();
@@ -182,9 +183,8 @@ static ID3D11ShaderResourceView* GetMaterialNormalmapSRV( MyDirectDrawSurface7* 
 
 static ID3D11ShaderResourceView* GetParallaxDisplacementSRV( MyDirectDrawSurface7* surface, const MaterialInfo* info ) {
     const auto& settings = Engine::GAPI->GetRendererState().RendererSettings;
-    if ( !surface || !settings.AllowNormalmaps || !settings.EnableParallaxOcclusionMapping
-        || !MaterialAllowsNormalmap( info ) || !MaterialAllowsDisplacement( info )
-        || !surface->GetNormalmap() || !surface->GetDisplacementmap() ) {
+    if ( !surface || !settings.GetEffectiveDisplacementMaps() || settings.GetEffectiveSurfaceDetailStrength() <= 0.0001f
+        || !MaterialAllowsDisplacement( info ) || !surface->GetDisplacementmap() ) {
         return nullptr;
     }
     return surface->GetDisplacementmap()->GetShaderResourceView().Get();
@@ -204,12 +204,21 @@ static MaterialInfo::Buffer GetEffectiveMaterialBuffer(
     MaterialInfo defaults;
     MaterialInfo::Buffer buffer = info ? info->buffer : defaults.buffer;
 
-    if ( !surface || !surface->GetNormalmap() || buffer.NormalmapStrength <= 0.0001f ) {
+    const auto& settings = Engine::GAPI->GetRendererState().RendererSettings;
+    const float surfaceDetailStrength = settings.GetEffectiveSurfaceDetailStrength();
+
+    if ( !surface || !settings.GetEffectiveNormalmaps() || !surface->GetNormalmap()
+        || buffer.NormalmapStrength <= 0.0001f || surfaceDetailStrength <= 0.0001f ) {
         buffer.NormalmapStrength = 0.0f;
+    } else {
+        buffer.NormalmapStrength = std::clamp( buffer.NormalmapStrength * surfaceDetailStrength, 0.0f, 3.0f );
     }
 
-    if ( !surface || !surface->GetNormalmap() || !surface->GetDisplacementmap() || buffer.DisplacementFactor <= 0.0001f ) {
+    if ( !surface || !settings.GetEffectiveDisplacementMaps() || !surface->GetDisplacementmap()
+        || buffer.DisplacementFactor <= 0.0001f || surfaceDetailStrength <= 0.0001f ) {
         buffer.DisplacementFactor = 0.0f;
+    } else {
+        buffer.DisplacementFactor = std::clamp( buffer.DisplacementFactor * surfaceDetailStrength, 0.0f, 1.0f );
     }
 
     // Transient renderer marker; deliberately not part of Materials.json.
@@ -1128,7 +1137,7 @@ void D3D11GraphicsEngine::RebuildWindowCutoutVolumeCache() {
             XMStoreFloat4( &volume.AxisXExtentY, XMVectorSetW( axisX, extents[1] ) );
             XMStoreFloat4( &volume.AxisYExtentZ, XMVectorSetW( axisY, extents[2] ) );
             XMStoreFloat4( &volume.AxisZPadding, axisZ );
-            WindowCutoutVolumeCache.push_back( { vobInfo, volume } );
+            WindowCutoutVolumeCache.push_back( { vobInfo, volume, static_cast<uint32_t>(thinAxis) } );
         }
     }
 }
@@ -1337,6 +1346,252 @@ void D3D11GraphicsEngine::UnbindWindowCutouts() {
     if ( WindowCutoutConstantsBuffer ) {
         WindowCutoutConstantsBuffer->UpdateBuffer( &constants )->BindToPixelShader( 6 );
     }
+}
+
+void D3D11GraphicsEngine::DrawWindowReveals() {
+    if ( Engine::IsShuttingDown() || !Engine::GAPI || !Device || !Context || !ShaderManager
+        || !Engine::GAPI->IsWorldRenderCacheReady()
+        || !Engine::GAPI->GetRendererState().RendererSettings.DrawWorldMesh
+        || !IsCityWindowFeatureReady() ) {
+        return;
+    }
+
+    const uint64_t windowGeneration = Engine::GAPI->GetCityWindowConfigurationGeneration();
+    if ( WindowCutoutCacheGeneration != windowGeneration ) {
+        RebuildWindowCutoutVolumeCache();
+        WindowCutoutCacheGeneration = windowGeneration;
+    }
+    if ( WindowCutoutVolumeCache.empty() ) {
+        return;
+    }
+
+    EnsureFrameVobVisibilityCollected();
+    if ( m_FrameGeometryCache.visibleWindowVobs.empty() ) {
+        return;
+    }
+
+    if ( !WindowRevealTexture && !WindowRevealTextureAttempted ) {
+        WindowRevealTextureAttempted = true;
+        WindowRevealTexture = zCTexture::Load( "NW_CITY_INSIDEWALL_11.TGA" );
+    }
+    if ( !WindowRevealTexture || WindowRevealTexture->CacheIn( 0.6f ) != zRES_CACHED_IN ) {
+        return;
+    }
+
+    constexpr size_t MaxWindowReveals = 32;
+    constexpr float MaxWindowDistanceSq = 12000.0f * 12000.0f;
+    constexpr float RevealStartDepth = 1.5f;
+    constexpr float RevealDepthLength = 28.0f;
+    constexpr float RevealVEnd = 0.30f;
+    constexpr float TextureWorldScale = 100.0f;
+
+    struct RevealCandidate {
+        float DistanceSq;
+        const CachedWindowCutoutVolume* Cached;
+    };
+    static thread_local std::vector<RevealCandidate> candidates;
+    candidates.clear();
+
+    const XMVECTOR cameraPosition = Engine::GAPI->GetCameraPositionXM();
+    for ( const CachedWindowCutoutVolume& cached : WindowCutoutVolumeCache ) {
+        VobInfo* vobInfo = cached.Vob;
+        if ( !vobInfo || !vobInfo->Vob || !vobInfo->Vob->GetShowVisual()
+            || (vobInfo->CityWindowValidationInitialized && !vobInfo->CityWindowTransparencyValid) ) {
+            continue;
+        }
+        if ( !std::binary_search(
+            m_FrameGeometryCache.visibleWindowVobs.begin(),
+            m_FrameGeometryCache.visibleWindowVobs.end(),
+            vobInfo,
+            std::less<VobInfo*>{} ) ) {
+            continue;
+        }
+        if ( vobInfo->CityWindowFacingInitialized ) {
+            const XMVECTOR toCamera = cameraPosition - XMLoadFloat3( &vobInfo->CityWindowCenter );
+            const float facing = XMVectorGetX( XMVector3Dot( toCamera, XMLoadFloat3( &vobInfo->CityWindowFrontNormal ) ) );
+            if ( facing < 0.0f ) {
+                continue;
+            }
+        }
+        const XMVECTOR center = XMLoadFloat3( &cached.Volume.CenterExtentX );
+        const float distSq = XMVectorGetX( XMVector3LengthSq( center - cameraPosition ) );
+        if ( distSq <= MaxWindowDistanceSq ) {
+            candidates.push_back( { distSq, &cached } );
+        }
+    }
+
+    if ( candidates.empty() ) {
+        return;
+    }
+    if ( candidates.size() > MaxWindowReveals ) {
+        std::partial_sort( candidates.begin(), candidates.begin() + MaxWindowReveals, candidates.end(),
+            []( const RevealCandidate& a, const RevealCandidate& b ) { return a.DistanceSq < b.DistanceSq; } );
+        candidates.resize( MaxWindowReveals );
+    }
+
+    static thread_local std::vector<ExVertexStruct> vertices;
+    vertices.clear();
+    vertices.reserve( candidates.size() * 24 );
+
+    auto emitQuad = [&]( const XMVECTOR& p00, const XMVECTOR& p10, const XMVECTOR& p11, const XMVECTOR& p01,
+        const float2& uv00, const float2& uv10, const float2& uv11, const float2& uv01,
+        const XMVECTOR& inwardNormal, DWORD frontColor, DWORD backColor ) {
+        XMFLOAT3 n{};
+        XMStoreFloat3( &n, inwardNormal );
+        auto makeVert = [&]( const XMVECTOR& p, const float2& uv, DWORD col ) {
+            ExVertexStruct v{};
+            XMStoreFloat3( reinterpret_cast<XMFLOAT3*>(&v.Position), p );
+            v.Normal = float3( n.x, n.y, n.z );
+            v.TexCoord = uv;
+            v.TexCoord2 = float2( 0.0f, 0.0f );
+            v.Color = col;
+            return v;
+        };
+
+        const XMVECTOR triNormal = XMVector3Cross( p10 - p00, p11 - p00 );
+        const bool flipWinding = XMVectorGetX( XMVector3Dot( triNormal, inwardNormal ) ) < 0.0f;
+
+        const ExVertexStruct v00 = makeVert( p00, uv00, frontColor );
+        const ExVertexStruct v10 = makeVert( p10, uv10, frontColor );
+        const ExVertexStruct v11 = makeVert( p11, uv11, backColor );
+        const ExVertexStruct v01 = makeVert( p01, uv01, backColor );
+
+        if ( !flipWinding ) {
+            vertices.push_back( v00 ); vertices.push_back( v10 ); vertices.push_back( v11 );
+            vertices.push_back( v00 ); vertices.push_back( v11 ); vertices.push_back( v01 );
+        } else {
+            vertices.push_back( v00 ); vertices.push_back( v11 ); vertices.push_back( v10 );
+            vertices.push_back( v00 ); vertices.push_back( v01 ); vertices.push_back( v11 );
+        }
+    };
+
+    const XMVECTOR worldUp = XMVectorSet( 0.0f, 1.0f, 0.0f, 0.0f );
+    for ( const RevealCandidate& rc : candidates ) {
+        const WindowCutoutVolume& vol = rc.Cached->Volume;
+        const uint32_t thinAxis = rc.Cached->ThinAxis % 3u;
+        const uint32_t uIdx = (thinAxis + 1u) % 3u;
+        const uint32_t vIdx = (thinAxis + 2u) % 3u;
+
+        const XMVECTOR axes[3] = {
+            XMVectorSetW( XMLoadFloat4( &vol.AxisXExtentY ), 0.0f ),
+            XMVectorSetW( XMLoadFloat4( &vol.AxisYExtentZ ), 0.0f ),
+            XMVectorSetW( XMLoadFloat4( &vol.AxisZPadding ), 0.0f ),
+        };
+        const float exts[3] = { vol.CenterExtentX.w, vol.AxisXExtentY.w, vol.AxisYExtentZ.w };
+        const XMVECTOR center = XMVectorSetW( XMLoadFloat4( &vol.CenterExtentX ), 0.0f );
+
+        // Pick horizontal and vertical opening axes so wood grain runs along each board.
+        const bool uIsVert = std::abs( XMVectorGetX( XMVector3Dot( axes[uIdx], worldUp ) ) )
+            > std::abs( XMVectorGetX( XMVector3Dot( axes[vIdx], worldUp ) ) );
+        const uint32_t horizIdx = uIsVert ? vIdx : uIdx;
+        const uint32_t vertIdx = uIsVert ? uIdx : vIdx;
+
+        const XMVECTOR horizAxis = axes[horizIdx];
+        XMVECTOR vertAxis = axes[vertIdx];
+        if ( XMVectorGetY( vertAxis ) < 0.0f ) {
+            vertAxis = -vertAxis;
+        }
+        const float halfW = exts[horizIdx];
+        const float halfH = exts[vertIdx];
+        if ( halfW <= 0.5f || halfH <= 0.5f ) {
+            continue;
+        }
+
+        // Reveal always extends behind the glass plane (away from the camera).
+        XMVECTOR depthDir = axes[thinAxis];
+        if ( XMVectorGetX( XMVector3Dot( depthDir, cameraPosition - center ) ) > 0.0f ) {
+            depthDir = -depthDir;
+        }
+
+        const XMVECTOR frontOffset = depthDir * RevealStartDepth;
+        const XMVECTOR backOffset = depthDir * (RevealStartDepth + RevealDepthLength);
+        const XMVECTOR hw = horizAxis * halfW;
+        const XMVECTOR hh = vertAxis * halfH;
+
+        const float uHoriz = (2.0f * halfW) / TextureWorldScale;
+        const float uVert = (2.0f * halfH) / TextureWorldScale;
+        constexpr DWORD FrontColor = 0xFFE6E6E6;
+        constexpr DWORD BackColor = 0xFF8C8C8C;
+
+        // Top plank (grain left-to-right along U)
+        emitQuad(
+            center - hw + hh + frontOffset, center + hw + hh + frontOffset,
+            center + hw + hh + backOffset,  center - hw + hh + backOffset,
+            float2( 0.0f, 0.0f ), float2( uHoriz, 0.0f ), float2( uHoriz, RevealVEnd ), float2( 0.0f, RevealVEnd ),
+            -vertAxis, FrontColor, BackColor );
+        // Bottom plank (grain left-to-right along U)
+        emitQuad(
+            center - hw - hh + frontOffset, center + hw - hh + frontOffset,
+            center + hw - hh + backOffset,  center - hw - hh + backOffset,
+            float2( 0.0f, 0.0f ), float2( uHoriz, 0.0f ), float2( uHoriz, RevealVEnd ), float2( 0.0f, RevealVEnd ),
+            vertAxis, FrontColor, BackColor );
+        // Left post (grain vertical along U)
+        emitQuad(
+            center - hw - hh + frontOffset, center - hw + hh + frontOffset,
+            center - hw + hh + backOffset,  center - hw - hh + backOffset,
+            float2( 0.0f, 0.0f ), float2( uVert, 0.0f ), float2( uVert, RevealVEnd ), float2( 0.0f, RevealVEnd ),
+            horizAxis, FrontColor, BackColor );
+        // Right post (grain vertical along U)
+        emitQuad(
+            center + hw - hh + frontOffset, center + hw + hh + frontOffset,
+            center + hw + hh + backOffset,  center + hw - hh + backOffset,
+            float2( 0.0f, 0.0f ), float2( uVert, 0.0f ), float2( uVert, RevealVEnd ), float2( 0.0f, RevealVEnd ),
+            -horizAxis, FrontColor, BackColor );
+    }
+
+    if ( vertices.empty() ) {
+        return;
+    }
+
+    const UINT vertexCount = static_cast<UINT>(vertices.size());
+    if ( !WindowRevealVertexBuffer || WindowRevealVertexCapacity < vertexCount ) {
+        WindowRevealVertexBuffer.Reset();
+        WindowRevealVertexCapacity = std::max<UINT>( vertexCount, 32u * 24u );
+        D3D11_BUFFER_DESC desc = {};
+        desc.ByteWidth = WindowRevealVertexCapacity * sizeof( ExVertexStruct );
+        desc.Usage = D3D11_USAGE_DYNAMIC;
+        desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        if ( FAILED( Device->CreateBuffer( &desc, nullptr, WindowRevealVertexBuffer.ReleaseAndGetAddressOf() ) ) ) {
+            WindowRevealVertexCapacity = 0;
+            return;
+        }
+    }
+
+    D3D11_MAPPED_SUBRESOURCE mapped = {};
+    if ( FAILED( Context->Map( WindowRevealVertexBuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped ) ) ) {
+        return;
+    }
+    std::memcpy( mapped.pData, vertices.data(), vertexCount * sizeof( ExVertexStruct ) );
+    Context->Unmap( WindowRevealVertexBuffer.Get(), 0 );
+
+    UnbindWindowCutouts();
+    auto& rs = Engine::GAPI->GetRendererState();
+    XMStoreFloat4x4( &rs.TransformState.TransformWorld, XMMatrixIdentity() );
+    rs.RasterizerState.CullMode = GothicRasterizerStateInfo::CM_CULL_BACK;
+    rs.RasterizerState.SetDirty();
+    rs.DepthState.DepthBufferEnabled = true;
+    rs.DepthState.DepthWriteEnabled = true;
+    rs.DepthState.DepthBufferCompareFunc = GothicDepthBufferStateInfo::CF_COMPARISON_GREATER_EQUAL;
+    rs.DepthState.SetDirty();
+    rs.BlendState.BlendEnabled = false;
+    rs.BlendState.SetDirty();
+
+    SetActiveVertexShader( VShaderID::VS_Ex );
+    SetupVS_ExMeshDrawCall();
+    SetupVS_ExConstantBuffer();
+    SetupVS_ExPerInstanceConstantBuffer();
+
+    if ( !BindTextureNRFX( WindowRevealTexture, true ) ) {
+        return;
+    }
+
+    UpdateRenderStates();
+    UINT stride = sizeof( ExVertexStruct );
+    UINT offset = 0;
+    Context->IASetVertexBuffers( 0, 1, WindowRevealVertexBuffer.GetAddressOf(), &stride, &offset );
+    D3D11PipelineStateCache::SetPrimitiveTopology( Context.Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+    Context->Draw( vertexCount, 0 );
 }
 
 void __cdecl Stub_DrawMultiIndexedInstancedIndirect(
@@ -2860,6 +3115,12 @@ XRESULT D3D11GraphicsEngine::OnBeginFrame() {
     }
 
     auto& rendererState = Engine::GAPI->GetRendererState();
+    rendererState.GraphicsState.SetGraphicsSwitch(
+        GSWITCH_NORMALMAP_OPENGL,
+        rendererState.RendererSettings.GetEffectiveNormalmapConvention() == GothicRendererSettings::NORMALMAP_OPENGL );
+    rendererState.GraphicsState.SetGraphicsSwitch(
+        GSWITCH_INVERT_DISPLACEMENT,
+        rendererState.RendererSettings.GetEffectiveDisplacementPolarity() == GothicRendererSettings::DISPLACEMENT_INVERTED );
 
     if ( m_previousResolutionScalePercent < 0 ) {
         m_previousResolutionScalePercent = rendererState.RendererSettings.ResolutionScalePercent;
@@ -4545,7 +4806,9 @@ void D3D11GraphicsEngine::DrawSkeletalMeshVobs(
 
     // Ensure we have correct Constantbuffer for eventual Alphatest stuff.
     const PShaderID activeNormalmappedAlphaTest =
-        Engine::GAPI->GetRendererState().RendererSettings.AllowNormalmaps
+        ((Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveNormalmaps()
+          || Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveDisplacementMaps())
+         && Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveSurfaceDetailStrength() > 0.0001f)
         ? PShaderID::PS_DiffuseNormalmappedAlphaTest
         : PShaderID::PS_DiffuseAlphaTest;
     auto cbFFPipelineConstantBuffer = ShaderManager->GetPShader( activeNormalmappedAlphaTest )
@@ -6220,6 +6483,12 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
     m_FrameNeedsJitter = false;
 
     auto& rendererState = Engine::GAPI->GetRendererState();
+    rendererState.GraphicsState.SetGraphicsSwitch(
+        GSWITCH_NORMALMAP_OPENGL,
+        rendererState.RendererSettings.GetEffectiveNormalmapConvention() == GothicRendererSettings::NORMALMAP_OPENGL );
+    rendererState.GraphicsState.SetGraphicsSwitch(
+        GSWITCH_INVERT_DISPLACEMENT,
+        rendererState.RendererSettings.GetEffectiveDisplacementPolarity() == GothicRendererSettings::DISPLACEMENT_INVERTED );
 
     if ( rendererState.RendererSettings.DisableRendering )
         return XR_SUCCESS;
@@ -11169,7 +11438,9 @@ XRESULT D3D11GraphicsEngine::DrawVOBsInstanced() {
             float cachedVobRadius = -1.0f;
             // Ensure we have correct Constantbuffer for eventual Alphatest stuff.
             const PShaderID activeNormalmappedAlphaTest =
-                Engine::GAPI->GetRendererState().RendererSettings.AllowNormalmaps
+                ((Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveNormalmaps()
+                  || Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveDisplacementMaps())
+                 && Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveSurfaceDetailStrength() > 0.0001f)
                 ? PShaderID::PS_DiffuseNormalmappedAlphaTest
                 : PShaderID::PS_DiffuseAlphaTest;
             ShaderManager->GetPShader( activeNormalmappedAlphaTest )
@@ -11992,6 +12263,12 @@ XRESULT D3D11GraphicsEngine::DrawSky() {
     RenderDynamicWorldCubemap();
 
     auto& rendererState = Engine::GAPI->GetRendererState();
+    rendererState.GraphicsState.SetGraphicsSwitch(
+        GSWITCH_NORMALMAP_OPENGL,
+        rendererState.RendererSettings.GetEffectiveNormalmapConvention() == GothicRendererSettings::NORMALMAP_OPENGL );
+    rendererState.GraphicsState.SetGraphicsSwitch(
+        GSWITCH_INVERT_DISPLACEMENT,
+        rendererState.RendererSettings.GetEffectiveDisplacementPolarity() == GothicRendererSettings::DISPLACEMENT_INVERTED );
     if ( !rendererState.RendererSettings.AtmosphericScattering ) {
         if ( !outdoorSky ) {
             return XR_FAILED;
@@ -12216,6 +12493,12 @@ void D3D11GraphicsEngine::RenderDynamicSkyCubemap() {
     // Setup pipeline states
     SetDefaultStates();
     auto& rendererState = Engine::GAPI->GetRendererState();
+    rendererState.GraphicsState.SetGraphicsSwitch(
+        GSWITCH_NORMALMAP_OPENGL,
+        rendererState.RendererSettings.GetEffectiveNormalmapConvention() == GothicRendererSettings::NORMALMAP_OPENGL );
+    rendererState.GraphicsState.SetGraphicsSwitch(
+        GSWITCH_INVERT_DISPLACEMENT,
+        rendererState.RendererSettings.GetEffectiveDisplacementPolarity() == GothicRendererSettings::DISPLACEMENT_INVERTED );
     rendererState.DepthState.DepthBufferEnabled = false;
     rendererState.DepthState.DepthWriteEnabled = false;
     rendererState.DepthState.SetDirty();
@@ -12457,6 +12740,12 @@ bool D3D11GraphicsEngine::RenderDynamicWorldCubemapFace( int face, GSky* sky, co
         return false;
 
     auto& rendererState = Engine::GAPI->GetRendererState();
+    rendererState.GraphicsState.SetGraphicsSwitch(
+        GSWITCH_NORMALMAP_OPENGL,
+        rendererState.RendererSettings.GetEffectiveNormalmapConvention() == GothicRendererSettings::NORMALMAP_OPENGL );
+    rendererState.GraphicsState.SetGraphicsSwitch(
+        GSWITCH_INVERT_DISPLACEMENT,
+        rendererState.RendererSettings.GetEffectiveDisplacementPolarity() == GothicRendererSettings::DISPLACEMENT_INVERTED );
 
     D3D11_VIEWPORT vp = {};
     vp.Width = static_cast<float>( captureTarget->GetSizeX() );
@@ -13354,8 +13643,10 @@ bool D3D11GraphicsEngine::BindShaderForTexture( zCTexture* texture,
     int zMatAlphaFunc,
     MaterialInfo::EMaterialType materialInfo,
     bool allowWetNormalFallback ) {
+    const auto& rendererSettings = Engine::GAPI->GetRendererState().RendererSettings;
     const bool useNormalmappedShaders =
-        Engine::GAPI->GetRendererState().RendererSettings.AllowNormalmaps;
+        (rendererSettings.GetEffectiveNormalmaps() || rendererSettings.GetEffectiveDisplacementMaps())
+        && rendererSettings.GetEffectiveSurfaceDetailStrength() > 0.0001f;
     const PShaderID normalmapped = useNormalmappedShaders
         ? PShaderID::PS_DiffuseNormalmapped : PShaderID::PS_Diffuse;
     const PShaderID normalmappedFxMap = useNormalmappedShaders
@@ -14969,10 +15260,6 @@ void D3D11GraphicsEngine::UpdateFootprintTrackMap() {
     UINT numVPs = 1;
     D3D11_VIEWPORT prevVP = {};
     Context->RSGetViewports( &numVPs, &prevVP );
-    Microsoft::WRL::ComPtr<ID3D11BlendState> prevBlend;
-    FLOAT prevBlendFactor[4] = {};
-    UINT prevSampleMask = 0xffffffff;
-    Context->OMGetBlendState( prevBlend.GetAddressOf(), prevBlendFactor, &prevSampleMask );
 
     D3D11_VIEWPORT trackVP = {};
     trackVP.Width = static_cast<float>(kTrackRes);
@@ -14981,6 +15268,12 @@ void D3D11GraphicsEngine::UpdateFootprintTrackMap() {
     Context->RSSetViewports( 1, &trackVP );
 
     auto& rendererState = Engine::GAPI->GetRendererState();
+    rendererState.GraphicsState.SetGraphicsSwitch(
+        GSWITCH_NORMALMAP_OPENGL,
+        rendererState.RendererSettings.GetEffectiveNormalmapConvention() == GothicRendererSettings::NORMALMAP_OPENGL );
+    rendererState.GraphicsState.SetGraphicsSwitch(
+        GSWITCH_INVERT_DISPLACEMENT,
+        rendererState.RendererSettings.GetEffectiveDisplacementPolarity() == GothicRendererSettings::DISPLACEMENT_INVERTED );
     rendererState.DepthState.DepthBufferEnabled = false;
     rendererState.DepthState.DepthWriteEnabled = false;
     rendererState.DepthState.SetDirty();
@@ -15110,13 +15403,11 @@ void D3D11GraphicsEngine::UpdateFootprintTrackMap() {
     }
 
     D3D11PipelineStateCache::SetPrimitiveTopology( Context.Get(), D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
-    Context->OMSetBlendState( prevBlend.Get(), prevBlendFactor, prevSampleMask );
     Context->OMSetRenderTargets( 1, prevRTV.GetAddressOf(), prevDSV.Get() );
     if ( numVPs > 0 ) {
         Context->RSSetViewports( 1, &prevVP );
     }
-    SetDefaultStates();
-    UpdateRenderStates();
+    SetDefaultStates( true );
 
     // Keep AtmosphereCB footprint track params synchronized before deferred/forward lighting
     // passes read TX_FootprintTrackMap (DrawSky/RenderSky may run later in the frame).

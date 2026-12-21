@@ -20,12 +20,10 @@ float4 PSMain( PS_INPUT input ) : SV_TARGET
     float visibility = TX_AO.SampleLevel( SS_PointClamp, input.vTexcoord, 0 ).r;
     float npcMask = TX_NpcMask.Load( int3( int2( input.vPosition.xy ), 0 ) ).r;
     // World pixels receive full AO_Strength.
-    // NPC pixels (1.0) receive 65% of AO_Strength.
-    // Foliage/alpha-tested leaves (0.25) receive 45% of AO_Strength so overlapping leaf cards
-    // keep natural canopy depth without turning into pitch-black blobs.
-    float effectiveAOStrength = npcMask > 0.5f
-        ? (AO_Strength * 0.65f)
-        : (npcMask > 0.1f ? (AO_Strength * 0.45f) : AO_Strength);
+    // NPC pixels receive a balanced AO strength (65% of AO_Strength) to sculpt
+    // natural depth in eye sockets, nostrils, jawline, and clothing folds without
+    // excessive darkening or harshness on animated faces.
+    float effectiveAOStrength = npcMask > 0.5f ? (AO_Strength * 0.65f) : AO_Strength;
     float finalVisibility = saturate( lerp( 1.0f, visibility, effectiveAOStrength ) );
     return float4( finalVisibility.xxx, 1.0 );
 }

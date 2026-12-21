@@ -14,6 +14,8 @@ const int GSWITCH_LINEAR_DEPTH = 16;
 const int GSWITCH_FSR3_REACTIVE = 32;
 const int GSWITCH_FSR3_DIALOG_REACTIVE = 64;
 const int GSWITCH_DISABLE_RAIN_EFFECTS = 128;
+const int GSWITCH_NORMALMAP_OPENGL = 256;
+const int GSWITCH_INVERT_DISPLACEMENT = 512;
 constexpr float VISUAL_FX_DRAW_RADIUS_FIXED = 10000.0f;
 // Keep settings helpers independent from ConstantBufferStructs.h include
 // order. The CSM resource/shader layout currently supports four cascades.
@@ -527,6 +529,16 @@ struct GothicRendererSettings {
         SNOW_COVER_ON = 1,
         SNOW_COVER_PERMANENT = 2,
     };
+
+    enum E_NormalmapConvention : int {
+        NORMALMAP_DIRECTX = 0,
+        NORMALMAP_OPENGL = 1,
+    };
+
+    enum E_DisplacementPolarity : int {
+        DISPLACEMENT_STANDARD = 0,
+        DISPLACEMENT_INVERTED = 1,
+    };
     static constexpr E_SnowCoverMode SnowCoverModeOrDefault( int value ) {
         return (value >= SNOW_COVER_OFF && value <= SNOW_COVER_PERMANENT)
             ? static_cast<E_SnowCoverMode>(value)
@@ -860,6 +872,11 @@ struct GothicRendererSettings {
         AllowNormalmaps = false;
         EnableParallaxOcclusionMapping = true; // Preset selection for Surface Detail; inactive while AllowNormalmaps is false.
         ParallaxOcclusionStrength = 1.0f;
+        SurfaceDetailStrength = 0.0f;
+        AdvancedNormalmapsEnabled = true;
+        AdvancedDisplacementMapsEnabled = true;
+        NormalmapConvention = NORMALMAP_DIRECTX;
+        DisplacementPolarity = DISPLACEMENT_STANDARD;
 
         AllowNumpadKeys = false;
         EnableDebugLog = true;
@@ -1548,6 +1565,12 @@ struct GothicRendererSettings {
     E_WeatherSystem WeatherSystem = WEATHER_STANDARD;
     bool WeatherWetReflections = true;
     E_SnowCoverMode WeatherSnowCoverMode = SNOW_COVER_ON;
+    /** Appended at end to keep existing field offsets stable: Surface Detail strength & Advanced Normalmap/Displacement controls. */
+    float SurfaceDetailStrength = 0.0f;
+    bool AdvancedNormalmapsEnabled = true;
+    bool AdvancedDisplacementMapsEnabled = true;
+    E_NormalmapConvention NormalmapConvention = NORMALMAP_DIRECTX;
+    E_DisplacementPolarity DisplacementPolarity = DISPLACEMENT_STANDARD;
 
     void ApplyWeatherSystemSettings() {
         WeatherSystem = WeatherSystemOrDefault( static_cast<int>(WeatherSystem) );
@@ -1686,6 +1709,39 @@ struct GothicRendererSettings {
 
     bool GetEffectiveFootsteps() const {
         return !AdvancedPerformanceOptions || EnableFootsteps;
+    }
+
+    static E_NormalmapConvention NormalmapConventionOrDefault( int value ) {
+        return value == NORMALMAP_OPENGL ? NORMALMAP_OPENGL : NORMALMAP_DIRECTX;
+    }
+
+    static E_DisplacementPolarity DisplacementPolarityOrDefault( int value ) {
+        return value == DISPLACEMENT_INVERTED ? DISPLACEMENT_INVERTED : DISPLACEMENT_STANDARD;
+    }
+
+    bool GetEffectiveNormalmaps() const {
+        return AllowNormalmaps && (!AdvancedPerformanceOptions || AdvancedNormalmapsEnabled);
+    }
+
+    bool GetEffectiveDisplacementMaps() const {
+        return AllowNormalmaps && EnableParallaxOcclusionMapping
+            && (!AdvancedPerformanceOptions || AdvancedDisplacementMapsEnabled);
+    }
+
+    float GetEffectiveSurfaceDetailStrength() const {
+        return AllowNormalmaps ? std::clamp( SurfaceDetailStrength, 0.0f, 2.0f ) : 0.0f;
+    }
+
+    E_NormalmapConvention GetEffectiveNormalmapConvention() const {
+        return AdvancedPerformanceOptions
+            ? NormalmapConventionOrDefault( static_cast<int>(NormalmapConvention) )
+            : NORMALMAP_DIRECTX;
+    }
+
+    E_DisplacementPolarity GetEffectiveDisplacementPolarity() const {
+        return AdvancedPerformanceOptions
+            ? DisplacementPolarityOrDefault( static_cast<int>(DisplacementPolarity) )
+            : DISPLACEMENT_STANDARD;
     }
 
     bool GetEffectiveRain() const {

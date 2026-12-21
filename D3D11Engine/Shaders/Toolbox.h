@@ -57,20 +57,24 @@ float2 parallax_occlusion_mapping( float3 N, float3 viewPosition, Texture2D heig
     const float2 uvGradientY = ddy( texcoord );
     const float2 deltaUV = (viewDirTS.xy / viewDirTS.z) * heightScale / layerCount;
 
+    const bool invertDisplacement = (FF_GSwitches & GSWITCH_INVERT_DISPLACEMENT) != 0;
     float2 currentUV = texcoord;
     float currentLayerDepth = 0.0f;
-    float currentHeight = 1.0f - heightMap.SampleGrad( samplerState, currentUV, uvGradientX, uvGradientY ).r;
+    float sampledHeight = heightMap.SampleGrad( samplerState, currentUV, uvGradientX, uvGradientY ).r;
+    float currentHeight = invertDisplacement ? sampledHeight : (1.0f - sampledHeight);
 
     [loop]
     for ( int step = 0; step < 20 && currentLayerDepth < currentHeight; ++step )
     {
         currentUV -= deltaUV;
         currentLayerDepth += layerDepth;
-        currentHeight = 1.0f - heightMap.SampleGrad( samplerState, currentUV, uvGradientX, uvGradientY ).r;
+        sampledHeight = heightMap.SampleGrad( samplerState, currentUV, uvGradientX, uvGradientY ).r;
+        currentHeight = invertDisplacement ? sampledHeight : (1.0f - sampledHeight);
     }
 
     const float2 previousUV = currentUV + deltaUV;
-    const float previousHeight = 1.0f - heightMap.SampleGrad( samplerState, previousUV, uvGradientX, uvGradientY ).r;
+    const float prevSampledHeight = heightMap.SampleGrad( samplerState, previousUV, uvGradientX, uvGradientY ).r;
+    const float previousHeight = invertDisplacement ? prevSampledHeight : (1.0f - prevSampledHeight);
     const float afterDepth = currentHeight - currentLayerDepth;
     const float beforeDepth = previousHeight - (currentLayerDepth - layerDepth);
     const float interpolation = saturate( afterDepth / (afterDepth - beforeDepth + 0.00001f) );
@@ -83,6 +87,8 @@ float3 perturb_normal( float3 N, float3 V, Texture2D normalmap, float2 texcoord,
     // N is the interpolated vertex normal; V points from the vertex to the eye.
     float3 nrmmap = normalmap.Sample(samplerState, texcoord).xyz * 2 - 1;
 	nrmmap.xy *= -1.0f;
+	if ( (FF_GSwitches & GSWITCH_NORMALMAP_OPENGL) != 0 )
+		nrmmap.y = -nrmmap.y;
 	nrmmap.xy *= normalmapDepth;
 	nrmmap = normalize(nrmmap);
 	
