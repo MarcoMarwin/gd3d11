@@ -1244,9 +1244,9 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             float oceanBlend = saturate(max(oceanWeights.x, oceanWeights.y * 0.85f)) * flatness;
             // Stronger, clearly readable wave amplitude up close, keeping natural swell visible in the distance
             // while still protecting against sub-pixel shimmer at grazing angles and coarse FSR 3 footprints.
-            float distanceCalm = lerp(1.0f, 0.50f, smoothstep(4500.0f, 22000.0f, waterViewDistance));
-            float grazingCalm = lerp(0.38f, 1.0f, smoothstep(0.02f, 0.25f, abs(viewDirection.y)));
-            float footprintCalm = 1.0f / (1.0f + max(oceanFootprintM - 0.04f, 0.0f) * 0.85f);
+            float distanceCalm = lerp(1.0f, 0.72f, smoothstep(8000.0f, 35000.0f, waterViewDistance));
+            float grazingCalm = lerp(0.58f, 1.0f, smoothstep(0.02f, 0.22f, abs(viewDirection.y)));
+            float footprintCalm = 1.0f / (1.0f + max(oceanFootprintM - 0.04f, 0.0f) * 0.65f);
             float stormCloud = saturate((AC_CloudOvercastWeight - 0.30f) / 0.60f) * (1.0f - saturate(AC_SnowWeight));
             float stormBoost = saturate(max(AC_LiquidRainWeight, stormCloud * 0.45f));
             float oceanSlopeGain = lerp(1.80f, 2.05f, stormBoost) * distanceCalm * grazingCalm * footprintCalm;

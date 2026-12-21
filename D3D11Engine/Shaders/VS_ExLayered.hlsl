@@ -40,6 +40,7 @@ struct VS_OUTPUT
     float3 vNormalVS : TEXCOORD4;
     float3 vViewPosition : TEXCOORD5;
     float4 vPosition : SV_POSITION;
+    float3 vWorldPosition : TEXCOORD8;
     uint RTIndex : SV_RenderTargetArrayIndex;
 };
 
@@ -59,6 +60,7 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     Output.vDiffuse = Input.vDiffuse;
     Output.vNormalVS = mul(Input.vNormal, (float3x3)mul(M_World, PCR_View[Input.instanceID]));
     Output.vViewPosition = mul(float4(positionWorld, 1), PCR_View[Input.instanceID]);
+    Output.vWorldPosition = positionWorld;
 
 	return Output;
 }

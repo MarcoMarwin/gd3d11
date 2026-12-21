@@ -25,7 +25,7 @@ SamplerState SS_Clamp : register( s1 );
 #define OceanFetchDeriv(c, uv, lod) TX_OceanDeriv.SampleLevel(SS_Linear, float3(uv, (float)(c)), lod)
 #include <include/OceanSurface.hlsl>
 
-static const float kOceanPixelsPerEdge = 8.0f;
+static const float kOceanPixelsPerEdge = 18.0f;
 
 float4 OceanShoreFieldAt( float2 xz )
 {
@@ -75,7 +75,7 @@ struct PatchTess
 float OceanEdgeFactor( float3 a, float3 b, float maxTess )
 {
 	float dist = length( 0.5f * (a + b) - OT_Camera.xyz );
-	float spacing = max( dist * 0.0014f * kOceanPixelsPerEdge, 55.0f );
+	float spacing = max( dist * 0.0014f * kOceanPixelsPerEdge, 165.0f );
 	return clamp( length( a - b ) / spacing, 1.0f, maxTess );
 }
 
@@ -93,7 +93,10 @@ PatchTess OceanPatchConstants( InputPatch<TessVertex, 3> p )
 		(c0.y >  c0.w * m && c1.y >  c1.w * m && c2.y >  c2.w * m) ||
 		(c0.w < 0.0f && c1.w < 0.0f && c2.w < 0.0f);
 
-	float maxTess = lerp( 16.0f, 64.0f, saturate( OT_WaveParams.x ) );
+	float3 patchCenter = (p[0].pos + p[1].pos + p[2].pos) * (1.0f / 3.0f);
+	float patchDist = length( patchCenter - OT_Camera.xyz );
+	float distTessFade = 1.0f - smoothstep( 10000.0f, 22000.0f, patchDist );
+	float maxTess = lerp( 1.0f, lerp( 8.0f, 20.0f, saturate( OT_WaveParams.x ) ), distTessFade );
 	float f0 = OceanEdgeFactor( p[1].pos, p[2].pos, maxTess );
 	float f1 = OceanEdgeFactor( p[2].pos, p[0].pos, maxTess );
 	float f2 = OceanEdgeFactor( p[0].pos, p[1].pos, maxTess );
@@ -139,11 +142,17 @@ DS_OUTPUT DSMain( PatchTess t, float3 bary : SV_DomainLocation, const OutputPatc
 
 	if ( waveScale > 0.001f && (weights.x > 0.001f || weights.y > 0.001f) )
 	{
-		// Filter out high-frequency short ripples from 3D vertex displacement so the ocean
-		// forms smooth, widely-spaced swells while fine surface ripples stay in the pixel shader.
-		float footprintM = max( dist * 0.0014f * kOceanPixelsPerEdge / OceanUnitsPerMetre, 1.80f );
-		OceanSurfaceSample s = OceanEvaluate( pos.xz, footprintM, weights, OT_Params.w );
-		pos += s.offset * waveScale;
+		// Filter out high-frequency short ripples from 3D vertex displacement and shape swells
+		// into distinct, widely-spaced crests over calm water (_________/\_________/\).
+		float footprintM = max( dist * 0.0014f * kOceanPixelsPerEdge / OceanUnitsPerMetre, 2.20f );
+		float3 disp = OceanEvaluateOffset( pos.xz, footprintM, weights, OT_Params.w ) * waveScale;
+		float crestRef = 60.0f;
+		if ( disp.y > 0.0f )
+			disp.y = pow( saturate( disp.y / crestRef ), 1.45f ) * crestRef + max( disp.y - crestRef, 0.0f );
+		else
+			disp.y *= 0.25f;
+		disp.xz *= 0.55f;
+		pos += disp;
 	}
 
 	if ( OT_Params.z > 0.5f && OT_WaveParams.y > 0.001f )

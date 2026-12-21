@@ -327,6 +327,38 @@ void PSMain( PS_INPUT Input )
 	ClipWindowCutouts(wsPosition, Input.vPosition.xy);
 }
 DEFERRED_PS_OUTPUT PSMainDISABLED( PS_INPUT Input ) : SV_TARGET
+#elif WINDOW_CUTOUT_CUBE == 1
+struct PS_CUBE_CUTOUT_INPUT
+{
+	float2 vTexcoord      : TEXCOORD0;
+	float2 vTexcoord2     : TEXCOORD1;
+	float4 vDiffuse       : TEXCOORD2;
+	float3 vNormalVS      : TEXCOORD4;
+	float3 vViewPosition  : TEXCOORD5;
+	float4 vPosition      : SV_POSITION;
+	float3 vWorldPosition : TEXCOORD8;
+};
+void PSMain( PS_CUBE_CUTOUT_INPUT Input )
+{
+	if ( WindowCutoutCount == 0u )
+		return;
+	[loop]
+	for ( uint i = 0u; i < WindowCutoutCount; ++i )
+	{
+		WindowCutoutVolume cutout = WindowCutouts[i];
+		float3 relativePosition = Input.vWorldPosition - cutout.CenterExtentX.xyz;
+		float distanceX = abs( dot( relativePosition, cutout.AxisXExtentY.xyz ) );
+		float distanceY = abs( dot( relativePosition, cutout.AxisYExtentZ.xyz ) );
+		float distanceZ = abs( dot( relativePosition, cutout.AxisZPadding.xyz ) );
+		if ( distanceX <= cutout.CenterExtentX.w
+			&& distanceY <= cutout.AxisXExtentY.w
+			&& distanceZ <= cutout.AxisYExtentZ.w )
+		{
+			discard;
+		}
+	}
+}
+DEFERRED_PS_OUTPUT PSMainDISABLED( PS_INPUT Input ) : SV_TARGET
 #elif ALPHATEST_SHADOWS == 1
 void PSMain( PS_INPUT Input )
 {

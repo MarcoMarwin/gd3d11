@@ -14,6 +14,7 @@ struct PS_INPUT
 	float3 vNormalVS		: TEXCOORD4;
 	float3 vViewPosition	: TEXCOORD5;
 	float4 vPosition		: SV_POSITION;
+	float3 vWorldPosition	: TEXCOORD8;
 	uint RTIndex : SV_RenderTargetArrayIndex;
 };
 
@@ -33,6 +34,7 @@ void GSMain(triangle VS_OUTPUT input[3], inout TriangleStream<PS_INPUT> OutputSt
 			output.vDiffuse = input[v].vDiffuse;
 			output.vNormalVS = mul(input[v].vNormalWS, (float3x3)PCR_View[f]);
 			output.vViewPosition = mul( float4(input[v].vWorldPosition, 1), PCR_View[f] );
+			output.vWorldPosition = input[v].vWorldPosition;
 			
             OutputStream.Append( output );
         }

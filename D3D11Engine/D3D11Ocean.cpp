@@ -136,19 +136,19 @@ bool D3D11Ocean::Update( D3D11GraphicsEngine& engine, const GothicRendererSettin
     }
 
     // Derive dynamic sea state from our weather system (calm lake-like swells in sun/snow -> rolling waves in rain/storm)
-    float seaState = 0.45f;
+    float seaState = 0.35f;
     float windAngle = 135.0f;
-    float waveScale = 0.85f;
-    float choppiness = 0.55f;
+    float waveScale = 0.80f;
+    float choppiness = 0.50f;
     if ( GSky* sky = Engine::GAPI ? Engine::GAPI->GetSky() : nullptr ) {
         const auto& acb = sky->GetAtmosphereCB();
         const float liquidRain = std::clamp( acb.AC_Pad12, 0.0f, 1.0f );
         const float snow = std::clamp( acb.AC_Pad13, 0.0f, 1.0f );
         const float cloud = std::clamp( (acb.AC_Pad5.x - 0.30f) / 0.60f, 0.0f, 1.0f );
         const float stormCloud = cloud * (1.0f - snow);
-        seaState = std::clamp( 0.45f + stormCloud * 0.30f + liquidRain * 0.60f, 0.35f, 1.35f );
-        waveScale = std::clamp( 0.85f + stormCloud * 0.14f + liquidRain * 0.28f, 0.75f, 1.27f );
-        choppiness = std::clamp( 0.55f + stormCloud * 0.08f + liquidRain * 0.18f, 0.45f, 0.81f );
+        seaState = std::clamp( 0.35f + stormCloud * 0.18f + liquidRain * 0.35f, 0.30f, 0.88f );
+        waveScale = std::clamp( 0.80f + stormCloud * 0.10f + liquidRain * 0.20f, 0.70f, 1.10f );
+        choppiness = std::clamp( 0.50f + stormCloud * 0.06f + liquidRain * 0.14f, 0.45f, 0.70f );
     }
 
     auto& sm = engine.GetShaderManager();

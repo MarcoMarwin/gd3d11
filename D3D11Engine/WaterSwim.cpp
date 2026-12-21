@@ -20,7 +20,7 @@ namespace {
         zCPolygon* CeilingPoly;
     };
 
-    using FindFloorWaterCeilingFn = void( __fastcall* )(void* self, const XMFLOAT3* testLocation, SpatialState* state);
+    using FindFloorWaterCeilingFn = void( __fastcall* )(void* self, int /*edx*/, const XMFLOAT3* testLocation, SpatialState* state);
     FindFloorWaterCeilingFn s_Original = reinterpret_cast<FindFloorWaterCeilingFn>(GothicMemoryLocations::zCCollObjectCharacter::FindFloorWaterCeiling);
 
     void FollowOcean( const XMFLOAT3* testLocation, SpatialState* state, float depth ) {
@@ -52,8 +52,8 @@ namespace {
         state->WaterY = std::max( state->WaterY + height, state->FloorY + 1.0f );
     }
 
-    void __fastcall HookedFindFloorWaterCeiling( void* self, const XMFLOAT3* testLocation, SpatialState* state ) {
-        s_Original( self, testLocation, state );
+    void __fastcall HookedFindFloorWaterCeiling( void* self, int /*edx*/, const XMFLOAT3* testLocation, SpatialState* state ) {
+        s_Original( self, 0, testLocation, state );
 
         if ( !state || !testLocation || !state->WaterPoly ) {
             return;

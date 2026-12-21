@@ -61,6 +61,32 @@ OceanSurfaceSample OceanEvaluate( float2 xz, float footprintM, float2 weights, f
     return s;
 }
 
+// Lightweight displacement-only variant for the 3D tessellation domain shader (skips derivative & foam lookups).
+float3 OceanEvaluateOffset( float2 xz, float footprintM, float2 weights, float drift )
+{
+    float2 cs;
+    sincos( drift, cs.y, cs.x );
+    float2 p = OceanRotate( xz, float2( cs.x, -cs.y ) );
+    float3 d = 0.0f;
+    [unroll] for ( uint c = 0; c < 4; ++c )
+    {
+        float L = OceanTile[c];
+        [branch] if ( L > 0.0f )
+        {
+            float w = L >= OCEAN_LONG_TILE ? weights.x : weights.y;
+            [branch] if ( w > 0.001f )
+            {
+                float2 uv = p / ( OceanUnitsPerMetre * L );
+                float lod = log2( max( footprintM * OceanTexels / L, 1.0f ) );
+                d += OceanFetchDisp( c, uv, lod ).xyz * w;
+            }
+        }
+    }
+    float3 offset = float3( 0.0f, d.y, 0.0f );
+    offset.xz = OceanRotate( d.xz, cs );
+    return offset * OceanUnitsPerMetre;
+}
+
 // field: the shore field texel at xz (distance, depth, seaward xz)
 OceanSurfaceSample OceanEvaluateAtShore( float2 xz, float footprintM, float4 field, float drift )
 {
