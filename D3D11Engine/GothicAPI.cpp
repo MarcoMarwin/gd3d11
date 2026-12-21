@@ -7,6 +7,7 @@
 #include "pch.h"
 #include "GothicAPI.h"
 #include "ShoreField.h"
+#include "OceanSpectrum.h"
 #include "Engine.h"
 #include "BaseGraphicsEngine.h"
 #include "zCPolygon.h"
@@ -1875,28 +1876,6 @@ void GothicAPI::SetEnableGothicInput( bool value ) {
 #endif
 #endif
 
-}
-
-void GothicAPI::EnsureMenuInputBlocked() {
-#ifndef BUILD_SPACER
-#ifndef BUILD_SPACER_NET
-    if ( zCInput* input = zCInput::GetInput() ) {
-        input->SetDeviceEnabled( 2, 0 );
-        input->SetDeviceEnabled( 1, 0 );
-    }
-
-    IDirectInputDevice7A* dInputMouse = *reinterpret_cast<IDirectInputDevice7A**>(GothicMemoryLocations::GlobalObjects::DInput7DeviceMouse);
-    IDirectInputDevice7A* dInputKeyboard = *reinterpret_cast<IDirectInputDevice7A**>(GothicMemoryLocations::GlobalObjects::DInput7DeviceKeyboard);
-    if ( dInputMouse ) {
-        dInputMouse->Unacquire();
-    }
-    if ( dInputKeyboard ) {
-        dInputKeyboard->Unacquire();
-    }
-
-    while ( ShowCursor( true ) < 0 );
-#endif
-#endif
 }
 
 
@@ -10485,7 +10464,32 @@ bool GothicAPI::IsUnderWater() {
     if ( oCGame* ogame = oCGame::GetGame() ) {
         if ( zCWorld* world = ogame->_zCSession_world ) {
             if ( zCSkyController_Outdoor* skyController = world->GetSkyControllerOutdoor() ) {
-                return skyController->GetUnderwaterFX() != 0;
+                if ( skyController->GetUnderwaterFX() != 0 ) {
+                    return true;
+                }
+            }
+        }
+    }
+
+    const OceanFFT::Surface& sea = OceanFFT::GetSurface();
+    if ( sea.Active() ) {
+        if ( const ShoreField* field = GetShoreField() ) {
+            const XMFLOAT3 camPos = GetCameraPosition();
+            const float baseWaterY = field->SampleSurfaceHeight( camPos.x, camPos.z );
+            if ( baseWaterY > -1.0e8f && camPos.y > baseWaterY - 120.0f && camPos.y < baseWaterY + 120.0f ) {
+                float shoreDistance = 30000.0f;
+                float fieldDepth = 5000.0f;
+                field->Sample( camPos.x, camPos.z, shoreDistance, fieldDepth );
+                if ( shoreDistance > 0.0f && fieldDepth > 0.0f ) {
+                    float longWeight = 0.0f;
+                    float detailWeight = 0.0f;
+                    OceanFFT::WaveWeightsForShore( fieldDepth, shoreDistance, longWeight, detailWeight );
+                    const float waveHeight = sea.HeightAt( camPos.x, camPos.z, longWeight, detailWeight )
+                        + field->SwellAt( camPos.x, camPos.z, GetTimeSeconds() );
+                    if ( camPos.y < baseWaterY + waveHeight ) {
+                        return true;
+                    }
+                }
             }
         }
     }

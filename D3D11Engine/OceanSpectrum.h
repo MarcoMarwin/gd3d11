@@ -143,8 +143,8 @@ inline void WaveWeightsForShore( float depth, float distanceToShore, float& long
         const float t = std::clamp( ( x - edge0 ) / ( edge1 - edge0 ), 0.0f, 1.0f );
         return t * t * ( 3.0f - 2.0f * t );
     };
-    detailWeight = smooth( 0.0f, 200.0f, depth ) * smooth( 100.0f, 1500.0f, distanceToShore );
-    longWeight = detailWeight * smooth( 1500.0f, 5000.0f, distanceToShore );
+    detailWeight = smooth( 0.0f, 160.0f, depth ) * smooth( 100.0f, 700.0f, distanceToShore );
+    longWeight = detailWeight * smooth( 450.0f, 1800.0f, distanceToShore );
 }
 
 }  // namespace OceanFFT

@@ -721,10 +721,6 @@ void ImGuiShim::RenderLoop()
         return;
     }
 
-    if ( GetBlockGameInput() && OutputWindow && GetForegroundWindow() == OutputWindow ) {
-        Engine::GAPI->EnsureMenuInputBlocked();
-    }
-
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
 
@@ -741,6 +737,27 @@ void ImGuiShim::RenderLoop()
                 static_cast<float>( std::max( 1, backbuffer.x ) ) / io.DisplaySize.x,
                 static_cast<float>( std::max( 1, backbuffer.y ) ) / io.DisplaySize.y );
             io.AddMousePosEvent( cursorPos.x / uiScale, cursorPos.y / uiScale );
+
+            // After Alt+Tab / Alt+F11 back into Gothic, Windows mouse button messages may be
+            // suppressed or dropped while cursor polling still updates hover. Sync LMB/RMB state
+            // directly from GetAsyncKeyState when our window is foreground and cursor is inside client area.
+            const bool isForeground = (GetForegroundWindow() == OutputWindow);
+            if ( isForeground ) {
+                if ( io.AppFocusLost ) {
+                    io.AddFocusEvent( true );
+                }
+                const bool inClient = cursorPos.x >= 0 && cursorPos.y >= 0
+                    && cursorPos.x < static_cast<LONG>(clientWidth)
+                    && cursorPos.y < static_cast<LONG>(clientHeight);
+                const bool lmbDown = inClient && ((GetAsyncKeyState( VK_LBUTTON ) & 0x8000) != 0);
+                const bool rmbDown = inClient && ((GetAsyncKeyState( VK_RBUTTON ) & 0x8000) != 0);
+                if ( lmbDown != io.MouseDown[0] ) {
+                    io.AddMouseButtonEvent( 0, lmbDown );
+                }
+                if ( rmbDown != io.MouseDown[1] ) {
+                    io.AddMouseButtonEvent( 1, rmbDown );
+                }
+            }
         }
     }
     ImGui::NewFrame();
@@ -836,9 +853,6 @@ bool ImGuiShim::GetBlockGameInput()
 LRESULT ImGuiShim::OnWindowMessage( HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam )
 {
     if ( msg == WM_KILLFOCUS && Initiated ) {
-        if ( GetCapture() == hWnd ) {
-            ReleaseCapture();
-        }
         ImGuiIO& io = ImGui::GetIO();
         io.ClearInputKeys();
         io.AddMousePosEvent( -FLT_MAX, -FLT_MAX );

@@ -34,6 +34,7 @@
 
 #include "StackWalker.h"
 #include "zSndMss.h"
+#include "WaterSwim.h"
 
 bool IsRunningUnderUnion = false;
 bool CreatingThumbnail = false;
@@ -73,6 +74,7 @@ void HookedFunctionInfo::InitHooks() {
     zCSkyController_Outdoor::Hook();
     zCInput_Win32::Hook();
     zCCamera::Hook();
+    WaterSwim::Hook();
     
 //G1 patches
 #ifdef BUILD_GOTHIC_1_08k

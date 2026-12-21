@@ -8,10 +8,10 @@
 // over to the shoreward swell (WaterSurf.hlsl, same distances); the short ones keep the surface bumpy up to the waterline.
 // CPU twin: OceanFFT::WaveWeightsForShore (OceanSpectrum.h); keep both in step.
 #define OCEAN_SHORE_NEAR 100.0f
-#define OCEAN_SHORE_FAR 1500.0f
-#define OCEAN_SHORE_DEPTH 200.0f
-#define OCEAN_COAST_NEAR 1500.0f
-#define OCEAN_COAST_FAR 5000.0f
+#define OCEAN_SHORE_FAR 700.0f
+#define OCEAN_SHORE_DEPTH 160.0f
+#define OCEAN_COAST_NEAR 450.0f
+#define OCEAN_COAST_FAR 1800.0f
 #define OCEAN_LONG_TILE 30.0f   // metres: tiles from this size up are the long cascades
 float2 OceanShoreWeights( float depth, float distanceToShore )
 {

@@ -474,6 +474,22 @@ std::unique_ptr<ShoreField> ShoreField::Bake( const std::map<int, std::map<int, 
         field->SurfaceHeightTexture.reset();
     }
     field->Mapping = XMFLOAT4( g.MinX, g.MinZ, 1.0f / ( g.Width * g.Cell ), 1.0f / ( g.Height * g.Cell ) );
+    field->Width = g.Width;
+    field->Height = g.Height;
+    field->MinX = g.MinX;
+    field->MinZ = g.MinZ;
+    field->Cell = g.Cell;
+    field->SurfaceHeights = std::move( surfaceHeights );
+    field->Distance.resize( g.Count() );
+    field->Depth.resize( g.Count() );
+    field->SeawardX.resize( g.Count() );
+    field->SeawardZ.resize( g.Count() );
+    for ( size_t i = 0; i < g.Count(); ++i ) {
+        field->Distance[i] = texels[i * 4 + 0];
+        field->Depth[i] = texels[i * 4 + 1];
+        field->SeawardX[i] = texels[i * 4 + 2];
+        field->SeawardZ[i] = texels[i * 4 + 3];
+    }
 
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>( std::chrono::steady_clock::now() - start ).count();
     LogInfo() << "Shore field: " << g.Width << "x" << g.Height << " texels of " << g.Cell << " units, "
@@ -483,4 +499,73 @@ std::unique_ptr<ShoreField> ShoreField::Bake( const std::map<int, std::map<int, 
                   << filteredObstacleCells << " texels) from shore distance transform";
     }
     return field;
+}
+
+void ShoreField::Sample( float x, float z, float& distance, float& depth, float* seaward ) const {
+    distance = 30000.0f;
+    depth = 5000.0f;
+    if ( seaward ) {
+        seaward[0] = 0.0f;
+        seaward[1] = 0.0f;
+    }
+    if ( Depth.empty() || Width <= 0 || Height <= 0 ) {
+        return;
+    }
+    const float fx = ( x - MinX ) / Cell - 0.5f;
+    const float fz = ( z - MinZ ) / Cell - 0.5f;
+    if ( fx < -0.5f || fz < -0.5f || fx > Width - 0.5f || fz > Height - 0.5f ) {
+        return;
+    }
+    const int x0 = std::clamp( static_cast<int>( std::floor( fx ) ), 0, Width - 1 );
+    const int z0 = std::clamp( static_cast<int>( std::floor( fz ) ), 0, Height - 1 );
+    const int x1 = std::min( x0 + 1, Width - 1 );
+    const int z1 = std::min( z0 + 1, Height - 1 );
+    const float tx = std::clamp( fx - static_cast<float>( x0 ), 0.0f, 1.0f );
+    const float tz = std::clamp( fz - static_cast<float>( z0 ), 0.0f, 1.0f );
+    auto lerp2 = [&]( const std::vector<uint16_t>& v ) {
+        auto at = [&]( int ix, int iz ) {
+            return PackedVector::XMConvertHalfToFloat( v[static_cast<size_t>( iz ) * Width + ix] );
+        };
+        const float top = at( x0, z0 ) + ( at( x1, z0 ) - at( x0, z0 ) ) * tx;
+        const float bottom = at( x0, z1 ) + ( at( x1, z1 ) - at( x0, z1 ) ) * tx;
+        return top + ( bottom - top ) * tz;
+    };
+    distance = lerp2( Distance );
+    depth = lerp2( Depth );
+    if ( seaward ) {
+        seaward[0] = lerp2( SeawardX );
+        seaward[1] = lerp2( SeawardZ );
+    }
+}
+
+float ShoreField::SwellAt( float x, float z, float timeSeconds ) const {
+    float distance, depth, seaward[2];
+    Sample( x, z, distance, depth, seaward );
+    const float coherence = std::min( std::sqrt( seaward[0] * seaward[0] + seaward[1] * seaward[1] ) * 1.25f, 1.0f );
+    if ( coherence <= 0.001f || distance > 2600.0f || depth > 420.0f ) {
+        return 0.0f;
+    }
+
+    auto smooth = []( float e0, float e1, float v ) {
+        const float t = std::clamp( ( v - e0 ) / ( e1 - e0 ), 0.0f, 1.0f );
+        return t * t * ( 3.0f - 2.0f * t );
+    };
+    const float phase = distance / 900.0f + timeSeconds / 7.0f;
+    const float cycle = phase - std::floor( phase );
+    const float waveRise = std::sin( cycle * 6.2831853f ) * 0.5f + 0.5f;
+    const float shallowMask = smooth( 10.0f, 75.0f, depth ) * ( 1.0f - smooth( 160.0f, 420.0f, depth ) );
+    const float distMask = 1.0f - smooth( 1400.0f, 2600.0f, distance );
+    return ( waveRise - 0.35f ) * 16.0f * shallowMask * distMask * coherence;
+}
+
+float ShoreField::SampleSurfaceHeight( float x, float z ) const {
+    if ( SurfaceHeights.empty() || Width <= 0 || Height <= 0 ) {
+        return -1.0e9f;
+    }
+    const int ix = static_cast<int>( std::floor( ( x - MinX ) / Cell ) );
+    const int iz = static_cast<int>( std::floor( ( z - MinZ ) / Cell ) );
+    if ( ix < 0 || iz < 0 || ix >= Width || iz >= Height ) {
+        return -1.0e9f;
+    }
+    return SurfaceHeights[static_cast<size_t>( iz ) * Width + ix];
 }

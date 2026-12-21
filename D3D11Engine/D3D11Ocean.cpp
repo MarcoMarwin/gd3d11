@@ -146,9 +146,9 @@ bool D3D11Ocean::Update( D3D11GraphicsEngine& engine, const GothicRendererSettin
         const float snow = std::clamp( acb.AC_Pad13, 0.0f, 1.0f );
         const float cloud = std::clamp( (acb.AC_Pad5.x - 0.30f) / 0.60f, 0.0f, 1.0f );
         const float stormCloud = cloud * (1.0f - snow);
-        seaState = std::clamp( 0.45f + stormCloud * 0.45f + liquidRain * 0.95f, 0.35f, 1.85f );
-        waveScale = std::clamp( 0.85f + stormCloud * 0.20f + liquidRain * 0.45f, 0.75f, 1.50f );
-        choppiness = std::clamp( 0.55f + stormCloud * 0.12f + liquidRain * 0.30f, 0.45f, 0.97f );
+        seaState = std::clamp( 0.45f + stormCloud * 0.30f + liquidRain * 0.60f, 0.35f, 1.35f );
+        waveScale = std::clamp( 0.85f + stormCloud * 0.14f + liquidRain * 0.28f, 0.75f, 1.27f );
+        choppiness = std::clamp( 0.55f + stormCloud * 0.08f + liquidRain * 0.18f, 0.45f, 0.81f );
     }
 
     auto& sm = engine.GetShaderManager();

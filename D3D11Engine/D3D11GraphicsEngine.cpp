@@ -1522,8 +1522,9 @@ void D3D11GraphicsEngine::DrawWindowReveals() {
 
         const float vHoriz = (2.0f * halfW) / TextureWorldScale;
         const float vVert = (2.0f * halfH) / TextureWorldScale;
-        constexpr DWORD FrontColor = 0xFFE6E6E6;
-        constexpr DWORD BackColor = 0xFF8C8C8C;
+        // Alpha < 0.5 (0x7A = 0.478) marks the reveal as indoor-lit so indoor candles/pointlights illuminate it.
+        constexpr DWORD FrontColor = 0x7AE6E6E6;
+        constexpr DWORD BackColor = 0x7A8C8C8C;
 
         // Top plank (vertical grain in City_Wood.dds mapped along plank length V)
         emitQuad(
@@ -10498,8 +10499,9 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
     }
 
     const Frustum* worldMeshShadowFrustum = currentFrustum;
-    const bool allowShadowWindowCutouts = (RenderingStage == DES_SHADOWMAP)
-        && ((params.CascadeIndex >= 0 && IsSunDaylightActive()) || params.CascadeIndex < 0);
+    const bool allowSunWindowCutouts = (params.CascadeIndex >= 0)
+        && RenderingStage == DES_SHADOWMAP
+        && IsSunDaylightActive();
 
     if ( Engine::GAPI->GetRendererState().RendererSettings.DrawWorldMesh ) {
         TracyD3D11ZoneCGX( "Shadows::DrawWorldMesh" );
@@ -10517,12 +10519,12 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAroundForWorldShadow( FXMVECTOR p
                 && wrappedWorldMesh->MeshIndexBuffer
                 && wrappedWorldMesh->MeshShadowIndexBuffer
                 ) {
-                ShadowPass_DrawWorldMesh_Indirect( visibleSections, worldMeshShadowFrustum, params.IncludeWater, allowShadowWindowCutouts );
+                ShadowPass_DrawWorldMesh_Indirect( visibleSections, worldMeshShadowFrustum, params.IncludeWater, allowSunWindowCutouts );
             } else {
-                ShadowPass_DrawWorldMesh( visibleSections, worldMeshShadowFrustum, params.IncludeWater, allowShadowWindowCutouts );
+                ShadowPass_DrawWorldMesh( visibleSections, worldMeshShadowFrustum, params.IncludeWater, allowSunWindowCutouts );
             }
         } else {
-            ShadowPass_DrawWorldMesh( visibleSections, worldMeshShadowFrustum, params.IncludeWater, allowShadowWindowCutouts );
+            ShadowPass_DrawWorldMesh( visibleSections, worldMeshShadowFrustum, params.IncludeWater, allowSunWindowCutouts );
         }
     }
 
@@ -14523,26 +14525,61 @@ void D3D11GraphicsEngine::CopyDepthStencil() {
 /** Draws underwater effects */
 void D3D11GraphicsEngine::DrawUnderwaterEffects() {
     if ( Engine::IsShuttingDown() || !Engine::GAPI || !Context || !PfxRenderer
-        || !HDRBackBuffer || !DistortionTexture ) {
+        || !HDRBackBuffer || !DistortionTexture || !DepthBuffer ) {
         return;
     }
+    auto tempBuffer = PfxRenderer->GetTempBuffer();
+    if ( !tempBuffer.IsValid() ) {
+        return;
+    }
+
     SetDefaultStates();
     UpdateRenderStates();
 
+    // Copy sharp full-res HDRBackBuffer to tempBuffer before running the underwater post-pass back into HDRBackBuffer.
+    PfxRenderer->CopyTextureToRTV( HDRBackBuffer->GetShaderResView(), tempBuffer->GetRenderTargetView(), INT2( 0, 0 ), false );
+
     auto Resolution = GetResolution();
+    const WorldInfo* world = Engine::GAPI->GetLoadedWorldInfo();
+    const bool addonWorldOcean = world
+        && NormalizeVisualStemForMarker( world->WorldName ) == "ADDONWORLD";
+
     RefractionInfoConstantBuffer ricb = {};
     ricb.RI_Projection = Engine::GAPI->GetProjectionMatrix();
-    ricb.RI_ViewportSize = float2( Resolution.x, Resolution.y );
+    ricb.RI_ViewportSize = float2( static_cast<float>(Resolution.x), static_cast<float>(Resolution.y) );
     ricb.RI_Time = Engine::GAPI->GetTimeSeconds();
+    ricb.RI_Pad1 = addonWorldOcean ? 1.0f : 0.0f;
     ricb.RI_CameraPosition = Engine::GAPI->GetCameraPosition();
 
-    // Set up water final copy
+    if ( auto* cbPool = GetDynamicConstantBufferPool() ) {
+        const ConstantBufferAllocation refrAlloc = cbPool->Allocate( &ricb, sizeof( ricb ) );
+        if ( refrAlloc.pBuffer ) {
+            Context->PSSetConstantBuffers1( 3, 1, &refrAlloc.pBuffer, &refrAlloc.FirstConstant, &refrAlloc.NumConstants );
+        }
+        if ( GSky* sky = Engine::GAPI->GetSky() ) {
+            const AtmosphereConstantBuffer& acb = sky->GetAtmosphereCB();
+            const ConstantBufferAllocation atmoAlloc = cbPool->Allocate( &acb, sizeof( acb ) );
+            if ( atmoAlloc.pBuffer ) {
+                Context->PSSetConstantBuffers1( 1, 1, &atmoAlloc.pBuffer, &atmoAlloc.FirstConstant, &atmoAlloc.NumConstants );
+            }
+        }
+    }
+
+    auto ps = ShaderManager ? ShaderManager->GetPShader( PShaderID::PS_PFX_UnderwaterFinal ) : nullptr;
+    if ( !ps ) {
+        return;
+    }
     SetActivePixelShader( PShaderID::PS_PFX_UnderwaterFinal );
+    ps->Apply();
 
     DistortionTexture->BindToPixelShader( 2 );
+    ID3D11ShaderResourceView* depthSRV = DepthBuffer->GetShaderResView().Get();
+    Context->PSSetShaderResources( 3, 1, &depthSRV );
 
-    PfxRenderer->BlurTexture( HDRBackBuffer.get(), false, 0.10f, UNDERWATER_COLOR_MOD,
-        PShaderID::PS_PFX_UnderwaterFinal );
+    PfxRenderer->CopyTextureToRTV( tempBuffer->GetShaderResView(), HDRBackBuffer->GetRenderTargetView(), INT2( 0, 0 ), true );
+
+    ID3D11ShaderResourceView* nullSrvs[2] = { nullptr, nullptr };
+    Context->PSSetShaderResources( 2, 2, nullSrvs );
 }
 
 /** Returns the settings window availability */

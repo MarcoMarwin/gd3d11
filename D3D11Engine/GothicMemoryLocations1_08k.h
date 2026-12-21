@@ -289,6 +289,10 @@ struct GothicMemoryLocations {
         static const unsigned int Destructor = 0x005D9F10;
     };
 
+    struct zCCollObjectCharacter {
+        static const unsigned int FindFloorWaterCeiling = 0x0053C930;
+    };
+
     struct zCBspTree {
         static const unsigned int Offset_SectorList = 0x40;
         static const unsigned int Offset_PortalList = 0x4C;

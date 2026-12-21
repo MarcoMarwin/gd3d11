@@ -721,6 +721,10 @@ struct GothicMemoryLocations {
         static const unsigned int IsDoneOffset = 0x2C;
     };
 
+    struct zCCollObjectCharacter {
+        static const unsigned int FindFloorWaterCeiling = 0x00550E20;
+    };
+
     struct oCItemContainer {
         static const unsigned int s_Container_Draw = 0x00704b90;
     };
