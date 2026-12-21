@@ -8186,7 +8186,7 @@ void GothicAPI::RefreshAvailableNormalmapsCache() {
     {
         std::lock_guard<std::mutex> lock( SurfacesMutex );
         for ( const auto& entry : SurfacesByName ) {
-            const MyDirectDrawSurface7* surface = entry.second;
+            MyDirectDrawSurface7* surface = entry.second;
             if ( surface && !surface->IsMovieSurface() && surface->GetNormalmap() != nullptr ) {
                 m_HasAvailableNormalmaps = true;
                 return;

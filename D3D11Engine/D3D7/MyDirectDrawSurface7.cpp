@@ -146,7 +146,7 @@ void MyDirectDrawSurface7::LoadAdditionalResources( zCTexture* ownedTexture ) {
 
     // Priority 1: system\remaster\(textures\)replacements\<pack>
     // Priority 2: system\gd3d11\(textures\)replacements\<pack>
-    // Priority 3: VDFS \_work\data\(textures\)replacements\
+    // Priority 3: VDFS \_work\data\(textures\)replacements\<pack>
     static const char* const kPrio1Roots[] = {
         "system\\remaster\\textures\\replacements\\",
         "system\\remaster\\replacements\\"
