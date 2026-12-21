@@ -578,6 +578,7 @@ public:
     void RenderDynamicWorldCubemap();
     bool RenderDynamicWorldCubemapFace( int face, GSky* sky, const DirectX::XMVECTOR* originOverride = nullptr );
     bool AreRainPuddlesActive() const;
+    void DrawWindowReveals();
 private:
     struct FrameGeometryCache;
 
@@ -592,7 +593,6 @@ private:
     void RebuildWindowCutoutVolumeCache();
     unsigned int UpdateAndBindWindowCutouts( bool daylightPass = false );
     void UnbindWindowCutouts();
-    void DrawWindowReveals();
 
     struct CachedWindowCutoutVolume {
         VobInfo* Vob = nullptr;

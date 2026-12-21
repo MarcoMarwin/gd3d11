@@ -1413,7 +1413,7 @@ void D3D11GraphicsEngine::DrawWindowReveals() {
                 continue;
             }
         }
-        const XMVECTOR center = XMLoadFloat3( &cached.Volume.CenterExtentX );
+        const XMVECTOR center = XMVectorSetW( XMLoadFloat4( &cached.Volume.CenterExtentX ), 0.0f );
         const float distSq = XMVectorGetX( XMVector3LengthSq( center - cameraPosition ) );
         if ( distSq <= MaxWindowDistanceSq ) {
             candidates.push_back( { distSq, &cached } );
