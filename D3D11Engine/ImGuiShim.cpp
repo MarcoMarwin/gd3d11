@@ -578,14 +578,26 @@ namespace {
         return true;
     }
 
+    const char* GetLocalizedOffText()
+    {
+        const auto language = Engine::GAPI
+            ? Engine::GAPI->GetRendererState().RendererSettings.D3D11Language
+            : GothicRendererSettings::D3D11_LANGUAGE_ENGLISH;
+        switch ( language ) {
+        case GothicRendererSettings::D3D11_LANGUAGE_GERMAN:  return reinterpret_cast<const char*>( u8"Aus" );
+        case GothicRendererSettings::D3D11_LANGUAGE_POLISH:  return reinterpret_cast<const char*>( u8"Wy\u0142." );
+        case GothicRendererSettings::D3D11_LANGUAGE_RUSSIAN: return reinterpret_cast<const char*>( u8"\u0412\u044B\u043A\u043B." );
+        default: return "Off";
+        }
+    }
+
     bool CoupledStrengthSlider(
         const char* sliderLabel, const char* stateKey, bool* enabled, float* normalizedValue )
     {
         char valueText[16] = {};
         const bool isOff = !*enabled || *normalizedValue <= 0.0f;
         if ( isOff ) {
-            std::snprintf( valueText, sizeof( valueText ), "%s",
-                Tr( "Off", u8"Aus", u8"Wy\u0142.", u8"\u0412\u044B\u043A\u043B." ) );
+            std::snprintf( valueText, sizeof( valueText ), "%s", GetLocalizedOffText() );
         } else {
             std::snprintf( valueText, sizeof( valueText ), "%.2f", *normalizedValue );
         }
