@@ -8187,8 +8187,30 @@ void GothicAPI::RefreshAvailableNormalmapsCache() {
         }
     }
 
-    // 2. Check filesystem replacement roots by priority tier (remaster > gd3d11).
-    // If a higher-priority tier has normalmaps_* folders, lower tiers are excluded.
+    // 2. Collect resident non-movie texture names of the currently active mod.
+    std::vector<std::string> textureNames;
+    std::vector<std::string> lowerTextureNames;
+    {
+        std::lock_guard<std::mutex> lock( SurfacesMutex );
+        textureNames.reserve( SurfacesByName.size() );
+        lowerTextureNames.reserve( SurfacesByName.size() );
+        for ( const auto& entry : SurfacesByName ) {
+            if ( entry.second && !entry.second->IsMovieSurface() ) {
+                textureNames.push_back( entry.first );
+                std::string lower = ToLowerMaterialName( entry.first );
+                const size_t dotPos = lower.find_last_of( '.' );
+                if ( dotPos != std::string::npos ) {
+                    lower.resize( dotPos );
+                }
+                lowerTextureNames.push_back( std::move( lower ) );
+            }
+        }
+    }
+
+    // 3. Check filesystem replacement roots by priority tier (remaster > gd3d11),
+    // matching MyDirectDrawSurface7::LoadAdditionalResources exactly:
+    // only normalmaps_0, normalmaps_1, ... and normalmaps_<gameName>, matched against
+    // loaded textures of the active mod when resident textures are present.
     static const char* const kPrio1Roots[] = {
         "system\\remaster\\textures\\replacements\\",
         "system\\remaster\\replacements\\"
@@ -8198,98 +8220,102 @@ void GothicAPI::RefreshAvailableNormalmapsCache() {
         "system\\gd3d11\\replacements\\"
     };
 
-    auto folderHasNormalmapDds = []( const std::string& folderPath ) -> bool {
+    const std::string& gameName = GetGameName();
+    auto collectFolderNormalmaps = [&]( const std::string& folderPath, std::vector<std::string>& outNames ) -> bool {
         WIN32_FIND_DATAA fileData;
         HANDLE hFile = FindFirstFileA( (folderPath + "\\*_normal.dds").c_str(), &fileData );
         if ( hFile == INVALID_HANDLE_VALUE ) {
             return false;
         }
-        bool found = false;
+        bool foundAny = false;
+        constexpr size_t kSuffixLen = 11; // "_normal.dds"
         do {
             if ( !(fileData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ) {
-                found = true;
-                break;
+                foundAny = true;
+                if ( lowerTextureNames.empty() ) {
+                    break;
+                }
+                std::string name( fileData.cFileName );
+                if ( name.size() > kSuffixLen ) {
+                    name.resize( name.size() - kSuffixLen );
+                    outNames.push_back( ToLowerMaterialName( std::move( name ) ) );
+                }
             }
         } while ( FindNextFileA( hFile, &fileData ) );
         FindClose( hFile );
-        return found;
+        return foundAny;
     };
 
-    const std::string& gameName = GetGameName();
-    auto checkTierNormalmaps = [&]( const char* const* roots, size_t rootCount, bool& outTierHasPack ) -> bool {
-        outTierHasPack = false;
+    auto tierHasAnyReplacementPack = [&]( const char* const* roots, size_t rootCount ) -> bool {
         for ( size_t r = 0; r < rootCount; r++ ) {
-            const char* root = roots[r];
-            if ( !Toolbox::FolderExists( root ) ) {
-                continue;
-            }
             for ( const char* prefix : { "normalmaps_", "displacementmaps_" } ) {
-                if ( Toolbox::FolderExists( std::string( root ) + prefix + "0" )
-                    || Toolbox::FolderExists( std::string( root ) + prefix + gameName ) ) {
-                    outTierHasPack = true;
-                    break;
+                if ( Toolbox::FolderExists( std::string( roots[r] ) + prefix + "0" )
+                    || Toolbox::FolderExists( std::string( roots[r] ) + prefix + gameName ) ) {
+                    return true;
                 }
             }
-            WIN32_FIND_DATAA dirData;
-            HANDLE hDir = FindFirstFileA( (std::string( root ) + "normalmaps_*").c_str(), &dirData );
-            if ( hDir == INVALID_HANDLE_VALUE ) {
-                continue;
-            }
-            bool found = false;
-            do {
-                if ( (dirData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
-                    && std::strcmp( dirData.cFileName, "." ) != 0
-                    && std::strcmp( dirData.cFileName, ".." ) != 0 ) {
-                    outTierHasPack = true;
-                    if ( folderHasNormalmapDds( std::string( root ) + dirData.cFileName ) ) {
-                        found = true;
-                        break;
-                    }
+        }
+        return false;
+    };
+
+    auto checkTierNormalmaps = [&]( const char* const* roots, size_t rootCount ) -> bool {
+        std::vector<std::string> availableStems;
+        for ( int j = 0;; ++j ) {
+            bool anyFolderExists = false;
+            const std::string suffix = std::to_string( j );
+            for ( size_t r = 0; r < rootCount; r++ ) {
+                const std::string folder = std::string( roots[r] ) + "normalmaps_" + suffix;
+                if ( !Toolbox::FolderExists( folder ) ) {
+                    continue;
                 }
-            } while ( FindNextFileA( hDir, &dirData ) );
-            FindClose( hDir );
-            if ( found ) {
+                anyFolderExists = true;
+                if ( collectFolderNormalmaps( folder, availableStems ) && lowerTextureNames.empty() ) {
+                    return true;
+                }
+            }
+            if ( !anyFolderExists ) {
+                break;
+            }
+        }
+        for ( size_t r = 0; r < rootCount; r++ ) {
+            const std::string folder = std::string( roots[r] ) + "normalmaps_" + gameName;
+            if ( Toolbox::FolderExists( folder ) ) {
+                if ( collectFolderNormalmaps( folder, availableStems ) && lowerTextureNames.empty() ) {
+                    return true;
+                }
+            }
+        }
+        if ( availableStems.empty() ) {
+            return false;
+        }
+        if ( lowerTextureNames.empty() ) {
+            return true;
+        }
+        std::sort( availableStems.begin(), availableStems.end() );
+        availableStems.erase( std::unique( availableStems.begin(), availableStems.end() ), availableStems.end() );
+        for ( const std::string& tex : lowerTextureNames ) {
+            if ( std::binary_search( availableStems.begin(), availableStems.end(), tex ) ) {
                 return true;
             }
         }
         return false;
     };
 
-    bool prio1HasFolder = false;
-    if ( checkTierNormalmaps( kPrio1Roots, std::size( kPrio1Roots ), prio1HasFolder ) ) {
-        m_HasAvailableNormalmaps = true;
-        return;
-    }
-    if ( prio1HasFolder ) {
-        m_HasAvailableNormalmaps = false;
+    if ( tierHasAnyReplacementPack( kPrio1Roots, std::size( kPrio1Roots ) ) ) {
+        m_HasAvailableNormalmaps = checkTierNormalmaps( kPrio1Roots, std::size( kPrio1Roots ) );
         return;
     }
 
-    bool prio2HasFolder = false;
-    if ( checkTierNormalmaps( kPrio2Roots, std::size( kPrio2Roots ), prio2HasFolder ) ) {
-        m_HasAvailableNormalmaps = true;
-        return;
-    }
-    if ( prio2HasFolder ) {
-        m_HasAvailableNormalmaps = false;
+    if ( tierHasAnyReplacementPack( kPrio2Roots, std::size( kPrio2Roots ) ) ) {
+        m_HasAvailableNormalmaps = checkTierNormalmaps( kPrio2Roots, std::size( kPrio2Roots ) );
         return;
     }
 
-    // 3. Fallback: check VDFS roots for any resident texture if normalmaps were disabled at load time.
+    // 4. Fallback: check VDFS roots for any resident texture if normalmaps were disabled at load time.
     static const char* const kVdfsRoots[] = {
         "\\_work\\data\\textures\\replacements\\",
         "\\_work\\data\\replacements\\"
     };
-    std::vector<std::string> textureNames;
-    {
-        std::lock_guard<std::mutex> lock( SurfacesMutex );
-        textureNames.reserve( SurfacesByName.size() );
-        for ( const auto& entry : SurfacesByName ) {
-            if ( entry.second && !entry.second->IsMovieSurface() ) {
-                textureNames.push_back( entry.first );
-            }
-        }
-    }
     for ( const std::string& texName : textureNames ) {
         for ( const char* vdfsRoot : kVdfsRoots ) {
             const std::string directPath = std::string( vdfsRoot ) + texName + "_normal.dds";

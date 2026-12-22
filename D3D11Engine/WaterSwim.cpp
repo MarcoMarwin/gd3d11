@@ -31,25 +31,38 @@ namespace {
         }
 
         zCMaterial* material = state->WaterPoly->GetMaterial();
-        zCTexture* texture = material ? material->GetTexture() : nullptr;
+        // Use GetTextureSingle() (no animation side-effects inside collision) and match MT_Water + MT_Ocean
+        // since WorldConverter classifies ocean polygons as MT_Water and ShoreField separates ocean from ponds.
+        zCTexture* texture = material ? material->GetTextureSingle() : nullptr;
         const MaterialInfo* info = texture ? Engine::GAPI->GetMaterialInfoFrom( texture ) : nullptr;
-        if ( !info || info->MaterialType != MaterialInfo::MT_Ocean ) {
+        if ( !info || (info->MaterialType != MaterialInfo::MT_Ocean && info->MaterialType != MaterialInfo::MT_Water) ) {
             return;
         }
 
-        float shoreDistance = 30000.0f;
-        float fieldDepth = 5000.0f;
+        const ShoreField* field = Engine::GAPI->GetShoreField();
+        if ( !field ) {
+            return;
+        }
+        float shoreDistance = 0.0f;
+        float fieldDepth = 0.0f;
+        field->Sample( testLocation->x, testLocation->z, shoreDistance, fieldDepth );
+        if ( shoreDistance <= 0.0f || fieldDepth <= 0.0f ) {
+            return;
+        }
+
         float longWeight = 0.0f;
         float detailWeight = 0.0f;
-        const ShoreField* field = Engine::GAPI->GetShoreField();
-        if ( field ) {
-            field->Sample( testLocation->x, testLocation->z, shoreDistance, fieldDepth );
-        }
-        OceanFFT::WaveWeightsForShore( depth, shoreDistance, longWeight, detailWeight );
+        OceanFFT::WaveWeightsForShore( std::min( depth, fieldDepth ), shoreDistance, longWeight, detailWeight );
         float height = sea.HeightAt( testLocation->x, testLocation->z, longWeight, detailWeight );
-        if ( field ) {
-            height += field->SwellAt( testLocation->x, testLocation->z, Engine::GAPI->GetTimeSeconds() );
+        // Match OceanTess.hlsl crest/trough shaping so character swim height matches the rendered 3D waves.
+        constexpr float crestRef = 60.0f;
+        if ( height > 0.0f ) {
+            const float t = std::clamp( height / crestRef, 0.0f, 1.0f );
+            height = std::pow( t, 1.45f ) * crestRef + std::max( height - crestRef, 0.0f );
+        } else {
+            height *= 0.25f;
         }
+        height += field->SwellAt( testLocation->x, testLocation->z, Engine::GAPI->GetTimeSeconds() );
         state->WaterY = std::max( state->WaterY + height, state->FloorY + 1.0f );
     }
 

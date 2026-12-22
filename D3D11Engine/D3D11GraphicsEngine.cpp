@@ -1143,9 +1143,10 @@ void D3D11GraphicsEngine::RebuildWindowCutoutVolumeCache() {
     }
 }
 
-unsigned int D3D11GraphicsEngine::UpdateAndBindWindowCutouts( bool daylightPass ) {
+unsigned int D3D11GraphicsEngine::UpdateAndBindWindowCutouts( bool daylightPass, const XMFLOAT3* pointlightOrigin, float pointlightRange ) {
     constexpr size_t MaxWindowCutouts = 32;
-    constexpr float MaxWindowDistance = 12000.0f;
+    constexpr float DefaultMaxWindowDistance = 12000.0f;
+    const float maxWindowDistance = pointlightOrigin ? (std::max( pointlightRange, 100.0f ) + 200.0f) : DefaultMaxWindowDistance;
 
     // Loading and menu frames may render after Gothic has published a BSP
     // pointer but before BuildBspVobMapCache has completed. Never inspect or
@@ -1171,8 +1172,8 @@ unsigned int D3D11GraphicsEngine::UpdateAndBindWindowCutouts( bool daylightPass 
     candidates.clear();
     candidates.reserve( std::min( WindowCutoutVolumeCache.size(), MaxWindowCutouts + 1 ) );
     const XMVECTOR cameraPosition = Engine::GAPI->GetCameraPositionXM();
-    XMVECTOR distanceOrigin = cameraPosition;
-    if ( daylightPass && Engine::GAPI->GetCameraReplacementPtr() ) {
+    XMVECTOR distanceOrigin = pointlightOrigin ? XMLoadFloat3( pointlightOrigin ) : cameraPosition;
+    if ( !pointlightOrigin && daylightPass && Engine::GAPI->GetCameraReplacementPtr() ) {
         oCGame* game = oCGame::GetGame();
         if ( zCVob* camVob = game ? game->_zCSession_camVob : nullptr ) {
             distanceOrigin = camVob->GetPositionWorldXM();
@@ -1204,7 +1205,7 @@ unsigned int D3D11GraphicsEngine::UpdateAndBindWindowCutouts( bool daylightPass 
         // soon as the camera crosses the pane plane, stop removing world
         // geometry behind it. The unnormalised dot product is sufficient for
         // this exact 0-degree test and adds no square root per window.
-        if ( vobInfo->CityWindowFacingInitialized ) {
+        if ( !pointlightOrigin && vobInfo->CityWindowFacingInitialized ) {
             const XMVECTOR toCamera = cameraPosition
                 - XMLoadFloat3( &vobInfo->CityWindowCenter );
             const float cutoutFacing = XMVectorGetX( XMVector3Dot(
@@ -1216,7 +1217,7 @@ unsigned int D3D11GraphicsEngine::UpdateAndBindWindowCutouts( bool daylightPass 
 
         const XMVECTOR worldPosition = vobInfo->Vob->GetPositionWorldXM();
         const float distanceSq = XMVectorGetX( XMVector3LengthSq( worldPosition - distanceOrigin ) );
-        if ( distanceSq > MaxWindowDistance * MaxWindowDistance ) {
+        if ( distanceSq > maxWindowDistance * maxWindowDistance ) {
             continue;
         }
         candidates.push_back( { distanceSq, cached.Volume } );
@@ -9174,7 +9175,9 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
 
     if ( drawWorldCasters && Engine::GAPI->GetRendererState().RendererSettings.DrawWorldMesh ) {
         vsBufMPI.Update( &identityMatrix, sizeof( identityMatrix ) ).Bind();
-        const unsigned int pointlightCutoutCount = !linearDepth ? UpdateAndBindWindowCutouts( true ) : 0;
+        XMFLOAT3 cutoutOrigin;
+        XMStoreFloat3( &cutoutOrigin, position );
+        const unsigned int pointlightCutoutCount = !linearDepth ? UpdateAndBindWindowCutouts( true, &cutoutOrigin, range ) : 0;
 
         // Only use cache if we haven't already collected the vobs
         // TODO: Collect vobs in a different way than using the drawn sections!
@@ -9254,8 +9257,13 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
 
                 if ( Engine::GAPI->GetRendererState().RendererSettings.FastShadows ) {
                     // Draw world mesh
-                    if ( section->FullStaticMesh )
+                    if ( section->FullStaticMesh ) {
+                        if ( !linearDepth && pointlightCutoutCount > 0 ) {
+                            SetActivePixelShader( PShaderID::PS_WindowCutoutDepth );
+                            ActivePS->Apply();
+                        }
                         Engine::GAPI->DrawMeshInfo( nullptr, section->FullStaticMesh );
+                    }
                 } else {
                     for ( auto&& meshInfoByKey = section->WorldMeshes.begin();
                         meshInfoByKey != section->WorldMeshes.end(); ++meshInfoByKey ) {
@@ -9278,6 +9286,9 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
                                         engineTex->BindToPixelShader( 0 );
                                         lastTex = engineTex;
                                     }
+                                    if ( !linearDepth ) {
+                                        SetActivePixelShader( PShaderID::PS_DiffuseAlphaTestShadows );
+                                    }
                                     ActivePS->Apply();
                                     isAlpha = true;
                                 } else
@@ -9285,8 +9296,11 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
                             } else {
                                 if ( !linearDepth )  // Only unbind when not rendering linear depth
                                 {
-                                    // Unbind PS
-                                    if ( lastTex != nullptr ) {
+                                    if ( pointlightCutoutCount > 0 ) {
+                                        SetActivePixelShader( PShaderID::PS_WindowCutoutDepth );
+                                        ActivePS->Apply();
+                                        lastTex = WhiteTexture.get();
+                                    } else if ( lastTex != nullptr ) {
                                         D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
                                         lastTex = nullptr;
                                     }
@@ -9302,6 +9316,10 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
                                 WhiteTexture->BindToPixelShader( 0 );
                                 lastTex = WhiteTexture.get();
                             }
+                        } else if ( pointlightCutoutCount > 0 ) {
+                            SetActivePixelShader( PShaderID::PS_WindowCutoutDepth );
+                            ActivePS->Apply();
+                            lastTex = WhiteTexture.get();
                         }
 
                         // Draw from wrapped mesh
@@ -9619,7 +9637,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
     void* lastTex = nullptr;
     if ( drawWorldCasters && Engine::GAPI->GetRendererState().RendererSettings.DrawWorldMesh ) {
         ActiveVS->GetBuffer( "Matrices_PerInstances" ).Update( &identityMatrix, sizeof( identityMatrix ) ).Bind();
-        const unsigned int pointlightCutoutCount = !linearDepth ? UpdateAndBindWindowCutouts( true ) : 0;
+        const unsigned int pointlightCutoutCount = !linearDepth ? UpdateAndBindWindowCutouts( true, pos.toXMFLOAT3(), range ) : 0;
         auto _ = RecordGraphicsEvent( GE_NAME( "DrawWorldMesh::Layered" ) );
         // Only use cache if we haven't already collected the vobs
         // TODO: Collect vobs in a different way than using the drawn sections!
@@ -9700,8 +9718,13 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
 
                 if ( Engine::GAPI->GetRendererState().RendererSettings.FastShadows ) {
                     // Draw world mesh
-                    if ( section->FullStaticMesh )
+                    if ( section->FullStaticMesh ) {
+                        if ( !linearDepth && pointlightCutoutCount > 0 ) {
+                            SetActivePixelShader( PShaderID::PS_WindowCutoutCubeDepth );
+                            ActivePS->Apply();
+                        }
                         Engine::GAPI->DrawMeshInfo( nullptr, section->FullStaticMesh );
+                    }
                 } else {
                     for ( auto&& meshInfoByKey = section->WorldMeshes.begin();
                         meshInfoByKey != section->WorldMeshes.end(); ++meshInfoByKey ) {
@@ -9724,6 +9747,9 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
                                         engineTex->BindToPixelShader( 0 );
                                         lastTex = engineTex;
                                     }
+                                    if ( !linearDepth ) {
+                                        SetActivePixelShader( PShaderID::PS_DiffuseAlphaTestShadows );
+                                    }
                                     ActivePS->Apply();
                                     isAlpha = true;
                                 } else
@@ -9731,8 +9757,11 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
                             } else {
                                 if ( !linearDepth )  // Only unbind when not rendering linear depth
                                 {
-                                    // Unbind PS
-                                    if ( lastTex != nullptr ) {
+                                    if ( pointlightCutoutCount > 0 ) {
+                                        SetActivePixelShader( PShaderID::PS_WindowCutoutCubeDepth );
+                                        ActivePS->Apply();
+                                        lastTex = WhiteTexture.get();
+                                    } else if ( lastTex != nullptr ) {
                                         D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
                                         lastTex = nullptr;
                                     }
@@ -9748,6 +9777,10 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
                                 WhiteTexture->BindToPixelShader( 0 );
                                 lastTex = WhiteTexture.get();
                             }
+                        } else if ( pointlightCutoutCount > 0 ) {
+                            SetActivePixelShader( PShaderID::PS_WindowCutoutCubeDepth );
+                            ActivePS->Apply();
+                            lastTex = WhiteTexture.get();
                         }
 
                         // Draw from wrapped mesh

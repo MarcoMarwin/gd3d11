@@ -166,7 +166,12 @@ void VobInfo::UpdateVobConstantBuffer(VS_ExConstantBuffer_PerInstance& cb) {
 }
 
 bool VobInfo::ComputeIndoorLightMask() const {
-    return Vob && Vob->IsIndoorVob();
+    if ( Vob && Vob->IsIndoorVob() ) {
+        return true;
+    }
+    // Transparent city window VOBs sit on the outdoor BSP side of an indoor room:
+    // allow indoor pointlights (candles/lamps inside) to illuminate their frame & mullions too.
+    return CityWindowValidationInitialized && CityWindowTransparencyValid;
 }
 
 void VobInfo::UpdateState() {
@@ -175,16 +180,17 @@ void VobInfo::UpdateState() {
     LastRenderBBox = Vob->GetBBox();
 
     const bool currentIndoorVob = Vob->IsIndoorVob();
-    if ( !HasIndoorLightMaskSample || currentIndoorVob != IsIndoorVob ) {
+    const bool currentIndoorMask = ComputeIndoorLightMask();
+    if ( !HasIndoorLightMaskSample || currentIndoorVob != IsIndoorVob || currentIndoorMask != IndoorLightMask ) {
         IsIndoorVob = currentIndoorVob;
-        IndoorLightMask = ComputeIndoorLightMask();
+        IndoorLightMask = currentIndoorMask;
         HasIndoorLightMaskSample = true;
     } else {
         IsIndoorVob = currentIndoorVob;
     }
 
     // Colorize the vob according to the underlaying polygon
-    if ( IndoorLightMask ) {
+    if ( IsIndoorVob ) {
         // All lightmapped polys have this color, so just use it
         GroundColor = DEFAULT_LIGHTMAP_POLY_COLOR;
     } else {

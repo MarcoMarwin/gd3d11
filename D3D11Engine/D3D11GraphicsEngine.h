@@ -594,7 +594,7 @@ private:
     ID3D11ShaderResourceView* GetWindowGlassReplacementSRV();
     void EnsureFrameVobVisibilityCollected();
     void RebuildWindowCutoutVolumeCache();
-    unsigned int UpdateAndBindWindowCutouts( bool daylightPass = false );
+    unsigned int UpdateAndBindWindowCutouts( bool daylightPass = false, const XMFLOAT3* pointlightOrigin = nullptr, float pointlightRange = 0.0f );
     void UnbindWindowCutouts();
 
     struct CachedWindowCutoutVolume {
