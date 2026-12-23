@@ -1,4 +1,5 @@
 name: Build and conditional release
+run-name: Build and conditional release
 
 on:
   push:

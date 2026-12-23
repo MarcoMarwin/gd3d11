@@ -73,9 +73,11 @@ struct PatchTess
 	float inside  : SV_InsideTessFactor;
 };
 
-float OceanEdgeFactor( float3 a, float3 b, float maxTess )
+float OceanEdgeFactor( float3 a, float3 b )
 {
 	float dist = length( 0.5f * (a + b) - OT_Camera.xyz );
+	float distTessFade = 1.0f - smoothstep( 10000.0f, 22000.0f, dist );
+	float maxTess = lerp( 1.0f, lerp( 8.0f, 20.0f, saturate( OT_WaveParams.x ) ), distTessFade );
 	float spacing = max( dist * 0.0014f * kOceanPixelsPerEdge, 165.0f );
 	return clamp( length( a - b ) / spacing, 1.0f, maxTess );
 }
@@ -94,13 +96,9 @@ PatchTess OceanPatchConstants( InputPatch<TessVertex, 3> p )
 		(c0.y >  c0.w * m && c1.y >  c1.w * m && c2.y >  c2.w * m) ||
 		(c0.w < 0.0f && c1.w < 0.0f && c2.w < 0.0f);
 
-	float3 patchCenter = (p[0].pos + p[1].pos + p[2].pos) * (1.0f / 3.0f);
-	float patchDist = length( patchCenter - OT_Camera.xyz );
-	float distTessFade = 1.0f - smoothstep( 10000.0f, 22000.0f, patchDist );
-	float maxTess = lerp( 1.0f, lerp( 8.0f, 20.0f, saturate( OT_WaveParams.x ) ), distTessFade );
-	float f0 = OceanEdgeFactor( p[1].pos, p[2].pos, maxTess );
-	float f1 = OceanEdgeFactor( p[2].pos, p[0].pos, maxTess );
-	float f2 = OceanEdgeFactor( p[0].pos, p[1].pos, maxTess );
+	float f0 = OceanEdgeFactor( p[1].pos, p[2].pos );
+	float f1 = OceanEdgeFactor( p[2].pos, p[0].pos );
+	float f2 = OceanEdgeFactor( p[0].pos, p[1].pos );
 	t.edge[0] = outside ? 0.0f : f0;
 	t.edge[1] = outside ? 0.0f : f1;
 	t.edge[2] = outside ? 0.0f : f2;

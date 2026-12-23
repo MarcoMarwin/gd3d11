@@ -10522,7 +10522,44 @@ bool GothicAPI::IsUnderWater() {
         if ( zCWorld* world = ogame->_zCSession_world ) {
             if ( zCSkyController_Outdoor* skyController = world->GetSkyControllerOutdoor() ) {
                 if ( skyController->GetUnderwaterFX() != 0 ) {
-                    return true;
+                    // Verify there is actually a water surface above camPos.y so a stuck
+                    // GetUnderwaterFX() never keeps underwater rendering active on dry land.
+                    if ( !IsWorldRenderCacheReady() ) {
+                        return true;
+                    }
+                    const XMFLOAT3 camPos = GetCameraPosition();
+                    const INT2 sec = WorldConverter::GetSectionOfPos( camPos );
+                    auto itX = LoadedWorldInfo->WorldSections.find( sec.x );
+                    if ( itX != LoadedWorldInfo->WorldSections.end() ) {
+                        auto itY = itX->second.find( sec.y );
+                        if ( itY != itX->second.end() ) {
+                            const XMFLOAT3 rayOrigin( camPos.x, camPos.y + 50000.0f, camPos.z );
+                            const XMFLOAT3 rayDir( 0.0f, -1.0f, 0.0f );
+                            for ( const auto& meshPair : itY->second.WorldMeshes ) {
+                                if ( !meshPair.first.Info || meshPair.first.Info->MaterialType != MaterialInfo::MT_Water ) {
+                                    continue;
+                                }
+                                const WorldMeshInfo* mesh = meshPair.second;
+                                if ( !mesh ) {
+                                    continue;
+                                }
+                                for ( size_t i = 0; i + 2 < mesh->Indices.size(); i += 3 ) {
+                                    float u = 0.0f, v = 0.0f, t = 0.0f;
+                                    if ( Toolbox::IntersectTri(
+                                        *mesh->Vertices[mesh->Indices[i]].Position.toXMFLOAT3(),
+                                        *mesh->Vertices[mesh->Indices[i + 1]].Position.toXMFLOAT3(),
+                                        *mesh->Vertices[mesh->Indices[i + 2]].Position.toXMFLOAT3(),
+                                        rayOrigin, rayDir, u, v, t ) ) {
+                                        const float hitY = rayOrigin.y - t;
+                                        if ( hitY > camPos.y ) {
+                                            return true;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    return false;
                 }
             }
         }

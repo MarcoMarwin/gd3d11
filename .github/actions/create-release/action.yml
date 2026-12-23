@@ -50,5 +50,6 @@ runs:
         allowUpdates: true
         artifactErrorsFailBuild: true
         artifacts: "${{ steps.download-artifact.outputs.download-path }}/*.zip"
-        generateReleaseNotes: true
+        body: "Release build."
+        generateReleaseNotes: false
         token: ${{ inputs.token }}

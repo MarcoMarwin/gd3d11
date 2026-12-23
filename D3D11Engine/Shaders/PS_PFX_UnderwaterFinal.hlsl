@@ -83,9 +83,10 @@ struct PS_INPUT
 	float4 vPosition		: SV_POSITION;
 };
 
-float ReconstructLinearViewZ( float2 uv, out bool isSky )
+float ReconstructLinearViewZ( int2 px, int2 texSize, out bool isSky )
 {
-	float rawDepth = TX_Depth.SampleLevel( SS_Linear, uv, 0 ).r;
+	int2 clampedPx = clamp( px, int2( 0, 0 ), texSize - 1 );
+	float rawDepth = TX_Depth.Load( int3( clampedPx, 0 ) ).r;
 	if ( rawDepth <= 0.000001f )
 	{
 		isSky = true;
@@ -117,17 +118,6 @@ float SampleSunShadowVisibility( float3 wsPos, int cascadeIndex )
 //--------------------------------------------------------------------------------------
 float4 PSMain( PS_INPUT Input ) : SV_TARGET
 {
-	// Build 378 underwater distortion look
-	float2 uv = Input.vTexcoord;
-	float depth = TX_Distortion.Sample( SS_Linear, uv ).r;
-
-	uv += ( TX_Distortion.Sample( SS_Linear, 0.2f * Input.vTexcoord + RI_Time * 0.005f ).xy * 2.0f - 1.0f ) * 0.004f;
-	uv += ( TX_Distortion.Sample( SS_Linear, 0.1f * Input.vTexcoord * float2( -0.7f, 0.8f ) + RI_Time * 0.01f ).xy * 2.0f - 1.0f ) * 0.006f;
-	uv = saturate( uv );
-	uv = lerp( uv, Input.vTexcoord, depth / 500.0f );
-
-	float3 sceneColor = TX_Texture0.Sample( SS_Linear, uv ).rgb;
-
 	float2 baseUV = saturate( Input.vTexcoord );
 	float2 ndc = float2( baseUV.x * 2.0f - 1.0f, 1.0f - baseUV.y * 2.0f );
 	float3 vsRay = normalize( float3( ndc.x / max( abs( RI_Projection._11 ), 1.0e-5f ), ndc.y / max( abs( RI_Projection._22 ), 1.0e-5f ), 1.0f ) );
@@ -137,10 +127,47 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	float3 wsDirRaw = mul( float4( vsRay, 0.0f ), invViewMat ).xyz;
 	float3 rayDir = wsDirRaw * rsqrt( max( dot( wsDirRaw, wsDirRaw ), 1.0e-6f ) );
 
+	int2 depthSize = int2( 1, 1 );
+	TX_Depth.GetDimensions( depthSize.x, depthSize.y );
+	int2 centerPx = int2( baseUV * float2( depthSize ) );
+
 	bool isSky = false;
-	float centerViewZ = ReconstructLinearViewZ( baseUV, isSky );
+	float centerViewZ = ReconstructLinearViewZ( centerPx, depthSize, isSky );
 	float viewRayScale = 1.0f / max( abs( vsRay.z ), 0.15f );
 	float viewDist = min( centerViewZ * viewRayScale, 12000.0f );
+
+	// Build 378 underwater distortion with 2x2 quad depth-guard (25% subtle ripple near hero/NPCs, 100% mid/far, zero haloing)
+	float refrWeight = lerp( 0.25f, 1.0f, smoothstep( 120.0f, 750.0f, viewDist ) );
+	float2 distOffset = ( TX_Distortion.Sample( SS_Linear, 0.2f * baseUV + RI_Time * 0.005f ).xy * 2.0f - 1.0f ) * 0.004f
+		+ ( TX_Distortion.Sample( SS_Linear, 0.1f * baseUV * float2( -0.7f, 0.8f ) + RI_Time * 0.01f ).xy * 2.0f - 1.0f ) * 0.006f;
+	float2 refrUV = saturate( baseUV + distOffset * refrWeight );
+	if ( refrWeight > 0.001f )
+	{
+		float2 refrTexel = refrUV * float2( depthSize ) - 0.5f;
+		int2 q00 = int2( floor( refrTexel ) );
+		bool guardHit = false;
+		[unroll] for ( int oy = 0; oy <= 1; ++oy )
+		{
+			[unroll] for ( int ox = 0; ox <= 1; ++ox )
+			{
+				bool tapIsSky = false;
+				float tapViewZ = ReconstructLinearViewZ( q00 + int2( ox, oy ), depthSize, tapIsSky );
+				if ( tapIsSky != isSky || abs( tapViewZ - centerViewZ ) > 120.0f )
+				{
+					guardHit = true;
+				}
+			}
+		}
+		if ( guardHit )
+		{
+			refrUV = baseUV;
+		}
+	}
+	else
+	{
+		refrUV = baseUV;
+	}
+	float3 sceneColor = TX_Texture0.Sample( SS_Linear, refrUV ).rgb;
 
 	// Distance-based volumetric Beer-Lambert absorption & scatter matching PS_Water surface profiles:
 	// 0..3.5m stays completely clear/natural; mid/far distances fade into Baltic, tropical turquoise, or legacy river/lake tones.
@@ -192,8 +219,12 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	float3 scatterNight = isLegacyWater ? legacyScatterNight : oceanScatterNight;
 	float3 waterScatter = lerp( scatterDayRain * lerp( 0.68f, 1.12f, dayLight ), scatterNight, nightAmount );
 
-	// Keep looking up toward the sky/surface lightly tinted instead of turning overhead sky opaque
-	float effectiveDist = isSky ? min( viewDist, 1400.0f ) : viewDist;
+	// Upward rays exiting through the water surface (both open sky and above-water cliffs/trees)
+	// travel mostly through air, so cap their underwater optical path to keep them crisp like Legacy.
+	float upwardSkyExit = isSky
+		? smoothstep( 0.02f, 0.25f, rayDir.y )
+		: smoothstep( 0.06f, 0.28f, rayDir.y ) * smoothstep( 900.0f, 2200.0f, viewDist );
+	float effectiveDist = lerp( viewDist, min( viewDist, 550.0f ), upwardSkyExit );
 	float opticalDepth = clamp( effectiveDist - 400.0f, 0.0f, 8000.0f );
 	float3 transmittance = exp( -absorption * opticalDepth );
 	float3 finalColor = sceneColor * transmittance + waterScatter * ( 1.0f - transmittance );
@@ -244,7 +275,9 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 			float centerConeFade = smoothstep( 0.04f, 0.22f, fanLen );
 			float cosTheta = dot( rayDir, shaftDir );
 			float coneSpread = smoothstep( -0.35f, 0.85f, cosTheta );
-			float upwardCurtain = smoothstep( -0.45f, 0.55f, rayDir.y );
+			float upwardCurtain = smoothstep( -0.45f, 0.12f, rayDir.y );
+			float surfacePathFade = 1.0f - smoothstep( -0.02f, 0.24f, rayDir.y );
+			upwardCurtain *= surfacePathFade;
 			float depthVisibility = smoothstep( 120.0f, 750.0f, viewDist );
 
 			float sunsetTint = smoothstep( 0.28f, -0.02f, AC_LightPos.y ) * ( 1.0f - nightAmount );

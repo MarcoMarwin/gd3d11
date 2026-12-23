@@ -1095,14 +1095,12 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     // with one shared transition for Oceanwater and Legacy water.
     float farEnvironmentFallbackBlend = SmootherStep01(saturate(
         waterViewDistance / 25000.0f));
-    float cameraBelowSurface = step(0.5f, WM_CameraUnderwater) * step(0.5f, WM_IsOceanWater);
-    float waterTopSide = 1.0f - cameraBelowSurface;
-    float waterRainTopSide = 1.0f - step(0.5f, WM_CameraUnderwater);
+    float waterRainTopSide = 1.0f;
     float ssrEnabled = step(0.5f, AC_EnableSSR);
     float rainAmount = saturate(AC_RainFXWeight) * (1 - step(0.5f, WM_DisableRainEffects));
     float nightAmount = saturate((-AC_LightPos.y + 0.12f) * 2.2f);
     float ssrStrength = max(0, AC_SSRStrength) * ssrEnabled;
-    float cubeStrength = lerp(0.34f, max(0.30f, saturate(ssrStrength * 0.82f)), ssrEnabled) * waterTopSide;
+    float cubeStrength = lerp(0.34f, max(0.30f, saturate(ssrStrength * 0.82f)), ssrEnabled);
 
     float waterfallSurfaceMask = step(0.5f, WM_IsWaterfall);
     float steepWaterSsrFactor = 1.0f - waterfallSurfaceMask;
@@ -1186,7 +1184,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float oceanNormalVerticalScale = lerp(10.0f, 18.0f, standardOceanNormalFlatten);
     float refrFade = SmootherStep01(saturate((waterThickness - 12) / 98));
     float oceanRefractionEdgeFade = smoothstep(0.0f, 0.060f, 1.0f - screenUV.y);
-    float refractionEdgeFade = lerp(1.0f, oceanRefractionEdgeFade, step(0.5f, WM_IsOceanWater) * waterTopSide);
+    float refractionEdgeFade = lerp(1.0f, oceanRefractionEdgeFade, step(0.5f, WM_IsOceanWater));
     float2 distUV = saturate(screenUV
         + ((ds.xy * smallWaveScale + db.xy * bigWaveScale) * DIST_SMALL_AMOUNT
             + actorWakeDistortion * 0.011f) * shoreVisibility * refrFade * refractionEdgeFade);
@@ -1223,7 +1221,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     bool fieldOn = WM_ShoreFieldState > 0.5f;
     bool isOcean = WM_IsOceanWater > 0.5f;
     float3 swell = 0.0f;
-    [branch] if (fieldOn && waterTopSide > 0.5f)
+    [branch] if (fieldOn)
     {
         coast = WaterReadShore(Input.vWorldPosition.xz);
         surf = WaterSurfAt(coast, Input.vWorldPosition.xz, RI_Time, isOcean);
@@ -1237,7 +1235,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float2 oceanFootprintXZ = abs(ddx(Input.vWorldPosition.xz)) + abs(ddy(Input.vWorldPosition.xz));
     float oceanFootprintM = max(max(oceanFootprintXZ.x, oceanFootprintXZ.y) / OceanUnitsPerMetre, 0.02f);
     // Blend FFT ocean waves in open water smoothly into our ShoreField coast surf
-    [branch] if (isOcean && OI_Ready > 0.5f && waterTopSide > 0.5f)
+    [branch] if (isOcean && OI_Ready > 0.5f)
     {
         float2 oceanWeights = OceanShoreWeights(coast.depth, coast.distance);
         if (oceanWeights.x > 0.001f || oceanWeights.y > 0.001f)
@@ -1272,7 +1270,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float3 skyDir = reflect(viewDirection, skyNormal);
     float hemi = max(
         smoothstep(-0.06f, 0.14f, reflRay.y),
-        smoothstep(-0.02f, 0.12f, skyDir.y)) * waterTopSide;
+        smoothstep(-0.02f, 0.12f, skyDir.y));
 
     // Blend wave normals into the reflection ray without extra samples.
     float normalSmooth = 0.34f + 0.18f * SmootherStep01(saturate((waterViewDistance - 1500.0f) / 12000.0f));
@@ -1316,7 +1314,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float3 fallback = lerp(lerp(cube, dayRain, rainAmount), lerp(clearNight, rainNight, rainAmount), nightAmount);
     fallback = ApplyHorizonAtmosphereVeil(fallback, skyDir, nightAmount, rainAmount);
 
-    float skyHorizonFade = smoothstep(-0.01f, 0.045f, skyDir.y) * waterTopSide * ssrEnabled;
+    float skyHorizonFade = smoothstep(-0.01f, 0.045f, skyDir.y) * ssrEnabled;
     float skyOccluded = 0.0f;
     float2 skyUV = screenUV;
     float skyOnScreenWeight = 0.0f;
@@ -1656,32 +1654,11 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             lerp(oceanScatterDay, oceanScatterRain, rainAmount),
             oceanScatterNight,
             nightAmount);
-        // Preserve the established V0 underwater optical-depth formula 1:1.
-        float underThick = clamp(abs(depth - surfaceViewZ) * .35f, 0, 1400);
-        float optical = lerp(oceanThickness, underThick, cameraBelowSurface);
+        float optical = oceanThickness;
         float3 oceanTransmission = exp(-oceanAbsorption * optical);
         float3 oceanVolume = sceneRefr * oceanTransmission
             + oceanScatter * (1.0f - oceanTransmission);
         oceanVolume = lerp(sceneClean, oceanVolume, oceanShore);
-
-        // Preserve the established V0 underwater sky/geometry selection 1:1.
-        // When the underwater effect is active and no scene depth blocks the
-        // view, the complete rendered sky remains visible through the surface,
-        // including clouds, sun and moon contained in TX_Scene/TX_LowClouds.
-        float underSky = cameraBelowSurface * (1 - refrValid);
-        float3 underComposedSky = sceneRefr;
-        [branch]
-        if (underSky > 0.001f)
-        {
-            float4 underClouds = SampleValidLowCloudLayer(distUV, sceneRefr);
-            underComposedSky = sceneRefr * (1 - underClouds.a) + underClouds.rgb;
-            oceanVolume = lerp(oceanVolume, underComposedSky, underSky);
-        }
-        float underGeometry = cameraBelowSurface * refrValid;
-        oceanVolume = lerp(
-            oceanVolume,
-            lerp(sceneRefr, oceanVolume, .32f),
-            underGeometry);
 
         // Use the same stable SSR inputs as Legacy water. Geometry confidence
         // is permissive nearby and fades only in the extreme distance.
@@ -1709,7 +1686,6 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         float oceanFarSkyAssist = SmootherStep01(saturate(
             (waterViewDistance - 23000.0f) / 26000.0f))
             * smoothstep(0.12f, 0.68f, reflectFresnel)
-            * waterTopSide
             * ssrEnabled;
         oceanSkyWeight = saturate(oceanSkyWeight
             + oceanCubeFallbackWeight * oceanFarSkyAssist
@@ -1772,8 +1748,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         float oceanReflectionAmount = saturate(
             effectiveOceanFresnel
             * max(ssrStrength, 0.0f)
-            * oceanShore
-            * waterTopSide);
+            * oceanShore);
         // Keep more volumetric body in the middle distance and restrain only
         // the extreme live-sky handoff near the horizon.
         float standardMidDistance = SmootherStep01(saturate((waterViewDistance - 5500.0f) / 15000.0f))
@@ -1819,7 +1794,6 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         float oceanHorizonBlend = oceanHorizonFresnel
             * oceanHorizonDistance
             * oceanShore
-            * waterTopSide
             * lerp(1.0f, 0.45f, nightAmount)
             * lerp(0.34f, 0.22f, rainAmount);
         float3 oceanHorizonColor = lerp(fallback, skyReflection, skyConf);
@@ -1895,10 +1869,6 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         float tintLuma = max(dot(tintedOcean, reflectionLumaWeights), 0.0001f);
         tintedOcean *= baseLuma / tintLuma;
         finalColor = lerp(finalColor, tintedOcean, tintStrength);
-
-        // Keep the V0 underwater sky result authoritative after the new V3 SSR
-        // and tint composition. Above-water rendering is unchanged.
-        finalColor = lerp(finalColor, underComposedSky, underSky);
 
         maskOut = lerp(
             0.25f * oceanShore,
@@ -2253,32 +2223,12 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             // Limit steep-water transfer when the sampled wall changes sides.
             legacySubmergedColorMask * waterfallSurfaceMask * 0.14f);
 
-        // Match the proven Oceanwater underwater sky behavior for Legacy water.
-        // When the camera is underwater and no geometry blocks the refracted
-        // view, preserve the rendered sky and resolve the dynamic low-cloud
-        // layer instead of leaving only the static underwater surface color.
-        float legacyCameraBelowSurface = step(0.5f, WM_CameraUnderwater);
-        float legacyUnderwaterSky = legacyCameraBelowSurface
-            * (1.0f - legacyVolumeValid);
-        [branch]
-        if (legacyUnderwaterSky > 0.001f)
-        {
-            float4 legacyUnderClouds = SampleValidLowCloudLayer(legacyDistUV, legacyScene);
-            float3 legacyUnderComposedSky =
-                legacyScene * (1.0f - legacyUnderClouds.a)
-                + legacyUnderClouds.rgb;
-            legacyFinalColor = lerp(
-                legacyFinalColor,
-                legacyUnderComposedSky,
-                legacyUnderwaterSky);
-        }
-
         finalColor = legacyFinalColor;
         maskOut = lerp(0.25f, 1.0f, step(0.5f, WM_DisableRainEffects));
     }
 
     // Procedural shore foam (Brandungsschaum), coupled directly to Animate Water and Ocean Water
-    [branch] if (WM_AnimateWater > 0.5f && WM_IsOceanWater > 0.5f && waterTopSide > 0.5f)
+    [branch] if (WM_AnimateWater > 0.5f && WM_IsOceanWater > 0.5f)
     {
         // Foam physically only forms on horizontal water surfaces:
         // Submerged objects (rays, fish, seabed rocks) must NOT suppress surface foam.

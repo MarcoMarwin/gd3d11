@@ -276,3 +276,6 @@ redist*/
 D3D11Engine/G2_Debug/
 G2_Debug/
 cmake-build-debug
+
+# Keep changelog local only (not published to GitHub)
+CHANGELOG.md
