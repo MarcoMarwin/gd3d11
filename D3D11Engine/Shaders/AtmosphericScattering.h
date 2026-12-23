@@ -423,7 +423,7 @@ LowCloudColumn3D LowCloudGetColumn3D( float3 p, float cloudBase, float scale, fl
 
     LowCloudColumn3D col;
     col.coverage = smoothstep( threshold - 0.10f, threshold + 0.18f, weather );
-    col.base = cloudBase + lerp( 600.0f, 2400.0f, a.b ) * heightScale;
+    col.base = cloudBase + lerp( -2200.0f, 2200.0f, a.b ) * heightScale;
     col.top = col.base + lerp( 4200.0f, 13000.0f, saturate( col.coverage * 0.75f + ( b.r - 0.5f ) * 0.8f + 0.1f ) ) * heightScale;
     return col;
 }
@@ -513,12 +513,12 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
     float heightScale = max(0.35f, AC_LowCloudHeightScale);
     float distanceScale = max(0.45f, AC_LowCloudDistanceScale);
 
-    float layerMin = cloudBase - 3200.0f * heightScale;
+    float layerMin = cloudBase - 5400.0f * heightScale;
     float layerMax = cloudBase + 18200.0f * heightScale;
-    float startDistance = lerp(6800.0f, 13500.0f, skyPixel) * distanceScale;
+    float startDistance = 13500.0f * distanceScale;
     float marchDistance = lerp(min(cameraDistance, 105000.0f), 84000.0f, skyPixel) * distanceScale;
 
-    float skyHorizonWeight = lerp(1.0f, lerp(0.12f, 1.0f, 1.0f - SmootherStep01(saturate((rayDir.y - 0.20f) / 0.52f))), skyPixel);
+    float skyHorizonWeight = lerp(0.12f, 1.0f, 1.0f - SmootherStep01(saturate((rayDir.y - 0.20f) / 0.52f)));
     float skyHorizonFill = skyPixel * (1.0f - SmootherStep01(saturate((abs(rayDir.y) - 0.008f) / 0.125f)));
     float nightHorizonClearance = lerp(1.0f, SmootherStep01(saturate((rayDir.y - 0.085f) / 0.220f)), nightTimeBlend * skyPixel);
 
@@ -542,12 +542,11 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
     float overcastDarken = saturate((AC_CloudOvercastWeight - 0.22f) / 0.40f);
     float rainWeight = saturate(max(saturate(AC_RainFXWeight), overcastDarken) * lerp(max(0.0f, AC_DayRainAtmosphereStrength), 1.0f, saturate((-AC_LightPos.y) * 10.0f)));
 
-    // Keep our dry sun-disk corridor for clear sunbeams and sunsets.
+    // Keep our dry sun-disk corridor consistent across sky and distant tree silhouettes.
     float drySunClear = saturate(AC_SunVisibility)
         * smoothstep(-0.02f, 0.14f, AC_LightPos.y)
         * (1.0f - smoothstep(0.18f, 0.62f, rainCoverWeight))
-        * (1.0f - nightTimeBlend)
-        * saturate(skyPixel);
+        * (1.0f - nightTimeBlend);
     float sunClearMul = 1.0f;
     if (drySunClear > 0.001f)
     {
@@ -598,8 +597,8 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
     float powderStrength = 0.75f * saturate(0.5f - 0.5f * cosTheta);
     float3 phase = LowCloudPhase3D(cosTheta);
 
-    float nearFadeStart = lerp(7400.0f, 16500.0f, skyPixel) * distanceScale;
-    float nearFadeEnd = lerp(16500.0f, 30000.0f, skyPixel) * distanceScale;
+    float nearFadeStart = 16500.0f * distanceScale;
+    float nearFadeEnd = 30000.0f * distanceScale;
     float farFadeStart = lerp(96000.0f, 74000.0f, skyPixel) * distanceScale;
     float farFadeEnd = lerp(128000.0f, 98000.0f, skyPixel) * distanceScale;
     float densityScale = sqrt(max(0.0f, AC_LowCloudDensity));
@@ -625,9 +624,9 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
         if (fade <= 0.001f) continue;
 
         float3 sampleWorld = cameraWorld + rayDir * sampleDistance;
-        // Perspective/Earth curvature drop at far horizon so clouds over open ocean reach the horizon line naturally.
-        float horizonDist = max(sampleDistance - 24000.0f * distanceScale, 0.0f) / (68000.0f * distanceScale);
-        float horizonDrop = horizonDist * horizonDist * 3400.0f * heightScale * saturate(skyPixel);
+        // Perspective/Earth curvature drop toward the horizon so clouds meet distant mountains and ocean naturally.
+        float horizonDist = max(sampleDistance - 16000.0f * distanceScale, 0.0f) / (68000.0f * distanceScale);
+        float horizonDrop = horizonDist * horizonDist * 3800.0f * heightScale * saturate(skyPixel);
         float3 cloudSamplePos = float3(sampleWorld.x, sampleWorld.y + horizonDrop, sampleWorld.z);
 
         LowCloudColumn3D col = LowCloudGetColumn3D(cloudSamplePos, cloudBase, scale, heightScale);

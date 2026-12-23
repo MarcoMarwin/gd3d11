@@ -256,9 +256,10 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 			// Keep a neutral glass reflectance floor at dusk/night so PLS_ComputeSpecMod
 			// does not crush torch/lantern specular reflections on dark panes.
 			float3 glassPointBase = lerp(baseGlass, color.rgb * glassMineralTint * 0.72f, duskOrNight * 0.85f);
+			// Pass alpha < 0.5 so indoor candles/lights behind the window also illuminate the glass pane.
 			float3 pointLightGlass = FP_ComputePointLighting(
 				wsPosition, vsPosition, perturbedNormalVS,
-				float4(glassPointBase, 1.0f),
+				float4(glassPointBase, 0.0f),
 				lerp(0.85f, 0.50f, rainExposed) * lerp(1.0f, 1.45f, fresnel),
 				lerp(140.0f, 44.0f, rainExposed),
 				Input.vPosition.xy, 0.0f, 0.0f, 0.0f,

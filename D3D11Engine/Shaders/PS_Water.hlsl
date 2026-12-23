@@ -1148,14 +1148,6 @@ PS_OUTPUT PSMain(PS_INPUT Input)
 
     float2 wtBase = Input.vWorldPosition.xz / 1000.0f;
     const float oceanMask = step(0.5f, WM_IsOceanWater);
-    // Slope-driven river flow for legacy inland water (e.g. Valley of Mines main river):
-    // advects distortion downhill along the mesh gradient without rotating world-space UVs.
-    float3 legacyGeomNormalWS = normalize(Input.vNormalWS);
-    float2 riverSlopeXZ = legacyGeomNormalWS.xz;
-    float riverSlopeLen = length(riverSlopeXZ);
-    float riverSlopeFactor = smoothstep(0.03f, 0.22f, riverSlopeLen) * (1.0f - waterfallSurfaceMask) * (1.0f - oceanMask) * step(0.5f, WM_AnimateWater);
-    float2 riverFlowDir = riverSlopeLen > 0.001f ? (riverSlopeXZ / riverSlopeLen) : float2(0.0f, 1.0f);
-    float2 riverFlowWorldOffset = riverFlowDir * (RI_Time * lerp(120.0f, 260.0f, riverSlopeFactor));
     // Ocean water uses a stable world-space orientation; other types keep their mapping.
     float2 oceanCoordinates = float2(wtBase.y, -wtBase.x);
     float2 distortionCoordinates = lerp(wtBase, oceanCoordinates, oceanMask);
@@ -1166,16 +1158,6 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float3 db = TX_Distortion.Sample(SS_Linear, distortionCoordinates * DIST_BIG_SCALE + distortionTime * DIST_BIG_SPEED).xyz * 2 - 1;
     db += TX_Distortion.Sample(SS_Linear, distortionCoordinates * float2(-1, 0.7f) * DIST_BIG_SCALE + distortionTime * DIST_BIG_SPEED * 1.2f).xyz * 2 - 1;
     db *= 0.5f;
-    [branch] if (riverSlopeFactor > 0.005f)
-    {
-        float2 wtFlowBase = (Input.vWorldPosition.xz - riverFlowWorldOffset) / 1000.0f;
-        float3 dsFlow = TX_Distortion.Sample(SS_Linear, wtFlowBase * (DIST_SMALL_SCALE * 1.15f)).xyz * 2 - 1;
-        dsFlow += TX_Distortion.Sample(SS_Linear, wtFlowBase * (DIST_SMALL_SCALE * 1.65f) - riverFlowDir * (RI_Time * 0.015f) + float2(0.37f, 0.61f)).xyz * 2 - 1;
-        dsFlow *= 0.5f;
-        float3 dbFlow = TX_Distortion.Sample(SS_Linear, wtFlowBase * (DIST_BIG_SCALE * 1.10f)).xyz * 2 - 1;
-        ds = lerp(ds, dsFlow, riverSlopeFactor * 0.85f);
-        db = lerp(db, dbFlow, riverSlopeFactor * 0.75f);
-    }
 
     // Calm the high-frequency normal field with distance. Ocean water needs a
     // stronger far-field smoothing than small inland surfaces, otherwise the
@@ -1247,7 +1229,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         surf = WaterSurfAt(coast, Input.vWorldPosition.xz, RI_Time, isOcean);
         float swellDistanceFade = 1.0f - smoothstep(4500.0f, 9500.0f, waterViewDistance);
         float flatness = smoothstep(0.64278761f, 0.77714596f, abs(normalize(Input.vNormalWS).y));
-        swell = float3(-surf.swellSlope.x, 0.0f, -surf.swellSlope.y) * (flatness * swellDistanceFade * (1.0f - riverSlopeFactor));
+        swell = float3(-surf.swellSlope.x, 0.0f, -surf.swellSlope.y) * (flatness * swellDistanceFade);
         wf = normalize(wf / max(wf.y, 0.2f) + swell);
         ws = normalize(ws / max(ws.y, 0.2f) + swell);
     }
@@ -1927,7 +1909,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     {
         float legacyShallowDepth = saturate(max(sceneViewZ - surfaceViewZ, 0.0f) * 0.01f);
         float legacyEdgeRefrFade = lerp(smoothstep(0.0f, 10.0f, max(sceneViewZ - surfaceViewZ, 0.0f) * viewRayScale), 1.0f, waterfallSurfaceMask);
-        float legacyRefrScale = lerp(1.18f, 1.52f, riverSlopeFactor) * legacyEdgeRefrFade;
+        float legacyRefrScale = 1.18f * legacyEdgeRefrFade;
         float2 legacyDistUV = saturate(screenUV + (ds.xy * DIST_SMALL_AMOUNT + db.xy * DIST_SMALL_AMOUNT) * legacyRefrScale + actorWakeDistortion * 0.011f);
         float legacyRawDepthRefracted = LoadWaterSceneDepth(legacyDistUV);
         float legacyDepthRefracted = LinearizeWaterDepth(legacyRawDepthRefracted);
@@ -1972,7 +1954,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             legacyDiffuse,
             legacyDiffuseRain,
             rainAmount * (1.0f - waterfallSurfaceMask) * (1.0f - nightAmount * 0.65f));
-        float legacyNormalVertical = lerp(10.0f, 7.5f, riverSlopeFactor);
+        float legacyNormalVertical = 10.0f;
         float3 legacyWavesFres = normalize(
             float3(
                 db.x + waterRainNormalDistortion.x,
@@ -2292,38 +2274,6 @@ PS_OUTPUT PSMain(PS_INPUT Input)
                 legacyFinalColor,
                 legacyUnderComposedSky,
                 legacyUnderwaterSky);
-        }
-
-        // High-detail lace foam on sloped river rapids (shares WaterFoamCover with ocean surf, gated by WM_AnimateWater)
-        float rapidsFade = (1.0f - smoothstep(2800.0f, 6500.0f, waterViewDistance)) * smoothstep(0.0f, 14.0f, legacyWaterThickness);
-        [branch] if (riverSlopeFactor > 0.02f && waterTopSide > 0.5f && rapidsFade > 0.001f)
-        {
-            float2 rapidsPosXZ = Input.vWorldPosition.xz - riverFlowWorldOffset + ds.xy * 12.0f;
-            float rapidsPatchMask = WaterFoamNoise(rapidsPosXZ / 380.0f + 7.3f);
-            float rapidsAmount = riverSlopeFactor * smoothstep(0.28f, 0.78f, rapidsPatchMask) * 0.58f * rapidsFade;
-            [branch] if (rapidsAmount > 0.005f)
-            {
-                WaterFoamSample rapidsFoam = WaterFoamCover(rapidsPosXZ, rapidsAmount, RI_Time, waterWorldFootprint, false);
-                float3 rapidsNormal = normalize(float3(-rapidsFoam.slope.x * WATER_FOAM_BUMP, 1.0f, -rapidsFoam.slope.y * WATER_FOAM_BUMP));
-                float3 sunDir = normalize(AC_LightPos.xyz);
-                float rapidsRelief = lerp(WaterFoamRelief(rapidsNormal, sunDir), WaterFoamRelief(rapidsNormal, -sunDir), nightAmount);
-                rapidsRelief = lerp(1.0f, rapidsRelief, lerp(0.9f, 0.35f, rainAmount));
-                float3 riverHue = min(legacyFinalColor / max(dot(legacyFinalColor, WATER_LUMA_WEIGHTS), 0.02f), 2.0f);
-                float3 rapidsBody = lerp(lerp(1.0f, riverHue, 0.35f) * 0.80f, lerp(1.0f, riverHue, 0.12f), rapidsFoam.thickness);
-                float rapidsSnow = saturate(AC_SnowWeight);
-                float rapidsOvercast = smoothstep(0.0f, 1.0f, saturate(max(max(rainAmount, rapidsSnow), GetRainCloudTransitionWeight())));
-                float3 rapidsSunTint = lerp(float3(1.0f, 0.80f, 0.62f), float3(1.0f, 1.0f, 1.0f), max(saturate(AC_LightPos.y * 3.0f), rapidsOvercast));
-                float3 dayRapids = ApplyAtmosphericScatteringGround(Input.vWorldPosition, WATER_FOAM_ALBEDO * rapidsSunTint * lerp(0.58f, 1.0f, saturate(AC_LightPos.y * 2.0f)));
-                float3 rapidsOvercastTint = lerp(float3(0.52f, 0.54f, 0.56f), float3(0.60f, 0.63f, 0.67f), rapidsSnow);
-                dayRapids = lerp(dayRapids, dot(dayRapids, WATER_LUMA_WEIGHTS).xxx * rapidsOvercastTint, rapidsOvercast);
-                float3 nightRapids = WATER_FOAM_ALBEDO * (float3(0.035f, 0.045f, 0.07f) + cube * 0.12f);
-                float3 rapidsLight = lerp(dayRapids, nightRapids, nightAmount);
-                float rapidsSparkle = pow(saturate(dot(reflect(viewDirection, rapidsNormal), sunDir)), 60.0f) * 0.18f * saturate(AC_LightPos.y * 3.0f) * rapidsFoam.thickness * (1.0f - rapidsOvercast);
-                float3 rapidsColor = rapidsLight * rapidsRelief * rapidsBody + rapidsSparkle;
-
-                legacyFinalColor *= 1.0f - rapidsFoam.rim * 0.12f * rapidsFade;
-                legacyFinalColor = lerp(legacyFinalColor, rapidsColor, rapidsFoam.opacity * rapidsFade);
-            }
         }
 
         finalColor = legacyFinalColor;

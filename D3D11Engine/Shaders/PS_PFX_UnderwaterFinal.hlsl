@@ -130,7 +130,7 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	float3 transmittance = max( exp( -absorption * opticalDepth ), float3( 0.24f, 0.28f, 0.32f ) );
 	float3 finalColor = sceneColor * transmittance + waterScatter * ( 1.0f - transmittance );
 
-	// 3D volumetric underwater sun & moon shafts (coupled to F11 GodRays via RI_Pad2)
+	// 3D volumetric underwater light curtains descending from the water surface (coupled to F11 Light Shafts via RI_Pad2)
 	float godRayScale = max( 0.0f, RI_Pad2 );
 	float sunActive = dayLight * ( 1.0f - overcast * 0.85f ) * ( 1.0f - nightAmount );
 	float moonActive = nightAmount * saturate( AC_MoonVisibility ) * smoothstep( 0.02f, 0.28f, AC_MoonPos.y ) * ( 1.0f - overcast * 0.85f );
@@ -141,17 +141,15 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	{
 		float3 rawLightVec = useMoonShafts ? AC_MoonPos.xyz : AC_LightPos.xyz;
 		float3 activeLightDir = rawLightVec * rsqrt( max( dot( rawLightVec, rawLightVec ), 1.0e-6f ) );
-		// Keep shafts slanted downward even near horizon so beams still pierce the water surface.
-		float3 shaftDir = normalize( float3( activeLightDir.x, max( activeLightDir.y, 0.16f ), activeLightDir.z ) );
-		float3 upRef = abs( shaftDir.y ) < 0.99f ? float3( 0.0f, 1.0f, 0.0f ) : float3( 1.0f, 0.0f, 0.0f );
-		float3 lightRight = normalize( cross( upRef, shaftDir ) );
-		float3 lightUp = cross( shaftDir, lightRight );
+		// Keep shafts steeply slanted downward through the water column (no radial star around the sun disk).
+		float3 shaftDir = normalize( float3( activeLightDir.x * 0.55f, max( activeLightDir.y, 0.68f ), activeLightDir.z * 0.55f ) );
+		float2 shaftSlopeXZ = shaftDir.xz / max( shaftDir.y, 0.45f );
 
-		float maxShaftDist = min( viewDist, 3200.0f );
-		float minShaftDist = 45.0f;
+		float maxShaftDist = min( viewDist, 2800.0f );
+		float minShaftDist = 60.0f;
 		if ( maxShaftDist > minShaftDist + 20.0f )
 		{
-			const int SHAFT_STEPS = 8;
+			const int SHAFT_STEPS = 12;
 			float stepLen = ( maxShaftDist - minShaftDist ) / (float)SHAFT_STEPS;
 			float ignJitter = frac( 52.9829189f * frac( dot( Input.vPosition.xy, float2( 0.06711056f, 0.00583715f ) ) ) );
 
@@ -160,30 +158,34 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 			{
 				float d = minShaftDist + ( (float)s + ignJitter ) * stepLen;
 				float3 wsPos = RI_CameraPosition + rayDir * d;
-				float2 lPlane = float2( dot( wsPos, lightRight ), dot( wsPos, lightUp ) );
-				float w1 = TX_Distortion.SampleLevel( SS_Linear, lPlane * 0.00105f + float2( RI_Time * 0.022f, -RI_Time * 0.015f ), 0 ).r;
-				float w2 = TX_Distortion.SampleLevel( SS_Linear, lPlane * 0.00185f + float2( -RI_Time * 0.017f, RI_Time * 0.025f ), 0 ).g;
-				float beamFocus = pow( saturate( 1.0f - abs( w1 - w2 ) * 2.35f ), 2.6f ) * 0.72f
-				                + pow( saturate( w1 * w2 * 1.45f ), 2.2f ) * 0.28f;
-				float distAtten = exp( -d * 0.00052f );
-				shaftAccum += beamFocus * distAtten;
+				// Project sample point along the refracted light vector onto a horizontal surface plane
+				// so rays form continuous slanted curtains descending from the water surface.
+				float2 surfXZ = wsPos.xz - wsPos.y * shaftSlopeXZ;
+				float wBroad = TX_Distortion.SampleLevel( SS_Linear, surfXZ * 0.00052f + float2( RI_Time * 0.016f, -RI_Time * 0.011f ), 0 ).r;
+				float wDetail = TX_Distortion.SampleLevel( SS_Linear, surfXZ * 0.00105f + float2( -RI_Time * 0.013f, RI_Time * 0.019f ), 0 ).g;
+				float curtain = smoothstep( 0.38f, 0.88f, wBroad * 0.65f + wDetail * 0.35f );
+				float streak = pow( saturate( 1.0f - abs( wBroad - wDetail ) * 1.95f ), 2.0f );
+				float beamFocus = curtain * 0.68f + streak * 0.32f;
+				float verticalFade = smoothstep( -900.0f, 350.0f, wsPos.y - RI_CameraPosition.y );
+				float distAtten = exp( -d * 0.00055f ) * smoothstep( 60.0f, 220.0f, d );
+				shaftAccum += beamFocus * verticalFade * distAtten;
 			}
 			shaftAccum /= (float)SHAFT_STEPS;
 
-			float cosTheta = dot( rayDir, activeLightDir );
-			float phase = lerp( 0.42f, 1.0f, pow( saturate( cosTheta * 0.5f + 0.5f ), 2.4f ) )
-			            + pow( saturate( cosTheta ), 10.0f ) * 0.80f;
-			float surfaceGlow = 1.0f + lookUpSurface * 0.45f;
+			// Gentle forward-scatter bias without any bright ring around the sun disk
+			float cosTheta = dot( rayDir, shaftDir );
+			float phase = lerp( 0.62f, 1.0f, saturate( cosTheta * 0.5f + 0.5f ) );
+			float upwardMask = smoothstep( -0.55f, 0.45f, rayDir.y );
 
 			float sunsetTint = smoothstep( 0.28f, -0.02f, AC_LightPos.y ) * ( 1.0f - nightAmount );
-			float3 dayBeamTint = lerp( float3( 0.62f, 0.94f, 0.98f ), float3( 0.78f, 1.00f, 0.92f ), climate );
-			dayBeamTint = lerp( dayBeamTint, float3( 1.00f, 0.72f, 0.44f ), sunsetTint * 0.55f );
-			float3 moonBeamTint = float3( 0.36f, 0.58f, 0.92f );
+			float3 dayBeamTint = lerp( float3( 0.52f, 0.88f, 0.98f ), float3( 0.64f, 0.95f, 0.92f ), climate );
+			dayBeamTint = lerp( dayBeamTint, float3( 0.94f, 0.74f, 0.52f ), sunsetTint * 0.40f );
+			float3 moonBeamTint = float3( 0.30f, 0.52f, 0.88f );
 			float3 beamTint = useMoonShafts ? moonBeamTint : dayBeamTint;
 
-			float depthRangeFade = smoothstep( 50.0f, 380.0f, maxShaftDist );
-			float shaftGain = ( useMoonShafts ? 0.36f : 0.72f ) * shaftDriver * min( godRayScale, 2.0f ) * depthRangeFade;
-			finalColor += beamTint * ( shaftAccum * phase * surfaceGlow * shaftGain );
+			float depthRangeFade = smoothstep( 60.0f, 380.0f, maxShaftDist );
+			float shaftGain = ( useMoonShafts ? 0.34f : 0.68f ) * shaftDriver * min( godRayScale, 2.0f ) * depthRangeFade;
+			finalColor += beamTint * ( shaftAccum * phase * lerp( 0.55f, 1.15f, upwardMask ) * shaftGain );
 		}
 	}
 

@@ -123,7 +123,7 @@ float4 ComputeRefinedLowClouds( float2 texcoord, float depth, float2 screenPixel
     float3 worldPosition = mul( float4( viewPosition, 1.0f ), HF_InvView ).xyz;
     float cameraDistance = length( worldPosition - HF_CameraPosition );
     float cloudDistanceScale = max( 0.45f, AC_LowCloudDistanceScale );
-    if ( cameraDistance <= 6800.0f * cloudDistanceScale )
+    if ( cameraDistance <= 14000.0f * cloudDistanceScale )
     {
         return float4( 0.0f, 0.0f, 0.0f, 0.0f );
     }
@@ -187,48 +187,49 @@ float4 SampleDepthAwareLowClouds(
     }
     float3 nearCheckVS = ReconstructVSPositionFromDepthReverseZInfinite(
         targetDepth, texcoord, HF_ProjParams.xy );
-    float cloudNearDist = 6800.0f * max( 0.45f, AC_LowCloudDistanceScale );
+    float cloudNearDist = 14000.0f * max( 0.45f, AC_LowCloudDistanceScale );
     if ( dot( nearCheckVS, nearCheckVS ) <= cloudNearDist * cloudNearDist )
     {
         return float4( 0.0f, 0.0f, 0.0f, 0.0f );
     }
     float2 cloudPosition = texcoord * float2( cloudSize ) - 0.5f;
-    int2 baseCloudPixel = int2( floor( cloudPosition ) );
-    float2 cloudFraction = frac( cloudPosition );
+    int2 centerCloudPixel = int2( floor( cloudPosition + 0.5f ) );
     float4 filteredClouds = 0.0f;
     float totalWeight = 0.0f;
+    float totalSpatialWeight = 0.0f;
     [unroll]
-    for ( int y = 0; y < 2; ++y )
+    for ( int y = -1; y <= 1; ++y )
     {
         [unroll]
-        for ( int x = 0; x < 2; ++x )
+        for ( int x = -1; x <= 1; ++x )
         {
-            int2 cloudPixel = clamp( baseCloudPixel + int2( x, y ),
+            int2 cloudPixel = clamp( centerCloudPixel + int2( x, y ),
                 int2( 0, 0 ), cloudSize - int2( 1, 1 ) );
-            float spatialWeight =
-                (x == 0 ? 1.0f - cloudFraction.x : cloudFraction.x)
-                * (y == 0 ? 1.0f - cloudFraction.y : cloudFraction.y);
+            float2 d = float2( cloudPixel ) - cloudPosition;
+            float spatialWeight = exp2( -dot( d, d ) * 0.9f );
             float sourceDepth = LoadLowCloudDepth( cloudPixel, cloudSize );
             float weight = spatialWeight
                 * GetLowCloudDepthWeight( targetDepth, sourceDepth );
             filteredClouds += TX_LowClouds.Load( int3( cloudPixel, 0 ) ) * weight;
             totalWeight += weight;
+            totalSpatialWeight += spatialWeight;
         }
     }
     const float refinementStartWeight = 0.45f;
     const float confidentFootprintWeight = 0.60f;
-    if ( totalWeight >= confidentFootprintWeight )
+    float confidence = totalWeight / max( totalSpatialWeight, 0.00001f );
+    if ( confidence >= confidentFootprintWeight )
     {
-        return filteredClouds / totalWeight;
+        return filteredClouds / max( totalWeight, 0.00001f );
     }
     float4 refinedClouds = ComputeRefinedLowClouds( texcoord, targetDepth, pixelPosition.xy );
-    if ( totalWeight <= refinementStartWeight )
+    if ( confidence <= refinementStartWeight || totalWeight <= 0.00001f )
     {
         return refinedClouds;
     }
-    float4 localClouds = filteredClouds / max( totalWeight, 0.0001f );
+    float4 localClouds = filteredClouds / totalWeight;
     float localTrust = smoothstep(
-        refinementStartWeight, confidentFootprintWeight, totalWeight );
+        refinementStartWeight, confidentFootprintWeight, confidence );
     return lerp( refinedClouds, localClouds, localTrust );
 }
 
