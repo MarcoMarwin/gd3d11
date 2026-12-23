@@ -90,7 +90,6 @@ enum class PShaderID : size_t {
     PS_DiffuseAlphaTest,
     PS_DiffuseAlphaTestShadows,
     PS_WindowCutoutDepth,
-    PS_WindowCutoutCubeDepth,
     PS_DiffuseNormalmappedAlphaTest,
     PS_DiffuseNormalmappedAlphaTestFxMap,
     PS_Preview_Textured,

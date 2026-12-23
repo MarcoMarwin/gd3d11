@@ -932,11 +932,15 @@ struct GothicRendererSettings {
     void ApplyOldWorldSkyColorValues() {
         FogColorMod = float3::FromColor( 189, 146, 107 );
         DynamicCloudDayColor = XMFLOAT3( 0.90f, 0.80f, 0.65f );
+        DynamicCloudScale = 1.0f;
+        DynamicCloudHeight = 1.0f;
     }
 
     void ApplyNewWorldSkyColorValues() {
         FogColorMod = float3::FromColor( 180, 180, 255 );
         DynamicCloudDayColor = XMFLOAT3( 1.05f, 1.15f, 1.15f );
+        DynamicCloudScale = 0.85f;
+        DynamicCloudHeight = 0.85f;
     }
 
     void ApplySkyColorValues( bool useOldWorldSky ) {

@@ -732,12 +732,6 @@ XRESULT D3D11ShaderManager::Init() {
             {"WINDOW_DEPTH_ONLY", "1"},
         } ) );
 
-    Shaders.push_back( ShaderInfo::make<PShaderID::PS_WindowCutoutCubeDepth>( "PS_Diffuse.hlsl" )
-        .with_macros( {
-            {"NORMALMAPPING", "0"},
-            {"WINDOW_CUTOUT_CUBE", "1"},
-        } ) );
-
     Shaders.push_back( ShaderInfo::make<PShaderID::PS_DiffuseNormalmappedAlphaTest>( "PS_Diffuse.hlsl" )
         .with_macros( {
             {"NORMALMAPPING", "1"},

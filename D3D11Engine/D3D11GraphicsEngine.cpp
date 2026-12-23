@@ -1143,10 +1143,9 @@ void D3D11GraphicsEngine::RebuildWindowCutoutVolumeCache() {
     }
 }
 
-unsigned int D3D11GraphicsEngine::UpdateAndBindWindowCutouts( bool daylightPass, const XMFLOAT3* pointlightOrigin, float pointlightRange ) {
+unsigned int D3D11GraphicsEngine::UpdateAndBindWindowCutouts( bool daylightPass ) {
     constexpr size_t MaxWindowCutouts = 32;
-    constexpr float DefaultMaxWindowDistance = 12000.0f;
-    const float maxWindowDistance = pointlightOrigin ? (std::max( pointlightRange, 100.0f ) + 200.0f) : DefaultMaxWindowDistance;
+    constexpr float MaxWindowDistance = 12000.0f;
 
     // Loading and menu frames may render after Gothic has published a BSP
     // pointer but before BuildBspVobMapCache has completed. Never inspect or
@@ -1172,8 +1171,8 @@ unsigned int D3D11GraphicsEngine::UpdateAndBindWindowCutouts( bool daylightPass,
     candidates.clear();
     candidates.reserve( std::min( WindowCutoutVolumeCache.size(), MaxWindowCutouts + 1 ) );
     const XMVECTOR cameraPosition = Engine::GAPI->GetCameraPositionXM();
-    XMVECTOR distanceOrigin = pointlightOrigin ? XMLoadFloat3( pointlightOrigin ) : cameraPosition;
-    if ( !pointlightOrigin && daylightPass && Engine::GAPI->GetCameraReplacementPtr() ) {
+    XMVECTOR distanceOrigin = cameraPosition;
+    if ( daylightPass && Engine::GAPI->GetCameraReplacementPtr() ) {
         oCGame* game = oCGame::GetGame();
         if ( zCVob* camVob = game ? game->_zCSession_camVob : nullptr ) {
             distanceOrigin = camVob->GetPositionWorldXM();
@@ -1189,7 +1188,7 @@ unsigned int D3D11GraphicsEngine::UpdateAndBindWindowCutouts( bool daylightPass,
             continue;
         }
         auto* visualInfo = dynamic_cast<MeshVisualInfo*>(vobInfo->VisualInfo);
-        if ( !pointlightOrigin && daylightPass && visualInfo && IsIndoorWindowVisual( visualInfo->VisualName ) ) {
+        if ( daylightPass && visualInfo && IsIndoorWindowVisual( visualInfo->VisualName ) ) {
             continue;
         }
 
@@ -1205,7 +1204,7 @@ unsigned int D3D11GraphicsEngine::UpdateAndBindWindowCutouts( bool daylightPass,
         // soon as the camera crosses the pane plane, stop removing world
         // geometry behind it. The unnormalised dot product is sufficient for
         // this exact 0-degree test and adds no square root per window.
-        if ( !pointlightOrigin && vobInfo->CityWindowFacingInitialized ) {
+        if ( vobInfo->CityWindowFacingInitialized ) {
             const XMVECTOR toCamera = cameraPosition
                 - XMLoadFloat3( &vobInfo->CityWindowCenter );
             const float cutoutFacing = XMVectorGetX( XMVector3Dot(
@@ -1217,7 +1216,7 @@ unsigned int D3D11GraphicsEngine::UpdateAndBindWindowCutouts( bool daylightPass,
 
         const XMVECTOR worldPosition = vobInfo->Vob->GetPositionWorldXM();
         const float distanceSq = XMVectorGetX( XMVector3LengthSq( worldPosition - distanceOrigin ) );
-        if ( distanceSq > maxWindowDistance * maxWindowDistance ) {
+        if ( distanceSq > MaxWindowDistance * MaxWindowDistance ) {
             continue;
         }
         candidates.push_back( { distanceSq, cached.Volume } );
@@ -1523,9 +1522,8 @@ void D3D11GraphicsEngine::DrawWindowReveals() {
 
         const float vHoriz = (2.0f * halfW) / TextureWorldScale;
         const float vVert = (2.0f * halfH) / TextureWorldScale;
-        // Alpha < 0.5 (0x7A = 0.478) marks the reveal as indoor-lit so indoor candles/pointlights illuminate it.
-        constexpr DWORD FrontColor = 0x7AE6E6E6;
-        constexpr DWORD BackColor = 0x7A8C8C8C;
+        constexpr DWORD FrontColor = 0xFFE6E6E6;
+        constexpr DWORD BackColor = 0xFF8C8C8C;
 
         // Top plank (vertical grain in City_Wood.dds mapped along plank length V)
         emitQuad(
@@ -7238,15 +7236,17 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
             builder.Read( lowCloudLayerResource );
             builder.Read( lowCloudDepthResource );
             builder.Read( skyCloudLayerResource );
+            builder.Read( waterCoverageResource );
             builder.Write( backBufferHandle );
 
-            pass.m_executeCallback = [this, backBufferHandle, lowCloudLayerResource, lowCloudDepthResource, skyCloudLayerResource](const RenderGraph& graph) {
+            pass.m_executeCallback = [this, backBufferHandle, lowCloudLayerResource, lowCloudDepthResource, skyCloudLayerResource, waterCoverageResource](const RenderGraph& graph) {
                 TracyD3D11ZoneCGX( "D3D11GraphicsEngine::PostFX Low Clouds" );
 
                 auto* backBuffer = graph.GetPhysicalTexture(backBufferHandle);
                 auto* lowCloudLayer = graph.GetPhysicalTexture(lowCloudLayerResource);
                 auto* lowCloudDepth = graph.GetPhysicalTexture(lowCloudDepthResource);
                 auto* skyCloudLayer = graph.GetPhysicalTexture(skyCloudLayerResource);
+                auto* waterCoverage = graph.GetPhysicalTexture(waterCoverageResource);
                 if ( !PfxRenderer ) {
                     return;
                 }
@@ -7267,7 +7267,8 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
                     lowCloudLayer->GetShaderResView().Get(),
                     lowCloudDepth->GetShaderResView().Get(),
                     GetDepthBuffer()->GetShaderResView().Get(),
-                    skyCloudLayer->GetShaderResView().Get() );
+                    skyCloudLayer->GetShaderResView().Get(),
+                    waterCoverage ? waterCoverage->GetShaderResView().Get() : nullptr );
 
                 GetContext()->PSSetSamplers( 0, 1, DefaultSamplerState.GetAddressOf() );
             };
@@ -9185,9 +9186,6 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
 
     if ( drawWorldCasters && Engine::GAPI->GetRendererState().RendererSettings.DrawWorldMesh ) {
         vsBufMPI.Update( &identityMatrix, sizeof( identityMatrix ) ).Bind();
-        XMFLOAT3 cutoutOrigin;
-        XMStoreFloat3( &cutoutOrigin, position );
-        const unsigned int pointlightCutoutCount = !linearDepth ? UpdateAndBindWindowCutouts( true, &cutoutOrigin, range ) : 0;
 
         // Only use cache if we haven't already collected the vobs
         // TODO: Collect vobs in a different way than using the drawn sections!
@@ -9215,7 +9213,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
                                 engineTex->BindToPixelShader( 0 );
                                 lastTex = engineTex;
                             }
-                            if ( pointlightCutoutCount > 0 ) {
+                            if ( !linearDepth ) {
                                 SetActivePixelShader( PShaderID::PS_DiffuseAlphaTestShadows );
                             }
                             ActivePS->Apply();
@@ -9225,11 +9223,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
                     } else {
                         if ( !linearDepth )  // Only unbind when not rendering linear depth
                         {
-                            if ( pointlightCutoutCount > 0 ) {
-                                SetActivePixelShader( PShaderID::PS_WindowCutoutDepth );
-                                ActivePS->Apply();
-                                lastTex = WhiteTexture.get();
-                            } else if ( lastTex != nullptr ) {
+                            if ( lastTex != nullptr ) {
                                 D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
                                 lastTex = nullptr;
                             }
@@ -9245,10 +9239,6 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
                         WhiteTexture->BindToPixelShader( 0 );
                         lastTex = WhiteTexture.get();
                     }
-                } else if ( pointlightCutoutCount > 0 ) {
-                    SetActivePixelShader( PShaderID::PS_WindowCutoutDepth );
-                    ActivePS->Apply();
-                    lastTex = WhiteTexture.get();
                 }
 
                 // Draw from wrapped mesh
@@ -9268,10 +9258,6 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
                 if ( Engine::GAPI->GetRendererState().RendererSettings.FastShadows ) {
                     // Draw world mesh
                     if ( section->FullStaticMesh ) {
-                        if ( !linearDepth && pointlightCutoutCount > 0 ) {
-                            SetActivePixelShader( PShaderID::PS_WindowCutoutDepth );
-                            ActivePS->Apply();
-                        }
                         Engine::GAPI->DrawMeshInfo( nullptr, section->FullStaticMesh );
                     }
                 } else {
@@ -9306,11 +9292,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
                             } else {
                                 if ( !linearDepth )  // Only unbind when not rendering linear depth
                                 {
-                                    if ( pointlightCutoutCount > 0 ) {
-                                        SetActivePixelShader( PShaderID::PS_WindowCutoutDepth );
-                                        ActivePS->Apply();
-                                        lastTex = WhiteTexture.get();
-                                    } else if ( lastTex != nullptr ) {
+                                    if ( lastTex != nullptr ) {
                                         D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
                                         lastTex = nullptr;
                                     }
@@ -9326,10 +9308,6 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
                                 WhiteTexture->BindToPixelShader( 0 );
                                 lastTex = WhiteTexture.get();
                             }
-                        } else if ( pointlightCutoutCount > 0 ) {
-                            SetActivePixelShader( PShaderID::PS_WindowCutoutDepth );
-                            ActivePS->Apply();
-                            lastTex = WhiteTexture.get();
                         }
 
                         // Draw from wrapped mesh
@@ -9339,13 +9317,6 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround(
                             GetShadowAwareIndexCount( mesh, isAlpha ) );
                     }
                 }
-            }
-        }
-        if ( pointlightCutoutCount > 0 ) {
-            UnbindWindowCutouts();
-            if ( !linearDepth ) {
-                SetActivePixelShader( PShaderID::PS_DiffuseAlphaTestShadows );
-                D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
             }
         }
     }
@@ -9647,7 +9618,6 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
     void* lastTex = nullptr;
     if ( drawWorldCasters && Engine::GAPI->GetRendererState().RendererSettings.DrawWorldMesh ) {
         ActiveVS->GetBuffer( "Matrices_PerInstances" ).Update( &identityMatrix, sizeof( identityMatrix ) ).Bind();
-        const unsigned int pointlightCutoutCount = !linearDepth ? UpdateAndBindWindowCutouts( true, pos.toXMFLOAT3(), range ) : 0;
         auto _ = RecordGraphicsEvent( GE_NAME( "DrawWorldMesh::Layered" ) );
         // Only use cache if we haven't already collected the vobs
         // TODO: Collect vobs in a different way than using the drawn sections!
@@ -9685,11 +9655,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
                     } else {
                         if ( !linearDepth )  // Only unbind when not rendering linear depth
                         {
-                            if ( pointlightCutoutCount > 0 ) {
-                                SetActivePixelShader( PShaderID::PS_WindowCutoutCubeDepth );
-                                ActivePS->Apply();
-                                lastTex = WhiteTexture.get();
-                            } else if ( lastTex != nullptr ) {
+                            if ( lastTex != nullptr ) {
                                 D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
                                 lastTex = nullptr;
                             }
@@ -9705,10 +9671,6 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
                         WhiteTexture->BindToPixelShader( 0 );
                         lastTex = WhiteTexture.get();
                     }
-                } else if ( pointlightCutoutCount > 0 ) {
-                    SetActivePixelShader( PShaderID::PS_WindowCutoutCubeDepth );
-                    ActivePS->Apply();
-                    lastTex = WhiteTexture.get();
                 }
 
                 // Draw from wrapped mesh
@@ -9729,10 +9691,6 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
                 if ( Engine::GAPI->GetRendererState().RendererSettings.FastShadows ) {
                     // Draw world mesh
                     if ( section->FullStaticMesh ) {
-                        if ( !linearDepth && pointlightCutoutCount > 0 ) {
-                            SetActivePixelShader( PShaderID::PS_WindowCutoutCubeDepth );
-                            ActivePS->Apply();
-                        }
                         Engine::GAPI->DrawMeshInfo( nullptr, section->FullStaticMesh );
                     }
                 } else {
@@ -9767,11 +9725,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
                             } else {
                                 if ( !linearDepth )  // Only unbind when not rendering linear depth
                                 {
-                                    if ( pointlightCutoutCount > 0 ) {
-                                        SetActivePixelShader( PShaderID::PS_WindowCutoutCubeDepth );
-                                        ActivePS->Apply();
-                                        lastTex = WhiteTexture.get();
-                                    } else if ( lastTex != nullptr ) {
+                                    if ( lastTex != nullptr ) {
                                         D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
                                         lastTex = nullptr;
                                     }
@@ -9787,10 +9741,6 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
                                 WhiteTexture->BindToPixelShader( 0 );
                                 lastTex = WhiteTexture.get();
                             }
-                        } else if ( pointlightCutoutCount > 0 ) {
-                            SetActivePixelShader( PShaderID::PS_WindowCutoutCubeDepth );
-                            ActivePS->Apply();
-                            lastTex = WhiteTexture.get();
                         }
 
                         // Draw from wrapped mesh
@@ -9801,13 +9751,6 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround_Layered(
                             6 );
                     }
                 }
-            }
-        }
-        if ( pointlightCutoutCount > 0 ) {
-            UnbindWindowCutouts();
-            if ( !linearDepth ) {
-                SetActivePixelShader( PShaderID::PS_DiffuseAlphaTestShadows );
-                D3D11PipelineStateCache::SetPixelShader( Context.Get(), nullptr );
             }
         }
     }
@@ -14624,11 +14567,15 @@ void D3D11GraphicsEngine::DrawUnderwaterEffects() {
     const bool addonWorldOcean = world
         && NormalizeVisualStemForMarker( world->WorldName ) == "ADDONWORLD";
 
+    const ShoreField* shoreField = Engine::GAPI->GetShoreField();
+    const XMFLOAT3 camPos = Engine::GAPI->GetCameraPosition();
+    const bool inOceanWater = shoreField && shoreField->SampleSurfaceHeight( camPos.x, camPos.z ) > -1.0e8f;
+
     RefractionInfoConstantBuffer ricb = {};
     ricb.RI_Projection = Engine::GAPI->GetProjectionMatrix();
     ricb.RI_ViewportSize = float2( static_cast<float>(Resolution.x), static_cast<float>(Resolution.y) );
     ricb.RI_Time = Engine::GAPI->GetTimeSeconds();
-    ricb.RI_Far = addonWorldOcean ? 1.0f : 0.0f;
+    ricb.RI_Far = inOceanWater ? (addonWorldOcean ? 1.0f : 0.0f) : -1.0f;
     ricb.RI_CameraPosition = Engine::GAPI->GetCameraPosition();
     const auto& rendererSettings = Engine::GAPI->GetRendererState().RendererSettings;
     ricb.RI_Pad2 = rendererSettings.AreGodRaysEnabled() ? std::max( 0.0f, rendererSettings.GodRayStrength ) : 0.0f;
@@ -14646,6 +14593,21 @@ void D3D11GraphicsEngine::DrawUnderwaterEffects() {
                 cbPool->BindPS( 1, atmoAlloc );
             }
         }
+        D3D11ShadowMap* shadowMaps = GetShadowMaps();
+        const bool bindUnderwaterSunShadow = shadowMaps
+            && rendererSettings.EnableShadows
+            && shadowMaps->ShouldRenderCSMShadows();
+        DS_ScreenQuadConstantBuffer scb = bindUnderwaterSunShadow
+            ? shadowMaps->FillSunCSMConstantBuffer()
+            : DS_ScreenQuadConstantBuffer{};
+        const ConstantBufferAllocation sqAlloc = cbPool->Allocate( &scb, sizeof( scb ) );
+        if ( sqAlloc.pBuffer ) {
+            cbPool->BindPS( 2, sqAlloc );
+        }
+        if ( bindUnderwaterSunShadow ) {
+            shadowMaps->BindToPixelShader( Context.Get(), 4 );
+            shadowMaps->BindSampler( Context.Get(), 2 );
+        }
     }
 
     auto ps = ShaderManager ? ShaderManager->GetPShader( PShaderID::PS_PFX_UnderwaterFinal ) : nullptr;
@@ -14656,13 +14618,18 @@ void D3D11GraphicsEngine::DrawUnderwaterEffects() {
     ps->Apply();
 
     DistortionTexture->BindToPixelShader( 2 );
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> savedRTV;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilView> savedDSV;
+    Context->OMGetRenderTargets( 1, savedRTV.GetAddressOf(), savedDSV.GetAddressOf() );
+    Context->OMSetRenderTargets( 0, nullptr, nullptr );
     ID3D11ShaderResourceView* depthSRV = GetDepthBuffer()->GetShaderResView().Get();
     Context->PSSetShaderResources( 3, 1, &depthSRV );
 
     PfxRenderer->CopyTextureToRTV( tempBuffer->GetShaderResView(), HDRBackBuffer->GetRenderTargetView(), INT2( 0, 0 ), true );
 
-    ID3D11ShaderResourceView* nullSrvs[2] = { nullptr, nullptr };
-    Context->PSSetShaderResources( 2, 2, nullSrvs );
+    ID3D11ShaderResourceView* nullSrvs[3] = { nullptr, nullptr, nullptr };
+    Context->PSSetShaderResources( 2, 3, nullSrvs );
+    Context->OMSetRenderTargets( 1, savedRTV.GetAddressOf(), savedDSV.Get() );
 }
 
 /** Returns the settings window availability */

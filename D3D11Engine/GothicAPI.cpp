@@ -10489,22 +10489,13 @@ void GothicAPI::AddThunderPolyStrip( zCPolyStrip* polyStrip ) {
 
 /** Returns wether the camera is underwater or not */
 bool GothicAPI::IsUnderWater() {
-    if ( oCGame* ogame = oCGame::GetGame() ) {
-        if ( zCWorld* world = ogame->_zCSession_world ) {
-            if ( zCSkyController_Outdoor* skyController = world->GetSkyControllerOutdoor() ) {
-                if ( skyController->GetUnderwaterFX() != 0 ) {
-                    return true;
-                }
-            }
-        }
-    }
-
     const OceanFFT::Surface& sea = OceanFFT::GetSurface();
-    if ( sea.Active() ) {
-        if ( const ShoreField* field = GetShoreField() ) {
-            const XMFLOAT3 camPos = GetCameraPosition();
-            const float baseWaterY = field->SampleSurfaceHeight( camPos.x, camPos.z );
-            if ( baseWaterY > -1.0e8f && camPos.y > baseWaterY - 120.0f && camPos.y < baseWaterY + 120.0f ) {
+    if ( const ShoreField* field = GetShoreField() ) {
+        const XMFLOAT3 camPos = GetCameraPosition();
+        const float baseWaterY = field->SampleSurfaceHeight( camPos.x, camPos.z );
+        if ( baseWaterY > -1.0e8f ) {
+            float waveHeight = 0.0f;
+            if ( sea.Active() && GetRendererState().RendererSettings.GetEffectiveWaterAnimation() ) {
                 float shoreDistance = 30000.0f;
                 float fieldDepth = 5000.0f;
                 field->Sample( camPos.x, camPos.z, shoreDistance, fieldDepth );
@@ -10512,11 +10503,26 @@ bool GothicAPI::IsUnderWater() {
                     float longWeight = 0.0f;
                     float detailWeight = 0.0f;
                     OceanFFT::WaveWeightsForShore( fieldDepth, shoreDistance, longWeight, detailWeight );
-                    const float waveHeight = sea.HeightAt( camPos.x, camPos.z, longWeight, detailWeight )
-                        + field->SwellAt( camPos.x, camPos.z, GetTimeSeconds() );
-                    if ( camPos.y < baseWaterY + waveHeight ) {
-                        return true;
+                    float rawWave = sea.HeightAt( camPos.x, camPos.z, longWeight, detailWeight );
+                    constexpr float crestRef = 60.0f;
+                    if ( rawWave > 0.0f ) {
+                        const float t = std::clamp( rawWave / crestRef, 0.0f, 1.0f );
+                        rawWave = std::pow( t, 1.45f ) * crestRef + std::max( rawWave - crestRef, 0.0f );
+                    } else {
+                        rawWave *= 0.25f;
                     }
+                    waveHeight = rawWave + field->SwellAt( camPos.x, camPos.z, GetTimeSeconds() );
+                }
+            }
+            return camPos.y < baseWaterY + waveHeight;
+        }
+    }
+
+    if ( oCGame* ogame = oCGame::GetGame() ) {
+        if ( zCWorld* world = ogame->_zCSession_world ) {
+            if ( zCSkyController_Outdoor* skyController = world->GetSkyControllerOutdoor() ) {
+                if ( skyController->GetUnderwaterFX() != 0 ) {
+                    return true;
                 }
             }
         }

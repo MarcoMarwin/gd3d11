@@ -1908,9 +1908,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     else
     {
         float legacyShallowDepth = saturate(max(sceneViewZ - surfaceViewZ, 0.0f) * 0.01f);
-        float legacyEdgeRefrFade = lerp(smoothstep(0.0f, 10.0f, max(sceneViewZ - surfaceViewZ, 0.0f) * viewRayScale), 1.0f, waterfallSurfaceMask);
-        float legacyRefrScale = 1.18f * legacyEdgeRefrFade;
-        float2 legacyDistUV = saturate(screenUV + (ds.xy * DIST_SMALL_AMOUNT + db.xy * DIST_SMALL_AMOUNT) * legacyRefrScale + actorWakeDistortion * 0.011f);
+        float2 legacyDistUV = saturate(screenUV + ds.xy * DIST_SMALL_AMOUNT + db.xy * DIST_SMALL_AMOUNT + actorWakeDistortion * 0.011f);
         float legacyRawDepthRefracted = LoadWaterSceneDepth(legacyDistUV);
         float legacyDepthRefracted = LinearizeWaterDepth(legacyRawDepthRefracted);
         legacyDistUV = saturate(CleanRefraction(legacyDistUV, screenUV, legacyDepthRefracted));
@@ -1954,16 +1952,15 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             legacyDiffuse,
             legacyDiffuseRain,
             rainAmount * (1.0f - waterfallSurfaceMask) * (1.0f - nightAmount * 0.65f));
-        float legacyNormalVertical = 10.0f;
         float3 legacyWavesFres = normalize(
             float3(
                 db.x + waterRainNormalDistortion.x,
-                db.z * legacyNormalVertical,
+                db.z * 10.0f,
                 db.y + waterRainNormalDistortion.y));
         float3 legacyWavesSmall = normalize(
             float3(
                 ds.x + waterRainNormalDistortion.x,
-                ds.z * legacyNormalVertical,
+                ds.z * 10.0f,
                 ds.y + waterRainNormalDistortion.y));
         float legacyFresnel = min(0.5f, saturate(pow(1.0f - saturate(dot(-viewDirection, legacyWavesFres)), 10.0f)));
         float3 legacyScene = TX_Scene.Sample(SS_Clamp, legacyDistUV).rgb;

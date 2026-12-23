@@ -1064,7 +1064,8 @@ XRESULT D3D11PfxRenderer::CompositeLowClouds(
     ID3D11ShaderResourceView* lowCloudLayerSRV,
     ID3D11ShaderResourceView* lowCloudDepthSRV,
     ID3D11ShaderResourceView* depthSRV,
-    ID3D11ShaderResourceView* skyCloudLayerSRV ) {
+    ID3D11ShaderResourceView* skyCloudLayerSRV,
+    ID3D11ShaderResourceView* waterCoverageSRV ) {
     if ( !outputRTV || !sceneSRV || !lowCloudLayerSRV || !lowCloudDepthSRV || !depthSRV || !skyCloudLayerSRV ) {
         return XR_SUCCESS;
     }
@@ -1156,6 +1157,7 @@ XRESULT D3D11PfxRenderer::CompositeLowClouds(
         skyCloudLayerSRV
     };
     context->PSSetShaderResources( 0, 5, compositeSRVs );
+    context->PSSetShaderResources( 6, 1, &waterCoverageSRV );
 
     Engine::GAPI->GetRendererState().BlendState.SetDefault();
     Engine::GAPI->GetRendererState().BlendState.SetDirty();
@@ -1165,8 +1167,8 @@ XRESULT D3D11PfxRenderer::CompositeLowClouds(
 
     DrawFullScreenQuad();
 
-    ID3D11ShaderResourceView* nullCompositeSRVs[6] = {};
-    context->PSSetShaderResources( 0, 6, nullCompositeSRVs );
+    ID3D11ShaderResourceView* nullCompositeSRVs[7] = {};
+    context->PSSetShaderResources( 0, 7, nullCompositeSRVs );
 
     Engine::GAPI->GetRendererState().DepthState.DepthBufferCompareFunc = GothicDepthBufferStateInfo::DEFAULT_DEPTH_COMP_STATE;
     Engine::GAPI->GetRendererState().DepthState.DepthWriteEnabled = true;

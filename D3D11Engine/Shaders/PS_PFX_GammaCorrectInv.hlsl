@@ -42,7 +42,7 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	float4 color = TX_Texture0.Sample(SS_Linear, Input.vTexcoord);
 	float baselineBrightness = 1.20f;
 	float baselineContrast = 0.70f;
-	float3 corrected = pow(saturate(color.rgb * G_Brightness * baselineBrightness), G_Gamma * baselineContrast);
+	float3 corrected = pow(saturate(color.rgb * G_Brightness * baselineBrightness), baselineContrast / max(G_Gamma, 0.10f));
 	float satLuma = dot(corrected, float3(0.2126f, 0.7152f, 0.0722f));
 	corrected = saturate(lerp(satLuma.xxx, corrected, G_Saturation));
 	[branch] if (G_OutputDitherStrength > 0.0f)

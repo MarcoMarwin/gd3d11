@@ -218,8 +218,6 @@ void GSky::SetCustomCloudAndNightTexture( int idx, bool isNightTexture, bool isO
                 CloudTexture.reset( cloudTex );
                 XLE( CloudTexture->Init( textureFile ) );
                 DaySkyTexture = isOldWorld ? ESkyTexture::ST_OldWorld : ESkyTexture::ST_NewWorld;
-                Atmosphere.WaveLengths = isOldWorld ? float3( 0.54f, 0.56f, 0.60f ) : float3( 0.63f, 0.57f, 0.50f );
-                ApplyDaySkyColorProfile();
             }
         }
     }
@@ -242,8 +240,6 @@ void GSky::SetCustomSkyTexture_ZenGin( bool isNightTexture, zCTexture* texture, 
         (isNightTexture ? NightTexture_Zen : CloudTexture_Zen) = texture;
         if ( !isNightTexture ) {
             DaySkyTexture = isOldWorld ? ESkyTexture::ST_OldWorld : ESkyTexture::ST_NewWorld;
-            Atmosphere.WaveLengths = isOldWorld ? float3( 0.54f, 0.56f, 0.60f ) : float3( 0.63f, 0.57f, 0.50f );
-            ApplyDaySkyColorProfile();
         }
     }
 }

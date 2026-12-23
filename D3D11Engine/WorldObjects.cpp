@@ -165,25 +165,15 @@ void VobInfo::UpdateVobConstantBuffer(VS_ExConstantBuffer_PerInstance& cb) {
     cb.Color = {0.0f, 0.0f, 0.0f, 1.0f};
 }
 
-bool VobInfo::ComputeIndoorLightMask() const {
-    if ( Vob && Vob->IsIndoorVob() ) {
-        return true;
-    }
-    // Transparent city window VOBs sit on the outdoor BSP side of an indoor room:
-    // allow indoor pointlights (candles/lamps inside) to illuminate their frame & mullions too.
-    return CityWindowValidationInitialized && CityWindowTransparencyValid;
-}
-
 void VobInfo::UpdateState() {
     WorldMatrix = *Vob->GetWorldMatrixPtr();
     LastRenderPosition = Vob->GetPositionWorld();
     LastRenderBBox = Vob->GetBBox();
 
     const bool currentIndoorVob = Vob->IsIndoorVob();
-    const bool currentIndoorMask = ComputeIndoorLightMask();
-    if ( !HasIndoorLightMaskSample || currentIndoorVob != IsIndoorVob || currentIndoorMask != IndoorLightMask ) {
+    if ( !HasIndoorLightMaskSample || currentIndoorVob != IsIndoorVob ) {
         IsIndoorVob = currentIndoorVob;
-        IndoorLightMask = currentIndoorMask;
+        IndoorLightMask = currentIndoorVob;
         HasIndoorLightMaskSample = true;
     } else {
         IsIndoorVob = currentIndoorVob;

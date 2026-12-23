@@ -410,7 +410,6 @@ struct VobInfo : public BaseVobInfo {
     /** Updates the vobs constantbuffer */
     void UpdateVobConstantBuffer(VS_ExConstantBuffer_PerInstance& cb);
     void UpdateState();
-    bool ComputeIndoorLightMask() const;
 
     /** Position the vob was at while being rendered last time */
     XMFLOAT3 LastRenderPosition;

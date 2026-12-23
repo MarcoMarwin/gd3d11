@@ -35,6 +35,7 @@ Texture2D TX_LowClouds : register( t1 );
 Texture2D TX_LowCloudDepth : register( t2 );
 Texture2D TX_FullDepth : register( t3 );
 Texture2D TX_SkyLowClouds : register( t4 );
+Texture2D TX_WaterCoverage : register( t6 );
 
 struct PS_INPUT
 {
@@ -236,6 +237,17 @@ float4 SampleDepthAwareLowClouds(
 float4 PSMain( PS_INPUT Input ) : SV_TARGET
 {
     float4 scene = TX_Backbuffer.Sample( SS_Linear, Input.vTexcoord );
+    uint wcW = 0;
+    uint wcH = 0;
+    TX_WaterCoverage.GetDimensions( wcW, wcH );
+    if ( wcW > 1u && wcH > 1u )
+    {
+        int2 wcPixel = clamp( int2( Input.vPosition.xy ), int2( 0, 0 ), int2( wcW, wcH ) - int2( 1, 1 ) );
+        if ( TX_WaterCoverage.Load( int3( wcPixel, 0 ) ).r > 0.5f )
+        {
+            return scene;
+        }
+    }
     float4 clouds = SampleDepthAwareLowClouds(
         Input.vTexcoord, Input.vPosition );
 

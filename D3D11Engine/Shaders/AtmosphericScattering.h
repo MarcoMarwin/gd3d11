@@ -412,19 +412,27 @@ float3 LowCloudWind3D()
 LowCloudColumn3D LowCloudGetColumn3D( float3 p, float cloudBase, float scale, float heightScale )
 {
     float3 wind = LowCloudWind3D();
-    float2 xz = ( p.xz + wind.xz * 0.8f ) / ( 210000.0f * scale );
+    float2 xzMacro = ( p.xz + wind.xz * 0.8f ) / ( 105000.0f * scale );
+    float2 xzMicro = ( p.xz + wind.xz * 0.8f ).yx / ( 68000.0f * scale ) + float2( 0.37f, 0.71f );
     float evolve = AC_Time * 0.00035f * max( 0.0f, AC_LowCloudSpeed );
-    float4 a = LC_NoiseTex.SampleLevel( LC_NoiseSampler, float3( xz, evolve ), 0.0f );
-    float4 b = LC_NoiseTex.SampleLevel( LC_NoiseSampler, float3( xz.yx * 2.31f + float2( 0.37f, 0.71f ), 0.5f - evolve * 1.7f ), 0.0f );
-    float weather = a.g * 0.65f + b.g * 0.35f;
+    float4 a = LC_NoiseTex.SampleLevel( LC_NoiseSampler, float3( xzMacro, evolve ), 0.0f );
+    float4 b = LC_NoiseTex.SampleLevel( LC_NoiseSampler, float3( xzMicro, 0.5f - evolve * 1.7f ), 0.0f );
+    float macroWeather = a.g;
+    float microWeather = b.g * 0.82f + a.r * 0.18f;
+    float weather = lerp( macroWeather, microWeather, 0.48f );
 
-    float amount = saturate( 0.40f * AC_LowCloudDensity );
-    float threshold = lerp( 0.85f, 0.15f, amount );
+    float amount = saturate( 0.28f * AC_LowCloudDensity );
+    float threshold = lerp( 0.85f, 0.25f, amount );
 
     LowCloudColumn3D col;
-    col.coverage = smoothstep( threshold - 0.10f, threshold + 0.18f, weather );
-    col.base = cloudBase + lerp( -2200.0f, 2200.0f, a.b ) * heightScale;
-    col.top = col.base + lerp( 4200.0f, 13000.0f, saturate( col.coverage * 0.75f + ( b.r - 0.5f ) * 0.8f + 0.1f ) ) * heightScale;
+    col.coverage = smoothstep( threshold - 0.09f, threshold + 0.17f, weather );
+    float tierBlend = saturate( a.b * 0.70f + b.b * 0.30f );
+    col.base = cloudBase + lerp( -4500.0f, 6500.0f, tierBlend ) * heightScale;
+    // Enforce 3:1 .. 8:1 width-to-height ratio (0.125..0.333) without massive horizon rings.
+    float bankWidthFactor = smoothstep( 0.24f, 0.85f, max( macroWeather, microWeather * 0.72f ) );
+    float approxWidth = lerp( 12000.0f, 32000.0f, bankWidthFactor );
+    float heightRatio = lerp( 0.125f, 0.333f, saturate( a.r * 0.65f + b.r * 0.35f ) );
+    col.top = col.base + clamp( approxWidth * heightRatio, 1800.0f, 9500.0f ) * heightScale;
     return col;
 }
 
@@ -434,11 +442,11 @@ float LowCloudShape3D( float3 p, LowCloudColumn3D col, float scale, float height
     float density = 0.0f;
     [branch] if ( col.coverage > 0.001f && p.y > col.base && p.y < col.top )
     {
-        float3 q = ( p + LowCloudWind3D() ) / ( 27000.0f * scale );
+        float3 q = ( p + LowCloudWind3D() ) / ( 21000.0f * scale );
         q.y *= 1.35f / heightScale;
         float4 n = LC_NoiseTex.SampleLevel( LC_NoiseSampler, q, 0.0f );
         float shape = saturate( LowCloudRemap3D( n.r, n.b - 1.0f, 1.0f, 0.0f, 1.0f ) );
-        shape *= smoothstep( 0.0f, 0.12f, h ) * ( 1.0f - smoothstep( 0.35f, 1.0f, h ) );
+        shape *= smoothstep( 0.0f, 0.20f, h ) * ( 1.0f - smoothstep( 0.45f, 1.0f, h ) );
         density = saturate( LowCloudRemap3D( shape, 1.0f - col.coverage, 1.0f, 0.0f, 1.0f ) ) * col.coverage;
     }
     return density;
@@ -449,7 +457,7 @@ float LowCloudErode3D( float density, float3 p, float h, float scale )
     float4 n = LC_NoiseTex.SampleLevel( LC_NoiseSampler, ( p + LowCloudWind3D() * 1.6f ) / ( 5600.0f * scale ) + float3( 0.0f, h * 0.15f, 0.0f ), 0.0f );
     float detail = n.b * 0.6f + n.a * 0.4f;
     detail = lerp( 1.0f - detail, detail, saturate( h * 5.0f ) );
-    return saturate( LowCloudRemap3D( density, detail * lerp( 0.18f, 0.36f, smoothstep( 0.0f, 0.28f, h ) ), 1.0f, 0.0f, 1.0f ) );
+    return saturate( LowCloudRemap3D( density, detail * lerp( 0.32f, 0.28f, smoothstep( 0.0f, 0.30f, h ) ), 1.0f, 0.0f, 1.0f ) );
 }
 
 float LowCloudHG3D( float cosTheta, float g )
@@ -513,8 +521,8 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
     float heightScale = max(0.35f, AC_LowCloudHeightScale);
     float distanceScale = max(0.45f, AC_LowCloudDistanceScale);
 
-    float layerMin = cloudBase - 5400.0f * heightScale;
-    float layerMax = cloudBase + 18200.0f * heightScale;
+    float layerMin = cloudBase - 8500.0f * heightScale;
+    float layerMax = cloudBase + 32000.0f * heightScale;
     float startDistance = 13500.0f * distanceScale;
     float marchDistance = lerp(min(cameraDistance, 105000.0f), 84000.0f, skyPixel) * distanceScale;
 
@@ -624,9 +632,9 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
         if (fade <= 0.001f) continue;
 
         float3 sampleWorld = cameraWorld + rayDir * sampleDistance;
-        // Perspective/Earth curvature drop toward the horizon so clouds meet distant mountains and ocean naturally.
+        // Perspective/Earth curvature drop toward the horizon (for both sky and distant mountain valleys).
         float horizonDist = max(sampleDistance - 16000.0f * distanceScale, 0.0f) / (68000.0f * distanceScale);
-        float horizonDrop = horizonDist * horizonDist * 3800.0f * heightScale * saturate(skyPixel);
+        float horizonDrop = horizonDist * horizonDist * 4200.0f * heightScale * lerp(0.50f, 1.0f, saturate(skyPixel));
         float3 cloudSamplePos = float3(sampleWorld.x, sampleWorld.y + horizonDrop, sampleWorld.z);
 
         LowCloudColumn3D col = LowCloudGetColumn3D(cloudSamplePos, cloudBase, scale, heightScale);
@@ -645,7 +653,7 @@ float4 ComputeWorldLowCloudVolumeWithSteps(float3 cameraWorld, float3 endWorld, 
         }
         sampleLight = lerp(sampleLight, hazeColor, 0.35f * smoothstep(0.25f, 0.9f, sampleDistance / farFadeEnd));
 
-        float sampleAlpha = 1.0f - exp(-density * fade * 0.00050f * stepLength);
+        float sampleAlpha = 1.0f - exp(-density * fade * 0.00038f * stepLength);
         float weight = sampleAlpha * transmittance;
         scattering += sampleLight * weight;
         accumulatedAlpha += weight;

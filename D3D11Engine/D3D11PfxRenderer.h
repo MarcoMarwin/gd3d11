@@ -89,7 +89,8 @@ public:
                                 ID3D11ShaderResourceView* lowCloudLayerSRV,
                                 ID3D11ShaderResourceView* lowCloudDepthSRV,
                                 ID3D11ShaderResourceView* depthSRV,
-                                ID3D11ShaderResourceView* skyCloudLayerSRV );
+                                ID3D11ShaderResourceView* skyCloudLayerSRV,
+                                ID3D11ShaderResourceView* waterCoverageSRV = nullptr );
 
 
     /** Renders the PostFX composition pass. */
