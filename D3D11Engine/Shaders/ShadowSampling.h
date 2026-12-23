@@ -413,7 +413,6 @@ float ComputeReceiverNormalBias(float3 wsNormal, float3 wsLightDirection, float 
 {
     float NoL = saturate(abs(dot(wsNormal, wsLightDirection)));
     float slopeScale = sqrt(saturate(1.0f - NoL * NoL));
-    // Keep the receiver offset on the Kirides DX12 scale.
     const float normalBiasMultiplier = 1.0f;
     return slopeScale * texelWorldSize * normalBiasMultiplier;
 }
@@ -594,11 +593,11 @@ float ComputeShadowValue(float2 uv, float3 wsPosition, Texture2D shadowmap, Samp
 
 // Sample the cascades with soft edges and blending.
 //
-// Cascade selection follows the Kirides path: first select the primary cascade
-// from the un-biased world position, then apply that cascade's own bias for the
-// actual lookup. The next cascade is biased independently for the blend sample.
-// Keeping selection separate from the small receiver offset prevents the bias
-// itself from moving a fragment into a different cascade at the boundary.
+// First select the primary cascade from the un-biased world position, then apply
+// that cascade's own bias for the actual lookup. The next cascade is biased
+// independently for the blend sample. Keeping selection separate from the small
+// receiver offset prevents the bias itself from moving a fragment into a different
+// cascade at the boundary.
 float ComputeCascadedShadowValueSoft(float3 wsPosition, float3 wsNormal,
                                      float3 wsLightDirection, float vegetationReceiverMask,
                                      float viewSpaceZ, float vertLighting, float bias, float2 screenPos)
@@ -612,9 +611,8 @@ float ComputeCascadedShadowValueSoft(float3 wsPosition, float3 wsNormal,
     float selectedInBounds;
     float selectedBlendFactor = 0.0f;
 
-    // The primary cascade is selected from the original receiver position.
-    // This is the stable Kirides rule and avoids cascade changes caused only
-    // by the normal-offset bias.
+    // The primary cascade is selected from the original receiver position to
+    // avoid cascade changes caused only by the normal-offset bias.
     [unroll]
     for (int c = 0; c < MAX_CSM_CASCADES; c++)
     {

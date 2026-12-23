@@ -6743,8 +6743,8 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
         : 0.0f;
     const float effectiveLowCloudOvercast = std::max( dynamicCloudRainWeight, dynamicCloudSkyOvercast );
     const float dynamicCloudWorldFog = std::clamp( Engine::GAPI->GetFogOverride(), 0.0f, 1.0f );
-    // The shader fades clouds continuously from fog override 0.08 to 0.55 and overcast 0.15 to 0.58,
-    // and keeps low clouds off until rain puddles, surface wetness, and snow cover reach 0.
+    // The shader fades clouds continuously across fog override (0.08..0.55), rain (0.02..0.10),
+    // and overcast (0.65..0.92), keeping low clouds off until surface wetness/snow reach 0.
     const bool dynamicCloudsVisibleThroughWorldFog = dynamicCloudWorldFog < 0.55f;
     const bool blockingSnowCover = !rendererState.RendererSettings.GetEffectivePermanentSnowCover()
         && Engine::GAPI->GetSnowAccumulation() > 1e-6f;

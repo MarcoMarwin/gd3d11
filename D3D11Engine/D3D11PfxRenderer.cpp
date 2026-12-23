@@ -81,20 +81,9 @@ m_texturePool.reset();
 m_depthStencilPool.reset();
 }
 
-/** Blurs the given texture */
-XRESULT D3D11PfxRenderer::BlurTexture( RenderToTextureBuffer* texture, bool leaveResultInD4_2, float scale, const XMFLOAT4& colorMod, PShaderID finalCopyShader ) {
-    FX_Blur->RenderBlur( texture, leaveResultInD4_2, 0.0f, scale, colorMod, finalCopyShader );
-    return XR_SUCCESS;
-}
-
 /** Renders the heightfog */
 XRESULT D3D11PfxRenderer::RenderHeightfog() {
     return FX_HeightFog->Render( nullptr );
-}
-
-/** Renders the godrays-Effect */
-XRESULT D3D11PfxRenderer::RenderGodRays( ID3D11ShaderResourceView* backbuffer, ID3D11ShaderResourceView* depth, ID3D11ShaderResourceView* lowClouds ) {
-    return FX_GodRays->Render( backbuffer, depth, lowClouds );
 }
 
 /** Renders the depth-of-field effect */
@@ -612,12 +601,6 @@ XRESULT D3D11PfxRenderer::RenderGodRaysToTexture(
     ID3D11ShaderResourceView** outGodRaysSRV ) {
     return FX_GodRays->RenderToTexture( backbuffer, depthCopy, lowClouds, outGodRaysSRV );
 }
-XRESULT D3D11PfxRenderer::RenderVolumetricGodRaysToTexture(
-    ID3D11ShaderResourceView* depthCopy,
-    ID3D11ShaderResourceView* lowClouds,
-    ID3D11ShaderResourceView** outGodRaysSRV ) {
-    return FX_GodRays->RenderVolumetricToTexture( depthCopy, lowClouds, outGodRaysSRV );
-}
 XRESULT D3D11PfxRenderer::RenderCombinedGodRaysToTexture(
     ID3D11ShaderResourceView* backbuffer,
     ID3D11ShaderResourceView* depthCopy,
@@ -709,7 +692,7 @@ cb.HF_FogHeight = height;
 cb.HF_ProjAB = float2( Engine::GAPI->GetProjectionMatrix()._33, Engine::GAPI->GetProjectionMatrix()._34 );
 float rain = sky ? std::clamp( sky->GetAtmosphereCB().AC_RainFXWeight, 0.0f, 1.0f ) : 0.0f;
 float nightWeight = sky ? std::clamp( -sky->GetAtmosphereCB().AC_LightPos.y * 4.0f, 0.0f, 1.0f ) : 0.0f;
-// Match ResolveLowCloudLayer() rain fade range (0.15..0.58) so night fog, low clouds, and rain deck transition in lockstep.
+// Night fog rain fade range (0.15..0.58) so night fog and rain deck transition smoothly.
 float rainNightFogFade = std::clamp( (rain - 0.15f) / (0.58f - 0.15f), 0.0f, 1.0f );
 rainNightFogFade = rainNightFogFade * rainNightFogFade * (3.0f - 2.0f * rainNightFogFade);
 float targetNightFogRainFade = nightWeight * rainNightFogFade;
@@ -1192,44 +1175,6 @@ XRESULT D3D11PfxRenderer::CompositeLowClouds(
     return XR_SUCCESS;
 }
 
-XRESULT D3D11PfxRenderer::RenderLowClouds( ID3D11RenderTargetView* outputRTV,
-                                           ID3D11ShaderResourceView* sceneSRV,
-                                           ID3D11ShaderResourceView* depthSRV ) {
-    if ( !outputRTV || !sceneSRV || !depthSRV ) {
-        return XR_SUCCESS;
-    }
-
-    D3D11GraphicsEngine* engine = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
-    auto res = engine->GetResolution();
-    const INT2 cloudRes( std::max( 1, (res.x + 3) / 4 ), std::max( 1, (res.y + 3) / 4 ) );
-    auto lowCloudLayer = m_texturePool->Acquire( TexturePool::Description{ cloudRes.x, cloudRes.y, DXGI_FORMAT_R16G16B16A16_FLOAT } );
-    auto lowCloudDepth = m_texturePool->Acquire( TexturePool::Description{ cloudRes.x, cloudRes.y, DXGI_FORMAT_R32_FLOAT } );
-    auto skyCloudLayer = m_texturePool->Acquire( TexturePool::Description{ cloudRes.x, cloudRes.y, DXGI_FORMAT_R16G16B16A16_FLOAT } );
-    if ( !lowCloudLayer || !lowCloudDepth || !skyCloudLayer
-        || !lowCloudLayer->GetRenderTargetView().Get() || !lowCloudLayer->GetShaderResView().Get()
-        || !lowCloudDepth->GetRenderTargetView().Get() || !lowCloudDepth->GetShaderResView().Get()
-        || !skyCloudLayer->GetRenderTargetView().Get() || !skyCloudLayer->GetShaderResView().Get() ) {
-        return XR_FAILED;
-    }
-
-    XRESULT result = RenderLowCloudLayer(
-        lowCloudLayer->GetRenderTargetView().Get(),
-        lowCloudDepth->GetRenderTargetView().Get(),
-        skyCloudLayer->GetRenderTargetView().Get(),
-        sceneSRV,
-        depthSRV );
-    if ( result != XR_SUCCESS ) {
-        return result;
-    }
-
-    return CompositeLowClouds(
-        outputRTV,
-        sceneSRV,
-        lowCloudLayer->GetShaderResView().Get(),
-        lowCloudDepth->GetShaderResView().Get(),
-        depthSRV,
-        skyCloudLayer->GetShaderResView().Get() );
-}
 XRESULT D3D11PfxRenderer::RenderXeGTAO( ID3D11ShaderResourceView* depthSRV,
                                         ID3D11ShaderResourceView* normalsSRV,
                                         ID3D11ShaderResourceView* npcMaskSRV,

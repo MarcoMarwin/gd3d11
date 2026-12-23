@@ -177,7 +177,7 @@ float GetFsr3DialogReactiveMask()
 FORWARD_PLUS_PS_OUTPUT PSMain( PS_INPUT Input )
 {
 	FORWARD_PLUS_PS_OUTPUT output;
-	// Match Kirides Nightly temporal masks for opaque world geometry.
+	// Temporal masks for opaque world geometry.
 	output.vTransparencyAndCompositionMask = 0.0f;
 	output.vReactiveMask = GetFsr3DialogReactiveMask();
 	output.vNpcMask = 0.0f;
@@ -202,7 +202,7 @@ FORWARD_PLUS_PS_OUTPUT PSMain( PS_INPUT Input )
 
 #if ALPHATEST == 1
 	DoAlphaTest(color.a);
-	output.vReactiveMask = max(output.vReactiveMask, 0.10f); // Preserve dialog reactivity; Kirides alpha-test floor.
+	output.vReactiveMask = max(output.vReactiveMask, 0.10f); // Preserve dialog and alpha-test reactivity.
 	output.vTransparencyAndCompositionMask = max(output.vTransparencyAndCompositionMask, 0.10f);
 #endif
 
@@ -382,7 +382,7 @@ DEFERRED_PS_OUTPUT PSMain( PS_INPUT Input ) : SV_TARGET
 #endif
 {
 	DEFERRED_PS_OUTPUT output;
-	// Match Kirides Nightly temporal masks for opaque world geometry.
+	// Temporal masks for opaque world geometry.
 	output.vTransparencyAndCompositionMask = 0.0f;
 	output.vReactiveMask = GetFsr3DialogReactiveMask();
 	output.vNpcMask = 0.0f;
@@ -412,7 +412,7 @@ DEFERRED_PS_OUTPUT PSMain( PS_INPUT Input ) : SV_TARGET
 	
 	// WorldMesh can always do the alphatest
 	DoAlphaTest(color.a);
-	output.vReactiveMask = max(output.vReactiveMask, 0.10f); // Preserve dialog reactivity; Kirides alpha-test floor.
+	output.vReactiveMask = max(output.vReactiveMask, 0.10f); // Preserve dialog and alpha-test reactivity.
 	output.vTransparencyAndCompositionMask = max(output.vTransparencyAndCompositionMask, 0.10f);
 #endif
 	

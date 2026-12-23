@@ -437,9 +437,6 @@ XRESULT D3D11ShaderManager::Init() {
     Shaders.push_back( ShaderInfo::make<VShaderID::VS_ExNode>( "VS_ExNode.hlsl" )
         .with_layout( VERTEX_INPUT_LAYOUT_1 ) );
 
-    Shaders.push_back( ShaderInfo::make<VShaderID::VS_Decal>( "VS_Decal.hlsl" )
-        .with_layout( VERTEX_INPUT_LAYOUT_1 )  );
-
     Shaders.push_back( ShaderInfo::make<VShaderID::VS_DecalInstanced>( "VS_DecalInstanced.hlsl" )
         .with_layout( VERTEX_INPUT_LAYOUT_15_VS_DecalInstanced )  );
 
@@ -810,7 +807,6 @@ XRESULT D3D11ShaderManager::Init() {
         .with_layout( VERTEX_INPUT_LAYOUT_13 ) );
 
     // Velocity Buffer Shader
-    Shaders.push_back( ShaderInfo::make<PShaderID::PS_PFX_Velocity>( "PS_PFX_Velocity.hlsl" ) );
     Shaders.push_back( ShaderInfo::make<PShaderID::PS_PFX_SkyVelocity>( "PS_PFX_SkyVelocity.hlsl" ) );
 
     if ( !FeatureLevel10Compatibility ) {
@@ -930,7 +926,7 @@ XRESULT D3D11ShaderManager::Init() {
             .with_macros( { { "OCEAN_PASS_MIP", "1" } } )
             .with_category( ShaderCategory::Water ) );
         Shaders.push_back( ShaderInfo::make<CShaderID::CS_LowCloudNoise>( "CS_LowCloudNoise.hlsl" )
-            .with_category( ShaderCategory::Atmosphere ) );
+            .with_category( ShaderCategory::SkyEffects ) );
     }
 
     return XR_SUCCESS;

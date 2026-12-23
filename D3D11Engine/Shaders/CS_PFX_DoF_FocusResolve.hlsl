@@ -1,7 +1,7 @@
 //--------------------------------------------------------------------------------------
 // Depth of Field Focus Resolve
-// Uses the configured deterministic focus distance. This keeps Kirides' DoF
-// pipeline intact but removes temporal auto-focus pumping.
+// Uses the configured deterministic focus distance to keep the DoF
+// pipeline free of temporal auto-focus pumping.
 //--------------------------------------------------------------------------------------
 
 #include "DepthReconstruction.h"

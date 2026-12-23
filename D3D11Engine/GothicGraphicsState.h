@@ -907,7 +907,7 @@ struct GothicRendererSettings {
         EnablePortalCulling = true;
         PortalCullingNearRadius = 600.0f;
         EnablePortalShadowSkip = false;
-        ThreadedShadowCulling = true;
+        ThreadedShadowCulling = false;
 
         GraphicsPreset = E_GraphicsPreset::GRAPHICS_MEDIUM;
         D3D11Language = E_D3D11Language::D3D11_LANGUAGE_ENGLISH;
@@ -920,12 +920,11 @@ struct GothicRendererSettings {
         DebugSettings.Culling.CullBspSections = true;
         DebugSettings.Culling.CullVobs = true;
         DebugSettings.ShadowCascades.LazyCascadeUpdate = true;
-        // Kirides baseline: discard only casters smaller than two shadow texels
+        // Discard only casters smaller than two shadow texels
         // in the cascade they enter. This removes unstable sub-texel noise.
         ShadowCasterMinTexels = 2.0f;
         DebugSettings.FeatureSet.EnableDriverExtensions = true;
-        // Match the Kirides DX11-Nightly baseline. This BVH covers world
-        // sections only; it is not general per-VOB occlusion culling.
+        // This BVH covers world sections only; it is not general per-VOB occlusion culling.
         DebugSettings.FeatureSet.UseWorldSectionBVH = true;
         DebugSettings.FeatureSet.UseScreenSpaceShadowMask = false;
     }
@@ -982,8 +981,6 @@ struct GothicRendererSettings {
         ApplyWorldNightFogBrightness( false );
     }
 
-    void DisableEverything() {}
-
     E_ShadowFrustumCulling GetEffectiveShadowFrustumCullingMode() const {
         // This is an internal renderer setting, not an Advanced-menu option.
         // It must not change when the Advanced master switch is toggled.
@@ -1018,14 +1015,6 @@ struct GothicRendererSettings {
         return CSMShadowKernel == E_ShadowKernelQuality::SHADOW_KERNEL_PCSS && pcssActive
             ? 2
             : 1;
-    }
-
-    static E_ShadowQuality ShadowQualityFromShadowMapSize( int size ) {
-        if ( size <= 512 ) return E_ShadowQuality::SHADOW_QUALITY_LOW;
-        if ( size <= 1024 ) return E_ShadowQuality::SHADOW_QUALITY_MEDIUM;
-        if ( size <= 2048 ) return E_ShadowQuality::SHADOW_QUALITY_HIGH;
-        if ( size <= 4096 ) return E_ShadowQuality::SHADOW_QUALITY_VERY_HIGH;
-        return E_ShadowQuality::SHADOW_QUALITY_EXTREME;
     }
 
     static float DefaultShadowSoftnessForQuality( E_ShadowQuality quality ) {
@@ -1659,10 +1648,6 @@ struct GothicRendererSettings {
             }
         }
         return false;
-    }
-
-    bool WeatherSystemMatchesCurrentSettings() const {
-        return MatchesWeatherSystemPreset( GetEffectiveWeatherSystem() );
     }
 
     bool GetEffectiveDynamicClouds() const {

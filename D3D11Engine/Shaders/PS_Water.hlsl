@@ -1019,8 +1019,8 @@ float WaterSurfFoamAmount(WaterShore shore, WaterSurf surf, float localDepth, fl
     // Dynamic wave swash that runs up the beach with breaking waves
     float swash = exp(-surf.age / (isOcean ? 2.0f : 1.6f)) * surf.strength * foamBreaking;
 
-    // Blickwinkelstabiler Uferauslauf: shore.distance ist der echte 2D-Weltabstand (cm) zur Strandlinie,
-    // kombiniert mit dem Subpixel-Mesh-Schutz (localDepth < 14 cm) gegen harte 3D-Polygon-Schnittkanten.
+    // View-angle-stable shore fade: shore.distance is the 2D world distance (cm) to the shoreline,
+    // combined with subpixel mesh protection (localDepth < 14 cm) against hard 3D polygon edges.
     float meshEdgeCutProtection = smoothstep(0.0f, 14.0f, localDepth);
     float shoreEdgeFade = smoothstep(0.0f, 35.0f, shore.distance) * meshEdgeCutProtection;
 
@@ -1251,7 +1251,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         wf = normalize(wf / max(wf.y, 0.2f) + swell);
         ws = normalize(ws / max(ws.y, 0.2f) + swell);
     }
-    // Compute world-space pixel footprint outside dynamic branch (matches Kirides) so grazing angles pick proper mips.
+    // Compute world-space pixel footprint outside dynamic branch so grazing angles pick proper mips.
     float2 oceanFootprintXZ = abs(ddx(Input.vWorldPosition.xz)) + abs(ddy(Input.vWorldPosition.xz));
     float oceanFootprintM = max(max(oceanFootprintXZ.x, oceanFootprintXZ.y) / OceanUnitsPerMetre, 0.02f);
     // Blend FFT ocean waves in open water smoothly into our ShoreField coast surf
@@ -1614,7 +1614,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
 
     if (WM_IsOceanWater > .5f)
     {
-        // Clean Oceanwater path. The Legacy branch below remains unchanged.
+        // Oceanwater path (legacy water branch follows below).
         float oceanClimate = saturate(WM_OceanClimate);
         float oceanThickness = clamp(
             max(depth - surfaceViewZ, 0.0f) * viewRayScale,

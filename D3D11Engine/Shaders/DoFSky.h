@@ -113,7 +113,7 @@ float4 DoFSkySpill( Texture2D sceneTex, Texture2D depthTex, SamplerState ss, flo
 
         float reachPx = max( min( sampleCoC * DoF_BokehRadius, DoF_MaxBlur ), 1.0f );
         float dist = length( offsetPx );
-        // Match Kirides Monte-Carlo disk integration across reachPx while keeping a 1.5px soft rim.
+        // Integrate across reachPx while keeping a 1.5px soft rim.
         float reach = smoothstep( reachPx + 0.5f, max( reachPx - 1.5f, 0.0f ), dist );
         float reachAreaScale = min( ( searchPx * searchPx ) / max( reachPx * reachPx, 1.0f ), 16.0f );
         float weight = reach * smoothstep( 0.0f, 1.0f, sampleCoC ) * reachAreaScale;

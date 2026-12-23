@@ -29,7 +29,7 @@ const float NUM_FRAME_SHADOW_UPDATES = 2;  // Fraction of lights to update per f
 const int NUM_MIN_FRAME_SHADOW_UPDATES = 4;  // Minimum lights to update per frame
 const int MAX_IMPORTANT_LIGHT_UPDATES = 1;
 
-// Keep the renderer's CSM layout on the stable Kirides DX12 path.  This is
+// Keep the runtime CSM layout fixed at 3 cascades.  This is
 // intentionally an internal runtime choice: the stored setting remains
 // untouched so presets and the existing F11 UI keep their current contract.
 constexpr int kRuntimeCsmCascadeCount = 3;
@@ -760,8 +760,7 @@ XRESULT D3D11ShadowMap::PrepareRender()
     // Clamp far plane to avoid extreme shadow distances
     const float baseFarPlane = std::min( camera->GetFarPlane(), 12000.0f ); // ~120 meters, fine with Fog enabled.
 
-    // Keep the range interpretation identical to Kirides; the F11/load path
-    // already clamps the exposed setting to its normal 0.5x-2.0x interval.
+    // The F11/load path already clamps the exposed setting to its normal 0.5x-2.0x interval.
     const float shadowRangeScale = std::max( 0.1f, settings.WorldShadowRangeScale );
     static float s_lastCsmShadowRangeScale = 1.0f;
     static bool s_hasLastCsmShadowRangeScale = false;
@@ -1926,9 +1925,8 @@ DS_ScreenQuadConstantBuffer D3D11ShadowMap::FillSunCSMConstantBuffer() const {
         static_cast<float>( GetCascadePixelSize( 2 ) ),
         static_cast<float>( GetCascadePixelSize( 3 ) ) );
 
-    // Precompute world-space units per texel for the per-cascade receiver bias.
-    // This matches the Kirides CSM path and avoids matrix reconstruction in the
-    // pixel shader. In atlas mode use each cascade's local resolution.
+    // Precompute world-space units per texel for the per-cascade receiver bias,
+    // avoiding matrix reconstruction in the pixel shader. In atlas mode use each cascade's local resolution.
     {
         const float mapSize = static_cast<float>( this->GetSizeX() );
         float* texelSize = scb.SQ_CascadeTexelSize.toPtr();
@@ -2168,7 +2166,6 @@ XRESULT D3D11ShadowMap::DrawWorldLights()
         if ( bspTree->GetBspTreeMode() == zBSP_MODE_INDOOR ) {
             // TODO: fix caves in Gothic 1 being way too dark. Remove this workaround.
 #if BUILD_GOTHIC_1_08k
-            // Kirides: Nah, just make it dark enough.
             if ( worldInfo->WorldName == "ORCTEMPEL" )
                 scb.SQ_ShadowStrength = 0.15f;
             else
