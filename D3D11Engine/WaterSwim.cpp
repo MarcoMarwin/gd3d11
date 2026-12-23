@@ -72,6 +72,9 @@ namespace {
         if ( !state || !testLocation || !state->WaterPoly ) {
             return;
         }
+        if ( !Engine::GAPI || !Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveWaterAnimation() ) {
+            return;
+        }
         const float depth = state->WaterY - state->FloorY;
         if ( depth <= 0.0f ) {
             return;

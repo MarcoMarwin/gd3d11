@@ -252,7 +252,8 @@ XRESULT D3D11PfxRenderer::RenderMotionBlur(
     m_MotionBlurPrevCamForward = currentCamForward;
 
     cb.MB_CameraPosition = currentCamPos;
-    cb.MB_Intensity = 0.40f;
+    const float mbStrength = std::clamp( Engine::GAPI->GetRendererState().RendererSettings.MotionBlurStrength, 0.0f, 2.0f );
+    cb.MB_Intensity = 0.40f * mbStrength;
 
     const INT2 resolution = engine->GetResolution();
     cb.MB_Resolution = XMFLOAT2( (float)std::max( resolution.x, 1 ), (float)std::max( resolution.y, 1 ) );
@@ -868,6 +869,65 @@ ID3D11BlendState* D3D11PfxRenderer::GetFogCompositionBlendState( bool inPlaceSce
     return targetState.Get();
 }
 
+bool D3D11PfxRenderer::BindLowCloudNoise() {
+    D3D11GraphicsEngine* engine = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
+    auto& context = engine->GetContext();
+    if ( !LowCloudNoiseSRV ) {
+        if ( LowCloudNoiseFailed ) {
+            return false;
+        }
+        auto cs = engine->GetShaderManager().GetCShader( CShaderID::CS_LowCloudNoise );
+        if ( !cs ) {
+            return false;
+        }
+
+        constexpr UINT kNoiseSize = 64;
+        D3D11_TEXTURE3D_DESC desc = {};
+        desc.Width = kNoiseSize;
+        desc.Height = kNoiseSize;
+        desc.Depth = kNoiseSize;
+        desc.MipLevels = 1;
+        desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        desc.Usage = D3D11_USAGE_DEFAULT;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+        Microsoft::WRL::ComPtr<ID3D11Texture3D> tex;
+        Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> uav;
+        if ( FAILED( engine->GetDevice()->CreateTexture3D( &desc, nullptr, tex.GetAddressOf() ) )
+            || FAILED( engine->GetDevice()->CreateShaderResourceView( tex.Get(), nullptr, LowCloudNoiseSRV.ReleaseAndGetAddressOf() ) )
+            || FAILED( engine->GetDevice()->CreateUnorderedAccessView( tex.Get(), nullptr, uav.GetAddressOf() ) ) ) {
+            LogWarn() << "D3D11: failed to create the 3D low cloud noise texture.";
+            LowCloudNoiseSRV.Reset();
+            LowCloudNoiseFailed = true;
+            return false;
+        }
+        SetDebugName( tex.Get(), "LowCloudNoise3D" );
+
+        cs->Apply();
+        context->CSSetUnorderedAccessViews( 0, 1, uav.GetAddressOf(), nullptr );
+        context->Dispatch( kNoiseSize / 4, kNoiseSize / 4, kNoiseSize / 4 );
+        ID3D11UnorderedAccessView* nullUAV = nullptr;
+        context->CSSetUnorderedAccessViews( 0, 1, &nullUAV, nullptr );
+        context->CSSetShader( nullptr, nullptr, 0 );
+    }
+
+    if ( !LowCloudWrapSampler ) {
+        D3D11_SAMPLER_DESC samplerDesc = {};
+        samplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+        samplerDesc.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
+        samplerDesc.AddressV = D3D11_TEXTURE_ADDRESS_WRAP;
+        samplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+        samplerDesc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+        samplerDesc.MaxLOD = D3D11_FLOAT32_MAX;
+        if ( FAILED( engine->GetDevice()->CreateSamplerState( &samplerDesc, LowCloudWrapSampler.ReleaseAndGetAddressOf() ) ) ) {
+            return false;
+        }
+    }
+
+    context->PSSetShaderResources( 5, 1, LowCloudNoiseSRV.GetAddressOf() );
+    context->PSSetSamplers( 3, 1, LowCloudWrapSampler.GetAddressOf() );
+    return true;
+}
+
 XRESULT D3D11PfxRenderer::RenderLowCloudLayer(
     ID3D11RenderTargetView* cloudLayerRTV,
     ID3D11RenderTargetView* cloudDepthRTV,
@@ -966,6 +1026,10 @@ XRESULT D3D11PfxRenderer::RenderLowCloudLayer(
     D3D11_TEXTURE2D_DESC cloudLayerDesc = {};
     cloudLayerTexture->GetDesc( &cloudLayerDesc );
 
+    if ( !BindLowCloudNoise() ) {
+        return XR_FAILED;
+    }
+
     D3D11_VIEWPORT vp = {};
     vp.Width = static_cast<float>( cloudLayerDesc.Width );
     vp.Height = static_cast<float>( cloudLayerDesc.Height );
@@ -998,6 +1062,8 @@ XRESULT D3D11PfxRenderer::RenderLowCloudLayer(
 
     ID3D11ShaderResourceView* nullSRVs[2] = {};
     context->PSSetShaderResources( 0, 2, nullSRVs );
+    ID3D11ShaderResourceView* nullNoise = nullptr;
+    context->PSSetShaderResources( 5, 1, &nullNoise );
 
     vp.Width = static_cast<float>( res.x );
     vp.Height = static_cast<float>( res.y );
@@ -1092,6 +1158,10 @@ XRESULT D3D11PfxRenderer::CompositeLowClouds(
     context->RSSetViewports( 1, &vp );
     context->OMSetRenderTargets( 1, &outputRTV, nullptr );
     vs->Apply();
+    if ( !BindLowCloudNoise() ) {
+        return XR_FAILED;
+    }
+
     lowCloudCompositePS->Apply();
     lowCloudCompositePS->GetBuffer( "PFXBuffer" ).Update( &cb ).Bind();
     lowCloudCompositePS->GetBuffer( "Atmosphere" ).Update( &sky->GetAtmosphereCB() ).Bind();
@@ -1112,8 +1182,8 @@ XRESULT D3D11PfxRenderer::CompositeLowClouds(
 
     DrawFullScreenQuad();
 
-    ID3D11ShaderResourceView* nullCompositeSRVs[5] = {};
-    context->PSSetShaderResources( 0, 5, nullCompositeSRVs );
+    ID3D11ShaderResourceView* nullCompositeSRVs[6] = {};
+    context->PSSetShaderResources( 0, 6, nullCompositeSRVs );
 
     Engine::GAPI->GetRendererState().DepthState.DepthBufferCompareFunc = GothicDepthBufferStateInfo::DEFAULT_DEPTH_COMP_STATE;
     Engine::GAPI->GetRendererState().DepthState.DepthWriteEnabled = true;

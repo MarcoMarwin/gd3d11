@@ -144,7 +144,7 @@ inline void WaveWeightsForShore( float depth, float distanceToShore, float& long
         return t * t * ( 3.0f - 2.0f * t );
     };
     detailWeight = smooth( 0.0f, 160.0f, depth ) * smooth( 100.0f, 700.0f, distanceToShore );
-    longWeight = detailWeight * smooth( 450.0f, 1800.0f, distanceToShore );
+    longWeight = detailWeight * smooth( 380.0f, 2100.0f, distanceToShore );
 }
 
 }  // namespace OceanFFT

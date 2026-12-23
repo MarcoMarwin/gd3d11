@@ -9780,13 +9780,15 @@ XRESULT GothicAPI::SaveMenuSettings( const std::string& file ) {
         static_cast<int>( storedAntiAliasing ) ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Display", "VSync", std::to_string( s.EnableVSync ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Display", "FpsLimit", std::to_string( s.FpsLimit ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Display", "LowLatency", std::to_string( s.LowLatency ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Display", "PausedFpsLimit", std::to_string( s.PausedFpsLimit ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Display", "Contrast", float_to_string( s.GammaValue, 6 ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Display", "Brightness", float_to_string( s.BrightnessValue, 6 ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Display", "Saturation", float_to_string( s.SaturationValue, 6 ).c_str(), ini.c_str() );
 
     // [Effects]
     WritePrivateProfileStringA( "Effects", "HDRTonemapping", std::to_string( s.EnableHDR ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "HDRTonemappingStrength", float_to_string( s.BloomStrength, 2 ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "MotionBlur", std::to_string( s.EnableMotionBlur ? TRUE : FALSE ).c_str(), ini.c_str() );
+    WritePrivateProfileStringA( "Effects", "MotionBlurStrength", float_to_string( s.MotionBlurStrength, 2 ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "LightShafts", std::to_string( s.AreGodRaysEnabled() ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "LightShaftsStrength", float_to_string( s.GodRayStrength, 2 ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "DepthOfField", std::to_string( s.EnableDoF ? TRUE : FALSE ).c_str(), ini.c_str() );
@@ -9799,7 +9801,6 @@ XRESULT GothicAPI::SaveMenuSettings( const std::string& file ) {
     WritePrivateProfileStringA( "Effects", "WaterReflections", std::to_string( s.EnableSSR ? TRUE : FALSE ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "WaterReflectionsStrength", float_to_string( s.SSRStrength, 2 ).c_str(), ini.c_str() );
     WritePrivateProfileStringA( "Effects", "WaterWaves", std::to_string( s.AdvancedWaterAnimation ? TRUE : FALSE ).c_str(), ini.c_str() );
-    WritePrivateProfileStringA( "Effects", "MotionBlur", std::to_string( s.EnableMotionBlur ? TRUE : FALSE ).c_str(), ini.c_str() );
     auto storedWeatherSystem = GothicRendererSettings::WeatherSystemOrDefault( static_cast<int>(s.WeatherSystem) );
     if ( s.AdvancedPerformanceOptions ) {
         GothicRendererSettings::E_WeatherSystem matchedPreset = storedWeatherSystem;
@@ -9924,7 +9925,6 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
         const bool windowedMode = ( storedDisplayMode == 1 );
         s.ChangeWindowPreset = 0;
         s.DisplayFlip = true;
-        s.LowLatency = GetPrivateProfileBoolA( "Display", "LowLatency", ds.LowLatency, ini );
         s.StretchWindow = !windowedMode;
         s.ResolutionScalePercent = std::clamp<int>(
             GetPrivateProfileIntStrictA( "Display", "ResolutionScale", ds.ResolutionScalePercent, ini ), 25, 200 );
@@ -9939,16 +9939,18 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
             ? storedFpsLimit
             : ds.FpsLimit;
         s.FpsLimitLastEnabled = ( s.FpsLimit > 0 ) ? std::clamp( s.FpsLimit, 10, 300 ) : 60;
-        s.PausedFpsLimit = std::clamp(
-            GetPrivateProfileIntStrictA( "Display", "PausedFpsLimit", ds.PausedFpsLimit, ini ),
-            GothicRendererSettings::PausedFpsLimitMin,
-            GothicRendererSettings::PausedFpsLimitMax );
-        s.GammaValue = GetPrivateProfileFloatA( "Display", "Contrast", ds.GammaValue, ini );
-        s.BrightnessValue = GetPrivateProfileFloatA( "Display", "Brightness", ds.BrightnessValue, ini );
+        s.GammaValue = std::clamp( GetPrivateProfileFloatA( "Display", "Contrast", ds.GammaValue, ini ), 0.0f, 2.0f );
+        s.BrightnessValue = std::clamp( GetPrivateProfileFloatA( "Display", "Brightness", ds.BrightnessValue, ini ), 0.0f, 2.0f );
+        s.SaturationValue = std::clamp( GetPrivateProfileFloatA( "Display", "Saturation", ds.SaturationValue, ini ), 0.0f, 2.0f );
 
         // [Effects]
         s.EnableHDR = GetPrivateProfileBoolA( "Effects", "HDRTonemapping", ds.EnableHDR, ini );
         if ( GMPModeActive ) s.EnableHDR = false;
+        s.BloomStrength = std::clamp(
+            GetPrivateProfileFloatA( "Effects", "HDRTonemappingStrength", ds.BloomStrength, ini ), 0.0f, 2.0f );
+        s.EnableMotionBlur = GetPrivateProfileBoolA( "Effects", "MotionBlur", ds.EnableMotionBlur, ini );
+        s.MotionBlurStrength = std::clamp(
+            GetPrivateProfileFloatA( "Effects", "MotionBlurStrength", ds.MotionBlurStrength, ini ), 0.0f, 2.0f );
         s.EnableGodRays = GetPrivateProfileBoolA( "Effects", "LightShafts", ds.EnableGodRays, ini );
         s.NormalizeGodRayMode( FeatureLevel10Compatibility );
         s.GodRayStrength = std::clamp(
@@ -9969,7 +9971,6 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
             GetPrivateProfileFloatA( "Effects", "WaterReflectionsStrength", ds.SSRStrength, ini ), 0.0f, 2.0f );
         s.AdvancedWaterAnimation = GetPrivateProfileBoolA(
             "Effects", "WaterWaves", ds.AdvancedWaterAnimation, ini );
-        s.EnableMotionBlur = GetPrivateProfileBoolA( "Effects", "MotionBlur", ds.EnableMotionBlur, ini );
         s.WeatherSystem = GothicRendererSettings::WeatherSystemOrDefault(
             GetPrivateProfileIntStrictA( "Effects", "WeatherSystem", static_cast<int>(ds.WeatherSystem), ini ) );
         s.ApplyWeatherSystemSettings();
@@ -9980,6 +9981,7 @@ XRESULT GothicAPI::LoadMenuSettings( const std::string& file ) {
         s.SurfaceDetailStrength = std::clamp(
             GetPrivateProfileFloatA( "Effects", "SurfaceDetailStrength", surfaceDetail ? 1.0f : 0.0f, ini ), 0.0f, 2.0f );
 
+        if ( !s.EnableMotionBlur ) s.MotionBlurStrength = 0.0f;
         if ( !s.AreGodRaysEnabled() ) s.GodRayStrength = 0.0f;
         if ( !s.EnableDoF ) s.DoFBokehRadius = 0.0f;
         if ( !s.EnableSSR ) s.SSRStrength = 0.0f;
@@ -10598,6 +10600,11 @@ float GothicAPI::GetGammaValue() {
 /** Returns the brightness value from the ingame menu */
 float GothicAPI::GetBrightnessValue() {
     return RendererState.RendererSettings.BrightnessValue;
+}
+
+/** Returns the saturation value from the ingame menu */
+float GothicAPI::GetSaturationValue() {
+    return RendererState.RendererSettings.SaturationValue;
 }
 
 /** Puts the custom-polygons into the bsp-tree */

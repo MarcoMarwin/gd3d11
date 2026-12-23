@@ -14,7 +14,7 @@ cbuffer GammaCorrectConstantBuffer : register( b0 )
 	float G_Gamma;
 	float G_Brightness;
 	float G_OutputDitherStrength;
-	float G_Pad;
+	float G_Saturation;
 }
 
 //--------------------------------------------------------------------------------------
@@ -43,6 +43,8 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	float baselineBrightness = 1.20f;
 	float baselineContrast = 0.70f;
 	float3 corrected = pow(saturate(color.rgb * G_Brightness * baselineBrightness), G_Gamma * baselineContrast);
+	float satLuma = dot(corrected, float3(0.2126f, 0.7152f, 0.0722f));
+	corrected = saturate(lerp(satLuma.xxx, corrected, G_Saturation));
 	[branch] if (G_OutputDitherStrength > 0.0f)
 	{
 		float outputLuminance = dot(corrected, float3(0.2126f, 0.7152f, 0.0722f));

@@ -2444,6 +2444,32 @@ void ImGuiShim::RenderSettingsWindow()
                     ? Tr( "Sets the maximum frame rate.", u8"Legt die maximale Bildrate fest.", u8"Okre\u015Bla maksymaln\u0105 liczb\u0119 klatek na sekund\u0119.", u8"\u0417\u0430\u0434\u0430\u0451\u0442 \u043C\u0430\u043A\u0441\u0438\u043C\u0443\u043C FPS." )
                     : Tr( "Enable the limit to choose a maximum frame rate.", u8"Aktiviere das Limit, um eine maximale Bildrate festzulegen.", u8"W\u0142\u0105cz limit, aby wybra\u0107 maksymaln\u0105 liczb\u0119 klatek.", u8"\u0412\u043A\u043B\u044E\u0447\u0438\u0442\u0435 \u043B\u0438\u043C\u0438\u0442, \u0447\u0442\u043E\u0431\u044B \u0437\u0430\u0434\u0430\u0442\u044C \u043C\u0430\u043A\u0441\u0438\u043C\u0443\u043C FPS." )) );
             ImGui::PopItemWidth();
+            ImGui::PushItemWidth( standardComboWidth );
+            ImText( Tr( "HDR & Bloom", u8"HDR & Bloom", u8"HDR i Bloom", u8"HDR \u0438 Bloom" ), { buttonWidth.x - toggleWidth - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
+            MenuCheckbox( "##Enable HDR Tone Mapping", &settings.EnableHDR );
+            SetWrappedItemTooltip( Tr(
+                "Toggles HDR tone mapping and bloom.",
+                u8"Schaltet HDR-Tonemapping und Bloom ein oder aus.",
+                u8"W\u0142\u0105cza lub wy\u0142\u0105cza HDR oraz efekt Bloom.",
+                u8"\u0412\u043A\u043B\u044E\u0447\u0430\u0435\u0442 \u0438\u043B\u0438 \u043E\u0442\u043A\u043B\u044E\u0447\u0430\u0435\u0442 \u0442\u043E\u043D\u043E\u043C\u0435\u043F\u043F\u0438\u043D\u0433 HDR \u0438 Bloom." ) );
+            ImGui::SameLine();
+            ImGui::BeginDisabled( !settings.EnableHDR );
+            ImGui::SetNextItemWidth( standardComboWidth );
+            char bloomText[16] = {};
+            if ( settings.EnableHDR ) {
+                std::snprintf( bloomText, sizeof(bloomText), "%.2f", settings.BloomStrength );
+            } else {
+                std::snprintf( bloomText, sizeof(bloomText), "%s", GetLocalizedOffText() );
+            }
+            SliderNormalizedUiStrength( "##HDRBloomStrength", &settings.BloomStrength,
+                !settings.EnableHDR, bloomText );
+            ImGui::EndDisabled();
+            SetWrappedItemTooltip( Tr(
+                "Adjusts HDR bloom strength (0.00 = tone mapping without bloom).",
+                u8"Passt die Bloom-St\u00E4rke an (0.00 = reines Tonemapping ohne Bloom).",
+                u8"Reguluje si\u0142\u0119 po\u015Bwiaty Bloom (0.00 = samo tonowanie bez Bloom).",
+                u8"\u041D\u0430\u0441\u0442\u0440\u0430\u0438\u0432\u0430\u0435\u0442 \u0441\u0438\u043B\u0443 Bloom (0.00 = \u0442\u043E\u043B\u044C\u043A\u043E \u0442\u043E\u043D\u043E\u043C\u0435\u043F\u043F\u0438\u043D\u0433 \u0431\u0435\u0437 Bloom)." ) );
+            ImGui::PopItemWidth();
             ImGui::EndGroup();
             ImGui::GetWindowDrawList()->ChannelsSetCurrent( 0 );
             DrawSectionCard( ImGui::GetWindowDrawList(), ImGui::GetItemRectMin(), ImGui::GetItemRectMax() );
@@ -2474,6 +2500,15 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"Passt die Bildhelligkeit an.",
                 u8"Reguluje jasno\u015B\u0107 obrazu.",
                 u8"\u041D\u0430\u0441\u0442\u0440\u0430\u0438\u0432\u0430\u0435\u0442 \u044F\u0440\u043A\u043E\u0441\u0442\u044C." ) );
+
+            ImText( Tr( "Saturation", u8"Farbs\u00E4ttigung", u8"Nasycenie", u8"\u041D\u0430\u0441\u044B\u0449\u0435\u043D\u043D\u043E\u0441\u0442\u044C" ), buttonWidth ); ImGui::SameLine();
+            ImGui::SetNextItemWidth( standardComboWidth );
+            SliderDisplayTuningStrength( "##Saturation", &settings.SaturationValue );
+            SetWrappedItemTooltip( Tr(
+                "Adjusts overall color saturation.",
+                u8"Passt die allgemeine Farbs\u00E4ttigung an.",
+                u8"Reguluje og\u00F3lne nasycenie kolor\u00F3w.",
+                u8"\u041D\u0430\u0441\u0442\u0440\u0430\u0438\u0432\u0430\u0435\u0442 \u043E\u0431\u0449\u0443\u044E \u043D\u0430\u0441\u044B\u0449\u0435\u043D\u043D\u043E\u0441\u0442\u044C \u0446\u0432\u0435\u0442\u043E\u0432." ) );
 
             const std::array<std::tuple<const char*, GothicRendererSettings::E_WeatherSystem, const char*>, 4> weatherSystems = {{
                 {
@@ -2555,22 +2590,23 @@ void ImGuiShim::RenderSettingsWindow()
                 u8"Wybiera tryb i szczeg\u00F3\u0142owo\u015B\u0107 pogody (Wy\u0142., Prosty, Standardowy lub Zima).",
                 u8"\u0412\u044B\u0431\u0438\u0440\u0430\u0435\u0442 \u0440\u0435\u0436\u0438\u043C \u0438 \u0434\u0435\u0442\u0430\u043B\u0438\u0437\u0430\u0446\u0438\u044E \u043F\u043E\u0433\u043E\u0434\u044B (\u0412\u044B\u043A\u043B., \u041F\u0440\u043E\u0441\u0442\u043E\u0439, \u0421\u0442\u0430\u043D\u0434\u0430\u0440\u0442, \u0417\u0438\u043C\u0430)." ) );
 
-            ImText( Tr( "HDR Tone Mapping", u8"HDR-Tonemapping", u8"Mapowanie HDR", u8"\u0422\u043E\u043D\u043E\u043C\u0435\u043F\u043F\u0438\u043D\u0433 HDR" ), { buttonWidth.x - toggleWidth - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
-            MenuCheckbox( "##Enable HDR Tone Mapping", &settings.EnableHDR );
+            ImText( Tr( "Motion Blur", u8"Bewegungsunsch\u00E4rfe", u8"Rozmycie w ruchu", u8"\u0420\u0430\u0437\u043C\u044B\u0442\u0438\u0435 \u0434\u0432\u0438\u0436\u0435\u043D\u0438\u044F" ), { buttonWidth.x - toggleWidth - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
+            CoupledStrengthCheckbox( "##Enable Motion Blur", "MotionBlurStrength",
+                &settings.EnableMotionBlur, &settings.MotionBlurStrength, 1.0f );
             SetWrappedItemTooltip( Tr(
-                "Preserves detail in bright and dark areas through HDR tone mapping.",
-                u8"Erh\u00E4lt durch HDR-Tonemapping Details in hellen und dunklen Bereichen.",
-                u8"Zachowuje detale w jasnych i ciemnych partiach dzi\u0119ki HDR.",
-                u8"\u0421\u043E\u0445\u0440\u0430\u043D\u044F\u0435\u0442 \u0434\u0435\u0442\u0430\u043B\u0438 \u0432 \u0441\u0432\u0435\u0442\u043B\u044B\u0445 \u0438 \u0442\u0451\u043C\u043D\u044B\u0445 \u0437\u043E\u043D\u0430\u0445 HDR." ) );
+                "Adds motion blur during movement and camera rotation.",
+                u8"Erzeugt Bewegungsunsch\u00E4rfe bei Bewegung und Kameradrehung.",
+                u8"Dodaje rozmycie w ruchu podczas poruszania si\u0119 i obrotu kamery.",
+                u8"\u0414\u043E\u0431\u0430\u0432\u043B\u044F\u0435\u0442 \u0440\u0430\u0437\u043C\u044B\u0442\u0438\u0435 \u043F\u0440\u0438 \u0434\u0432\u0438\u0436\u0435\u043D\u0438\u0438 \u0438 \u043F\u043E\u0432\u043E\u0440\u043E\u0442\u0435 \u043A\u0430\u043C\u0435\u0440\u044B." ) );
             ImGui::SameLine();
-
-            ImText( Tr( "Motion Blur", u8"Bewegungsunsch\u00E4rfe", u8"Rozmycie w ruchu", u8"\u0420\u0430\u0437\u043C\u044B\u0442\u0438\u0435 \u0434\u0432\u0438\u0436\u0435\u043D\u0438\u044F" ), { controlWidth - toggleWidth - style.ItemSpacing.x, buttonWidth.y } ); ImGui::SameLine();
-            MenuCheckbox( "##Enable Motion Blur", &settings.EnableMotionBlur );
+            ImGui::SetNextItemWidth( standardComboWidth );
+            CoupledStrengthSlider( "##MotionBlurStrength", "MotionBlurStrength",
+                &settings.EnableMotionBlur, &settings.MotionBlurStrength );
             SetWrappedItemTooltip( Tr(
-                "Applies cinematic motion blur during movement and camera rotation.",
-                u8"Erzeugt filmische Bewegungsunsch\u00E4rfe bei Bewegung und Kameradrehungen.",
-                u8"Stosuje filmowe rozmycie w ruchu podczas poruszania si\u0119 i obrotu kamery.",
-                u8"\u041F\u0440\u0438\u043C\u0435\u043D\u044F\u0435\u0442 \u0440\u0430\u0437\u043C\u044B\u0442\u0438\u0435 \u043F\u0440\u0438 \u0434\u0432\u0438\u0436\u0435\u043D\u0438\u0438 \u0438 \u043F\u043E\u0432\u043E\u0440\u043E\u0442\u0435 \u043A\u0430\u043C\u0435\u0440\u044B." ) );
+                "Adjusts motion blur intensity.",
+                u8"Passt die St\u00E4rke der Bewegungsunsch\u00E4rfe an.",
+                u8"Reguluje si\u0142\u0119 rozmycia w ruchu.",
+                u8"\u041D\u0430\u0441\u0442\u0440\u0430\u0438\u0432\u0430\u0435\u0442 \u0441\u0438\u043B\u0443 \u0440\u0430\u0437\u043C\u044B\u0442\u0438\u044F \u0434\u0432\u0438\u0436\u0435\u043D\u0438\u044F." ) );
             ImGui::EndGroup();
             ImGui::GetWindowDrawList()->ChannelsSetCurrent( 0 );
             DrawSectionCard( ImGui::GetWindowDrawList(), ImGui::GetItemRectMin(), ImGui::GetItemRectMax() );

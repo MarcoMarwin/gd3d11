@@ -67,7 +67,7 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	float2 refrUV = saturate( baseUV + ( distA * 0.0018f + distB * 0.0014f ) * refrWeight );
 
 	// Restrained distance turbidity blur (near hero & foreground stay crisp, far background softens)
-	float blurAmount = smoothstep( 600.0f, 4500.0f, viewDist );
+	float blurAmount = smoothstep( 900.0f, 5500.0f, viewDist );
 	float2 texelSize = 1.0f / max( RI_ViewportSize, float2( 1.0f, 1.0f ) );
 	float2 blurRadius = texelSize * ( blurAmount * 1.75f );
 
@@ -101,19 +101,19 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	}
 
 	// Modern multi-zone underwater color gradient:
-	// clear near -> vibrant mid-range teal/turquoise -> deep oceanic sapphire-blue in far distance
+	// crisp near -> vibrant mid-range teal/turquoise -> deep oceanic sapphire-blue in far distance
 	float climate = saturate( RI_OceanClimate );
 	float3 absorption = lerp(
-		float3( 0.00058f, 0.00024f, 0.00016f ),
-		float3( 0.00046f, 0.00016f, 0.00012f ),
+		float3( 0.00046f, 0.00018f, 0.00012f ),
+		float3( 0.00036f, 0.00012f, 0.00009f ),
 		climate );
 
 	float dayLight = saturate( AC_LightPos.y * 2.4f + 0.15f ) * AC_SunVisibility;
 	float nightAmount = saturate( ( -AC_LightPos.y + 0.04f ) * 3.0f );
 	float overcast = max( saturate( AC_RainFXWeight ), GetRainCloudTransitionWeight() );
 
-	float3 midDay = lerp( float3( 0.045f, 0.145f, 0.165f ), float3( 0.030f, 0.205f, 0.185f ), climate );
-	float3 deepDay = lerp( float3( 0.014f, 0.052f, 0.105f ), float3( 0.012f, 0.075f, 0.120f ), climate );
+	float3 midDay = lerp( float3( 0.052f, 0.175f, 0.205f ), float3( 0.036f, 0.255f, 0.230f ), climate );
+	float3 deepDay = lerp( float3( 0.015f, 0.058f, 0.120f ), float3( 0.012f, 0.088f, 0.145f ), climate );
 	float3 midRain = lerp( float3( 0.026f, 0.072f, 0.092f ), float3( 0.020f, 0.095f, 0.102f ), climate );
 	float3 deepRain = lerp( float3( 0.010f, 0.032f, 0.058f ), float3( 0.010f, 0.042f, 0.068f ), climate );
 	float3 midNight = float3( 0.006f, 0.018f, 0.036f );
@@ -127,18 +127,77 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	waterScatter *= lerp( 0.70f, 1.12f, dayLight );
 
 	float opticalDepth = min( viewDist, 4500.0f );
-	float3 transmittance = max( exp( -absorption * opticalDepth ), float3( 0.22f, 0.25f, 0.28f ) );
+	float3 transmittance = max( exp( -absorption * opticalDepth ), float3( 0.24f, 0.28f, 0.32f ) );
 	float3 finalColor = sceneColor * transmittance + waterScatter * ( 1.0f - transmittance );
 
-	// Subtle sunlit surface glow when looking upward + shallow caustics shimmer
-	float causticSun = dayLight * ( 1.0f - overcast * 0.80f ) * ( 1.0f - nightAmount );
-	if ( causticSun > 0.01f )
-	{
-		float3 sunDir = AC_LightPos.xyz * rsqrt( max( dot( AC_LightPos.xyz, AC_LightPos.xyz ), 1.0e-6f ) );
-		float sunForward = pow( saturate( dot( rayDir, sunDir ) ), 4.0f );
-		finalColor += midScatter * ( sunForward * lookUpSurface * causticSun * 0.45f );
+	// 3D volumetric underwater sun & moon shafts (coupled to F11 GodRays via RI_Pad2)
+	float godRayScale = max( 0.0f, RI_Pad2 );
+	float sunActive = dayLight * ( 1.0f - overcast * 0.85f ) * ( 1.0f - nightAmount );
+	float moonActive = nightAmount * saturate( AC_MoonVisibility ) * smoothstep( 0.02f, 0.28f, AC_MoonPos.y ) * ( 1.0f - overcast * 0.85f );
+	bool useMoonShafts = moonActive > sunActive;
+	float shaftDriver = useMoonShafts ? moonActive : sunActive;
 
-		if ( viewDist < 2400.0f )
+	if ( godRayScale > 0.001f && shaftDriver > 0.01f )
+	{
+		float3 rawLightVec = useMoonShafts ? AC_MoonPos.xyz : AC_LightPos.xyz;
+		float3 activeLightDir = rawLightVec * rsqrt( max( dot( rawLightVec, rawLightVec ), 1.0e-6f ) );
+		// Keep shafts slanted downward even near horizon so beams still pierce the water surface.
+		float3 shaftDir = normalize( float3( activeLightDir.x, max( activeLightDir.y, 0.16f ), activeLightDir.z ) );
+		float3 upRef = abs( shaftDir.y ) < 0.99f ? float3( 0.0f, 1.0f, 0.0f ) : float3( 1.0f, 0.0f, 0.0f );
+		float3 lightRight = normalize( cross( upRef, shaftDir ) );
+		float3 lightUp = cross( shaftDir, lightRight );
+
+		float maxShaftDist = min( viewDist, 3200.0f );
+		float minShaftDist = 45.0f;
+		if ( maxShaftDist > minShaftDist + 20.0f )
+		{
+			const int SHAFT_STEPS = 8;
+			float stepLen = ( maxShaftDist - minShaftDist ) / (float)SHAFT_STEPS;
+			float ignJitter = frac( 52.9829189f * frac( dot( Input.vPosition.xy, float2( 0.06711056f, 0.00583715f ) ) ) );
+
+			float shaftAccum = 0.0f;
+			[unroll] for ( int s = 0; s < SHAFT_STEPS; ++s )
+			{
+				float d = minShaftDist + ( (float)s + ignJitter ) * stepLen;
+				float3 wsPos = RI_CameraPosition + rayDir * d;
+				float2 lPlane = float2( dot( wsPos, lightRight ), dot( wsPos, lightUp ) );
+				float w1 = TX_Distortion.SampleLevel( SS_Linear, lPlane * 0.00105f + float2( RI_Time * 0.022f, -RI_Time * 0.015f ), 0 ).r;
+				float w2 = TX_Distortion.SampleLevel( SS_Linear, lPlane * 0.00185f + float2( -RI_Time * 0.017f, RI_Time * 0.025f ), 0 ).g;
+				float beamFocus = pow( saturate( 1.0f - abs( w1 - w2 ) * 2.35f ), 2.6f ) * 0.72f
+				                + pow( saturate( w1 * w2 * 1.45f ), 2.2f ) * 0.28f;
+				float distAtten = exp( -d * 0.00052f );
+				shaftAccum += beamFocus * distAtten;
+			}
+			shaftAccum /= (float)SHAFT_STEPS;
+
+			float cosTheta = dot( rayDir, activeLightDir );
+			float phase = lerp( 0.42f, 1.0f, pow( saturate( cosTheta * 0.5f + 0.5f ), 2.4f ) )
+			            + pow( saturate( cosTheta ), 10.0f ) * 0.80f;
+			float surfaceGlow = 1.0f + lookUpSurface * 0.45f;
+
+			float sunsetTint = smoothstep( 0.28f, -0.02f, AC_LightPos.y ) * ( 1.0f - nightAmount );
+			float3 dayBeamTint = lerp( float3( 0.62f, 0.94f, 0.98f ), float3( 0.78f, 1.00f, 0.92f ), climate );
+			dayBeamTint = lerp( dayBeamTint, float3( 1.00f, 0.72f, 0.44f ), sunsetTint * 0.55f );
+			float3 moonBeamTint = float3( 0.36f, 0.58f, 0.92f );
+			float3 beamTint = useMoonShafts ? moonBeamTint : dayBeamTint;
+
+			float depthRangeFade = smoothstep( 50.0f, 380.0f, maxShaftDist );
+			float shaftGain = ( useMoonShafts ? 0.36f : 0.72f ) * shaftDriver * min( godRayScale, 2.0f ) * depthRangeFade;
+			finalColor += beamTint * ( shaftAccum * phase * surfaceGlow * shaftGain );
+		}
+	}
+
+	// Crisp underwater caustics + upward surface shimmer
+	float causticDriver = max( sunActive, moonActive * 0.45f );
+	if ( causticDriver > 0.01f )
+	{
+		float3 cLightVec = ( moonActive > sunActive ) ? AC_MoonPos.xyz : AC_LightPos.xyz;
+		float3 cLightDir = cLightVec * rsqrt( max( dot( cLightVec, cLightVec ), 1.0e-6f ) );
+		float sunForward = pow( saturate( dot( rayDir, cLightDir ) ), 4.0f );
+		float3 glowColor = ( moonActive > sunActive ) ? float3( 0.14f, 0.26f, 0.46f ) : lerp( float3( 0.22f, 0.56f, 0.62f ), float3( 0.24f, 0.68f, 0.64f ), climate );
+		finalColor += glowColor * ( sunForward * lookUpSurface * causticDriver * 0.38f );
+
+		if ( viewDist < 2800.0f )
 		{
 			float3 wsEst = RI_CameraPosition + rayDir * viewDist;
 			float2 cUV1 = wsEst.xz * 0.0032f + float2( RI_Time * 0.035f, -RI_Time * 0.022f );
@@ -146,8 +205,11 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 			float c1 = TX_Distortion.SampleLevel( SS_Linear, cUV1, 0 ).r;
 			float c2 = TX_Distortion.SampleLevel( SS_Linear, cUV2, 0 ).g;
 			float caustic = pow( saturate( 1.0f - abs( c1 - c2 ) * 2.8f ), 3.0f );
-			float causticFade = smoothstep( 50.0f, 240.0f, viewDist ) * exp( -viewDist * 0.0010f );
-			finalColor += midScatter * ( caustic * causticFade * causticSun * 0.35f );
+			float causticFade = smoothstep( 40.0f, 220.0f, viewDist ) * exp( -viewDist * 0.00085f );
+			float3 causticColor = ( moonActive > sunActive )
+				? float3( 0.20f, 0.34f, 0.58f )
+				: lerp( float3( 0.42f, 0.78f, 0.80f ), float3( 0.48f, 0.88f, 0.78f ), climate );
+			finalColor += causticColor * ( caustic * causticFade * causticDriver * 0.42f );
 		}
 	}
 

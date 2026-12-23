@@ -929,6 +929,8 @@ XRESULT D3D11ShaderManager::Init() {
         Shaders.push_back( ShaderInfo::make<CShaderID::CS_OceanMip>( "CS_Ocean.hlsl" )
             .with_macros( { { "OCEAN_PASS_MIP", "1" } } )
             .with_category( ShaderCategory::Water ) );
+        Shaders.push_back( ShaderInfo::make<CShaderID::CS_LowCloudNoise>( "CS_LowCloudNoise.hlsl" )
+            .with_category( ShaderCategory::Atmosphere ) );
     }
 
     return XR_SUCCESS;

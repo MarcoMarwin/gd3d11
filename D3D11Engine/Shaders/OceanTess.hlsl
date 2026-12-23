@@ -49,8 +49,9 @@ float ComputeOceanShoreSwellHeight( float2 xz, float4 field, float time )
 	if ( coherence <= 0.001f || shoreDist > 2600.0f || shoreDepth > 420.0f )
 		return 0.0f;
 
-	// Matches PS_Water's WaterSurfAt(isOcean = true) wavelength/period so 3D swell lifts in sync with shore surf.
-	float phase = shoreDist / 900.0f + time / 7.0f;
+	// Matches PS_Water's WaterSurfAt(isOcean = true) wavelength/period/wind refraction so 3D swell lifts in sync with shore surf.
+	float refractedDist = shoreDist - dot( xz, float2( -0.70710678f, 0.70710678f ) ) * 0.28f;
+	float phase = refractedDist / 900.0f + time / 7.0f;
 	float cycle = frac( phase );
 	float waveRise = sin( cycle * 6.2831853f ) * 0.5f + 0.5f;
 	float shallowMask = smoothstep( 10.0f, 75.0f, shoreDepth ) * (1.0f - smoothstep( 160.0f, 420.0f, shoreDepth ));
@@ -135,29 +136,33 @@ DS_OUTPUT DSMain( PatchTess t, float3 bary : SV_DomainLocation, const OutputPatc
 	float3 wnrm = normalize( p[0].wnrm * bary.x + p[1].wnrm * bary.y + p[2].wnrm * bary.z );
 
 	float dist = length( pos - OT_Camera.xyz );
-	float4 field = OceanShoreFieldAt( pos.xz );
-	float2 weights = OceanShoreWeights( field.y, field.x );
+	float farFade = 1.0f - smoothstep( 22000.0f, 26000.0f, dist );
 	float flatness = smoothstep( 0.64278761f, 0.77714596f, abs( wnrm.y ) );
-	float waveScale = saturate( OT_WaveParams.x ) * flatness * lerp( 1.0f, 1.12f, saturate( OT_WaveParams.z ) );
+	float waveScale = saturate( OT_WaveParams.x ) * flatness * lerp( 1.0f, 1.12f, saturate( OT_WaveParams.z ) ) * farFade;
 
-	if ( waveScale > 0.001f && (weights.x > 0.001f || weights.y > 0.001f) )
+	if ( farFade > 0.001f && flatness > 0.001f )
 	{
-		// Filter out high-frequency short ripples from 3D vertex displacement and shape swells
-		// into distinct, widely-spaced crests over calm water (_________/\_________/\).
-		float footprintM = max( dist * 0.0014f * kOceanPixelsPerEdge / OceanUnitsPerMetre, 2.20f );
-		float3 disp = OceanEvaluateOffset( pos.xz, footprintM, weights, OT_Params.w ) * waveScale;
-		float crestRef = 60.0f;
-		if ( disp.y > 0.0f )
-			disp.y = pow( saturate( disp.y / crestRef ), 1.45f ) * crestRef + max( disp.y - crestRef, 0.0f );
-		else
-			disp.y *= 0.25f;
-		disp.xz *= 0.55f;
-		pos += disp;
-	}
+		float4 field = OceanShoreFieldAt( pos.xz );
+		float2 weights = OceanShoreWeights( field.y, field.x );
+		if ( waveScale > 0.001f && (weights.x > 0.001f || weights.y > 0.001f) )
+		{
+			// Filter out high-frequency short ripples from 3D vertex displacement and shape swells
+			// into distinct, widely-spaced crests over calm water (_________/\_________/\).
+			float footprintM = max( dist * 0.0014f * kOceanPixelsPerEdge / OceanUnitsPerMetre, 2.20f );
+			float3 disp = OceanEvaluateOffset( pos.xz, footprintM, weights, OT_Params.w ) * waveScale;
+			float crestRef = 60.0f;
+			if ( disp.y > 0.0f )
+				disp.y = pow( saturate( disp.y / crestRef ), 1.45f ) * crestRef + max( disp.y - crestRef, 0.0f );
+			else
+				disp.y *= 0.25f;
+			disp.xz *= 0.55f;
+			pos += disp;
+		}
 
-	if ( OT_Params.z > 0.5f && OT_WaveParams.y > 0.001f )
-	{
-		pos.y += ComputeOceanShoreSwellHeight( pos.xz, field, OT_Camera.w ) * OT_WaveParams.y * flatness;
+		if ( OT_Params.z > 0.5f && OT_WaveParams.y > 0.001f )
+		{
+			pos.y += ComputeOceanShoreSwellHeight( pos.xz, field, OT_Camera.w ) * OT_WaveParams.y * flatness * farFade;
+		}
 	}
 
 	DS_OUTPUT o;

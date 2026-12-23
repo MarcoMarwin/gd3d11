@@ -872,6 +872,9 @@ float GetPuddleAccumulation() const
     /** Returns the brightness value from the ingame menu */
     float GetBrightnessValue();
 
+    /** Returns the saturation value from the ingame menu */
+    float GetSaturationValue();
+
     /** Returns the sections intersecting the given boundingboxes */
     void GetIntersectingSections( const XMFLOAT3& min, const XMFLOAT3& max, std::vector<WorldMeshSectionInfo*>& sections );
 

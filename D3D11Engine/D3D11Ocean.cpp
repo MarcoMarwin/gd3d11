@@ -131,6 +131,7 @@ bool D3D11Ocean::Update( D3D11GraphicsEngine& engine, const GothicRendererSettin
     m_Ready = false;
     if ( !settings.GetEffectiveWaterAnimation() || FeatureLevel10Compatibility ) {
         if ( m_Quality >= 0 ) Release();
+        OceanFFT::GetSurface().Refresh( 0, 0.0f, 0.0f, 0.0f, 0.0f, 0 );
         m_Failed = false;
         return false;
     }
@@ -149,6 +150,9 @@ bool D3D11Ocean::Update( D3D11GraphicsEngine& engine, const GothicRendererSettin
         seaState = std::clamp( 0.35f + stormCloud * 0.18f + liquidRain * 0.35f, 0.30f, 0.88f );
         waveScale = std::clamp( 0.80f + stormCloud * 0.10f + liquidRain * 0.20f, 0.70f, 1.10f );
         choppiness = std::clamp( 0.50f + stormCloud * 0.06f + liquidRain * 0.14f, 0.45f, 0.70f );
+        // Quantize spectrum-driving inputs so gradual weather transitions don't rebuild the spectrum every few frames.
+        seaState = std::round( seaState * 20.0f ) * 0.05f;
+        waveScale = std::round( waveScale * 20.0f ) * 0.05f;
     }
 
     auto& sm = engine.GetShaderManager();

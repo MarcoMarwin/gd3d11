@@ -123,7 +123,7 @@ float4 ComputeRefinedLowClouds( float2 texcoord, float depth, float2 screenPixel
     float3 worldPosition = mul( float4( viewPosition, 1.0f ), HF_InvView ).xyz;
     float cameraDistance = length( worldPosition - HF_CameraPosition );
     float cloudDistanceScale = max( 0.45f, AC_LowCloudDistanceScale );
-    if ( cameraDistance <= 14000.0f * cloudDistanceScale )
+    if ( cameraDistance <= 6800.0f * cloudDistanceScale )
     {
         return float4( 0.0f, 0.0f, 0.0f, 0.0f );
     }
@@ -139,7 +139,7 @@ float4 ComputeRefinedLowClouds( float2 texcoord, float depth, float2 screenPixel
         * smoothstep( 0.04f, 0.42f, AC_LightPos.y );
     float4 clouds = ComputeWorldLowCloudVolumeWithSteps(
         HF_CameraPosition, worldPosition, cameraDistance, horizonSkyBlend,
-        HF_FogHeight, HF_FogColorMod, nightTimeBlend, 6, screenPixel );
+        HF_FogHeight, HF_FogColorMod, nightTimeBlend, 10, screenPixel );
     float originalCloudAlpha = saturate( clouds.a ) * worldFogCloudVisibility;
     float3 viewDir = normalize( worldPosition - HF_CameraPosition );
     float3 transmittedSunColor = lerp(
@@ -187,7 +187,7 @@ float4 SampleDepthAwareLowClouds(
     }
     float3 nearCheckVS = ReconstructVSPositionFromDepthReverseZInfinite(
         targetDepth, texcoord, HF_ProjParams.xy );
-    float cloudNearDist = 14000.0f * max( 0.45f, AC_LowCloudDistanceScale );
+    float cloudNearDist = 6800.0f * max( 0.45f, AC_LowCloudDistanceScale );
     if ( dot( nearCheckVS, nearCheckVS ) <= cloudNearDist * cloudNearDist )
     {
         return float4( 0.0f, 0.0f, 0.0f, 0.0f );

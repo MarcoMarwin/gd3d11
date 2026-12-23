@@ -152,6 +152,7 @@ enum class CShaderID : size_t {
     CS_OceanFFT256,
     CS_OceanResolve,
     CS_OceanMip,
+    CS_LowCloudNoise,
     COUNT
 };
 

@@ -10,8 +10,8 @@
 #define OCEAN_SHORE_NEAR 100.0f
 #define OCEAN_SHORE_FAR 700.0f
 #define OCEAN_SHORE_DEPTH 160.0f
-#define OCEAN_COAST_NEAR 450.0f
-#define OCEAN_COAST_FAR 1800.0f
+#define OCEAN_COAST_NEAR 380.0f
+#define OCEAN_COAST_FAR 2100.0f
 #define OCEAN_LONG_TILE 30.0f   // metres: tiles from this size up are the long cascades
 float2 OceanShoreWeights( float depth, float distanceToShore )
 {

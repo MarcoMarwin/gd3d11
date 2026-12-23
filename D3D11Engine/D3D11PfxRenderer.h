@@ -142,6 +142,7 @@ public:
     DepthStencilPool* GetDepthStencilPool() { return m_depthStencilPool.get(); }
 private:
     ID3D11BlendState* GetFogCompositionBlendState( bool inPlaceSceneBlend = false );
+    bool BindLowCloudNoise();
 
     /** Blur effect referenced here because it's often needed by PFX */
     std::unique_ptr<D3D11PFX_Blur> FX_Blur;
@@ -169,4 +170,7 @@ std::unique_ptr<DepthStencilPool> m_depthStencilPool;
     DirectX::XMFLOAT3 m_MotionBlurPrevCamForward = {};
     float m_MotionBlurPrevCameraMode = -1.0f;
     bool m_MotionBlurHasPrev = false;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> LowCloudNoiseSRV;
+    Microsoft::WRL::ComPtr<ID3D11SamplerState> LowCloudWrapSampler;
+    bool LowCloudNoiseFailed = false;
 };

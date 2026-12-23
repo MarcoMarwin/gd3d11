@@ -748,6 +748,7 @@ struct GothicRendererSettings {
 
         BrightnessValue = 1.0f;
         GammaValue = 1.0f;
+        SaturationValue = 1.0f;
 
         PCSSLightSize = 0.140f;
         ShadowFilterMode = E_ShadowFilterMode::SHADOW_FILTER_PCSS;
@@ -775,6 +776,7 @@ struct GothicRendererSettings {
         DoFNearBlurDistance = 150.0f;
         DoFNearBlurStrength = 2.0f;
         EnableMotionBlur = true;
+        MotionBlurStrength = 1.0f;
 
         WindEffectsEnabled = EWindEffectsState::ENABLED;
         HeroAffectsObjects = true;
@@ -785,7 +787,7 @@ struct GothicRendererSettings {
         ReservedPointlightUpdatePolicy = false;
         ReservedPointlightUpdateIntervalMs = 0;
         ReservedPointlightUpdateBudget = 0;
-        EnableTiledLighting = false;
+        EnableTiledLighting = true;
         RendererMode = RM_Deferred;
         DrawSectionIntersections = true;
         EnableGodRays = true;
@@ -1375,6 +1377,7 @@ struct GothicRendererSettings {
     int NumShadowCascades;
     float GammaValue;
     float BrightnessValue;
+    float SaturationValue;
     int ShadowMapSize;
     int PointlightShadowMapSize;
     int textureMaxSize;
@@ -1394,6 +1397,7 @@ struct GothicRendererSettings {
     float HDRMiddleGray;
     float BloomThreshold;
     float BloomStrength;
+    float MotionBlurStrength;
     float GothicUIScale;
     float FOVHoriz;
     float FOVVert;

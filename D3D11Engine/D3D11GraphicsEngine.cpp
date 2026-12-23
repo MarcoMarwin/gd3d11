@@ -1189,7 +1189,7 @@ unsigned int D3D11GraphicsEngine::UpdateAndBindWindowCutouts( bool daylightPass,
             continue;
         }
         auto* visualInfo = dynamic_cast<MeshVisualInfo*>(vobInfo->VisualInfo);
-        if ( daylightPass && visualInfo && IsIndoorWindowVisual( visualInfo->VisualName ) ) {
+        if ( !pointlightOrigin && daylightPass && visualInfo && IsIndoorWindowVisual( visualInfo->VisualName ) ) {
             continue;
         }
 
@@ -3506,6 +3506,7 @@ XRESULT D3D11GraphicsEngine::Present() {
         GammaCorrectConstantBuffer gcb = {};
         gcb.G_Gamma = Engine::GAPI->GetGammaValue();
         gcb.G_Brightness = Engine::GAPI->GetBrightnessValue();
+        gcb.G_Pad = Engine::GAPI->GetSaturationValue();
         gcb.G_OutputDitherStrength = aspectFitPresentation ? 0.0f : 1.0f / 255.0f;
         ActivePS->GetBuffer( "GammaCorrectConstantBuffer" ).Update( &gcb ).Bind();
 
@@ -7246,9 +7247,11 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
                 auto* lowCloudLayer = graph.GetPhysicalTexture(lowCloudLayerResource);
                 auto* lowCloudDepth = graph.GetPhysicalTexture(lowCloudDepthResource);
                 auto* skyCloudLayer = graph.GetPhysicalTexture(skyCloudLayerResource);
+                if ( !PfxRenderer ) {
+                    return;
+                }
                 auto tempBuffer = PfxRenderer->GetTempBuffer();
-                if ( !PfxRenderer
-                    || !backBuffer || !backBuffer->GetTexture().Get() || !backBuffer->GetShaderResView().Get()
+                if ( !backBuffer || !backBuffer->GetTexture().Get() || !backBuffer->GetShaderResView().Get()
                     || !lowCloudLayer || !lowCloudLayer->GetShaderResView().Get()
                     || !lowCloudDepth || !lowCloudDepth->GetShaderResView().Get()
                     || !skyCloudLayer || !skyCloudLayer->GetShaderResView().Get()
@@ -8813,10 +8816,17 @@ void D3D11GraphicsEngine::PrepareWaterZPrepass( ID3D11RenderTargetView* waterCov
     const bool isOutdoor = Engine::GAPI->GetLoadedWorldInfo()
         && Engine::GAPI->GetLoadedWorldInfo()->BspTree
         && Engine::GAPI->GetLoadedWorldInfo()->BspTree->GetBspTreeMode() == zBSP_MODE_OUTDOOR;
-    if ( !Ocean ) {
-        Ocean = std::make_unique<D3D11Ocean>();
+    bool hasVisibleOcean = false;
+    for ( const WaterTextureBatch& batch : m_WaterBatches ) {
+        if ( IsOceanWaterTexture( batch.texture ) ) {
+            hasVisibleOcean = true;
+            break;
+        }
     }
-    if ( isOutdoor ) {
+    if ( isOutdoor && hasVisibleOcean ) {
+        if ( !Ocean ) {
+            Ocean = std::make_unique<D3D11Ocean>();
+        }
         Ocean->Update( *this, rendererSettings );
     }
 
@@ -13795,6 +13805,7 @@ void D3D11GraphicsEngine::GetBackbufferData( bool thumbnail, byte** data, INT2& 
     GammaCorrectConstantBuffer gcb = {};
     gcb.G_Gamma = Engine::GAPI->GetGammaValue();
     gcb.G_Brightness = Engine::GAPI->GetBrightnessValue();
+    gcb.G_Pad = Engine::GAPI->GetSaturationValue();
 
     ActivePS->GetBuffer( "GammaCorrectConstantBuffer" ).Update( &gcb ).Bind();
 
@@ -14619,6 +14630,8 @@ void D3D11GraphicsEngine::DrawUnderwaterEffects() {
     ricb.RI_Time = Engine::GAPI->GetTimeSeconds();
     ricb.RI_Far = addonWorldOcean ? 1.0f : 0.0f;
     ricb.RI_CameraPosition = Engine::GAPI->GetCameraPosition();
+    const auto& rendererSettings = Engine::GAPI->GetRendererState().RendererSettings;
+    ricb.RI_Pad2 = rendererSettings.AreGodRaysEnabled() ? std::max( 0.0f, rendererSettings.GodRayStrength ) : 0.0f;
     UpdateRefractionViewProjection( ricb );
 
     if ( auto* cbPool = GetDynamicConstantBufferPool() ) {

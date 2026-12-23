@@ -550,7 +550,9 @@ float ShoreField::SwellAt( float x, float z, float timeSeconds ) const {
         const float t = std::clamp( ( v - e0 ) / ( e1 - e0 ), 0.0f, 1.0f );
         return t * t * ( 3.0f - 2.0f * t );
     };
-    const float phase = distance / 900.0f + timeSeconds / 7.0f;
+    // Matches OceanTess.hlsl and PS_Water.hlsl oblique wind refraction (135 deg) so swim height stays in sync.
+    const float refractedDistance = distance - ( x * -0.70710678f + z * 0.70710678f ) * 0.28f;
+    const float phase = refractedDistance / 900.0f + timeSeconds / 7.0f;
     const float cycle = phase - std::floor( phase );
     const float waveRise = std::sin( cycle * 6.2831853f ) * 0.5f + 0.5f;
     const float shallowMask = smooth( 10.0f, 75.0f, depth ) * ( 1.0f - smooth( 160.0f, 420.0f, depth ) );

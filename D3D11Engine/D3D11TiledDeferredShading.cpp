@@ -586,8 +586,8 @@ D3D11TiledDeferredShading::CullResult D3D11TiledDeferredShading::CullLights(
         bool hasShadow = false;
         if ( settings.EnablePointlightShadows > 0 ) {
             pl = light->LightShadowBuffers ? static_cast<D3D11PointLight*>(light->LightShadowBuffers.get()) : nullptr;
-            if ( pl && pl->IsInited() && pl->HasShadowMap( 1 ) ) {
-                hasShadow = !pl->IsTiledStaticLowRes() || pl->IsStaticShadowReady();
+            if ( pl && pl->IsInited() && pl->HasShadowMap( 1 ) && pl->IsStaticShadowReady() ) {
+                hasShadow = true;
             }
         }
 

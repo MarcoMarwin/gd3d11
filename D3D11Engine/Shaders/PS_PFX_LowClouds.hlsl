@@ -146,19 +146,21 @@ PS_OUTPUT PSMain( PS_INPUT Input )
             HF_FogHeight,
             HF_FogColorMod,
             nightTimeBlend,
-            6,
+            24,
             Input.vPosition.xy );
     }
     else
     {
-        clouds = ComputeWorldLowCloudVolume(
+        clouds = ComputeWorldLowCloudVolumeWithSteps(
             HF_CameraPosition,
             worldPosition,
             cameraDistance,
             0.0f,
             HF_FogHeight,
             HF_FogColorMod,
-            nightTimeBlend );
+            nightTimeBlend,
+            12,
+            Input.vPosition.xy );
     }
 
     float3 skyWorldPosition = VSPositionFromDepth( 0.0f, Input.vTexcoord );
@@ -182,7 +184,7 @@ PS_OUTPUT PSMain( PS_INPUT Input )
             HF_FogHeight,
             HF_FogColorMod,
             nightTimeBlend,
-            4,
+            24,
             Input.vPosition.xy );
     }
 

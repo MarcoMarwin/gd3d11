@@ -57,7 +57,7 @@ TextureCubeArray TX_StaticLowShadowCubeArray : register( t20 );
 
 float3 VSPositionFromDepth( float depth, uint2 pixelCoord ) {
     float2 texcoord = (float2( pixelCoord ) + 0.5f) / ViewportSize - JitterOffset;
-    return ReconstructVSPositionFromDepthReverseZInfinite( depth, texcoord, ProjParams.xy );
+    return ReconstructVSPositionFromDepthReverseZInfinite( depth, texcoord, ProjParams.xy ) * ProjParams.z;
 }
 
 
@@ -143,7 +143,7 @@ void CSMain( uint3 groupID : SV_GroupID, uint3 threadID : SV_GroupThreadID, uint
             float3 lightDir = light.PositionView - vsPosition;
             float distance = length( lightDir );
 
-            if ( distance >= light.Range )
+            if ( distance >= light.Range || distance <= 1e-4f )
                 continue;
 
             lightDir /= distance;
