@@ -146,7 +146,8 @@ void MyDirectDrawSurface7::LoadAdditionalResources( zCTexture* ownedTexture ) {
 
     // Priority 1: system\remaster\(textures\)replacements\<pack>
     // Priority 2: system\gd3d11\(textures\)replacements\<pack>
-    // Priority 3: VDFS \_work\data\(textures\)replacements\<pack>
+    // Priority 3: system\replacements\<pack>
+    // Priority 4: VDFS \_work\data\(textures\)replacements\<pack>
     static const char* const kPrio1Roots[] = {
         "system\\remaster\\textures\\replacements\\",
         "system\\remaster\\replacements\\"
@@ -154,6 +155,9 @@ void MyDirectDrawSurface7::LoadAdditionalResources( zCTexture* ownedTexture ) {
     static const char* const kPrio2Roots[] = {
         "system\\gd3d11\\textures\\replacements\\",
         "system\\gd3d11\\replacements\\"
+    };
+    static const char* const kPrio3Roots[] = {
+        "system\\replacements\\"
     };
     static const char* const kVdfsRoots[] = {
         "\\_work\\data\\textures\\replacements\\",
@@ -248,19 +252,25 @@ void MyDirectDrawSurface7::LoadAdditionalResources( zCTexture* ownedTexture ) {
             return false;
         };
 
-        // Priority 1: remaster (excludes Prio 2 & 3 if remaster replacements are present)
+        // Priority 1: remaster (excludes Prio 2, 3 & 4 if remaster replacements are present)
         if ( tierHasAnyReplacementPack( kPrio1Roots, std::size( kPrio1Roots ) ) ) {
             tryDiskTier( kPrio1Roots, std::size( kPrio1Roots ) );
             return;
         }
 
-        // Priority 2: gd3d11 (excludes Prio 3 if gd3d11 replacements are present)
+        // Priority 2: gd3d11 (excludes Prio 3 & 4 if gd3d11 replacements are present)
         if ( tierHasAnyReplacementPack( kPrio2Roots, std::size( kPrio2Roots ) ) ) {
             tryDiskTier( kPrio2Roots, std::size( kPrio2Roots ) );
             return;
         }
 
-        // Priority 3: VDFS (_work\data)
+        // Priority 3: system\replacements (excludes Prio 4 if system\replacements are present)
+        if ( tierHasAnyReplacementPack( kPrio3Roots, std::size( kPrio3Roots ) ) ) {
+            tryDiskTier( kPrio3Roots, std::size( kPrio3Roots ) );
+            return;
+        }
+
+        // Priority 4: VDFS (_work\data)
         for ( const char* vdfsRoot : kVdfsRoots ) {
             tmpFilename.clear();
             tmpFilename.append( vdfsRoot ).append( TextureName ).append( fileSuffix );

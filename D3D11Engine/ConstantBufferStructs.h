@@ -456,8 +456,11 @@ struct RefractionInfoConstantBuffer {
 
     XMFLOAT4X4 RI_ViewProj;
     XMFLOAT4X4 RI_InvViewProj; // world-space water-depth reconstruction
+
+    float RI_WaterSurfaceY;
+    float3 RI_Pad3;
 };
-static_assert( sizeof( RefractionInfoConstantBuffer ) == 224 );
+static_assert( sizeof( RefractionInfoConstantBuffer ) == 240 );
 
 struct WetGroundSSRConstantBuffer {
     float4 WG_ProjParams;

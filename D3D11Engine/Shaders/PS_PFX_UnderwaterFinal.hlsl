@@ -56,6 +56,9 @@ cbuffer RefractionInfo : register( b3 )
 
 	float4x4 RI_ViewProj;
 	float4x4 RI_InvViewProj;
+
+	float RI_WaterSurfaceY;
+	float3 RI_Pad3;
 };
 
 //--------------------------------------------------------------------------------------
@@ -111,6 +114,72 @@ float SampleSunShadowVisibility( float3 wsPos, int cascadeIndex )
 #else
 	return TX_ShadowmapArray.SampleCmpLevelZero( SS_Comp, float3( uv, (float)cascadeIndex ), shadowPos.z - bias );
 #endif
+}
+
+float3 Hash33( float3 p )
+{
+	p = frac( p * float3( 0.1031f, 0.1030f, 0.0973f ) );
+	p += dot( p, p.yxz + 33.33f );
+	return frac( ( p.xxy + p.yxx ) * p.zyx );
+}
+
+// Procedural 2D caustic web using dual animated cellular interference (crisp & alias-free)
+float EvaluateCausticWeb( float2 xz, float timeSec )
+{
+	float2 p1 = xz * 0.0115f + float2( timeSec * 0.35f, -timeSec * 0.24f );
+	float2 p2 = xz * 0.0145f * float2( -0.82f, 0.57f ) + float2( -timeSec * 0.29f, timeSec * 0.38f );
+
+	float w1 = sin( p1.x + sin( p1.y * 1.3f + timeSec * 0.6f ) ) * cos( p1.y + cos( p1.x * 1.1f - timeSec * 0.5f ) );
+	float w2 = sin( p2.x + cos( p2.y * 1.2f - timeSec * 0.5f ) ) * cos( p2.y + sin( p2.x * 1.4f + timeSec * 0.7f ) );
+	float ridge1 = 1.0f - abs( w1 );
+	float ridge2 = 1.0f - abs( w2 );
+	return pow( saturate( ridge1 * ridge2 ), 3.2f );
+}
+
+// Sparse, depth-occluded 3D world-space suspended particles (marine snow / plankton)
+float EvaluateUnderwaterParticles( float3 camPos, float3 rayDir, float viewDist, float maxParticleY, float timeSec )
+{
+	static const float kLayerDepths[5] = { 110.0f, 190.0f, 280.0f, 390.0f, 520.0f };
+	static const float kCellSize = 115.0f;
+	float accum = 0.0f;
+
+	[unroll] for ( int i = 0; i < 5; ++i )
+	{
+		float d = kLayerDepths[i];
+		if ( d >= viewDist )
+		{
+			continue;
+		}
+		float3 samplePos = camPos + rayDir * d;
+		// Slow upward/lateral current drift in world space before cell lookup
+		float3 flowPos = samplePos + float3( -timeSec * 2.5f, -timeSec * 3.0f, timeSec * 1.8f );
+		float3 cell = floor( flowPos / kCellSize );
+		float3 h = Hash33( cell + float3( (float)i * 17.3f, 7.1f, 29.7f ) );
+		if ( h.x < 0.55f )
+		{
+			continue;
+		}
+
+		float3 jitter = lerp( 0.22f, 0.78f, Hash33( cell + 13.7f ) );
+		float3 worldOffset = float3(
+			sin( timeSec * 0.45f + h.y * 6.2831f ) * 5.0f,
+			cos( timeSec * 0.35f + h.z * 6.2831f ) * 3.5f,
+			sin( timeSec * 0.40f + h.x * 6.2831f ) * 5.0f );
+		float3 p = ( cell + jitter ) * kCellSize - float3( -timeSec * 2.5f, -timeSec * 3.0f, timeSec * 1.8f ) + worldOffset;
+
+		float t = dot( p - camPos, rayDir );
+		if ( t <= 55.0f || t >= min( viewDist, 600.0f ) || p.y >= maxParticleY )
+		{
+			continue;
+		}
+
+		float perpDist = length( ( camPos + rayDir * t ) - p );
+		float radius = lerp( 1.15f, 2.35f, h.y ) * ( 1.0f + t * 0.0010f );
+		float spot = pow( smoothstep( radius, radius * 0.12f, perpDist ), 1.4f );
+		float distFade = smoothstep( 55.0f, 120.0f, t ) * ( 1.0f - smoothstep( 380.0f, 580.0f, t ) );
+		accum += spot * distFade * lerp( 0.35f, 1.0f, h.z );
+	}
+	return saturate( accum );
 }
 
 //--------------------------------------------------------------------------------------
@@ -224,19 +293,33 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	float upwardSkyExit = isSky
 		? smoothstep( 0.02f, 0.25f, rayDir.y )
 		: smoothstep( 0.06f, 0.28f, rayDir.y ) * smoothstep( 900.0f, 2200.0f, viewDist );
-	float effectiveDist = lerp( viewDist, min( viewDist, 550.0f ), upwardSkyExit );
-	float opticalDepth = clamp( effectiveDist - 400.0f, 0.0f, 8000.0f );
+	float effectiveDist = lerp( viewDist, min( viewDist, 450.0f ), upwardSkyExit );
+	float opticalDepth = clamp( effectiveDist - 60.0f, 0.0f, 8000.0f );
 	float3 transmittance = exp( -absorption * opticalDepth );
 	float3 finalColor = sceneColor * transmittance + waterScatter * ( 1.0f - transmittance );
 
-	// Daytime world-space sun rays (no rays at night), coupled to F11 Light Shafts (RI_Pad2)
+	// World-space surface reconstruction & derivatives outside dynamic branches for clean caustics
+	float3 wsPos = RI_CameraPosition + rayDir * viewDist;
+	float3 dPdx = ddx( wsPos );
+	float3 dPdy = ddy( wsPos );
+	float3 crossN = cross( dPdy, dPdx );
+	float surfUp = abs( crossN.y ) * rsqrt( max( dot( crossN, crossN ), 1.0e-8f ) );
+
+	// World-space sun & moon rays + physically coupled daytime caustics, coupled to F11 Light Shafts (RI_Pad2)
 	float godRayScale = max( 0.0f, RI_Pad2 );
 	float sunActive = dayLight * ( 1.0f - overcast * 0.85f ) * ( 1.0f - nightAmount );
+	float moonLight = saturate( AC_MoonPos.y * 2.4f + 0.12f ) * AC_MoonVisibility;
+	float moonActive = moonLight * ( 1.0f - overcast * 0.88f ) * nightAmount;
+	bool useMoonRays = moonActive > sunActive;
+	float rayActive = useMoonRays ? moonActive : sunActive;
 
-	if ( godRayScale > 0.001f && sunActive > 0.01f )
+	if ( rayActive > 0.01f )
 	{
-		// Smoothly fade sun rays out/in when swimming into or out of mountain/terrain shadows (CSM far cascade)
-		float sunShadowVis = 1.0f;
+		float3 rawLightPos = useMoonRays ? AC_MoonPos.xyz : AC_LightPos.xyz;
+		float3 activeLightDir = rawLightPos * rsqrt( max( dot( rawLightPos, rawLightPos ), 1.0e-6f ) );
+
+		// Smoothly fade sun & moon rays/caustics out/in when swimming into or out of mountain/terrain shadows (CSM far cascade)
+		float rayShadowVis = 1.0f;
 		int numCascades = (int)( SQ_ShadowCascadeRuntimeParams.x + 0.5f );
 		if ( numCascades >= 1 && SQ_ShadowStrength > 0.001f )
 		{
@@ -249,12 +332,31 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 				float3 samplePos = RI_CameraPosition + rayDir * tapDist + float3( 0.0f, 60.0f, 0.0f );
 				shadowAccum += SampleSunShadowVisibility( samplePos, farCascade );
 			}
-			sunShadowVis = smoothstep( 0.0f, 1.0f, shadowAccum * 0.20f );
+			rayShadowVis = smoothstep( 0.0f, 1.0f, shadowAccum * 0.20f );
 		}
 
-		if ( sunShadowVis > 0.001f )
+		float camDepth = max( RI_WaterSurfaceY - RI_CameraPosition.y, 0.0f );
+		float underwaterRayDist = ( rayDir.y > 0.001f ) ? min( viewDist, camDepth / rayDir.y ) : viewDist;
+
+		// Physically coupled underwater caustics on upward-facing submerged geometry (daytime sunlight only)
+		if ( !useMoonRays && !isSky && viewDist < 2600.0f && rayShadowVis > 0.01f && upwardSkyExit < 0.99f )
 		{
-			float3 activeLightDir = AC_LightPos.xyz * rsqrt( max( dot( AC_LightPos.xyz, AC_LightPos.xyz ), 1.0e-6f ) );
+			float2 sunProjXZ = wsPos.xz - activeLightDir.xz * ( wsPos.y * 0.35f );
+			float causticWeb = EvaluateCausticWeb( sunProjXZ, RI_Time );
+
+			float causticUpMask = lerp( 0.45f, 1.0f, smoothstep( 0.25f, 0.80f, surfUp ) );
+			float causticDistFade = smoothstep( 60.0f, 180.0f, viewDist ) * ( 1.0f - smoothstep( 1000.0f, 2600.0f, viewDist ) );
+			float causticDepthAtten = exp( -max( RI_WaterSurfaceY - wsPos.y, 0.0f ) * 0.00075f );
+			float causticStrength = causticWeb * causticUpMask * causticDistFade * causticDepthAtten * rayShadowVis * sunActive * ( 1.0f - upwardSkyExit );
+
+			float3 causticTint = isLegacyWater
+				? float3( 0.72f, 0.96f, 0.88f )
+				: lerp( float3( 0.68f, 0.95f, 1.00f ), float3( 0.76f, 1.00f, 0.95f ), climate );
+			finalColor += finalColor * ( causticTint * causticStrength * 0.65f ) + causticTint * ( causticStrength * 0.065f );
+		}
+
+		if ( godRayScale > 0.001f && rayShadowVis > 0.001f )
+		{
 			float3 shaftDir = normalize( float3( activeLightDir.x, max( activeLightDir.y, 0.08f ), activeLightDir.z ) );
 			float3 upRef = abs( shaftDir.y ) < 0.99f ? float3( 0.0f, 1.0f, 0.0f ) : float3( 1.0f, 0.0f, 0.0f );
 			float3 lightRight = normalize( cross( upRef, shaftDir ) );
@@ -268,26 +370,46 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 			float rayPatternB = pow( saturate( 0.5f + 0.5f * sin( rayAngle * 19.0f - wWave * 1.8f - RI_Time * 0.28f ) ), 3.4f );
 			float rayStreaks = saturate( rayPatternA * 0.65f + rayPatternB * 0.55f );
 
-			float3 wsEst = RI_CameraPosition + rayDir * viewDist;
-			float depthBelowCam = max( RI_CameraPosition.y - wsEst.y, 0.0f );
-			float depthLightAtten = exp( -depthBelowCam * 0.00120f );
+			float depthBelowSurface = max( RI_WaterSurfaceY - wsPos.y, 0.0f );
+			float depthLightAtten = exp( -depthBelowSurface * 0.00075f ) * exp( -camDepth * 0.00045f );
 
 			float centerConeFade = smoothstep( 0.04f, 0.22f, fanLen );
 			float cosTheta = dot( rayDir, shaftDir );
 			float coneSpread = smoothstep( -0.35f, 0.85f, cosTheta );
 			float upwardCurtain = smoothstep( -0.45f, 0.12f, rayDir.y );
-			float surfacePathFade = 1.0f - smoothstep( -0.02f, 0.24f, rayDir.y );
+			float surfacePathFade = 1.0f - smoothstep( 0.02f, 0.32f, rayDir.y );
 			upwardCurtain *= surfacePathFade;
-			float depthVisibility = smoothstep( 120.0f, 750.0f, viewDist );
+			float depthVisibility = smoothstep( 120.0f, 850.0f, underwaterRayDist );
+			float shallowVolumeScale = lerp( 0.35f, 1.0f, smoothstep( 10.0f, 140.0f, camDepth + max( -rayDir.y, 0.0f ) * 200.0f ) );
+			depthVisibility *= shallowVolumeScale;
 
 			float sunsetTint = smoothstep( 0.28f, -0.02f, AC_LightPos.y ) * ( 1.0f - nightAmount );
 			float3 dayBeamTint = isLegacyWater
 				? float3( 0.62f, 0.90f, 0.82f )
 				: lerp( float3( 0.58f, 0.94f, 0.98f ), float3( 0.70f, 1.00f, 0.94f ), climate );
 			dayBeamTint = lerp( dayBeamTint, float3( 0.98f, 0.78f, 0.52f ), sunsetTint * 0.40f );
+			float3 moonBeamTint = isLegacyWater
+				? float3( 0.40f, 0.68f, 0.82f )
+				: float3( 0.42f, 0.64f, 0.96f );
+			float3 activeBeamTint = useMoonRays ? moonBeamTint : dayBeamTint;
+			float moonGainScale = useMoonRays ? 0.24f : 1.0f;
 
-			float shaftGain = 0.13f * sunActive * sunShadowVis * min( godRayScale, 2.0f ) * depthLightAtten;
-			finalColor += dayBeamTint * ( rayStreaks * centerConeFade * coneSpread * upwardCurtain * depthVisibility * shaftGain );
+			float shaftGain = 0.13f * rayActive * rayShadowVis * moonGainScale * min( godRayScale, 2.0f ) * depthLightAtten;
+			float beamMask = rayStreaks * centerConeFade * coneSpread * upwardCurtain * depthVisibility;
+			finalColor += activeBeamTint * ( beamMask * shaftGain );
+		}
+	}
+
+	// Authentic, sparse 3D suspended particles in the near water volume (depth-occluded, softly lit)
+	if ( upwardSkyExit < 0.85f )
+	{
+		float maxParticleY = RI_CameraPosition.y + max( RI_WaterSurfaceY - RI_CameraPosition.y, 120.0f );
+		float particleMask = EvaluateUnderwaterParticles( RI_CameraPosition, rayDir, viewDist, maxParticleY, RI_Time );
+		if ( particleMask > 0.001f )
+		{
+			float particleLight = lerp( 0.055f, 0.24f, dayLight * ( 1.0f - overcast * 0.65f ) );
+			float3 particleTint = lerp( waterScatter * 2.4f + 0.06f, float3( 0.58f, 0.86f, 0.92f ), dayLight * 0.60f );
+			finalColor += particleTint * ( particleMask * particleLight * ( 1.0f - upwardSkyExit ) );
 		}
 	}
 

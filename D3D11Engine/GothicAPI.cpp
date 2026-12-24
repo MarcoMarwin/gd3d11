@@ -1975,6 +1975,7 @@ void GothicAPI::ResetVobs() {
     } resetGuard{ ResettingVobs };
 
     WaterDisplacementWakes.clear();
+    UnderwaterBubbles.clear();
     WaterDisplacementActors.clear();
     WaterDisplacementUpdateSerial = 0;
     WaterDisplacementLastFrame = ~DWORD( 0 );
@@ -8207,7 +8208,7 @@ void GothicAPI::RefreshAvailableNormalmapsCache() {
         }
     }
 
-    // 3. Check filesystem replacement roots by priority tier (remaster > gd3d11),
+    // 3. Check filesystem replacement roots by priority tier (remaster > gd3d11 > system\replacements),
     // matching MyDirectDrawSurface7::LoadAdditionalResources exactly:
     // only normalmaps_0, normalmaps_1, ... and normalmaps_<gameName>, matched against
     // loaded textures of the active mod when resident textures are present.
@@ -8218,6 +8219,9 @@ void GothicAPI::RefreshAvailableNormalmapsCache() {
     static const char* const kPrio2Roots[] = {
         "system\\gd3d11\\textures\\replacements\\",
         "system\\gd3d11\\replacements\\"
+    };
+    static const char* const kPrio3Roots[] = {
+        "system\\replacements\\"
     };
 
     const std::string& gameName = GetGameName();
@@ -8308,6 +8312,11 @@ void GothicAPI::RefreshAvailableNormalmapsCache() {
 
     if ( tierHasAnyReplacementPack( kPrio2Roots, std::size( kPrio2Roots ) ) ) {
         m_HasAvailableNormalmaps = checkTierNormalmaps( kPrio2Roots, std::size( kPrio2Roots ) );
+        return;
+    }
+
+    if ( tierHasAnyReplacementPack( kPrio3Roots, std::size( kPrio3Roots ) ) ) {
+        m_HasAvailableNormalmaps = checkTierNormalmaps( kPrio3Roots, std::size( kPrio3Roots ) );
         return;
     }
 
@@ -8562,6 +8571,57 @@ void GothicAPI::UpdateWaterDisplacement() {
             ++it;
         }
     }
+
+    // Update 3D underwater air bubbles (buoyancy, drag, subtle wobble, surface pop)
+    for ( auto it = UnderwaterBubbles.begin(); it != UnderwaterBubbles.end(); ) {
+        it->Age += deltaTime;
+        const float drag = std::exp( -2.8f * deltaTime );
+        it->Velocity.x *= drag;
+        it->Velocity.z *= drag;
+        it->Velocity.y = std::min( 105.0f, it->Velocity.y + 45.0f * deltaTime );
+        const float wobble = std::sin( it->Age * 6.0f + it->Phase ) * 8.0f * deltaTime;
+        it->Position.x += it->Velocity.x * deltaTime + wobble;
+        it->Position.y += it->Velocity.y * deltaTime;
+        it->Position.z += it->Velocity.z * deltaTime + std::cos( it->Age * 5.2f + it->Phase ) * 6.0f * deltaTime;
+        if ( it->Age >= it->MaxAge || it->Position.y >= it->SurfaceY - 3.0f ) {
+            it = UnderwaterBubbles.erase( it );
+        } else {
+            ++it;
+        }
+    }
+
+    const ShoreField* bubbleShoreField = GetShoreField();
+    auto spawnActorBubbles = [&]( const XMFLOAT3& basePos, const XMFLOAT3& actorVel, float surfaceY, int count, float spread, float minRadius, float maxRadius ) {
+        constexpr size_t MaxUnderwaterBubbles = 256;
+        static uint32_t s_bubbleRng = 0x9E3779B9u;
+        auto nextRand = [&]() -> float {
+            s_bubbleRng = s_bubbleRng * 1664525u + 1013904223u;
+            return static_cast<float>((s_bubbleRng >> 8) & 0x00FFFFFFu) / static_cast<float>(0x01000000u);
+        };
+        for ( int b = 0; b < count; ++b ) {
+            if ( UnderwaterBubbles.size() >= MaxUnderwaterBubbles ) {
+                UnderwaterBubbles.erase( UnderwaterBubbles.begin() );
+            }
+            UnderwaterBubble bubble;
+            bubble.Position = XMFLOAT3(
+                basePos.x + (nextRand() * 2.0f - 1.0f) * spread,
+                basePos.y + (nextRand() * 2.0f - 1.0f) * spread * 0.65f,
+                basePos.z + (nextRand() * 2.0f - 1.0f) * spread );
+            if ( bubble.Position.y >= surfaceY - 4.0f ) {
+                continue;
+            }
+            bubble.Velocity = XMFLOAT3(
+                -actorVel.x * 0.22f + (nextRand() * 2.0f - 1.0f) * 14.0f,
+                16.0f + nextRand() * 22.0f,
+                -actorVel.z * 0.22f + (nextRand() * 2.0f - 1.0f) * 14.0f );
+            bubble.Radius = minRadius + nextRand() * (maxRadius - minRadius);
+            bubble.Age = 0.0f;
+            bubble.MaxAge = 1.6f + nextRand() * 1.4f;
+            bubble.SurfaceY = surfaceY;
+            bubble.Phase = nextRand() * 6.283185f;
+            UnderwaterBubbles.push_back( bubble );
+        }
+    };
 
     ++WaterDisplacementUpdateSerial;
     const XMFLOAT3 cameraPosition = GetCameraPosition();
@@ -8903,6 +8963,34 @@ void GothicAPI::UpdateWaterDisplacement() {
                 position, XMFLOAT3( 0.0f, 0.0f, 0.0f ),
                 std::clamp( state.WakeStrength * 0.65f, 0.20f, 0.42f ),
                 0.0f, 0.0f );
+        }
+
+        // Spawn physical 3D underwater air bubbles on dive/swim movement and water entry
+        if ( swimming ) {
+            const bool isDiving = bodyState == NPC_BODY_DIVE;
+            float actorSurfaceY = position.y + (isDiving ? 140.0f : 18.0f);
+            if ( bubbleShoreField ) {
+                const float shoreH = bubbleShoreField->SampleSurfaceHeight( position.x, position.z );
+                if ( shoreH > -1.0e8f ) {
+                    actorSurfaceY = shoreH + 10.0f;
+                }
+            }
+            if ( justEnteredWater ) {
+                spawnActorBubbles( XMFLOAT3( position.x, position.y - 12.0f, position.z ), state.Velocity, actorSurfaceY, 7, 22.0f, 1.4f, 2.8f );
+                state.BubbleEmitTimer = 0.0f;
+            } else if ( isDiving || movementWakeActive ) {
+                const float emitInterval = isDiving ? 0.11f : 0.18f;
+                state.BubbleEmitTimer += deltaTime;
+                if ( state.BubbleEmitTimer >= emitInterval ) {
+                    state.BubbleEmitTimer = 0.0f;
+                    const XMFLOAT3 emitPos( position.x, position.y + (isDiving ? 6.0f : -18.0f), position.z );
+                    spawnActorBubbles( emitPos, state.Velocity, actorSurfaceY, isDiving ? 2 : 1, 16.0f, 1.1f, 2.4f );
+                }
+            } else {
+                state.BubbleEmitTimer = 0.0f;
+            }
+        } else {
+            state.BubbleEmitTimer = 0.0f;
         }
 
         state.Position = position;
@@ -10489,6 +10577,12 @@ void GothicAPI::AddThunderPolyStrip( zCPolyStrip* polyStrip ) {
 
 /** Returns wether the camera is underwater or not */
 bool GothicAPI::IsUnderWater() {
+    float waterY = 0.0f;
+    return GetWaterSurfaceHeightAtCamera( waterY );
+}
+
+/** Returns true if the camera is underwater and writes the water surface Y above it. */
+bool GothicAPI::GetWaterSurfaceHeightAtCamera( float& outWaterY ) {
     const OceanFFT::Surface& sea = OceanFFT::GetSurface();
     if ( const ShoreField* field = GetShoreField() ) {
         const XMFLOAT3 camPos = GetCameraPosition();
@@ -10514,7 +10608,8 @@ bool GothicAPI::IsUnderWater() {
                     waveHeight = rawWave + field->SwellAt( camPos.x, camPos.z, GetTimeSeconds() );
                 }
             }
-            return camPos.y < baseWaterY + waveHeight;
+            outWaterY = baseWaterY + waveHeight;
+            return camPos.y < outWaterY;
         }
     }
 
@@ -10522,12 +10617,13 @@ bool GothicAPI::IsUnderWater() {
         if ( zCWorld* world = ogame->_zCSession_world ) {
             if ( zCSkyController_Outdoor* skyController = world->GetSkyControllerOutdoor() ) {
                 if ( skyController->GetUnderwaterFX() != 0 ) {
+                    const XMFLOAT3 camPos = GetCameraPosition();
                     // Verify there is actually a water surface above camPos.y so a stuck
                     // GetUnderwaterFX() never keeps underwater rendering active on dry land.
                     if ( !IsWorldRenderCacheReady() ) {
+                        outWaterY = camPos.y + 400.0f;
                         return true;
                     }
-                    const XMFLOAT3 camPos = GetCameraPosition();
                     const INT2 sec = WorldConverter::GetSectionOfPos( camPos );
                     auto itX = WorldSections.find( sec.x );
                     if ( itX != WorldSections.end() ) {
@@ -10535,6 +10631,8 @@ bool GothicAPI::IsUnderWater() {
                         if ( itY != itX->second.end() ) {
                             const XMFLOAT3 rayOrigin( camPos.x, camPos.y + 50000.0f, camPos.z );
                             const XMFLOAT3 rayDir( 0.0f, -1.0f, 0.0f );
+                            bool foundSurface = false;
+                            float minHitY = FLT_MAX;
                             for ( const auto& meshPair : itY->second.WorldMeshes ) {
                                 if ( !meshPair.first.Info || meshPair.first.Info->MaterialType != MaterialInfo::MT_Water ) {
                                     continue;
@@ -10551,11 +10649,16 @@ bool GothicAPI::IsUnderWater() {
                                         *mesh->Vertices[mesh->Indices[i + 2]].Position.toXMFLOAT3(),
                                         rayOrigin, rayDir, u, v, t ) ) {
                                         const float hitY = rayOrigin.y - t;
-                                        if ( hitY > camPos.y ) {
-                                            return true;
+                                        if ( hitY > camPos.y && hitY < minHitY ) {
+                                            minHitY = hitY;
+                                            foundSurface = true;
                                         }
                                     }
                                 }
+                            }
+                            if ( foundSurface ) {
+                                outWaterY = minHitY;
+                                return true;
                             }
                         }
                     }

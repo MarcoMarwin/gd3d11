@@ -14546,6 +14546,82 @@ void D3D11GraphicsEngine::CopyDepthStencil() {
 }
 
 /** Draws underwater effects */
+void D3D11GraphicsEngine::DrawUnderwaterBubbles() {
+    if ( Engine::IsShuttingDown() || !Engine::GAPI || !Context || !HDRBackBuffer || !GetDepthBuffer() ) {
+        return;
+    }
+    const auto& bubbles = Engine::GAPI->GetUnderwaterBubbles();
+    if ( bubbles.empty() ) {
+        return;
+    }
+    auto vs = ShaderManager ? ShaderManager->GetVShader( VShaderID::VS_UnderwaterBubbles ) : nullptr;
+    auto ps = ShaderManager ? ShaderManager->GetPShader( PShaderID::PS_UnderwaterBubbles ) : nullptr;
+    auto* cbPool = GetDynamicConstantBufferPool();
+    if ( !vs || !ps || !cbPool ) {
+        return;
+    }
+
+    struct UnderwaterBubbleCB {
+        XMFLOAT4X4 UB_ViewProj;
+        XMFLOAT3 UB_CamRight;
+        float UB_Time;
+        XMFLOAT3 UB_CamUp;
+        float UB_DayLight;
+        XMFLOAT4 UB_BubblesPosRadius[128];
+        XMFLOAT4 UB_BubblesParams[128];
+    };
+
+    UnderwaterBubbleCB cb = {};
+    const XMMATRIX view = Engine::GAPI->GetViewMatrixXM();
+    const XMMATRIX proj = XMLoadFloat4x4( &Engine::GAPI->GetProjectionMatrix() );
+    XMStoreFloat4x4( &cb.UB_ViewProj, XMMatrixMultiply( proj, view ) );
+    XMFLOAT4X4 vMat = {};
+    XMStoreFloat4x4( &vMat, view );
+    cb.UB_CamRight = XMFLOAT3( vMat._11, vMat._12, vMat._13 );
+    cb.UB_CamUp = XMFLOAT3( vMat._21, vMat._22, vMat._23 );
+    cb.UB_Time = Engine::GAPI->GetTimeSeconds();
+    if ( GSky* sky = Engine::GAPI->GetSky() ) {
+        const auto& acb = sky->GetAtmosphereCB();
+        cb.UB_DayLight = std::clamp( acb.AC_LightPos.y * 2.4f + 0.15f, 0.0f, 1.0f ) * acb.AC_SunVisibility;
+    } else {
+        cb.UB_DayLight = 1.0f;
+    }
+
+    const UINT drawCount = static_cast<UINT>((std::min)( bubbles.size(), size_t( 128 ) ));
+    for ( UINT i = 0; i < drawCount; ++i ) {
+        const auto& b = bubbles[bubbles.size() - drawCount + i];
+        const float lifeNorm = std::clamp( b.Age / (std::max)( b.MaxAge, 0.01f ), 0.0f, 1.0f );
+        const float fadeIn = std::clamp( b.Age / 0.12f, 0.0f, 1.0f );
+        const float fadeOut = 1.0f - std::clamp( (lifeNorm - 0.72f) / 0.28f, 0.0f, 1.0f );
+        cb.UB_BubblesPosRadius[i] = XMFLOAT4( b.Position.x, b.Position.y, b.Position.z, b.Radius );
+        cb.UB_BubblesParams[i] = XMFLOAT4( fadeIn * fadeOut, b.Phase, 0.0f, 0.0f );
+    }
+
+    const ConstantBufferAllocation alloc = cbPool->Allocate( &cb, sizeof( cb ) );
+    if ( !alloc.pBuffer ) {
+        return;
+    }
+
+    Engine::GAPI->GetRendererState().BlendState.SetAlphaBlending();
+    Engine::GAPI->GetRendererState().DepthState.DepthBufferEnabled = true;
+    Engine::GAPI->GetRendererState().DepthState.DepthWriteEnabled = false;
+    Engine::GAPI->GetRendererState().RasterizerState.CullMode = GothicRasterizerStateInfo::CM_CULL_NONE;
+    UpdateRenderStates();
+
+    Context->OMSetRenderTargets( 1, HDRBackBuffer->GetRenderTargetView().GetAddressOf(), GetDepthBuffer()->GetDepthStencilView().Get() );
+    Context->IASetInputLayout( nullptr );
+    Context->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+
+    SetActiveVertexShader( VShaderID::VS_UnderwaterBubbles );
+    SetActivePixelShader( PShaderID::PS_UnderwaterBubbles );
+    vs->Apply();
+    ps->Apply();
+    cbPool->BindVS( 0, alloc );
+    cbPool->BindPS( 0, alloc );
+
+    Context->Draw( drawCount * 6, 0 );
+}
+
 void D3D11GraphicsEngine::DrawUnderwaterEffects() {
     if ( Engine::IsShuttingDown() || !Engine::GAPI || !Context || !PfxRenderer
         || !HDRBackBuffer || !DistortionTexture || !GetDepthBuffer() ) {
@@ -14555,6 +14631,8 @@ void D3D11GraphicsEngine::DrawUnderwaterEffects() {
     if ( !tempBuffer ) {
         return;
     }
+
+    DrawUnderwaterBubbles();
 
     SetDefaultStates();
     UpdateRenderStates();
@@ -14576,10 +14654,13 @@ void D3D11GraphicsEngine::DrawUnderwaterEffects() {
     ricb.RI_ViewportSize = float2( static_cast<float>(Resolution.x), static_cast<float>(Resolution.y) );
     ricb.RI_Time = Engine::GAPI->GetTimeSeconds();
     ricb.RI_Far = inOceanWater ? (addonWorldOcean ? 1.0f : 0.0f) : -1.0f;
-    ricb.RI_CameraPosition = Engine::GAPI->GetCameraPosition();
+    ricb.RI_CameraPosition = camPos;
     const auto& rendererSettings = Engine::GAPI->GetRendererState().RendererSettings;
     ricb.RI_Pad2 = rendererSettings.AreGodRaysEnabled() ? std::max( 0.0f, rendererSettings.GodRayStrength ) : 0.0f;
     UpdateRefractionViewProjection( ricb );
+    float waterSurfaceY = camPos.y + 400.0f;
+    Engine::GAPI->GetWaterSurfaceHeightAtCamera( waterSurfaceY );
+    ricb.RI_WaterSurfaceY = waterSurfaceY;
 
     if ( auto* cbPool = GetDynamicConstantBufferPool() ) {
         const ConstantBufferAllocation refrAlloc = cbPool->Allocate( &ricb, sizeof( ricb ) );

@@ -565,6 +565,8 @@ XRESULT D3D11ShaderManager::Init() {
         .with_entrypoint( "VSMainScroll" ) );
     Shaders.push_back( ShaderInfo::make<VShaderID::VS_FootprintStamp>( "PS_PFX_Footprint.hlsl" )
         .with_entrypoint( "VSMainStamp" ) );
+    Shaders.push_back( ShaderInfo::make<VShaderID::VS_UnderwaterBubbles>( "PS_PFX_UnderwaterBubbles.hlsl" )
+        .with_entrypoint( "VSMain" ) );
     Shaders.push_back( ShaderInfo::make<PShaderID::PS_FootprintScroll>( "PS_PFX_Footprint.hlsl" )
         .with_entrypoint( "PSMainScroll" ) );
     Shaders.push_back( ShaderInfo::make<PShaderID::PS_FootprintStamp>( "PS_PFX_Footprint.hlsl" )
@@ -589,6 +591,8 @@ XRESULT D3D11ShaderManager::Init() {
         .with_category( ShaderCategory::SkyEffects ) );
 
     Shaders.push_back( ShaderInfo::make<PShaderID::PS_PFX_UnderwaterFinal>( "PS_PFX_UnderwaterFinal.hlsl" )  );
+    Shaders.push_back( ShaderInfo::make<PShaderID::PS_UnderwaterBubbles>( "PS_PFX_UnderwaterBubbles.hlsl" )
+        .with_entrypoint( "PSMain" ) );
 
     Shaders.push_back( ShaderInfo::make<PShaderID::PS_PFX_Alpha_Blend>( "PS_PFX_Alpha_Blend.hlsl" )  );
 

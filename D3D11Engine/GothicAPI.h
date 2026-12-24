@@ -461,6 +461,9 @@ public:
     /** Returns wether the camera is underwater or not */
     bool IsUnderWater();
 
+    /** Returns true if the camera is underwater and writes the water surface Y above it. */
+    bool GetWaterSurfaceHeightAtCamera( float& outWaterY );
+
     /** Returns the quadmark info for the given mark. Creates a new one if needed. */
     QuadMarkInfo* GetQuadMarkInfo( zCQuadMark* mark );
 
@@ -968,10 +971,21 @@ private:
     void BuildBspVobMapCacheHelper( zCBspBase* base );
     void BuildBspLeafLinearCache();
 
+    struct UnderwaterBubble {
+        XMFLOAT3 Position = XMFLOAT3( 0.0f, 0.0f, 0.0f );
+        XMFLOAT3 Velocity = XMFLOAT3( 0.0f, 0.0f, 0.0f );
+        float Radius = 1.5f;
+        float Age = 0.0f;
+        float MaxAge = 2.0f;
+        float SurfaceY = 0.0f;
+        float Phase = 0.0f;
+    };
+
     void AddWaterDisplacementWake(
         zCVob* owner,
         const XMFLOAT3& position, const XMFLOAT3& velocity,
         float strength, float mode, float age );
+    const std::vector<UnderwaterBubble>& GetUnderwaterBubbles() const { return UnderwaterBubbles; }
 
     /** Puts the custom-polygons into the bsp-tree */
     void PutCustomPolygonsIntoBspTree();
@@ -1035,6 +1049,7 @@ private:
         float WakeMode = 0.0f;
         float WakeEmitTimer = 0.0f;
         float TreadEmitTimer = 0.0f;
+        float BubbleEmitTimer = 0.0f;
         float FallVelocityY = 0.0f;
         bool Initialized = false;
         bool WakeMoving = false;
@@ -1043,6 +1058,7 @@ private:
     };
 
     std::vector<WaterDisplacementWake> WaterDisplacementWakes;
+    std::vector<UnderwaterBubble> UnderwaterBubbles;
     std::unordered_map<zCVob*, WaterDisplacementActorState> WaterDisplacementActors;
     uint64_t WaterDisplacementUpdateSerial = 0;
     DWORD WaterDisplacementLastFrame = ~DWORD( 0 );
