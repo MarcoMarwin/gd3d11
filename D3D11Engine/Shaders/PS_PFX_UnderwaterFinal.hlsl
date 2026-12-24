@@ -123,27 +123,35 @@ float3 Hash33( float3 p )
 	return frac( ( p.xxy + p.yxx ) * p.zyx );
 }
 
-// Procedural 2D caustic web using dual animated cellular interference (crisp & alias-free)
+// Procedural 2D caustic web with organic domain-warping (larger, non-repeating arcs)
 float EvaluateCausticWeb( float2 xz, float timeSec )
 {
-	float2 p1 = xz * 0.0115f + float2( timeSec * 0.35f, -timeSec * 0.24f );
-	float2 p2 = xz * 0.0145f * float2( -0.82f, 0.57f ) + float2( -timeSec * 0.29f, timeSec * 0.38f );
+	float2 warp = float2(
+		sin( xz.y * 0.0041f + timeSec * 0.22f ) * 110.0f + cos( xz.x * 0.0029f - timeSec * 0.17f ) * 75.0f,
+		cos( xz.x * 0.0037f - timeSec * 0.20f ) * 110.0f + sin( xz.y * 0.0031f + timeSec * 0.19f ) * 75.0f );
+	float2 wXZ = xz + warp;
 
-	float w1 = sin( p1.x + sin( p1.y * 1.3f + timeSec * 0.6f ) ) * cos( p1.y + cos( p1.x * 1.1f - timeSec * 0.5f ) );
-	float w2 = sin( p2.x + cos( p2.y * 1.2f - timeSec * 0.5f ) ) * cos( p2.y + sin( p2.x * 1.4f + timeSec * 0.7f ) );
+	float2 p1 = wXZ * 0.0095f + float2( timeSec * 0.28f, -timeSec * 0.19f );
+	float2 p2 = wXZ * 0.0128f * float2( -0.82f, 0.57f ) + float2( -timeSec * 0.23f, timeSec * 0.30f );
+
+	float w1 = sin( p1.x + sin( p1.y * 1.3f + timeSec * 0.5f ) ) * cos( p1.y + cos( p1.x * 1.1f - timeSec * 0.4f ) );
+	float w2 = sin( p2.x + cos( p2.y * 1.2f - timeSec * 0.4f ) ) * cos( p2.y + sin( p2.x * 1.4f + timeSec * 0.6f ) );
 	float ridge1 = 1.0f - abs( w1 );
 	float ridge2 = 1.0f - abs( w2 );
-	return pow( saturate( ridge1 * ridge2 ), 3.2f );
+	return smoothstep( 0.28f, 0.85f, ridge1 * ridge2 );
 }
 
-// Sparse, depth-occluded 3D world-space suspended particles (marine snow / plankton)
+// 4-layer near-field sweetspot of organic, slightly elongated 3D suspended particles
 float EvaluateUnderwaterParticles( float3 camPos, float3 rayDir, float viewDist, float maxParticleY, float timeSec )
 {
-	static const float kLayerDepths[5] = { 110.0f, 190.0f, 280.0f, 390.0f, 520.0f };
-	static const float kCellSize = 115.0f;
+	static const float kLayerDepths[4] = { 100.0f, 185.0f, 290.0f, 420.0f };
+	static const float kCellSize = 75.0f;
+	float3 upRef = abs( rayDir.y ) < 0.99f ? float3( 0.0f, 1.0f, 0.0f ) : float3( 1.0f, 0.0f, 0.0f );
+	float3 pRight = normalize( cross( upRef, rayDir ) );
+	float3 pUp = cross( rayDir, pRight );
 	float accum = 0.0f;
 
-	[unroll] for ( int i = 0; i < 5; ++i )
+	[unroll] for ( int i = 0; i < 4; ++i )
 	{
 		float d = kLayerDepths[i];
 		if ( d >= viewDist )
@@ -155,29 +163,37 @@ float EvaluateUnderwaterParticles( float3 camPos, float3 rayDir, float viewDist,
 		float3 flowPos = samplePos + float3( -timeSec * 2.5f, -timeSec * 3.0f, timeSec * 1.8f );
 		float3 cell = floor( flowPos / kCellSize );
 		float3 h = Hash33( cell + float3( (float)i * 17.3f, 7.1f, 29.7f ) );
-		if ( h.x < 0.55f )
+		float densityThreshold = lerp( 0.62f, 0.36f, (float)i / 3.0f );
+		if ( h.x < densityThreshold )
 		{
 			continue;
 		}
 
 		float3 jitter = lerp( 0.22f, 0.78f, Hash33( cell + 13.7f ) );
 		float3 worldOffset = float3(
-			sin( timeSec * 0.45f + h.y * 6.2831f ) * 5.0f,
-			cos( timeSec * 0.35f + h.z * 6.2831f ) * 3.5f,
-			sin( timeSec * 0.40f + h.x * 6.2831f ) * 5.0f );
+			sin( timeSec * 0.45f + h.y * 6.2831f ) * 3.5f,
+			cos( timeSec * 0.35f + h.z * 6.2831f ) * 2.5f,
+			sin( timeSec * 0.40f + h.x * 6.2831f ) * 3.5f );
 		float3 p = ( cell + jitter ) * kCellSize - float3( -timeSec * 2.5f, -timeSec * 3.0f, timeSec * 1.8f ) + worldOffset;
 
 		float t = dot( p - camPos, rayDir );
-		if ( t <= 55.0f || t >= min( viewDist, 600.0f ) || p.y >= maxParticleY )
+		if ( t <= 55.0f || t >= min( viewDist, 500.0f ) || p.y >= maxParticleY )
 		{
 			continue;
 		}
 
-		float perpDist = length( ( camPos + rayDir * t ) - p );
-		float radius = lerp( 1.15f, 2.35f, h.y ) * ( 1.0f + t * 0.0010f );
-		float spot = pow( smoothstep( radius, radius * 0.12f, perpDist ), 1.4f );
-		float distFade = smoothstep( 55.0f, 120.0f, t ) * ( 1.0f - smoothstep( 380.0f, 580.0f, t ) );
-		accum += spot * distFade * lerp( 0.35f, 1.0f, h.z );
+		float3 perp = ( camPos + rayDir * t ) - p;
+		float2 local2D = float2( dot( perp, pRight ), dot( perp, pUp ) );
+		float s, c;
+		sincos( h.y * 6.283185f + timeSec * 0.25f, s, c );
+		float2 rot2D = float2( local2D.x * c - local2D.y * s, local2D.x * s + local2D.y * c );
+		rot2D *= float2( lerp( 0.72f, 1.38f, h.z ), lerp( 1.42f, 0.74f, h.z ) );
+
+		float perpDist = length( rot2D );
+		float radius = lerp( 0.50f, 1.00f, h.y ) * ( 1.0f + t * 0.0010f );
+		float spot = pow( smoothstep( radius, radius * 0.14f, perpDist ), 1.6f );
+		float distFade = smoothstep( 55.0f, 115.0f, t ) * ( 1.0f - smoothstep( 340.0f, 490.0f, t ) );
+		accum += spot * distFade * lerp( 0.40f, 1.0f, h.z );
 	}
 	return saturate( accum );
 }
@@ -338,21 +354,37 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 		float camDepth = max( RI_WaterSurfaceY - RI_CameraPosition.y, 0.0f );
 		float underwaterRayDist = ( rayDir.y > 0.001f ) ? min( viewDist, camDepth / rayDir.y ) : viewDist;
 
-		// Physically coupled underwater caustics on upward-facing submerged geometry (daytime sunlight only)
-		if ( !useMoonRays && !isSky && viewDist < 2600.0f && rayShadowVis > 0.01f && upwardSkyExit < 0.99f )
+		// Physically coupled underwater caustics on upward-facing submerged seabed/rocks (never on water surface, sky, or shadows)
+		float belowSurfaceFade = 1.0f - smoothstep( 0.02f, 0.14f, rayDir.y );
+		if ( !useMoonRays && !isSky && viewDist < 2800.0f && belowSurfaceFade > 0.01f )
 		{
-			float2 sunProjXZ = wsPos.xz - activeLightDir.xz * ( wsPos.y * 0.35f );
-			float causticWeb = EvaluateCausticWeb( sunProjXZ, RI_Time );
+			float surfaceShadowVis = 1.0f;
+			if ( numCascades >= 1 && SQ_ShadowStrength > 0.001f )
+			{
+				int farCascade = clamp( numCascades - 1, 0, MAX_CSM_CASCADES - 1 );
+				float3 sBase = wsPos + float3( 0.0f, 20.0f, 0.0f );
+				float sAccum = SampleSunShadowVisibility( sBase + float3( -18.0f, 0.0f, -18.0f ), farCascade )
+					+ SampleSunShadowVisibility( sBase + float3(  18.0f, 0.0f, -18.0f ), farCascade )
+					+ SampleSunShadowVisibility( sBase + float3( -18.0f, 0.0f,  18.0f ), farCascade )
+					+ SampleSunShadowVisibility( sBase + float3(  18.0f, 0.0f,  18.0f ), farCascade );
+				surfaceShadowVis = sAccum * 0.25f;
+			}
 
-			float causticUpMask = lerp( 0.45f, 1.0f, smoothstep( 0.25f, 0.80f, surfUp ) );
-			float causticDistFade = smoothstep( 60.0f, 180.0f, viewDist ) * ( 1.0f - smoothstep( 1000.0f, 2600.0f, viewDist ) );
-			float causticDepthAtten = exp( -max( RI_WaterSurfaceY - wsPos.y, 0.0f ) * 0.00075f );
-			float causticStrength = causticWeb * causticUpMask * causticDistFade * causticDepthAtten * rayShadowVis * sunActive * ( 1.0f - upwardSkyExit );
+			if ( surfaceShadowVis > 0.01f )
+			{
+				float2 sunProjXZ = wsPos.xz - activeLightDir.xz * ( wsPos.y * 0.35f );
+				float causticWeb = EvaluateCausticWeb( sunProjXZ, RI_Time );
 
-			float3 causticTint = isLegacyWater
-				? float3( 0.72f, 0.96f, 0.88f )
-				: lerp( float3( 0.68f, 0.95f, 1.00f ), float3( 0.76f, 1.00f, 0.95f ), climate );
-			finalColor += finalColor * ( causticTint * causticStrength * 0.65f ) + causticTint * ( causticStrength * 0.065f );
+				float causticUpMask = lerp( 0.45f, 1.0f, smoothstep( 0.25f, 0.80f, surfUp ) );
+				float causticDistFade = smoothstep( 60.0f, 180.0f, viewDist ) * ( 1.0f - smoothstep( 1100.0f, 2800.0f, viewDist ) );
+				float causticDepthAtten = exp( -max( RI_WaterSurfaceY - wsPos.y, 0.0f ) * 0.00025f );
+				float causticStrength = causticWeb * causticUpMask * causticDistFade * causticDepthAtten * surfaceShadowVis * sunActive * belowSurfaceFade;
+
+				float3 causticTint = isLegacyWater
+					? float3( 0.72f, 0.96f, 0.88f )
+					: lerp( float3( 0.68f, 0.95f, 1.00f ), float3( 0.76f, 1.00f, 0.95f ), climate );
+				finalColor += finalColor * ( causticTint * causticStrength * 0.52f ) + causticTint * ( causticStrength * 0.045f );
+			}
 		}
 
 		if ( godRayScale > 0.001f && rayShadowVis > 0.001f )
@@ -400,15 +432,15 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 		}
 	}
 
-	// Authentic, sparse 3D suspended particles in the near water volume (depth-occluded, softly lit)
+	// Authentic, distance-increasing 3D suspended particles in the water volume (depth-occluded, softly lit)
 	if ( upwardSkyExit < 0.85f )
 	{
 		float maxParticleY = RI_CameraPosition.y + max( RI_WaterSurfaceY - RI_CameraPosition.y, 120.0f );
 		float particleMask = EvaluateUnderwaterParticles( RI_CameraPosition, rayDir, viewDist, maxParticleY, RI_Time );
 		if ( particleMask > 0.001f )
 		{
-			float particleLight = lerp( 0.055f, 0.24f, dayLight * ( 1.0f - overcast * 0.65f ) );
-			float3 particleTint = lerp( waterScatter * 2.4f + 0.06f, float3( 0.58f, 0.86f, 0.92f ), dayLight * 0.60f );
+			float particleLight = lerp( 0.035f, 0.18f, dayLight * ( 1.0f - overcast * 0.65f ) );
+			float3 particleTint = lerp( waterScatter * 2.2f + 0.03f, float3( 0.45f, 0.76f, 0.86f ), dayLight * 0.55f );
 			finalColor += particleTint * ( particleMask * particleLight * ( 1.0f - upwardSkyExit ) );
 		}
 	}

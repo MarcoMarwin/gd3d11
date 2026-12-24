@@ -14602,10 +14602,14 @@ void D3D11GraphicsEngine::DrawUnderwaterBubbles() {
         return;
     }
 
-    Engine::GAPI->GetRendererState().BlendState.SetAlphaBlending();
-    Engine::GAPI->GetRendererState().DepthState.DepthBufferEnabled = true;
-    Engine::GAPI->GetRendererState().DepthState.DepthWriteEnabled = false;
-    Engine::GAPI->GetRendererState().RasterizerState.CullMode = GothicRasterizerStateInfo::CM_CULL_NONE;
+    auto& rs = Engine::GAPI->GetRendererState();
+    rs.BlendState.SetAdditiveBlending();
+    rs.BlendState.SetDirty();
+    rs.DepthState.DepthBufferEnabled = true;
+    rs.DepthState.DepthWriteEnabled = false;
+    rs.DepthState.SetDirty();
+    rs.RasterizerState.CullMode = GothicRasterizerStateInfo::CM_CULL_NONE;
+    rs.RasterizerState.SetDirty();
     UpdateRenderStates();
 
     Context->OMSetRenderTargets( 1, HDRBackBuffer->GetRenderTargetView().GetAddressOf(), GetDepthBuffer()->GetDepthStencilView().Get() );

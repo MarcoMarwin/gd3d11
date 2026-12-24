@@ -54,18 +54,19 @@ float4 PSMain( VS_OUTPUT Input ) : SV_TARGET
 		discard;
 	}
 
+	float r = sqrt( r2 );
+	float edgeSoft = 1.0f - smoothstep( 0.52f, 1.0f, r );
 	float nz = sqrt( max( 0.0f, 1.0f - r2 ) );
 	float3 sphereN = float3( Input.vLocalUV.x, Input.vLocalUV.y, nz );
 
-	float fresnel = pow( saturate( 1.0f - nz ), 2.2f );
+	float fresnel = pow( saturate( 1.0f - nz ), 2.2f ) * edgeSoft;
 	float3 lightDir = normalize( float3( 0.42f, 0.74f, 0.52f ) );
-	float spec = pow( saturate( dot( sphereN, lightDir ) ), 28.0f );
+	float spec = pow( saturate( dot( sphereN, lightDir ) ), 14.0f ) * edgeSoft;
 
 	float lightScale = lerp( 0.35f, 1.0f, saturate( UB_DayLight ) );
-	float3 rimColor = float3( 0.65f, 0.90f, 1.00f ) * ( 0.55f * fresnel + 0.12f ) * lightScale;
-	float3 specColor = float3( 0.95f, 0.99f, 1.00f ) * ( spec * 1.15f * lightScale );
-	float3 color = rimColor + specColor;
+	float specMix = saturate( spec * 1.5f );
+	float3 color = lerp( float3( 0.68f, 0.88f, 0.94f ), float3( 0.96f, 0.99f, 1.00f ), specMix ) * lightScale;
 
-	float alpha = saturate( ( 0.06f + 0.58f * fresnel + 0.75f * spec ) * Input.vAlpha );
+	float alpha = saturate( ( 0.26f * fresnel + 0.45f * spec ) * Input.vAlpha );
 	return float4( color, alpha );
 }

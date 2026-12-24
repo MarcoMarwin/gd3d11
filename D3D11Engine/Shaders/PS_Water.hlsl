@@ -1059,6 +1059,33 @@ struct PS_OUTPUT
     float fsr3ReactiveMask : SV_TARGET2;
 };
 
+// Physical Snell's window (~48.6 deg, cos ~0.661) when viewing from below (viewDir.y > 0).
+// Outside the critical cone, Total Internal Reflection preserves the natural water surface;
+// inside the cone, refracted outside geometry/sky transmits cleanly through the waves.
+float3 ApplyUnderwaterSnellWindow(
+    float3 surfaceColor,
+    float3 refractedScene,
+    float3 viewDir,
+    float3 waveNormal)
+{
+    float underwaterView = smoothstep(0.0f, 0.08f, viewDir.y);
+    if (underwaterView <= 0.001f)
+    {
+        return surfaceColor;
+    }
+    // Soften harsh yellow/bright specular patches in Total Internal Reflection
+    // so the underside waves keep crisp motion while harmonizing with the water tone.
+    float surfLuma = dot(surfaceColor, WATER_LUMA_WEIGHTS);
+    float3 softenedTir = lerp(surfLuma.xxx * float3(0.42f, 0.84f, 0.98f), surfaceColor, 0.45f);
+    softenedTir /= (1.0f + surfLuma * 0.40f);
+    float3 tirSurface = lerp(surfaceColor, softenedTir, underwaterView * 0.72f);
+
+    float cosAngle = saturate(dot(viewDir, waveNormal));
+    float snellWindow = smoothstep(0.56f, 0.72f, cosAngle);
+    float windowTransmit = snellWindow * lerp(0.88f, 0.96f, saturate((cosAngle - 0.56f) / 0.44f));
+    return lerp(tirSurface, refractedScene, underwaterView * windowTransmit);
+}
+
 PS_OUTPUT PSMain(PS_INPUT Input)
 {
     PS_OUTPUT o;
@@ -1869,6 +1896,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         float tintLuma = max(dot(tintedOcean, reflectionLumaWeights), 0.0001f);
         tintedOcean *= baseLuma / tintLuma;
         finalColor = lerp(finalColor, tintedOcean, tintStrength);
+        finalColor = ApplyUnderwaterSnellWindow(finalColor, sceneRefr, viewDirection, wf);
 
         maskOut = lerp(
             0.25f * oceanShore,
@@ -1934,6 +1962,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
                 ds.y + waterRainNormalDistortion.y));
         float legacyFresnel = min(0.5f, saturate(pow(1.0f - saturate(dot(-viewDirection, legacyWavesFres)), 10.0f)));
         float3 legacyScene = TX_Scene.Sample(SS_Clamp, legacyDistUV).rgb;
+        float3 legacySceneRaw = legacyScene;
         float legacyVolumeValid = step(0.000001f, legacyRawDepthRefracted);
         float legacyGeometricDepth = clamp(max(legacyDepthRefracted - surfaceViewZ, 0.0f) * viewRayScale, 0.0f, 6000.0f);
         float legacyVolumeInfluence = SmootherStep01(saturate((legacyGeometricDepth - 18.0f) / 180.0f)) * legacyVolumeValid;
@@ -2223,6 +2252,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             // Limit steep-water transfer when the sampled wall changes sides.
             legacySubmergedColorMask * waterfallSurfaceMask * 0.14f);
 
+        legacyFinalColor = ApplyUnderwaterSnellWindow(legacyFinalColor, legacySceneRaw, viewDirection, legacyWavesFres);
         finalColor = legacyFinalColor;
         maskOut = lerp(0.25f, 1.0f, step(0.5f, WM_DisableRainEffects));
     }
