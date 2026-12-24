@@ -10529,8 +10529,8 @@ bool GothicAPI::IsUnderWater() {
                     }
                     const XMFLOAT3 camPos = GetCameraPosition();
                     const INT2 sec = WorldConverter::GetSectionOfPos( camPos );
-                    auto itX = LoadedWorldInfo->WorldSections.find( sec.x );
-                    if ( itX != LoadedWorldInfo->WorldSections.end() ) {
+                    auto itX = WorldSections.find( sec.x );
+                    if ( itX != WorldSections.end() ) {
                         auto itY = itX->second.find( sec.y );
                         if ( itY != itX->second.end() ) {
                             const XMFLOAT3 rayOrigin( camPos.x, camPos.y + 50000.0f, camPos.z );
