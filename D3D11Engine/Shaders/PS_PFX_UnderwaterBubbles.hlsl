@@ -8,8 +8,8 @@ cbuffer BubbleData : register( b0 )
 	float UB_Time;
 	float3 UB_CamUp;
 	float UB_DayLight;
-	float4 UB_BubblesPosRadius[128]; // xyz = world pos, w = radius
-	float4 UB_BubblesParams[128];    // x = alpha, y = phase, zw = unused
+	float4 UB_BubblesPosRadius[384]; // xyz = world pos, w = radius
+	float4 UB_BubblesParams[384];    // x = alpha, y = phase, zw = unused
 };
 
 struct VS_OUTPUT
@@ -55,18 +55,18 @@ float4 PSMain( VS_OUTPUT Input ) : SV_TARGET
 	}
 
 	float r = sqrt( r2 );
-	float edgeSoft = 1.0f - smoothstep( 0.52f, 1.0f, r );
+	float edgeSoft = pow( 1.0f - smoothstep( 0.35f, 1.0f, r ), 1.6f );
 	float nz = sqrt( max( 0.0f, 1.0f - r2 ) );
 	float3 sphereN = float3( Input.vLocalUV.x, Input.vLocalUV.y, nz );
 
-	float fresnel = pow( saturate( 1.0f - nz ), 2.2f ) * edgeSoft;
+	float fresnel = pow( saturate( 1.0f - nz ), 1.6f ) * edgeSoft;
 	float3 lightDir = normalize( float3( 0.42f, 0.74f, 0.52f ) );
-	float spec = pow( saturate( dot( sphereN, lightDir ) ), 14.0f ) * edgeSoft;
+	float spec = pow( saturate( dot( sphereN, lightDir ) ), 12.0f ) * edgeSoft;
 
-	float lightScale = lerp( 0.35f, 1.0f, saturate( UB_DayLight ) );
-	float specMix = saturate( spec * 1.5f );
-	float3 color = lerp( float3( 0.68f, 0.88f, 0.94f ), float3( 0.96f, 0.99f, 1.00f ), specMix ) * lightScale;
+	float lightScale = lerp( 0.38f, 1.05f, saturate( UB_DayLight ) );
+	float specMix = saturate( spec * 1.4f );
+	float3 color = lerp( float3( 0.68f, 0.88f, 0.96f ), float3( 0.96f, 0.99f, 1.00f ), specMix ) * ( 0.85f * lightScale );
 
-	float alpha = saturate( ( 0.26f * fresnel + 0.45f * spec ) * Input.vAlpha );
+	float alpha = saturate( ( 0.03f * edgeSoft + 0.55f * fresnel + 0.75f * spec ) * Input.vAlpha );
 	return float4( color, alpha );
 }

@@ -319,8 +319,8 @@ PS_OUTPUT PSMain( PS_INPUT Input )
 		* (1.0f - smoothstep(0.82f, 1.0f, Input.vTexcoord.x));
 	float verticalFade = smoothstep(0.0f, 0.16f, Input.vTexcoord.y)
 		* (1.0f - smoothstep(0.84f, 1.0f, Input.vTexcoord.y));
-	directionalLight.rgb *= lerp(1.0f, 0.78f, nightRainBlend);
-	directionalLight.w *= 0.68f * lerp(1.0f, 0.56f, nightRainBlend) * horizontalFade * verticalFade;
+	directionalLight.rgb *= lerp(1.0f, 0.52f, nightRainBlend);
+	directionalLight.w *= 0.68f * lerp(1.0f, 0.44f, nightRainBlend) * horizontalFade * verticalFade;
 #endif
 	
 	//float tx = TX_RainTextureArray.Sample(SS_Anisotropic, float3(Input.vTexcoord, 0)).r;

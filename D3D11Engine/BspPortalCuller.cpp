@@ -121,6 +121,15 @@ void BspPortalCuller::BuildFromWorld( zCBspTree* tree ) {
             portal.PlaneNormal = plane.Normal;
             portal.PlaneDistance = plane.Distance;
 
+            XMFLOAT3 centerSum{ 0.0f, 0.0f, 0.0f };
+            for ( const XMFLOAT3& v : portal.Verts ) {
+                centerSum.x += v.x;
+                centerSum.y += v.y;
+                centerSum.z += v.z;
+            }
+            const float invVerts = 1.0f / static_cast<float>(portal.Verts.size());
+            portal.Center = { centerSum.x * invVerts, centerSum.y * invVerts, centerSum.z * invVerts };
+
             zCBspSector* front = mat->GetBspSectorFront();
             zCBspSector* back = mat->GetBspSectorBack();
 
@@ -212,7 +221,7 @@ zCBspBase* BspPortalCuller::FindLeaf( const XMFLOAT3& position ) const {
     return (node && node->IsLeaf()) ? node : nullptr;
 }
 
-void BspPortalCuller::TraceSectorPolyDown( zCBspBase* node, const XMFLOAT3& position,
+void BspPortalCuller::TraceFloorPolyDown( zCBspBase* node, const XMFLOAT3& position,
     float& bestY, zCPolygon*& bestPoly ) const {
     if ( !node )
         return;
@@ -227,17 +236,15 @@ void BspPortalCuller::TraceSectorPolyDown( zCBspBase* node, const XMFLOAT3& posi
         zCPolygon* poly = node->PolyList[i];
         if ( !poly ) continue;
 
-        if ( poly->GetPolyFlags()->GhostOccluder ) continue;
-        const bool isSectorPoly = poly->GetPolyFlags()->SectorPoly != 0;
-        if ( !isSectorPoly && poly->IsPortal() ) continue;
+        zCMaterial* mat = poly->GetMaterial();
+        if ( mat && mat->GetFlags().noCollDet ) continue;
 
         const uint8_t numVerts = poly->GetNumPolyVertices();
         zCVertex** verts = poly->getVertices();
         if ( numVerts < 3 || !verts ) continue;
 
         const zTPlane& plane = poly->GetPolyPlane();
-        const float minAbsNy = isSectorPoly ? 1e-4f : 0.20f;
-        if ( std::fabs( plane.Normal.y ) < minAbsNy ) continue;
+        if ( plane.Normal.y < 1e-4f ) continue;
 
         bool inside = false;
         for ( uint8_t a = 0, b = numVerts - 1; a < numVerts; b = a++ ) {
@@ -261,15 +268,15 @@ void BspPortalCuller::TraceSectorPolyDown( zCBspBase* node, const XMFLOAT3& posi
 
     if ( node->IsNode() ) {
         zCBspNode* n = static_cast<zCBspNode*>(node);
-        TraceSectorPolyDown( n->Front, position, bestY, bestPoly );
-        TraceSectorPolyDown( n->Back, position, bestY, bestPoly );
+        TraceFloorPolyDown( n->Front, position, bestY, bestPoly );
+        TraceFloorPolyDown( n->Back, position, bestY, bestPoly );
     }
 }
 
 uint16_t BspPortalCuller::FindSectorBelow( const XMFLOAT3& position ) const {
-    float bestY = -FLT_MAX;
+    float bestY = position.y - 50000.0f;
     zCPolygon* hitPoly = nullptr;
-    TraceSectorPolyDown( BspRoot, position, bestY, hitPoly );
+    TraceFloorPolyDown( BspRoot, position, bestY, hitPoly );
 
     if ( !hitPoly || !hitPoly->GetPolyFlags()->SectorPoly )
         return SECTOR_OUTDOOR;
@@ -457,6 +464,8 @@ void BspPortalCuller::Solve( FXMMATRIX worldToClip, const XMFLOAT3& cameraPositi
         for ( uint16_t s : camSectors )
             ActivateSector( s, fullScreen, SECTOR_OUTDOOR, 0 );
     } else {
+        constexpr float kVisibleDoorFullRadiusSq = 1600.0f * 1600.0f;
+        constexpr float kDoorPortalPadNdc = 0.15f;
         for ( uint32_t portalIdx : OutdoorEntryPortals ) {
             const Portal& portal = Portals[portalIdx];
 
@@ -471,7 +480,18 @@ void BspPortalCuller::Solve( FXMMATRIX worldToClip, const XMFLOAT3& cameraPositi
             if ( portalBox.IsEmpty() )
                 continue;
 
-            ActivateSector( portal.TargetSector, portalBox, SECTOR_OUTDOOR, 0 );
+            const float dx = portal.Center.x - cameraPosition.x;
+            const float dy = portal.Center.y - cameraPosition.y;
+            const float dz = portal.Center.z - cameraPosition.z;
+            if ( dx * dx + dy * dy + dz * dz < kVisibleDoorFullRadiusSq ) {
+                ActivateSector( portal.TargetSector, fullScreen, SECTOR_OUTDOOR, 0 );
+            } else {
+                portalBox.MinX = std::max( -1.0f, portalBox.MinX - kDoorPortalPadNdc );
+                portalBox.MinY = std::max( -1.0f, portalBox.MinY - kDoorPortalPadNdc );
+                portalBox.MaxX = std::min( 1.0f, portalBox.MaxX + kDoorPortalPadNdc );
+                portalBox.MaxY = std::min( 1.0f, portalBox.MaxY + kDoorPortalPadNdc );
+                ActivateSector( portal.TargetSector, portalBox, SECTOR_OUTDOOR, 0 );
+            }
         }
     }
 
@@ -491,11 +511,11 @@ void BspPortalCuller::Solve( FXMMATRIX worldToClip, const XMFLOAT3& cameraPositi
     if ( instantOutdoorVisible ) {
         OutdoorHiddenFrames = 0;
         OutdoorVisible = true;
-    } else {
+    } else if ( OutdoorHiddenFrames < kOutdoorHideFrames ) {
         ++OutdoorHiddenFrames;
-        if ( OutdoorHiddenFrames >= 3 ) {
-            OutdoorVisible = false;
-        }
+        OutdoorVisible = OutdoorHiddenFrames < kOutdoorHideFrames;
+    } else {
+        OutdoorVisible = false;
     }
 
     int active = 0;

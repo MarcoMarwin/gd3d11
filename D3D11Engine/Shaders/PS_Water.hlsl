@@ -622,8 +622,8 @@ float2 CalculateWaterActorDisplacement(
             distortion += radialDirection * bowMask * strength * radiusFade * 0.85f;
 
             // Gentle continuous treading-water ripples when hovering/turning in deep water.
-            float treadRipple = exp2( -distance * 0.022f ) * sin( distance * 0.16f - RI_Time * 4.2f );
-            distortion += radialDirection * treadRipple * (1.0f - moving) * (1.0f - mode) * strength * 0.28f;
+            float treadRipple = exp2( -distance * 0.026f ) * sin( distance * 0.075f - RI_Time * 2.1f );
+            distortion += radialDirection * treadRipple * (1.0f - moving) * (1.0f - mode) * strength * 0.18f;
 
             float localMask = saturate(
                 wakeField * envelope * 1.15f
@@ -1385,9 +1385,11 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             }
         }
 
-        // Project the sky ray smoothly at far sky distance so shallow ocean wave slopes
-        // never snap on discrete raymarch step boundaries or finite-range cutoffs.
-        float3 farSkyPos = RI_CameraPosition + skyDir * 100000.0f;
+        // Project onto a world-anchored cloud altitude above the water surface so cloud reflections
+        // keep true perspective at any camera height without rising with the camera.
+        float cloudPlaneY = max(Input.vWorldPosition.y + 3200.0f, RI_CameraPosition.y + 1800.0f);
+        float cloudRayDist = clamp((cloudPlaneY - Input.vWorldPosition.y) / max(skyDir.y, 0.025f), 22000.0f, 120000.0f);
+        float3 farSkyPos = Input.vWorldPosition + skyDir * cloudRayDist;
         float4 qFar = mul(float4(farSkyPos, 1.0f), RI_ViewProj);
         if (qFar.w > 0.001f)
         {

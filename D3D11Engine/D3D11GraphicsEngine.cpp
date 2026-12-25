@@ -14567,8 +14567,8 @@ void D3D11GraphicsEngine::DrawUnderwaterBubbles() {
         float UB_Time;
         XMFLOAT3 UB_CamUp;
         float UB_DayLight;
-        XMFLOAT4 UB_BubblesPosRadius[128];
-        XMFLOAT4 UB_BubblesParams[128];
+        XMFLOAT4 UB_BubblesPosRadius[384];
+        XMFLOAT4 UB_BubblesParams[384];
     };
 
     UnderwaterBubbleCB cb = {};
@@ -14587,7 +14587,7 @@ void D3D11GraphicsEngine::DrawUnderwaterBubbles() {
         cb.UB_DayLight = 1.0f;
     }
 
-    const UINT drawCount = static_cast<UINT>((std::min)( bubbles.size(), size_t( 128 ) ));
+    const UINT drawCount = static_cast<UINT>((std::min)( bubbles.size(), size_t( 384 ) ));
     for ( UINT i = 0; i < drawCount; ++i ) {
         const auto& b = bubbles[bubbles.size() - drawCount + i];
         const float lifeNorm = std::clamp( b.Age / (std::max)( b.MaxAge, 0.01f ), 0.0f, 1.0f );

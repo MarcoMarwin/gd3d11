@@ -83,6 +83,7 @@ public:
 private:
     struct Portal {
         std::vector<DirectX::XMFLOAT3> Verts;
+        DirectX::XMFLOAT3 Center{};
         DirectX::XMFLOAT3 PlaneNormal{};
         float PlaneDistance = 0.0f;
         uint16_t TargetSector = SECTOR_OUTDOOR;
@@ -100,14 +101,14 @@ private:
     void BuildReachability();
     zCBspBase* FindLeaf( const DirectX::XMFLOAT3& position ) const;
     uint16_t FindSectorBelow( const DirectX::XMFLOAT3& position ) const;
-    void TraceSectorPolyDown( zCBspBase* node, const DirectX::XMFLOAT3& position,
+    void TraceFloorPolyDown( zCBspBase* node, const DirectX::XMFLOAT3& position,
         float& bestY, zCPolygon*& bestPoly ) const;
     bool ComputeOutdoorVisible( uint16_t fromSector );
     static ScreenBox2D ProjectPolygon( DirectX::FXMMATRIX worldToClip, const DirectX::XMFLOAT3* verts, size_t numVerts );
     void ActivateSector( uint16_t sector, const ScreenBox2D& aperture, uint16_t cameFrom, int depth );
 
     bool IsSectorActive( uint16_t s ) const {
-        return s < Stamps.size() && Stamps[s] == CurrentStamp;
+        return s < Stamps.size() && (Stamps[s] == CurrentStamp || Sectors[s].AlwaysActive);
     }
 
     bool Enabled = true;
@@ -128,6 +129,7 @@ private:
     int VisitBudget = 0;
     bool WarnedBudget = false;
     bool OutdoorVisible = true;
+    static constexpr int kOutdoorHideFrames = 3;
     int OutdoorHiddenFrames = 0;
 
     Stats LastStats{};

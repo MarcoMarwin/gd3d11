@@ -8592,7 +8592,7 @@ void GothicAPI::UpdateWaterDisplacement() {
 
     const ShoreField* bubbleShoreField = GetShoreField();
     auto spawnActorBubbles = [&]( const XMFLOAT3& basePos, const XMFLOAT3& actorVel, float surfaceY, int count, float spread, float minRadius, float maxRadius ) {
-        constexpr size_t MaxUnderwaterBubbles = 256;
+        constexpr size_t MaxUnderwaterBubbles = 512;
         static uint32_t s_bubbleRng = 0x9E3779B9u;
         auto nextRand = [&]() -> float {
             s_bubbleRng = s_bubbleRng * 1664525u + 1013904223u;
@@ -8956,12 +8956,12 @@ void GothicAPI::UpdateWaterDisplacement() {
                     position, state.Velocity, state.WakeStrength,
                     state.WakeMode, 0.0f );
             }
-        } else if ( swimming && state.TreadEmitTimer >= 0.58f ) {
-            state.TreadEmitTimer -= 0.58f;
+        } else if ( swimming && state.TreadEmitTimer >= 1.35f ) {
+            state.TreadEmitTimer -= 1.35f;
             AddWaterDisplacementWake(
                 npc,
                 position, XMFLOAT3( 0.0f, 0.0f, 0.0f ),
-                std::clamp( state.WakeStrength * 0.65f, 0.20f, 0.42f ),
+                std::clamp( state.WakeStrength * 0.48f, 0.14f, 0.28f ),
                 0.0f, 0.0f );
         }
 
@@ -8976,15 +8976,15 @@ void GothicAPI::UpdateWaterDisplacement() {
                 }
             }
             if ( justEnteredWater ) {
-                spawnActorBubbles( XMFLOAT3( position.x, position.y - 12.0f, position.z ), state.Velocity, actorSurfaceY, 7, 28.0f, 0.95f, 2.2f );
+                spawnActorBubbles( XMFLOAT3( position.x, position.y - 12.0f, position.z ), state.Velocity, actorSurfaceY, 22, 34.0f, 0.85f, 2.35f );
                 state.BubbleEmitTimer = 0.0f;
             } else if ( isDiving || movementWakeActive ) {
-                const float emitInterval = isDiving ? 0.11f : 0.18f;
+                const float emitInterval = isDiving ? 0.055f : 0.085f;
                 state.BubbleEmitTimer += deltaTime;
                 if ( state.BubbleEmitTimer >= emitInterval ) {
                     state.BubbleEmitTimer = 0.0f;
                     const XMFLOAT3 emitPos( position.x, position.y + (isDiving ? 6.0f : -18.0f), position.z );
-                    spawnActorBubbles( emitPos, state.Velocity, actorSurfaceY, isDiving ? 2 : 1, 26.0f, 0.75f, 1.95f );
+                    spawnActorBubbles( emitPos, state.Velocity, actorSurfaceY, isDiving ? 5 : 3, 30.0f, 0.70f, 2.05f );
                 }
             } else {
                 state.BubbleEmitTimer = 0.0f;
@@ -10586,23 +10586,18 @@ bool GothicAPI::GetWaterSurfaceHeightAtCamera( float& outWaterY ) {
     const OceanFFT::Surface& sea = OceanFFT::GetSurface();
     if ( const ShoreField* field = GetShoreField() ) {
         const XMFLOAT3 camPos = GetCameraPosition();
-        const float timeSec = GetTimeSeconds();
-        const bool animWaves = sea.Active() && GetRendererState().RendererSettings.GetEffectiveWaterAnimation();
-        auto sampleOceanSurfaceAt = [&]( float x, float z, float& outY ) -> bool {
-            const float baseY = field->SampleSurfaceHeight( x, z );
-            if ( baseY <= -1.0e8f ) {
-                return false;
-            }
+        const float baseWaterY = field->SampleSurfaceHeight( camPos.x, camPos.z );
+        if ( baseWaterY > -1.0e8f ) {
             float waveHeight = 0.0f;
-            if ( animWaves ) {
+            if ( sea.Active() && GetRendererState().RendererSettings.GetEffectiveWaterAnimation() ) {
                 float shoreDistance = 30000.0f;
                 float fieldDepth = 5000.0f;
-                field->Sample( x, z, shoreDistance, fieldDepth );
+                field->Sample( camPos.x, camPos.z, shoreDistance, fieldDepth );
                 if ( shoreDistance > 0.0f && fieldDepth > 0.0f ) {
                     float longWeight = 0.0f;
                     float detailWeight = 0.0f;
                     OceanFFT::WaveWeightsForShore( fieldDepth, shoreDistance, longWeight, detailWeight );
-                    float rawWave = sea.HeightAt( x, z, longWeight, detailWeight );
+                    float rawWave = sea.HeightAt( camPos.x, camPos.z, longWeight, detailWeight );
                     constexpr float crestRef = 60.0f;
                     if ( rawWave > 0.0f ) {
                         const float t = std::clamp( rawWave / crestRef, 0.0f, 1.0f );
@@ -10610,29 +10605,10 @@ bool GothicAPI::GetWaterSurfaceHeightAtCamera( float& outWaterY ) {
                     } else {
                         rawWave *= 0.25f;
                     }
-                    waveHeight = rawWave + field->SwellAt( x, z, timeSec );
+                    waveHeight = rawWave + field->SwellAt( camPos.x, camPos.z, GetTimeSeconds() );
                 }
             }
-            outY = baseY + waveHeight;
-            return true;
-        };
-
-        float waterAtCam = 0.0f;
-        if ( sampleOceanSurfaceAt( camPos.x, camPos.z, waterAtCam ) ) {
-            // Also probe ~20 cm ahead at the camera near-plane so incoming wave crests
-            // trigger underwater mode immediately without a 1-2 frame lag.
-            XMFLOAT4X4 vMat = {};
-            XMStoreFloat4x4( &vMat, GetViewMatrixXM() );
-            const float fwdLenSq = vMat._31 * vMat._31 + vMat._33 * vMat._33;
-            float waterAtNear = waterAtCam;
-            if ( fwdLenSq > 1.0e-4f ) {
-                const float invLen = 20.0f / std::sqrt( fwdLenSq );
-                float nearY = waterAtCam;
-                if ( sampleOceanSurfaceAt( camPos.x + vMat._31 * invLen, camPos.z + vMat._33 * invLen, nearY ) ) {
-                    waterAtNear = nearY;
-                }
-            }
-            outWaterY = (std::max)( waterAtCam, waterAtNear );
+            outWaterY = baseWaterY + waveHeight;
             return camPos.y < outWaterY;
         }
     }
