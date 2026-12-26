@@ -8572,17 +8572,25 @@ void GothicAPI::UpdateWaterDisplacement() {
         }
     }
 
-    // Update 3D underwater air bubbles (buoyancy, drag, subtle wobble, surface pop)
+    // Update 3D underwater air bubbles (wake drag, radius-dependent buoyancy, subtle wobble, surface pop)
     for ( auto it = UnderwaterBubbles.begin(); it != UnderwaterBubbles.end(); ) {
         it->Age += deltaTime;
-        const float drag = std::exp( -2.8f * deltaTime );
+        // Slightly lower horizontal drag lets bubbles drift backward into the swimmer's wake before curving up.
+        const float drag = std::exp( -2.0f * deltaTime );
         it->Velocity.x *= drag;
         it->Velocity.z *= drag;
-        it->Velocity.y = std::min( 125.0f, it->Velocity.y + 70.0f * deltaTime );
-        const float wobble = std::sin( it->Age * 6.5f + it->Phase ) * 11.0f * deltaTime;
+
+        // Real air bubbles rise faster when larger (micro-bubbles linger in the wake trail; large bubbles overtake).
+        const float sizeFactor = std::clamp( (it->Radius - 0.40f) / 1.95f, 0.0f, 1.0f );
+        const float buoyancyAccel = 26.0f + sizeFactor * 52.0f;  // ~26..78 cm/s^2
+        const float maxRiseSpeed  = 28.0f + sizeFactor * 56.0f;  // ~28..84 cm/s
+        it->Velocity.y = std::min( maxRiseSpeed, it->Velocity.y + buoyancyAccel * deltaTime );
+
+        const float wobbleAmp = 7.0f + sizeFactor * 8.0f;
+        const float wobble = std::sin( it->Age * 6.5f + it->Phase ) * wobbleAmp * deltaTime;
         it->Position.x += it->Velocity.x * deltaTime + wobble;
         it->Position.y += it->Velocity.y * deltaTime;
-        it->Position.z += it->Velocity.z * deltaTime + std::cos( it->Age * 5.2f + it->Phase ) * 6.0f * deltaTime;
+        it->Position.z += it->Velocity.z * deltaTime + std::cos( it->Age * 5.2f + it->Phase ) * (wobbleAmp * 0.55f) * deltaTime;
         if ( it->Age >= it->MaxAge || it->Position.y >= it->SurfaceY - 3.0f ) {
             it = UnderwaterBubbles.erase( it );
         } else {
@@ -8610,13 +8618,18 @@ void GothicAPI::UpdateWaterDisplacement() {
             if ( bubble.Position.y >= surfaceY - 4.0f ) {
                 continue;
             }
+            // Power-law size distribution: mostly fine micro-bubbles with occasional clearly larger bubbles.
+            const float rRand = nextRand();
+            const float rFrac = rRand * rRand;
+            bubble.Radius = minRadius + rFrac * (maxRadius - minRadius);
+            // Swept backward into the trailing wake first, with gentle initial upward speed.
             bubble.Velocity = XMFLOAT3(
-                -actorVel.x * 0.22f + (nextRand() * 2.0f - 1.0f) * 18.0f,
-                28.0f + nextRand() * 26.0f,
-                -actorVel.z * 0.22f + (nextRand() * 2.0f - 1.0f) * 18.0f );
-            bubble.Radius = minRadius + nextRand() * (maxRadius - minRadius);
+                -actorVel.x * 0.38f + (nextRand() * 2.0f - 1.0f) * 20.0f,
+                8.0f + nextRand() * 12.0f + rFrac * 10.0f,
+                -actorVel.z * 0.38f + (nextRand() * 2.0f - 1.0f) * 20.0f );
             bubble.Age = 0.0f;
-            bubble.MaxAge = 0.95f + nextRand() * 0.65f;
+            // Small bubbles linger longer in the wake trail; large bubbles rise out sooner.
+            bubble.MaxAge = 1.25f + (1.0f - rFrac) * 0.55f + nextRand() * 0.45f;
             bubble.SurfaceY = surfaceY;
             bubble.Phase = nextRand() * 6.283185f;
             UnderwaterBubbles.push_back( bubble );
@@ -8975,29 +8988,33 @@ void GothicAPI::UpdateWaterDisplacement() {
                     actorSurfaceY = shoreH + 10.0f;
                 }
             }
+            // Dedicated bubble threshold (cm/s) so tiny dive-idle drift and smoothed speed
+            // tail do not keep full-rate swim bubbles firing while hovering in place.
+            const bool bubbleMoving = (rawSpeed > 20.0f && state.Speed > 18.0f)
+                || std::abs( rawVelY ) > 35.0f;
             if ( justEnteredWater ) {
-                spawnActorBubbles( XMFLOAT3( position.x, position.y - 12.0f, position.z ), state.Velocity, actorSurfaceY, 22, 34.0f, 0.85f, 2.35f );
+                spawnActorBubbles( XMFLOAT3( position.x, position.y - 12.0f, position.z ), state.Velocity, actorSurfaceY, 22, 34.0f, 0.55f, 2.75f );
                 state.BubbleEmitTimer = 0.0f;
-            } else if ( isDiving && movementWakeActive ) {
+            } else if ( isDiving && bubbleMoving ) {
                 state.BubbleEmitTimer += deltaTime;
                 if ( state.BubbleEmitTimer >= 0.055f ) {
                     state.BubbleEmitTimer = 0.0f;
                     const XMFLOAT3 emitPos( position.x, position.y + 6.0f, position.z );
-                    spawnActorBubbles( emitPos, state.Velocity, actorSurfaceY, 5, 30.0f, 0.70f, 2.05f );
+                    spawnActorBubbles( emitPos, state.Velocity, actorSurfaceY, 5, 30.0f, 0.40f, 2.25f );
                 }
             } else if ( isDiving ) {
                 state.BubbleEmitTimer += deltaTime;
                 if ( state.BubbleEmitTimer >= 0.48f ) {
                     state.BubbleEmitTimer = 0.0f;
                     const XMFLOAT3 emitPos( position.x, position.y + 10.0f, position.z );
-                    spawnActorBubbles( emitPos, state.Velocity, actorSurfaceY, 1, 18.0f, 0.55f, 1.45f );
+                    spawnActorBubbles( emitPos, state.Velocity, actorSurfaceY, 1, 18.0f, 0.45f, 1.60f );
                 }
-            } else if ( movementWakeActive ) {
+            } else if ( bubbleMoving ) {
                 state.BubbleEmitTimer += deltaTime;
                 if ( state.BubbleEmitTimer >= 0.085f ) {
                     state.BubbleEmitTimer = 0.0f;
                     const XMFLOAT3 emitPos( position.x, position.y - 18.0f, position.z );
-                    spawnActorBubbles( emitPos, state.Velocity, actorSurfaceY, 3, 30.0f, 0.70f, 2.05f );
+                    spawnActorBubbles( emitPos, state.Velocity, actorSurfaceY, 3, 30.0f, 0.40f, 2.25f );
                 }
             } else {
                 state.BubbleEmitTimer = 0.0f;
@@ -10610,7 +10627,17 @@ bool GothicAPI::GetWaterSurfaceHeightAtCamera( float& outWaterY ) {
                     float longWeight = 0.0f;
                     float detailWeight = 0.0f;
                     OceanFFT::WaveWeightsForShore( fieldDepth, shoreDistance, longWeight, detailWeight );
-                    float rawWave = sea.HeightAt( camPos.x, camPos.z, longWeight, detailWeight );
+                    float stormBoost = 0.0f;
+                    if ( SkyRenderer ) {
+                        const auto& acb = SkyRenderer->GetAtmosphereCB();
+                        const float liquidRain = std::clamp( acb.AC_Pad12, 0.0f, 1.0f );
+                        const float snow = std::clamp( acb.AC_Pad13, 0.0f, 1.0f );
+                        const float cloud = std::clamp( (acb.AC_Pad5.x - 0.30f) / 0.60f, 0.0f, 1.0f );
+                        const float stormCloud = cloud * (1.0f - snow);
+                        stormBoost = std::clamp( std::max( liquidRain, stormCloud * 0.45f ), 0.0f, 1.0f );
+                    }
+                    const float waveScale = 1.0f + 0.12f * stormBoost;
+                    float rawWave = sea.HeightAt( camPos.x, camPos.z, longWeight, detailWeight ) * waveScale;
                     constexpr float crestRef = 60.0f;
                     if ( rawWave > 0.0f ) {
                         const float t = std::clamp( rawWave / crestRef, 0.0f, 1.0f );

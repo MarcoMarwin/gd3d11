@@ -848,6 +848,7 @@ XRESULT D3D11ShaderManager::Init() {
         Shaders.push_back( ShaderInfo::make<CShaderID::CS_PFX_XeGTAO_Ultra>( "CS_PFX_XeGTAO.hlsl" ).with_entrypoint( "CSGTAOUltra" ) );
         Shaders.push_back( ShaderInfo::make<CShaderID::CS_PFX_XeGTAO_Denoise>( "CS_PFX_XeGTAO.hlsl" ).with_entrypoint( "CSDenoisePass" ) );
         Shaders.push_back( ShaderInfo::make<CShaderID::CS_PFX_XeGTAO_DenoiseLast>( "CS_PFX_XeGTAO.hlsl" ).with_entrypoint( "CSDenoiseLastPass" ) );
+        Shaders.push_back( ShaderInfo::make<CShaderID::CS_PFX_XeGTAO_Temporal>( "CS_PFX_XeGTAO_Temporal.hlsl" ).with_entrypoint( "CSTemporalPass" ) );
 
         // Forward+ pixel shader variants
         Shaders.push_back( ShaderInfo::make<PShaderID::PS_FP_Diffuse>( "PS_Diffuse.hlsl" )

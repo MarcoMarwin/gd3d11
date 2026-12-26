@@ -15,27 +15,34 @@ bool D3D11SMAA::Init()
     ComPtr<ID3DBlob> blob;
 
     // 1. Compile Shaders
-    // Edge Detection
+    // Depth Predication
     std::vector<D3D_SHADER_MACRO> noMacros{};
+    if (FAILED(D3D11ShaderManager::CompileShaderFromFile(m_shaderPath.c_str(), "SimpleVS", "vs_5_0", &blob, noMacros))) return false;
+    if (FAILED(m_device->CreateVertexShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, m_vsSimple.GetAddressOf()))) return false;
+
+    if (FAILED(D3D11ShaderManager::CompileShaderFromFile(m_shaderPath.c_str(), "DepthEdgesPS", "ps_5_0", &blob, noMacros))) return false;
+    if (FAILED(m_device->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, m_psDepthEdges.GetAddressOf()))) return false;
+
+    // Edge Detection
     if (FAILED(D3D11ShaderManager::CompileShaderFromFile(m_shaderPath.c_str(), "EdgeDetectionVS", "vs_5_0", &blob, noMacros))) return false;
-    m_device->CreateVertexShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, m_vsEdge.GetAddressOf());
+    if (FAILED(m_device->CreateVertexShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, m_vsEdge.GetAddressOf()))) return false;
 
     if (FAILED(D3D11ShaderManager::CompileShaderFromFile(m_shaderPath.c_str(), "ColorEdgeDetectionPS", "ps_5_0", &blob, noMacros))) return false;
-    m_device->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, m_psLumaEdge.GetAddressOf());
+    if (FAILED(m_device->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, m_psLumaEdge.GetAddressOf()))) return false;
 
     // Blending Weight
     if (FAILED(D3D11ShaderManager::CompileShaderFromFile(m_shaderPath.c_str(), "BlendingWeightCalculationVS", "vs_5_0", &blob, noMacros))) return false;
-    m_device->CreateVertexShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, m_vsBlend.GetAddressOf());
+    if (FAILED(m_device->CreateVertexShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, m_vsBlend.GetAddressOf()))) return false;
 
     if (FAILED(D3D11ShaderManager::CompileShaderFromFile(m_shaderPath.c_str(), "BlendingWeightCalculationPS", "ps_5_0", &blob, noMacros))) return false;
-    m_device->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, m_psBlend.GetAddressOf());
+    if (FAILED(m_device->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, m_psBlend.GetAddressOf()))) return false;
 
     // Neighborhood Blending
     if (FAILED(D3D11ShaderManager::CompileShaderFromFile(m_shaderPath.c_str(), "NeighborhoodBlendingVS", "vs_5_0", &blob, noMacros))) return false;
-    m_device->CreateVertexShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, m_vsNeighbor.GetAddressOf());
+    if (FAILED(m_device->CreateVertexShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, m_vsNeighbor.GetAddressOf()))) return false;
 
     if (FAILED(D3D11ShaderManager::CompileShaderFromFile(m_shaderPath.c_str(), "NeighborhoodBlendingPS", "ps_5_0", &blob, noMacros))) return false;
-    m_device->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, m_psNeighbor.GetAddressOf());
+    if (FAILED(m_device->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, m_psNeighbor.GetAddressOf()))) return false;
 
     // 2. Load Textures
     // Use DirectXTK CreateDDSTextureFromFile
@@ -104,7 +111,8 @@ void D3D11SMAA::OnResize(int width, int height)
 
 void D3D11SMAA::Render(ID3D11ShaderResourceView* inputSRV,
     ID3D11RenderTargetView* outputRTV,
-    TexturePool* pool )
+    TexturePool* pool,
+    ID3D11ShaderResourceView* depthSRV)
 {
     if (!m_width || !m_height || !inputSRV || !outputRTV || !pool) return;
 
@@ -128,11 +136,15 @@ void D3D11SMAA::Render(ID3D11ShaderResourceView* inputSRV,
     // For performance in an engine, you usually don't save/restore but assume state flow.
     // Here we just set what we need.
 
+    auto predTex = pool->Acquire({m_width, m_height, DXGI_FORMAT_R8_UNORM});
     auto edgesTex = pool->Acquire({m_width, m_height, DXGI_FORMAT_R8G8B8A8_UNORM});
     auto blendTex = pool->Acquire({m_width, m_height, DXGI_FORMAT_R8G8B8A8_UNORM});
+    if (!predTex || !edgesTex || !blendTex) {
+        return;
+    }
 
     float clearColor[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-    ID3D11ShaderResourceView* nullSRVs[5] = {};
+    ID3D11ShaderResourceView* nullSRVs[7] = {};
 
     // Common State Setup
     m_context->IASetInputLayout(nullptr); // Using VertexID generation
@@ -150,8 +162,26 @@ void D3D11SMAA::Render(ID3D11ShaderResourceView* inputSRV,
     m_context->RSSetViewports(1, &vp);
 
     // -----------------------------------------------------------
-    // Pass 1: Edge Detection
-    // Input: Color (t0)
+    // Pass 0: Reversed-Z Slope-Adjusted Depth-Edge Predication
+    // Input: Depth (t6) -> Output: PredTex (R8_UNORM)
+    // -----------------------------------------------------------
+    if (depthSRV && m_vsSimple && m_psDepthEdges)
+    {
+        m_context->OMSetRenderTargets(1, predTex->GetRenderTargetView().GetAddressOf(), nullptr);
+        m_context->VSSetShader(m_vsSimple.Get(), nullptr, 0);
+        m_context->PSSetShader(m_psDepthEdges.Get(), nullptr, 0);
+        m_context->PSSetShaderResources(6, 1, &depthSRV);
+        m_context->Draw(3, 0);
+        m_context->PSSetShaderResources(6, 1, nullSRVs);
+    }
+    else
+    {
+        m_context->ClearRenderTargetView(predTex->GetRenderTargetView().Get(), clearColor);
+    }
+
+    // -----------------------------------------------------------
+    // Pass 1: Edge Detection (with depth-edge predication at t5)
+    // Input: Color (t0), Predication (t5)
     // Output: EdgesTex
     // -----------------------------------------------------------
     m_context->ClearRenderTargetView(edgesTex->GetRenderTargetView().Get(), clearColor);
@@ -160,13 +190,14 @@ void D3D11SMAA::Render(ID3D11ShaderResourceView* inputSRV,
     m_context->VSSetShader(m_vsEdge.Get(), nullptr, 0);
     m_context->PSSetShader(m_psLumaEdge.Get(), nullptr, 0);
 
-    // Bind Input Color to Slot t0
+    ID3D11ShaderResourceView* predSRV = predTex->GetShaderResView().Get();
     m_context->PSSetShaderResources(0, 1, &inputSRV);
+    m_context->PSSetShaderResources(5, 1, &predSRV);
 
     m_context->Draw(3, 0); // Draw Fullscreen Triangle
 
-    // Unbind SRV to avoid hazard
-    m_context->PSSetShaderResources(0, 1, nullSRVs);
+    // Unbind SRVs to avoid hazard
+    m_context->PSSetShaderResources(0, 7, nullSRVs);
 
     // -----------------------------------------------------------
     // Pass 2: Blending Weight Calculation
@@ -217,6 +248,8 @@ void D3D11SMAA::ReleaseResources() {
     m_metricsDirty = true;
 
     // clear any resource used by this
+    m_vsSimple.Reset();
+    m_psDepthEdges.Reset();
     m_vsEdge.Reset();
     m_psLumaEdge.Reset();
     m_vsBlend.Reset();

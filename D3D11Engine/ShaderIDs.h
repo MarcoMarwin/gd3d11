@@ -145,6 +145,7 @@ enum class CShaderID : size_t {
     CS_PFX_XeGTAO_Ultra,
     CS_PFX_XeGTAO_Denoise,
     CS_PFX_XeGTAO_DenoiseLast,
+    CS_PFX_XeGTAO_Temporal,
     CS_OceanSpectrum,
     CS_OceanEvolve,
     CS_OceanFFT128,

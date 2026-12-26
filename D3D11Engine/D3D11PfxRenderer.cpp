@@ -462,8 +462,8 @@ void D3D11PfxRenderer::ResetHDRAdaptation() {
 }
 
 /** Renders the SMAA-Effect */
-XRESULT D3D11PfxRenderer::RenderSMAA(ID3D11ShaderResourceView* backbuffer, ID3D11RenderTargetView* targetRTV) {
-    FX_SMAA->RenderPostFX( backbuffer, targetRTV );
+XRESULT D3D11PfxRenderer::RenderSMAA(ID3D11ShaderResourceView* backbuffer, ID3D11RenderTargetView* targetRTV, ID3D11ShaderResourceView* depthSRV) {
+    FX_SMAA->RenderPostFX( backbuffer, targetRTV, depthSRV );
     return XR_SUCCESS;
 }
 

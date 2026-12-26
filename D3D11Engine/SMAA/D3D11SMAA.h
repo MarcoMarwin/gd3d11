@@ -38,7 +38,10 @@ public:
     // Main Render Function
     // inputSRV: The scene color texture (Gamma space usually required for Luma Edge Detect)
     // outputRTV: Where the anti-aliased image will be written
-    void Render(ID3D11ShaderResourceView* inputSRV, ID3D11RenderTargetView* outputRTV, TexturePool* pool);
+    void Render(ID3D11ShaderResourceView* inputSRV,
+                ID3D11RenderTargetView* outputRTV,
+                TexturePool* pool,
+                ID3D11ShaderResourceView* depthSRV = nullptr);
     void ReleaseResources();
 
 private:
@@ -51,6 +54,9 @@ private:
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> m_context;
 
     // Shaders
+    Microsoft::WRL::ComPtr<ID3D11VertexShader> m_vsSimple;
+    Microsoft::WRL::ComPtr<ID3D11PixelShader>  m_psDepthEdges;
+
     Microsoft::WRL::ComPtr<ID3D11VertexShader> m_vsEdge;
     Microsoft::WRL::ComPtr<ID3D11PixelShader>  m_psLumaEdge; // Or ColorEdge
 

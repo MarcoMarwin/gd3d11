@@ -28,7 +28,8 @@ bool D3D11PFX_SMAA::Init() {
 
 /** Renders the PostFX */
 void D3D11PFX_SMAA::RenderPostFX( const Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& renderTargetSRV,
-                                  const Microsoft::WRL::ComPtr<ID3D11RenderTargetView>& targetRTV ) {
+                                  const Microsoft::WRL::ComPtr<ID3D11RenderTargetView>& targetRTV,
+                                  ID3D11ShaderResourceView* depthSRV ) {
     D3D11GraphicsEngine* engine = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
     ID3D11DeviceContext* pContext = engine->GetContext().Get();
 
@@ -51,7 +52,7 @@ void D3D11PFX_SMAA::RenderPostFX( const Microsoft::WRL::ComPtr<ID3D11ShaderResou
     }
 
     // Neighborhood blending writes every pixel of TempRTV with blending disabled, so no pre-copy is needed.
-    m_Native->Render( renderTargetSRV.Get(), TempRTV->GetRenderTargetView().Get(), FxRenderer->GetTexturePool() );
+    m_Native->Render( renderTargetSRV.Get(), TempRTV->GetRenderTargetView().Get(), FxRenderer->GetTexturePool(), depthSRV );
     D3D11PipelineStateCache::InvalidateAll();
 
     // Copy result back into target RTV

@@ -626,11 +626,16 @@ void XeGTAO_PrefilterDepths16x16( uint2 dispatchThreadID /*: SV_DispatchThreadID
     // MIP 0
     const uint2 baseCoord = dispatchThreadID;
     const uint2 pixCoord = baseCoord * 2;
-    float4 depths4 = sourceNDCDepth.GatherRed( depthSampler, float2( pixCoord * consts.ViewportPixelSize ), int2(1,1) );
-    lpfloat depth0 = XeGTAO_ClampDepth( XeGTAO_ScreenSpaceToViewSpaceDepth( depths4.w, consts ) );
-    lpfloat depth1 = XeGTAO_ClampDepth( XeGTAO_ScreenSpaceToViewSpaceDepth( depths4.z, consts ) );
-    lpfloat depth2 = XeGTAO_ClampDepth( XeGTAO_ScreenSpaceToViewSpaceDepth( depths4.x, consts ) );
-    lpfloat depth3 = XeGTAO_ClampDepth( XeGTAO_ScreenSpaceToViewSpaceDepth( depths4.y, consts ) );
+    // Explicit clamped integer Loads instead of GatherRed: avoids r24_unorm_x8 driver-zero bugs and OOB rims.
+    const uint2 maxCoord = uint2( max( consts.ViewportSize.x, 1 ) - 1, max( consts.ViewportSize.y, 1 ) - 1 );
+    const float d00 = sourceNDCDepth.Load( int3( min( pixCoord + uint2( 0, 0 ), maxCoord ), 0 ) );
+    const float d10 = sourceNDCDepth.Load( int3( min( pixCoord + uint2( 1, 0 ), maxCoord ), 0 ) );
+    const float d01 = sourceNDCDepth.Load( int3( min( pixCoord + uint2( 0, 1 ), maxCoord ), 0 ) );
+    const float d11 = sourceNDCDepth.Load( int3( min( pixCoord + uint2( 1, 1 ), maxCoord ), 0 ) );
+    lpfloat depth0 = XeGTAO_ClampDepth( XeGTAO_ScreenSpaceToViewSpaceDepth( d00, consts ) );
+    lpfloat depth1 = XeGTAO_ClampDepth( XeGTAO_ScreenSpaceToViewSpaceDepth( d10, consts ) );
+    lpfloat depth2 = XeGTAO_ClampDepth( XeGTAO_ScreenSpaceToViewSpaceDepth( d01, consts ) );
+    lpfloat depth3 = XeGTAO_ClampDepth( XeGTAO_ScreenSpaceToViewSpaceDepth( d11, consts ) );
     outDepth0[ pixCoord + uint2(0, 0) ] = (lpfloat)depth0;
     outDepth0[ pixCoord + uint2(1, 0) ] = (lpfloat)depth1;
     outDepth0[ pixCoord + uint2(0, 1) ] = (lpfloat)depth2;

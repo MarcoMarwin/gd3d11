@@ -18,7 +18,7 @@ cbuffer RefractionInfo : register(b2)
     float RI_Time;
     float RI_Pad1;
     float3 RI_CameraPosition;
-    float RI_Pad2;
+    float RI_Pad2; // World LowCloud base height (FogHeight) matching RenderLowCloudLayer
     float4x4 RI_ViewProj;
     float4x4 RI_InvViewProj;
 };
@@ -1293,21 +1293,20 @@ PS_OUTPUT PSMain(PS_INPUT Input)
     float reflectFresnel = pow(1.0f - ndv, 3.0f);
     float3 reflRay = reflect(viewDirection, wf);
     float3 reflVec = normalize(float3(reflRay.x, max(reflRay.y, 0.002f), reflRay.z));
-    float3 skyNormal = normalize(lerp(wf, float3(0, 1, 0), .46f));
-    float3 skyDir = reflect(viewDirection, skyNormal);
-    float hemi = max(
-        smoothstep(-0.06f, 0.14f, reflRay.y),
-        smoothstep(-0.02f, 0.12f, skyDir.y));
 
-    // Blend wave normals into the reflection ray without extra samples.
+    // Use the exact same wave-normal smoothing for BOTH LowClouds/sky and world/VOB SSR
+    // so cloud and geometry reflections deform and flatten identically with distance.
     float normalSmooth = 0.34f + 0.18f * SmootherStep01(saturate((waterViewDistance - 1500.0f) / 12000.0f));
-    // Broad ocean reflections read more naturally than sharp repetitions of
-    // the same normal map, especially toward the horizon.
     float oceanDistanceSmoothAmount = 0.21f;
     float oceanDistanceSmooth = oceanDistanceSmoothAmount
         * SmootherStep01(saturate((waterViewDistance - 3500.0f) / 24000.0f));
     normalSmooth = saturate(normalSmooth + oceanMask * oceanDistanceSmooth);
-    float3 geoDir = reflect(viewDirection, normalize(lerp(wf, float3(0, 1, 0), normalSmooth)));
+    float3 smoothReflNormal = normalize(lerp(wf, float3(0, 1, 0), normalSmooth));
+    float3 skyDir = reflect(viewDirection, smoothReflNormal);
+    float3 geoDir = skyDir;
+    float hemi = max(
+        smoothstep(-0.06f, 0.14f, reflRay.y),
+        smoothstep(-0.02f, 0.12f, skyDir.y));
     float3 rawCube = max(TX_ReflectionCube.Sample(SS_Cube, reflVec).rgb, 0);
     float3 cube = PrepareWaterCubeColor(rawCube, nightAmount);
     // Use the prepared cubemap for unstable grazing rays.
@@ -1385,9 +1384,9 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             }
         }
 
-        // Project onto a world-anchored cloud altitude above the water surface so cloud reflections
-        // keep true perspective at any camera height without rising with the camera.
-        float cloudPlaneY = max(Input.vWorldPosition.y + 3200.0f, RI_CameraPosition.y + 1800.0f);
+        // Project onto the same world-anchored cloud base height as the main LowCloud pass
+        // (RI_Pad2 == settings.FogHeight == ResolveWorldLowCloudBase; never rises with camera!).
+        float cloudPlaneY = max(Input.vWorldPosition.y + 800.0f, RI_Pad2);
         float cloudRayDist = clamp((cloudPlaneY - Input.vWorldPosition.y) / max(skyDir.y, 0.025f), 22000.0f, 120000.0f);
         float3 farSkyPos = Input.vWorldPosition + skyDir * cloudRayDist;
         float4 qFar = mul(float4(farSkyPos, 1.0f), RI_ViewProj);
@@ -1409,7 +1408,8 @@ PS_OUTPUT PSMain(PS_INPUT Input)
                     + SampleWaterSkyOpen(saturate(farUV + float2( farProbeOffset.x, -farProbeOffset.y))) * 0.15f
                     + SampleWaterSkyOpen(saturate(farUV + float2(-farProbeOffset.x, -farProbeOffset.y))) * 0.15f;
                 farSkyUnoccluded = farSkySum;
-                skyOccluded = max(skyOccluded, (1.0f - farSkySum) * smoothstep(0.04f, 0.18f, skyDir.y));
+                // Do NOT gate out near-horizon occlusion: prevents cubemap sky leaking behind mountains/islands.
+                skyOccluded = max(skyOccluded, 1.0f - farSkySum);
             }
         }
     }
@@ -1482,7 +1482,27 @@ PS_OUTPUT PSMain(PS_INPUT Input)
         ? ResolveLowCloudLayer(rawClouds, liveSky)
         : float4(0.0f, 0.0f, 0.0f, 0.0f);
 
-    float3 liveSkyReflection = max(liveSky * (1.0f - clouds.a) + clouds.rgb, 0.0f);
+    // Match LowCloud forward-scattering sun corona from PS_PFX_LowCloudComposite.hlsl.
+    float effectiveCloudAlpha = saturate(clouds.a);
+    float3 cloudColor = clouds.rgb;
+    [branch] if (effectiveCloudAlpha > 0.001f)
+    {
+        float backlitEdgeWeight = effectiveCloudAlpha * (1.0f - smoothstep(0.70f, 0.96f, effectiveCloudAlpha) * 0.65f);
+        float3 coronaSunDir = normalize(lerp(
+            float3(-0.25f, 0.72f, 0.18f),
+            AC_LightPos.xyz,
+            saturate(abs(AC_LightPos.y) + 0.12f)));
+        float coronaSunVisibility = saturate(AC_SunVisibility)
+            * smoothstep(0.02f, 0.35f, AC_LightPos.y);
+        float cloudCoronaOcclusion = max(saturate(AC_RainFXWeight), saturate(AC_CloudOvercastWeight - 0.30f) / 0.70f);
+        float drySunPreservationFade = 1.0f - smoothstep(0.01f, 0.32f, cloudCoronaOcclusion);
+        float sunCoronaMask = smoothstep(0.94f, 0.996f, dot(normalize(skyDir), coronaSunDir))
+            * coronaSunVisibility
+            * drySunPreservationFade;
+        float3 warmCloudGlow = lerp(float3(1.00f, 0.78f, 0.48f), float3(1.00f, 0.94f, 0.80f), saturate(AC_LightPos.y * 2.5f));
+        cloudColor += warmCloudGlow * (backlitEdgeWeight * sunCoronaMask * 0.18f * max(0.0f, AC_LowCloudSunLight));
+    }
+    float3 liveSkyReflection = max(liveSky * (1.0f - effectiveCloudAlpha) + cloudColor, 0.0f);
 
     float skyMarchWeight = skyValid;
     float3 skyReflection = lerp(fallback, liveSkyReflection, skyMarchWeight);
@@ -2215,6 +2235,7 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             legacySsrFresnel
             * ssrStrength
             * 0.86f
+            * lerp(0.93f, 1.08f, nightAmount)
             * rainVis
             * waterReflectionSuppress
             * legacyShoreVisibility);

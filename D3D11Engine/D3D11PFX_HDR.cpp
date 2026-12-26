@@ -79,7 +79,7 @@ void BindLPMConstants( D3D11PShader* shader ) {
 }
 }
 
-const int LUM_SIZE = 512;
+const int LUM_SIZE = 256;
 
 D3D11PFX_HDR::D3D11PFX_HDR( D3D11PfxRenderer* rnd ) : D3D11PFX_Effect( rnd ) {
 	D3D11GraphicsEngine* engine = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
@@ -242,7 +242,6 @@ void D3D11PFX_HDR::CreateBloom( RenderToTextureBuffer* lum,
     hcb.HDR_Threshold = Engine::GAPI->GetRendererState().RendererSettings.BloomThreshold;
     hcb.HDR_BloomStrength = Engine::GAPI->GetRendererState().RendererSettings.BloomStrength;
     tonemapPS->GetBuffer( "HDR_Settings" ).Update( &hcb ).Bind();
-    BindLPMConstants( tonemapPS.get() );
 
     lum->BindToPixelShader( context.Get(), 1 );
     FxRenderer->CopyTextureToRTV( backbuffer, bloomTempBuffer->GetRenderTargetView(), ds4Res, true );

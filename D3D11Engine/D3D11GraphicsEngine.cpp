@@ -70,6 +70,7 @@
 namespace wrl = Microsoft::WRL;
 
 const XMFLOAT4 UNDERWATER_COLOR_MOD = XMFLOAT4( 0.5f, 0.7f, 1.0f, 1.0f );
+constexpr float kOceanWaterlineBandMargin = 80.0f;
 
 static const GUID IID_IDXGIVkInteropAdapter = { 0x3A6D8F2C, 0xB0E8, 0x4AB4, { 0xB4, 0xDC, 0x4F, 0xD2, 0x48, 0x91, 0xBF, 0xA5 } };
 static const GUID IID_IDXGIDeviceRenderDoc = { 0xa7aa6116, 0x9c8d, 0x4bba, { 0x90, 0x83, 0xb4, 0xd8, 0x16, 0xb7, 0x1b, 0x78 } };
@@ -7582,8 +7583,21 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
         };
     } );
 
-    // If we currently are underwater, draw underwater refraction at render resolution before upscaling.
-    if ( Engine::GAPI->IsUnderWater() ) {
+    // Run underwater post-FX when submerged OR inside the tight band around the instantaneous
+    // ocean wave height so piers/ship decks/deep water incur zero extra split-view overhead.
+    float frameWaterSurfaceY = 0.0f;
+    bool runUnderwaterPass = Engine::GAPI->GetWaterSurfaceHeightAtCamera( frameWaterSurfaceY );
+    if ( !runUnderwaterPass && !FeatureLevel10Compatibility && Ocean && Ocean->Ready()
+        && Engine::GAPI->GetRendererState().RendererSettings.GetEffectiveWaterAnimation() ) {
+        if ( const ShoreField* shoreField = Engine::GAPI->GetShoreField() ) {
+            const XMFLOAT3 camPos = Engine::GAPI->GetCameraPosition();
+            if ( shoreField->SampleSurfaceHeight( camPos.x, camPos.z ) > -1.0e8f
+                && camPos.y < frameWaterSurfaceY + kOceanWaterlineBandMargin ) {
+                runUnderwaterPass = true;
+            }
+        }
+    }
+    if ( runUnderwaterPass ) {
         graph.AddPass( RG_PASS_NAME("Draw UnderwaterFX"), [&]( RGBuilder& builder, RenderPass& pass ) {
             builder.Write( backBufferHandle );
 
@@ -7742,7 +7756,8 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
                     }
                     PfxRenderer->RenderSMAA(
                         ldrTarget->GetShaderResView().Get(),
-                        ldrTarget->GetRenderTargetView().Get() );
+                        ldrTarget->GetRenderTargetView().Get(),
+                        GetDepthBuffer() ? GetDepthBuffer()->GetShaderResView().Get() : nullptr );
                     GetContext()->PSSetSamplers( 0, 1, DefaultSamplerState.GetAddressOf() );
                 };
             } );
@@ -8621,6 +8636,20 @@ void D3D11GraphicsEngine::SetupWaterVertexPipeline() {
         Engine::GAPI->GetWrappedWorldMesh()->MeshIndexBuffer, 0, 0 );
 }
 
+namespace {
+    float ComputeOceanStormBoost( GSky* sky ) {
+        if ( !sky ) {
+            return 0.0f;
+        }
+        const auto& acb = sky->GetAtmosphereCB();
+        const float liquidRain = std::clamp( acb.AC_Pad12, 0.0f, 1.0f );
+        const float snow = std::clamp( acb.AC_Pad13, 0.0f, 1.0f );
+        const float cloud = std::clamp( (acb.AC_Pad5.x - 0.30f) / 0.60f, 0.0f, 1.0f );
+        const float stormCloud = cloud * (1.0f - snow);
+        return std::clamp( std::max( liquidRain, stormCloud * 0.45f ), 0.0f, 1.0f );
+    }
+}
+
 bool D3D11GraphicsEngine::PrepareOceanTessellation( ConstantBufferAllocation& outAlloc, ID3D11ShaderResourceView*& outShoreSrv ) {
     outAlloc = {};
     outShoreSrv = nullptr;
@@ -8660,15 +8689,7 @@ bool D3D11GraphicsEngine::PrepareOceanTessellation( ConstantBufferAllocation& ou
     ot.OT_Params.y = 100.0f;
     ot.OT_Params.w = OceanFFT::GetSurface().WindDrift();
 
-    float stormBoost = 0.0f;
-    if ( GSky* sky = Engine::GAPI->GetSky() ) {
-        const auto& acb = sky->GetAtmosphereCB();
-        const float liquidRain = std::clamp( acb.AC_Pad12, 0.0f, 1.0f );
-        const float snow = std::clamp( acb.AC_Pad13, 0.0f, 1.0f );
-        const float cloud = std::clamp( (acb.AC_Pad5.x - 0.30f) / 0.60f, 0.0f, 1.0f );
-        const float stormCloud = cloud * (1.0f - snow);
-        stormBoost = std::clamp( std::max( liquidRain, stormCloud * 0.45f ), 0.0f, 1.0f );
-    }
+    const float stormBoost = ComputeOceanStormBoost( Engine::GAPI->GetSky() );
     ot.OT_WaveParams = float4( 1.0f, 1.0f, stormBoost, 0.0f );
     auto* cbPool = GetDynamicConstantBufferPool();
     if ( !cbPool ) {
@@ -8964,9 +8985,10 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
 
         // Bind pixel water shader
         SetActivePixelShader( PShaderID::PS_Water );
-        if ( ActivePS ) {
-            ActivePS->Apply();
+        if ( !ActivePS ) {
+            return;
         }
+        ActivePS->Apply();
 
         // Bind distortion texture
         DistortionTexture->BindToPixelShader( 4 );
@@ -8990,9 +9012,13 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
         ricb.RI_ViewportSize = float2( Resolution.x, Resolution.y );
         ricb.RI_Time = Engine::GAPI->GetTimeSeconds();
         ricb.RI_CameraPosition = float3( Engine::GAPI->GetCameraPosition() );
+        ricb.RI_Pad2 = Engine::GAPI->GetRendererState().RendererSettings.FogHeight;
         UpdateRefractionViewProjection( ricb );
 
         ActivePS->GetBuffer( "RefractionInfo" ).Update( &ricb ).Bind();
+        if ( GSky* waterSky = Engine::GAPI->GetSky() ) {
+            ActivePS->GetBuffer( "Atmosphere" ).Update( &waterSky->GetAtmosphereCB() ).Bind();
+        }
 
         WaterDisplacementConstantBuffer wdcb = {};
         FillWaterDisplacementInfo( wdcb );
@@ -14636,7 +14662,13 @@ void D3D11GraphicsEngine::DrawUnderwaterEffects() {
         return;
     }
 
-    DrawUnderwaterBubbles();
+    const XMFLOAT3 camPos = Engine::GAPI->GetCameraPosition();
+    float waterSurfaceY = camPos.y + 400.0f;
+    const bool isUnderWater = Engine::GAPI->GetWaterSurfaceHeightAtCamera( waterSurfaceY );
+
+    if ( isUnderWater ) {
+        DrawUnderwaterBubbles();
+    }
 
     SetDefaultStates();
     UpdateRenderStates();
@@ -14650,8 +14682,19 @@ void D3D11GraphicsEngine::DrawUnderwaterEffects() {
         && NormalizeVisualStemForMarker( world->WorldName ) == "ADDONWORLD";
 
     const ShoreField* shoreField = Engine::GAPI->GetShoreField();
-    const XMFLOAT3 camPos = Engine::GAPI->GetCameraPosition();
-    const bool inOceanWater = shoreField && shoreField->SampleSurfaceHeight( camPos.x, camPos.z ) > -1.0e8f;
+    const float oceanBaseWaterY = shoreField ? shoreField->SampleSurfaceHeight( camPos.x, camPos.z ) : -1.0e9f;
+    const bool inOceanWater = oceanBaseWaterY > -1.0e8f;
+    const auto& rendererSettings = Engine::GAPI->GetRendererState().RendererSettings;
+
+    ID3D11ShaderResourceView* oceanDispSRV = ( Ocean && Ocean->Ready() ) ? Ocean->DispSRV() : nullptr;
+    ID3D11ShaderResourceView* shoreFieldSRV = ( shoreField && shoreField->GetTexture() )
+        ? shoreField->GetTexture()->GetShaderResourceView().Get() : nullptr;
+    const bool oceanSplitBandActive = !FeatureLevel10Compatibility
+        && oceanDispSRV != nullptr
+        && shoreFieldSRV != nullptr
+        && inOceanWater
+        && rendererSettings.GetEffectiveWaterAnimation()
+        && std::abs( camPos.y - waterSurfaceY ) <= kOceanWaterlineBandMargin;
 
     RefractionInfoConstantBuffer ricb = {};
     ricb.RI_Projection = Engine::GAPI->GetProjectionMatrix();
@@ -14659,17 +14702,36 @@ void D3D11GraphicsEngine::DrawUnderwaterEffects() {
     ricb.RI_Time = Engine::GAPI->GetTimeSeconds();
     ricb.RI_Far = inOceanWater ? (addonWorldOcean ? 1.0f : 0.0f) : -1.0f;
     ricb.RI_CameraPosition = camPos;
-    const auto& rendererSettings = Engine::GAPI->GetRendererState().RendererSettings;
     ricb.RI_Pad2 = rendererSettings.AreGodRaysEnabled() ? std::max( 0.0f, rendererSettings.GodRayStrength ) : 0.0f;
     UpdateRefractionViewProjection( ricb );
-    float waterSurfaceY = camPos.y + 400.0f;
-    Engine::GAPI->GetWaterSurfaceHeightAtCamera( waterSurfaceY );
-    ricb.RI_WaterSurfaceY = waterSurfaceY;
+    ricb.RI_WaterSurfaceY = oceanSplitBandActive ? oceanBaseWaterY : waterSurfaceY;
+
+    struct OceanWaterlineCB {
+        float4 UWO_Camera;
+        float4 UWO_Tile;
+        float4 UWO_ShoreMap;
+        float4 UWO_Params;
+        float4 UWO_WaveParams;
+    };
+    static_assert( sizeof( OceanWaterlineCB ) == 80 );
+    OceanWaterlineCB uwo = {};
+    if ( oceanSplitBandActive ) {
+        const auto& cascades = Ocean->Cascades();
+        uwo.UWO_Camera = float4( camPos.x, camPos.y, camPos.z, ricb.RI_Time );
+        uwo.UWO_Tile = float4( cascades.c[0].length, cascades.c[1].length, cascades.c[2].length, cascades.c[3].length );
+        uwo.UWO_ShoreMap = float4( shoreField->GetMapping() );
+        uwo.UWO_Params = float4( 1.0f, static_cast<float>( cascades.size ), 100.0f, OceanFFT::GetSurface().WindDrift() );
+        uwo.UWO_WaveParams = float4( 1.0f, 1.0f, ComputeOceanStormBoost( Engine::GAPI->GetSky() ), oceanBaseWaterY );
+    }
 
     if ( auto* cbPool = GetDynamicConstantBufferPool() ) {
         const ConstantBufferAllocation refrAlloc = cbPool->Allocate( &ricb, sizeof( ricb ) );
         if ( refrAlloc.pBuffer ) {
             cbPool->BindPS( 3, refrAlloc );
+        }
+        const ConstantBufferAllocation oceanAlloc = cbPool->Allocate( &uwo, sizeof( uwo ) );
+        if ( oceanAlloc.pBuffer ) {
+            cbPool->BindPS( 4, oceanAlloc );
         }
         if ( GSky* sky = Engine::GAPI->GetSky() ) {
             const AtmosphereConstantBuffer& acb = sky->GetAtmosphereCB();
@@ -14710,10 +14772,25 @@ void D3D11GraphicsEngine::DrawUnderwaterEffects() {
     ID3D11ShaderResourceView* depthSRV = GetDepthBuffer()->GetShaderResView().Get();
     Context->PSSetShaderResources( 3, 1, &depthSRV );
 
+    Microsoft::WRL::ComPtr<ID3D11SamplerState> prevSamplers[2];
+    Context->PSGetSamplers( 3, 2, &prevSamplers[0] );
+    ID3D11ShaderResourceView* oceanWaterlineSrvs[2] = {
+        oceanSplitBandActive ? oceanDispSRV : nullptr,
+        oceanSplitBandActive ? shoreFieldSRV : nullptr
+    };
+    Context->PSSetShaderResources( 5, 2, oceanWaterlineSrvs );
+    ID3D11SamplerState* oceanWaterlineSamplers[2] = {
+        CubeSamplerState.Get(),
+        ClampSamplerState.Get()
+    };
+    Context->PSSetSamplers( 3, 2, oceanWaterlineSamplers );
+
     PfxRenderer->CopyTextureToRTV( tempBuffer->GetShaderResView(), HDRBackBuffer->GetRenderTargetView(), INT2( 0, 0 ), true );
 
-    ID3D11ShaderResourceView* nullSrvs[3] = { nullptr, nullptr, nullptr };
-    Context->PSSetShaderResources( 2, 3, nullSrvs );
+    ID3D11ShaderResourceView* nullSrvs[5] = { nullptr, nullptr, nullptr, nullptr, nullptr };
+    Context->PSSetShaderResources( 2, 5, nullSrvs );
+    ID3D11SamplerState* restoreSamplers[2] = { prevSamplers[0].Get(), prevSamplers[1].Get() };
+    Context->PSSetSamplers( 3, 2, restoreSamplers );
     Context->OMSetRenderTargets( 1, savedRTV.GetAddressOf(), savedDSV.Get() );
 }
 

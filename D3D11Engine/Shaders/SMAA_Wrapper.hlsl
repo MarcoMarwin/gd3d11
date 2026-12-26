@@ -6,6 +6,11 @@
 
 // 1. Configuration
 #define SMAA_PRESET_ULTRA // Adjust: LOW, MEDIUM, HIGH, ULTRA
+#define SMAA_PREDICATION 1
+// Keep baseline threshold at exact ULTRA (0.05); tighten on real depth discontinuities (0.0275).
+#define SMAA_PREDICATION_SCALE 1.0
+#define SMAA_PREDICATION_THRESHOLD 0.01
+#define SMAA_PREDICATION_STRENGTH 0.45
 #define SMAA_CUSTOM_SL    // We will define the macros manually below
 
 // ---------------------------------------------------
@@ -17,11 +22,13 @@ cbuffer cbSMAA : register(b0)
 };
 
 // Texture slots
-Texture2D    colorTex    : register(t0);
-Texture2D    edgesTex    : register(t1);
-Texture2D    blendTex    : register(t2);
-Texture2D    areaTex     : register(t3);
-Texture2D    searchTex   : register(t4);
+Texture2D    colorTex       : register(t0);
+Texture2D    edgesTex       : register(t1);
+Texture2D    blendTex       : register(t2);
+Texture2D    areaTex        : register(t3);
+Texture2D    searchTex      : register(t4);
+Texture2D    predicationTex : register(t5);
+Texture2D<float> depthTex   : register(t6);
 
 // Samplers (Explicitly bound)
 SamplerState LinearSampler : register(s0);
@@ -85,6 +92,12 @@ void GetQuadAttributes(uint id, out float4 pos, out float2 tex) {
     pos = float4(tex * float2(2, -2) + float2(-1, 1), 0, 1);
 }
 
+VS_SimpleOut SimpleVS(uint id : SV_VertexID) {
+    VS_SimpleOut o;
+    GetQuadAttributes(id, o.Pos, o.Tex);
+    return o;
+}
+
 VS_EdgeOut EdgeDetectionVS(uint id : SV_VertexID) {
     VS_EdgeOut o;
     GetQuadAttributes(id, o.Pos, o.Tex);
@@ -110,12 +123,27 @@ VS_NeighborOut NeighborhoodBlendingVS(uint id : SV_VertexID) {
 // 6. Entry Points (Pixel Shaders)
 // ---------------------------------------------------
 
+// Continuous log-compressed reversed-Z depth for SMAA_PREDICATION (no double-derivative!).
+// SMAA.hlsl computes abs(delta) between neighbor texels, keeping flat surfaces at ULTRA (0.05)
+// and tightening threshold to 0.0275 across true 3D geometry silhouettes.
+float4 DepthEdgesPS(VS_SimpleOut input) : SV_TARGET {
+    uint dw, dh;
+    depthTex.GetDimensions(dw, dh);
+    int2 maxP = int2(max(int(dw) - 1, 0), max(int(dh) - 1, 0));
+    int2 p = clamp(int2(input.Tex * float2(dw, dh)), int2(0, 0), maxP);
+
+    float deviceDepth = depthTex.Load(int3(p, 0));
+    float relViewZ = rcp(max(deviceDepth, 1.0e-9f));
+    float predDepth = saturate(log2(1.0f + relViewZ) * 0.05f);
+    return float4(predDepth, 0.0f, 0.0f, 1.0f);
+}
+
 float4 LumaEdgeDetectionPS(VS_EdgeOut input) : SV_TARGET {
-    return float4(SMAALumaEdgeDetectionPS(input.Tex, input.Offsets, colorTex), 0, 0);
+    return float4(SMAALumaEdgeDetectionPS(input.Tex, input.Offsets, colorTex, predicationTex), 0, 0);
 }
 
 float4 ColorEdgeDetectionPS(VS_EdgeOut input) : SV_TARGET {
-    return float4(SMAAColorEdgeDetectionPS(input.Tex, input.Offsets, colorTex), 0, 0);
+    return float4(SMAAColorEdgeDetectionPS(input.Tex, input.Offsets, colorTex, predicationTex), 0, 0);
 }
 
 float4 BlendingWeightCalculationPS(VS_BlendOut input) : SV_TARGET {

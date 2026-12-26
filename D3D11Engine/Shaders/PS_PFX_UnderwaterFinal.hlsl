@@ -61,12 +61,23 @@ cbuffer RefractionInfo : register( b3 )
 	float3 RI_Pad3;
 };
 
+cbuffer OceanWaterlineCB : register( b4 )
+{
+	float4 UWO_Camera;     // xyz = camera world pos, w = timeSeconds
+	float4 UWO_Tile;       // cascade tile lengths (m)
+	float4 UWO_ShoreMap;   // xy = minXZ, zw = invSize
+	float4 UWO_Params;     // x = active (1 = GPU per-pixel waterline), y = texels, z = unitsPerMetre, w = drift
+	float4 UWO_WaveParams; // x = waveStrength, y = swellScale, z = stormBoost, w = baseWaterY
+};
+
 //--------------------------------------------------------------------------------------
 // Textures and Samplers
 //--------------------------------------------------------------------------------------
 SamplerState SS_Linear : register( s0 );
 SamplerState SS_samMirror : register( s1 );
 SamplerComparisonState SS_Comp : register( s2 );
+SamplerState SS_OceanWrap : register( s3 );
+SamplerState SS_OceanClamp : register( s4 );
 Texture2D	TX_Texture0 : register( t0 );
 Texture2D	TX_Distortion : register( t2 );
 Texture2D	TX_Depth : register( t3 );
@@ -75,6 +86,71 @@ Texture2D	TX_ShadowmapAtlas : register( t4 );
 #else
 Texture2DArray TX_ShadowmapArray : register( t4 );
 #endif
+Texture2DArray<float4> TX_OceanDisp : register( t5 );
+Texture2D TX_ShoreField : register( t6 );
+
+#define OceanTile UWO_Tile
+#define OceanTexels UWO_Params.y
+#define OceanUnitsPerMetre UWO_Params.z
+#define OceanFetchDisp(c, uv, lod) TX_OceanDisp.SampleLevel(SS_OceanWrap, float3(uv, (float)(c)), lod)
+#define OceanFetchDeriv(c, uv, lod) float4(0.0f, 0.0f, 0.0f, 0.0f)
+#include <include/OceanSurface.hlsl>
+
+float4 SampleWaterlineShoreField( float2 xz )
+{
+	float2 uv = ( xz - UWO_ShoreMap.xy ) * UWO_ShoreMap.zw;
+	if ( UWO_ShoreMap.z <= 0.0f || UWO_ShoreMap.w <= 0.0f || any( uv < 0.0f ) || any( uv > 1.0f ) )
+		return float4( 30000.0f, 5000.0f, 0.0f, 0.0f );
+	float4 field = TX_ShoreField.SampleLevel( SS_OceanClamp, uv, 0.0f );
+	float2 edgeDist = min( uv, 1.0f - uv );
+	float borderFade = smoothstep( 0.0f, 0.03f, min( edgeDist.x, edgeDist.y ) );
+	field.x = lerp( 30000.0f, field.x, borderFade );
+	field.y = lerp( 5000.0f, field.y, borderFade );
+	field.zw *= borderFade;
+	return field;
+}
+
+float ComputeWaterlineShoreSwellHeight( float2 xz, float4 field, float timeSec )
+{
+	float shoreDist = field.x;
+	float shoreDepth = field.y;
+	float coherence = saturate( length( field.zw ) * 1.25f );
+	if ( coherence <= 0.001f || shoreDist > 2600.0f || shoreDepth > 420.0f )
+		return 0.0f;
+
+	float refractedDist = shoreDist - dot( xz, float2( -0.70710678f, 0.70710678f ) ) * 0.28f;
+	float phase = refractedDist / 900.0f + timeSec / 7.0f;
+	float cycle = frac( phase );
+	float waveRise = sin( cycle * 6.2831853f ) * 0.5f + 0.5f;
+	float shallowMask = smoothstep( 10.0f, 75.0f, shoreDepth ) * ( 1.0f - smoothstep( 160.0f, 420.0f, shoreDepth ) );
+	float distMask = 1.0f - smoothstep( 1400.0f, 2600.0f, shoreDist );
+	return ( waveRise - 0.35f ) * 16.0f * shallowMask * distMask * coherence;
+}
+
+// Evaluates exact GPU ocean wave height matching OceanTess.hlsl (1x ShoreField + 1-step inversion of disp.xz * 0.55f).
+float EvaluateOceanWaterlineY( float2 worldXZ )
+{
+	float waveScale = saturate( UWO_WaveParams.x ) * lerp( 1.0f, 1.12f, saturate( UWO_WaveParams.z ) );
+	float2 restXZ = worldXZ;
+	float3 disp = 0.0f;
+	float4 field = SampleWaterlineShoreField( worldXZ );
+	float2 weights = OceanShoreWeights( field.y, field.x );
+	if ( waveScale > 0.001f && ( weights.x > 0.001f || weights.y > 0.001f ) )
+	{
+		disp = OceanEvaluateOffset( restXZ, 2.20f, weights, UWO_Params.w ) * waveScale;
+		restXZ = worldXZ - disp.xz * 0.55f;
+		disp = OceanEvaluateOffset( restXZ, 2.20f, weights, UWO_Params.w ) * waveScale;
+		float crestRef = 60.0f;
+		if ( disp.y > 0.0f )
+			disp.y = pow( saturate( disp.y / crestRef ), 1.45f ) * crestRef + max( disp.y - crestRef, 0.0f );
+		else
+			disp.y *= 0.25f;
+	}
+	float swellY = ( UWO_ShoreMap.z > 0.0f && UWO_WaveParams.y > 0.001f )
+		? ComputeWaterlineShoreSwellHeight( worldXZ, field, UWO_Camera.w ) * UWO_WaveParams.y
+		: 0.0f;
+	return UWO_WaveParams.w + disp.y + swellY;
+}
 
 //--------------------------------------------------------------------------------------
 // Input / Output structures
@@ -221,10 +297,44 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	float viewRayScale = 1.0f / max( abs( vsRay.z ), 0.15f );
 	float viewDist = min( centerViewZ * viewRayScale, 12000.0f );
 
-	// Build 378 underwater distortion with 2x2 quad depth-guard (25% subtle ripple near hero/NPCs, 100% mid/far, zero haloing)
-	float refrWeight = lerp( 0.25f, 1.0f, smoothstep( 120.0f, 750.0f, viewDist ) );
-	float2 distOffset = ( TX_Distortion.Sample( SS_Linear, 0.2f * baseUV + RI_Time * 0.005f ).xy * 2.0f - 1.0f ) * 0.004f
-		+ ( TX_Distortion.Sample( SS_Linear, 0.1f * baseUV * float2( -0.7f, 0.8f ) + RI_Time * 0.01f ).xy * 2.0f - 1.0f ) * 0.006f;
+	// World-space surface reconstruction & derivatives outside non-uniform branches for clean caustics
+	float3 wsPos = RI_CameraPosition + rayDir * viewDist;
+	float3 dPdx = ddx( wsPos );
+	float3 dPdy = ddy( wsPos );
+	float3 crossN = cross( dPdy, dPdx );
+	float surfUp = abs( crossN.y ) * rsqrt( max( dot( crossN, crossN ), 1.0e-8f ) );
+
+	// Exact per-pixel split waterline at the hardware near plane (NearClip = 1.0 in GothicAPI::GetProjectionMatrix)
+	// when the camera is inside the ocean wave transition band.
+	float effectiveWaterY = RI_WaterSurfaceY;
+	float pixelWaterDepth = 1000.0f;
+	if ( UWO_Params.x > 0.5f )
+	{
+		float3 nearPos = RI_CameraPosition + rayDir * viewRayScale;
+		effectiveWaterY = EvaluateOceanWaterlineY( nearPos.xz );
+		pixelWaterDepth = effectiveWaterY - nearPos.y;
+	}
+	float edgeAA = max( fwidth( pixelWaterDepth ), 0.08f );
+	float underwaterMask = ( UWO_Params.x > 0.5f )
+		? smoothstep( -edgeAA, edgeAA, pixelWaterDepth )
+		: 1.0f;
+
+	float3 sharpScene = float3( 0.0f, 0.0f, 0.0f );
+	if ( underwaterMask < 0.999f )
+	{
+		sharpScene = TX_Texture0.SampleLevel( SS_Linear, baseUV, 0.0f ).rgb;
+	}
+	if ( underwaterMask <= 0.001f )
+	{
+		return float4( max( sharpScene, 0.0f ), 1.0f );
+	}
+
+	// Build 378 underwater distortion with 2x2 quad depth-guard (25% subtle ripple near hero/NPCs, 100% mid/far, zero haloing).
+	// Taper distortion right along the 1-2 px meniscus seam so air pixels never bleed across the waterline.
+	float seamDistortFade = ( UWO_Params.x > 0.5f ) ? smoothstep( 0.85f, 1.0f, underwaterMask ) : 1.0f;
+	float refrWeight = lerp( 0.25f, 1.0f, smoothstep( 120.0f, 750.0f, viewDist ) ) * seamDistortFade;
+	float2 distOffset = ( TX_Distortion.SampleLevel( SS_Linear, 0.2f * baseUV + RI_Time * 0.005f, 0.0f ).xy * 2.0f - 1.0f ) * 0.004f
+		+ ( TX_Distortion.SampleLevel( SS_Linear, 0.1f * baseUV * float2( -0.7f, 0.8f ) + RI_Time * 0.01f, 0.0f ).xy * 2.0f - 1.0f ) * 0.006f;
 	float2 refrUV = saturate( baseUV + distOffset * refrWeight );
 	if ( refrWeight > 0.001f )
 	{
@@ -252,7 +362,7 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	{
 		refrUV = baseUV;
 	}
-	float3 sceneColor = TX_Texture0.Sample( SS_Linear, refrUV ).rgb;
+	float3 sceneColor = TX_Texture0.SampleLevel( SS_Linear, refrUV, 0.0f ).rgb;
 
 	// Distance-based volumetric Beer-Lambert absorption & scatter matching PS_Water surface profiles:
 	// 0..3.5m stays completely clear/natural; mid/far distances fade into Baltic, tropical turquoise, or legacy river/lake tones.
@@ -304,8 +414,12 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	float3 scatterNight = isLegacyWater ? legacyScatterNight : oceanScatterNight;
 	float3 waterScatter = lerp( scatterDayRain * lerp( 0.68f, 1.12f, dayLight ), scatterNight, nightAmount );
 
-	float camDepth = max( RI_WaterSurfaceY - RI_CameraPosition.y, 0.0f );
-	float surfaceEntryFade = smoothstep( 0.0f, 15.0f, camDepth );
+	float camDepth = ( UWO_Params.x > 0.5f )
+		? max( effectiveWaterY - RI_CameraPosition.y, max( pixelWaterDepth, 0.0f ) )
+		: max( effectiveWaterY - RI_CameraPosition.y, 0.0f );
+	float surfaceEntryFade = ( UWO_Params.x > 0.5f )
+		? smoothstep( 0.0f, 1.5f, max( pixelWaterDepth, 0.0f ) )
+		: smoothstep( 0.0f, 2.0f, camDepth );
 
 	// Upward rays exiting through the water surface (both open sky and above-water cliffs/trees)
 	// travel mostly through air, so cap their underwater optical path to keep them crisp like Legacy.
@@ -316,13 +430,6 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	float opticalDepth = clamp( effectiveDist - 60.0f, 0.0f, 8000.0f );
 	float3 transmittance = lerp( float3( 1.0f, 1.0f, 1.0f ), exp( -absorption * opticalDepth ), surfaceEntryFade );
 	float3 finalColor = sceneColor * transmittance + waterScatter * ( 1.0f - transmittance );
-
-	// World-space surface reconstruction & derivatives outside dynamic branches for clean caustics
-	float3 wsPos = RI_CameraPosition + rayDir * viewDist;
-	float3 dPdx = ddx( wsPos );
-	float3 dPdy = ddy( wsPos );
-	float3 crossN = cross( dPdy, dPdx );
-	float surfUp = abs( crossN.y ) * rsqrt( max( dot( crossN, crossN ), 1.0e-8f ) );
 
 	// Daytime world-space sun rays + physically coupled caustics (no rays at night), coupled to F11 Light Shafts (RI_Pad2)
 	float godRayScale = max( 0.0f, RI_Pad2 );
@@ -374,7 +481,7 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 
 				float causticUpMask = lerp( 0.45f, 1.0f, smoothstep( 0.25f, 0.80f, surfUp ) );
 				float causticDistFade = smoothstep( 60.0f, 180.0f, viewDist ) * ( 1.0f - smoothstep( 1100.0f, 2800.0f, viewDist ) );
-				float causticDepthAtten = exp( -max( RI_WaterSurfaceY - wsPos.y, 0.0f ) * 0.00025f );
+				float causticDepthAtten = exp( -max( effectiveWaterY - wsPos.y, 0.0f ) * 0.00025f );
 				float causticStrength = causticWeb * causticUpMask * causticDistFade * causticDepthAtten * surfaceShadowVis * sunActive * belowSurfaceFade;
 
 				float3 causticTint = isLegacyWater
@@ -399,7 +506,7 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 			float rayPatternB = pow( saturate( 0.5f + 0.5f * sin( rayAngle * 19.0f - wWave * 1.8f - RI_Time * 0.28f ) ), 3.4f );
 			float rayStreaks = saturate( rayPatternA * 0.65f + rayPatternB * 0.55f );
 
-			float depthBelowSurface = max( RI_WaterSurfaceY - wsPos.y, 0.0f );
+			float depthBelowSurface = max( effectiveWaterY - wsPos.y, 0.0f );
 			float depthLightAtten = exp( -depthBelowSurface * 0.00075f ) * exp( -camDepth * 0.00045f );
 
 			float centerConeFade = smoothstep( 0.04f, 0.22f, fanLen );
@@ -427,7 +534,7 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	// Authentic, distance-increasing 3D suspended particles in the water volume (depth-occluded, softly lit)
 	if ( upwardSkyExit < 0.85f )
 	{
-		float maxParticleY = RI_CameraPosition.y + max( RI_WaterSurfaceY - RI_CameraPosition.y, 120.0f );
+		float maxParticleY = RI_CameraPosition.y + max( effectiveWaterY - RI_CameraPosition.y, 120.0f );
 		float particleMask = EvaluateUnderwaterParticles( RI_CameraPosition, rayDir, viewDist, maxParticleY, RI_Time );
 		if ( particleMask > 0.001f )
 		{
@@ -438,5 +545,8 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	}
 
 	finalColor = ApplyR11G11B10IGNDither( max( finalColor, 0.0f ), Input.vPosition.xy );
-	return float4( max( finalColor, 0.0f ), 1.0f );
+	float3 outputColor = ( underwaterMask < 0.999f )
+		? lerp( sharpScene, finalColor, underwaterMask )
+		: finalColor;
+	return float4( max( outputColor, 0.0f ), 1.0f );
 }

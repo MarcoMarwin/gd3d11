@@ -28,9 +28,14 @@ FfxUInt32x4 LpmFilterCtl(FfxUInt32 index)
 }
 
 #include "FidelityFX/lpm/ffx_lpm.h"
+// Note: HDR_MiddleGray and HDR_LumWhite are retained in HDR_Settings for cbuffer
+// layout compatibility with HDRSettingsConstantBuffer (ConstantBufferStructs.h).
+// GetToneMapExposure() intentionally keeps Gothic's calibrated 0.18 middle gray
+// and [1.00, 1.50] exposure clamp (default HDRMiddleGray=0.8 is legacy).
 float GetToneMapExposure(Texture2D lumTex, SamplerState samplerState, float middleGray, float minimumExposure, float maximumExposure)
 {
-    const float fLumAvg = max(lumTex.SampleLevel(samplerState, float2(0.5f, 0.5f), 9).r, 0.001f);
+    // Mip 16 clamps to the highest mip (2x2 linear average / 1x1) for any power-of-2 LUM_SIZE.
+    const float fLumAvg = max(lumTex.SampleLevel(samplerState, float2(0.5f, 0.5f), 16).r, 0.001f);
     return clamp(middleGray / fLumAvg, minimumExposure, maximumExposure);
 }
 

@@ -22,7 +22,8 @@ public:
 
     /** Renders the PostFX */
     void RenderPostFX( const Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& renderTargetSRV,
-                       const Microsoft::WRL::ComPtr<ID3D11RenderTargetView>& targetRTV = nullptr );
+                       const Microsoft::WRL::ComPtr<ID3D11RenderTargetView>& targetRTV = nullptr,
+                       ID3D11ShaderResourceView* depthSRV = nullptr );
 
     /** Draws this effect to the given buffer */
     XRESULT Render( RenderToTextureBuffer* fxbuffer ) override { return XR_SUCCESS; };
