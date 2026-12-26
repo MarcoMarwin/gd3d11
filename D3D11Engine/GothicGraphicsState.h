@@ -577,7 +577,7 @@ struct GothicRendererSettings {
 
     enum E_SharpeningMode {
         SHARPEN_NONE = 0,
-        SHARPEN_SIMPLE = 1,
+        // Value 1 (legacy SHARPEN_SIMPLE) reserved after removing the unused pass.
         SHARPEN_CAS = 2,
         _SHARPEN_NUM_MODES
     };

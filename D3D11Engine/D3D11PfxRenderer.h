@@ -13,7 +13,6 @@ class D3D11PFX_HDR;
 class D3D11PFX_SMAA;
 class D3D11PFX_GodRays;
 class D3D11PFX_DepthOfField;
-class D3D11PFX_SimpleSharpen;
 class D3D11PFX_XeGTAO;
 
 class D3D11PfxRenderer {
@@ -39,7 +38,6 @@ public:
     XRESULT RenderSMAA(ID3D11ShaderResourceView* backbuffer, ID3D11RenderTargetView* targetRTV = nullptr, ID3D11ShaderResourceView* depthSRV = nullptr);
 
     XRESULT RenderCAS( const Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& input, INT2 inputSize, const Microsoft::WRL::ComPtr<ID3D11RenderTargetView>& output, INT2 outputSize );
-    XRESULT RenderSimpleSharpen( const Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& source, INT2 sourceSize, RenderToTextureBuffer* dest, INT2 destSize );
 
     /** Renders the depth-of-field effect */
     XRESULT RenderDepthOfField(ID3D11ShaderResourceView* backbuffer, ID3D11ShaderResourceView* waterMaskSRV, ID3D11ShaderResourceView* specularSRV);
@@ -107,6 +105,7 @@ public:
                             ID3D11ShaderResourceView* normalsSRV,
                             ID3D11ShaderResourceView* npcMaskSRV,
                             ID3D11RenderTargetView* outputRTV );
+    void ResetXeGTAOHistory();
 
     /** Accessors */
     TextureHandle GetTempBuffer();
@@ -141,7 +140,6 @@ private:
 
 
     std::unique_ptr<D3D11PFX_CAS> PFX_CAS;
-    std::unique_ptr<D3D11PFX_SimpleSharpen> PFX_SimpleSharpen;
     std::unique_ptr<D3D11PFX_FSR3> PFX_FSR3;
     std::unique_ptr<D3D11PFX_XeGTAO> PFX_XeGTAO;
     std::unique_ptr<TexturePool> m_texturePool;

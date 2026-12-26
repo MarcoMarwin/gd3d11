@@ -7,12 +7,16 @@
 #include "D3D11ShaderManager.h"
 #include "D3D11VShader.h"
 #include "D3D11PShader.h"
+#include "D3D11CShader.h"
 #include "D3D11ConstantBuffer.h"
 #include "ConstantBufferStructs.h"
 #include "GothicAPI.h"
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
+
+extern bool FeatureLevel10Compatibility;
 
 #define FFX_CPU
 #include "include/FidelityFX/gpu/ffx_core.h"
@@ -140,14 +144,23 @@ XRESULT D3D11PFX_HDR::Render( ID3D11RenderTargetView* output, ID3D11ShaderResour
 
 	RenderToTextureBuffer* lum = CalcLuminance( backbuffer );
 
-	const INT2 ds4Res( std::max( 1, resolvedTargetRes.x / 4 ), std::max( 1, resolvedTargetRes.y / 4 ) );
-	auto bloomBuffer = FxRenderer->GetTexturePool()->Acquire( TexturePool::Description{
-		ds4Res.x,
-		ds4Res.y,
-		engine->GetBackBufferFormat(),
-		static_cast<DXGI_USAGE>(D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE)
-	} );
-	CreateBloom( lum, bloomBuffer.get(), backbuffer, resolvedTargetRes );
+	const float bloomStrength = Engine::GAPI->GetRendererState().RendererSettings.BloomStrength;
+	TextureHandle bloomBuffer;
+	if ( bloomStrength > 0.001f ) {
+		bloomBuffer = CreateBloomCompute( backbuffer, resolvedTargetRes );
+		if ( !bloomBuffer ) {
+			const INT2 ds4Res( std::max( 1, resolvedTargetRes.x / 4 ), std::max( 1, resolvedTargetRes.y / 4 ) );
+			bloomBuffer = FxRenderer->GetTexturePool()->Acquire( TexturePool::Description{
+				ds4Res.x,
+				ds4Res.y,
+				engine->GetBackBufferFormat(),
+				static_cast<DXGI_USAGE>(D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE)
+			} );
+			if ( bloomBuffer ) {
+				CreateBloom( lum, bloomBuffer.get(), backbuffer, resolvedTargetRes );
+			}
+		}
+	}
 
 	// Skip the full-screen temp-buffer copy whenever input SRV and output RTV back separate resources.
 	Microsoft::WRL::ComPtr<ID3D11Resource> inRes;
@@ -163,13 +176,22 @@ XRESULT D3D11PFX_HDR::Render( ID3D11RenderTargetView* output, ID3D11ShaderResour
 			engine->GetBackBufferFormat(),
 			static_cast<DXGI_USAGE>(D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE)
 		} );
+		if ( !tempBuffer || !tempBuffer->GetRenderTargetView() || !tempBuffer->GetShaderResView() ) {
+			engine->GetContext()->OMSetRenderTargets( 1, oldRTV.GetAddressOf(), oldDSV.Get() );
+			return XR_FAILED;
+		}
 		FxRenderer->CopyTextureToRTV( backbuffer, tempBuffer->GetRenderTargetView(), resolvedTargetRes );
 		sceneSRV = tempBuffer->GetShaderResView();
 	}
 
     // Bind luminance & bloom (slot 0 sceneSRV is bound inside CopyTextureToRTV)
     lum->BindToPixelShader( engine->GetContext().Get(), 1 );
-    bloomBuffer->BindToPixelShader( engine->GetContext().Get(), 2 );
+    if ( bloomBuffer ) {
+        bloomBuffer->BindToPixelShader( engine->GetContext().Get(), 2 );
+    } else {
+        ID3D11ShaderResourceView* nullBloom = nullptr;
+        engine->GetContext()->PSSetShaderResources( 2, 1, &nullBloom );
+    }
 
     // Draw the HDR-Shader
     auto hps = engine->GetShaderManager().GetPShader( PShaderID::PS_PFX_HDR );
@@ -179,7 +201,7 @@ XRESULT D3D11PFX_HDR::Render( ID3D11RenderTargetView* output, ID3D11ShaderResour
     hcb.HDR_LumWhite = Engine::GAPI->GetRendererState().RendererSettings.HDRLumWhite;
     hcb.HDR_MiddleGray = Engine::GAPI->GetRendererState().RendererSettings.HDRMiddleGray;
     hcb.HDR_Threshold = Engine::GAPI->GetRendererState().RendererSettings.BloomThreshold;
-    hcb.HDR_BloomStrength = Engine::GAPI->GetRendererState().RendererSettings.BloomStrength;
+    hcb.HDR_BloomStrength = bloomBuffer ? bloomStrength : 0.0f;
     hps->GetBuffer( "HDR_Settings" ).Update( &hcb ).Bind();
     BindLPMConstants( hps.get() );
 
@@ -191,6 +213,139 @@ XRESULT D3D11PFX_HDR::Render( ID3D11RenderTargetView* output, ID3D11ShaderResour
 	engine->GetContext()->OMSetRenderTargets( 1, oldRTV.GetAddressOf(), oldDSV.Get() );
 
 	return XR_SUCCESS;
+}
+
+/** Builds Kirides' 6-mip Jimenez/CoD compute bloom pyramid (SM5); returns empty on FL10/missing resources. */
+TextureHandle D3D11PFX_HDR::CreateBloomCompute( ID3D11ShaderResourceView* backbuffer, INT2 targetResolution ) {
+    if ( FeatureLevel10Compatibility || targetResolution.x < 4 || targetResolution.y < 4 ) {
+        return {};
+    }
+
+    D3D11GraphicsEngine* engine = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
+    auto& shaderManager = engine->GetShaderManager();
+    auto prefilterCS = shaderManager.GetCShader( CShaderID::CS_PFX_Bloom_Prefilter );
+    auto downsampleCS = shaderManager.GetCShader( CShaderID::CS_PFX_Bloom_Downsample );
+    auto upsampleCS = shaderManager.GetCShader( CShaderID::CS_PFX_Bloom_Upsample );
+    ID3D11SamplerState* clampSampler = engine->GetClampSamplerState();
+    if ( !prefilterCS || !downsampleCS || !upsampleCS || !clampSampler ) {
+        return {};
+    }
+
+    const DXGI_FORMAT fmt = engine->GetBackBufferFormat();
+    UINT formatSupport = 0;
+    if ( FAILED( engine->GetDevice()->CheckFormatSupport( fmt, &formatSupport ) )
+        || (formatSupport & D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW) == 0 ) {
+        return {};
+    }
+
+    constexpr int kBloomMaxMips = 6;
+    constexpr int kBloomMinMipSize = 8;
+    int mipCount = 0;
+    for ( int i = 0; i < kBloomMaxMips; ++i ) {
+        const int mw = targetResolution.x >> (i + 1);
+        const int mh = targetResolution.y >> (i + 1);
+        if ( mw < kBloomMinMipSize || mh < kBloomMinMipSize ) {
+            break;
+        }
+        ++mipCount;
+    }
+    mipCount = std::max( mipCount, 1 );
+
+    const auto bindFlags = static_cast<DXGI_USAGE>(D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE);
+    std::vector<TextureHandle> down;
+    down.reserve( mipCount );
+    for ( int i = 0; i < mipCount; ++i ) {
+        const int mw = std::max( 1, targetResolution.x >> (i + 1) );
+        const int mh = std::max( 1, targetResolution.y >> (i + 1) );
+        auto tex = FxRenderer->GetTexturePool()->Acquire( TexturePool::Description{ mw, mh, fmt, bindFlags } );
+        if ( !tex || !tex->GetUnorderedAccessView() || !tex->GetShaderResView() ) {
+            return {};
+        }
+        down.push_back( std::move( tex ) );
+    }
+
+    auto& context = engine->GetContext();
+    ID3D11RenderTargetView* nullRtv = nullptr;
+    context->OMSetRenderTargets( 1, &nullRtv, nullptr );
+
+    Microsoft::WRL::ComPtr<ID3D11SamplerState> prevCsSampler;
+    context->CSGetSamplers( 0, 1, prevCsSampler.GetAddressOf() );
+
+    const auto& settings = Engine::GAPI->GetRendererState().RendererSettings;
+    BloomConstantBuffer cb = {};
+    cb.B_Threshold = settings.BloomThreshold;
+    cb.B_Knee = 0.50f;
+    cb.B_Intensity = settings.BloomStrength;
+    cb.B_FilterRadius = 1.0f;
+
+    ID3D11UnorderedAccessView* nullUAV = nullptr;
+    ID3D11ShaderResourceView* nullSRVs[2] = {};
+    ID3D11Buffer* nullCB = nullptr;
+
+    // Pass 1: 13-tap Karis-weighted prefilter + soft-knee threshold -> down[0] (half res)
+    prefilterCS->Apply();
+    cb.B_TexelSize = float2( 1.0f / std::max( targetResolution.x, 1 ), 1.0f / std::max( targetResolution.y, 1 ) );
+    prefilterCS->GetBuffer( "BloomConstantBuffer" ).Update( &cb ).Bind();
+    context->CSSetSamplers( 0, 1, &clampSampler );
+    context->CSSetShaderResources( 0, 1, &backbuffer );
+    context->CSSetUnorderedAccessViews( 0, 1, down[0]->GetUnorderedAccessView().GetAddressOf(), nullptr );
+    context->Dispatch( (down[0]->GetSizeX() + 7) / 8, (down[0]->GetSizeY() + 7) / 8, 1 );
+    context->CSSetUnorderedAccessViews( 0, 1, &nullUAV, nullptr );
+    context->CSSetShaderResources( 0, 1, nullSRVs );
+
+    // Downsample chain: down[i-1] -> down[i]
+    downsampleCS->Apply();
+    for ( int i = 1; i < mipCount; ++i ) {
+        cb.B_TexelSize = float2( 1.0f / std::max<UINT>( down[i - 1]->GetSizeX(), 1 ), 1.0f / std::max<UINT>( down[i - 1]->GetSizeY(), 1 ) );
+        downsampleCS->GetBuffer( "BloomConstantBuffer" ).Update( &cb ).Bind();
+        ID3D11ShaderResourceView* srv = down[i - 1]->GetShaderResView().Get();
+        context->CSSetShaderResources( 0, 1, &srv );
+        context->CSSetUnorderedAccessViews( 0, 1, down[i]->GetUnorderedAccessView().GetAddressOf(), nullptr );
+        context->Dispatch( (down[i]->GetSizeX() + 7) / 8, (down[i]->GetSizeY() + 7) / 8, 1 );
+        context->CSSetUnorderedAccessViews( 0, 1, &nullUAV, nullptr );
+        context->CSSetShaderResources( 0, 1, nullSRVs );
+    }
+
+    // Additive 3x3 tent upsample chain: up[i] = down[i] + tent(prev)
+    TextureHandle finalBloom;
+    if ( mipCount >= 2 ) {
+        std::vector<TextureHandle> up( mipCount );
+        upsampleCS->Apply();
+        for ( int i = mipCount - 2; i >= 0; --i ) {
+            RenderToTextureBuffer* source = (i == mipCount - 2) ? down[mipCount - 1].get() : up[i + 1].get();
+            const int mw = std::max( 1, targetResolution.x >> (i + 1) );
+            const int mh = std::max( 1, targetResolution.y >> (i + 1) );
+            up[i] = FxRenderer->GetTexturePool()->Acquire( TexturePool::Description{ mw, mh, fmt, bindFlags } );
+            if ( !up[i] || !up[i]->GetUnorderedAccessView() || !up[i]->GetShaderResView() ) {
+                context->CSSetShader( nullptr, nullptr, 0 );
+                context->CSSetConstantBuffers( 0, 1, &nullCB );
+                ID3D11SamplerState* restoreSampler = prevCsSampler.Get();
+                context->CSSetSamplers( 0, 1, &restoreSampler );
+                return {};
+            }
+
+            cb.B_TexelSize = float2( 1.0f / std::max<UINT>( source->GetSizeX(), 1 ), 1.0f / std::max<UINT>( source->GetSizeY(), 1 ) );
+            upsampleCS->GetBuffer( "BloomConstantBuffer" ).Update( &cb ).Bind();
+            ID3D11ShaderResourceView* upSRVs[2] = {
+                source->GetShaderResView().Get(),
+                down[i]->GetShaderResView().Get()
+            };
+            context->CSSetShaderResources( 0, 2, upSRVs );
+            context->CSSetUnorderedAccessViews( 0, 1, up[i]->GetUnorderedAccessView().GetAddressOf(), nullptr );
+            context->Dispatch( (up[i]->GetSizeX() + 7) / 8, (up[i]->GetSizeY() + 7) / 8, 1 );
+            context->CSSetUnorderedAccessViews( 0, 1, &nullUAV, nullptr );
+            context->CSSetShaderResources( 0, 2, nullSRVs );
+        }
+        finalBloom = std::move( up[0] );
+    } else {
+        finalBloom = std::move( down[0] );
+    }
+
+    context->CSSetShader( nullptr, nullptr, 0 );
+    context->CSSetConstantBuffers( 0, 1, &nullCB );
+    ID3D11SamplerState* restoreSampler = prevCsSampler.Get();
+    context->CSSetSamplers( 0, 1, &restoreSampler );
+    return finalBloom;
 }
 
 /** Builds a multi-resolution bloom pyramid and leaves the result in bloomTempBuffer. */
@@ -243,7 +398,6 @@ void D3D11PFX_HDR::CreateBloom( RenderToTextureBuffer* lum,
     hcb.HDR_BloomStrength = Engine::GAPI->GetRendererState().RendererSettings.BloomStrength;
     tonemapPS->GetBuffer( "HDR_Settings" ).Update( &hcb ).Bind();
 
-    lum->BindToPixelShader( context.Get(), 1 );
     FxRenderer->CopyTextureToRTV( backbuffer, bloomTempBuffer->GetRenderTargetView(), ds4Res, true );
 
     auto simplePS = engine->GetShaderManager().GetPShader( PShaderID::PS_PFX_Simple );
@@ -289,8 +443,8 @@ void D3D11PFX_HDR::CreateBloom( RenderToTextureBuffer* lum,
         FxRenderer->CopyTextureToRTV( baseBloom->GetShaderResView(), output->GetRenderTargetView(), resolution, true );
     };
 
-    combineInto( level1.get(), level2.get(), level1Combined.get(), ds8Res, 0.76f, 0.24f );
-    combineInto( bloomTempBuffer, level1Combined.get(), finalCombined.get(), ds4Res, 0.64f, 0.36f );
+    combineInto( level1.get(), level2.get(), level1Combined.get(), ds8Res, 0.70f, 0.30f );
+    combineInto( bloomTempBuffer, level1Combined.get(), finalCombined.get(), ds4Res, 0.60f, 0.40f );
 
     simplePS->Apply();
     FxRenderer->CopyTextureToRTV( finalCombined->GetShaderResView(), bloomTempBuffer->GetRenderTargetView(), ds4Res, true );

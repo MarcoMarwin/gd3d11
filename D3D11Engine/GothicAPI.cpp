@@ -2203,6 +2203,7 @@ void GothicAPI::OnWorldLoaded() {
     D3D11GraphicsEngine* graphicsEngine = static_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
     if ( graphicsEngine && graphicsEngine->GetPfxRenderer() ) {
         graphicsEngine->GetPfxRenderer()->ResetHDRAdaptation();
+        graphicsEngine->GetPfxRenderer()->ResetXeGTAOHistory();
     }
     if ( graphicsEngine && graphicsEngine->GetTemporalState() ) {
         graphicsEngine->GetTemporalState()->RequestHistoryReset();
@@ -8747,25 +8748,16 @@ void GothicAPI::UpdateWaterDisplacement() {
         const bool movingThroughWater = rawSpeed > MinimumWaterMovementSpeed
             || state.Speed > MinimumWaterMovementSpeed;
 
-        auto isActorWadingInWaterMesh = [&]( oCNPC* actor, const XMFLOAT3& pos ) -> bool {
-            const zTBBox3D npcBox = actor->GetBBox();
-            float feetY = npcBox.Min.y;
-            float headY = npcBox.Max.y;
-            if ( !std::isfinite( feetY ) || !std::isfinite( headY ) || headY <= feetY ) {
-                feetY = pos.y - 85.0f;
-                headY = pos.y + 85.0f;
-            }
-            const float minWaterY = feetY + 6.0f;
-            if ( minWaterY > headY ) {
-                return false;
-            }
-
+        auto findWaterSurfaceInColumn = [&]( const XMFLOAT3& pos, float minWaterY, float maxWaterY, bool stopAtFirst, float& outWaterY ) -> bool {
             static std::vector<WorldMeshSectionInfo*> nearbySections;
             nearbySections.clear();
             GetIntersectingSections(
-                XMFLOAT3( pos.x - 10.0f, feetY, pos.z - 10.0f ),
-                XMFLOAT3( pos.x + 10.0f, headY, pos.z + 10.0f ),
+                XMFLOAT3( pos.x - 10.0f, minWaterY, pos.z - 10.0f ),
+                XMFLOAT3( pos.x + 10.0f, maxWaterY, pos.z + 10.0f ),
                 nearbySections );
+
+            bool found = false;
+            float bestWaterY = FLT_MAX;
 
             auto testTriangleRange = [&]( const WorldMeshInfo* mesh, size_t startIdx, size_t count ) -> bool {
                 const size_t endIdx = (std::min)( startIdx + count, mesh->Indices.size() );
@@ -8798,8 +8790,15 @@ void GothicAPI::UpdateWaterDisplacement() {
                         continue;
                     }
                     const float waterY = p0.y + u * (p2.y - p0.y) + v * (p1.y - p0.y);
-                    if ( waterY >= minWaterY && waterY <= headY ) {
-                        return true;
+                    if ( waterY >= minWaterY && waterY <= maxWaterY ) {
+                        if ( stopAtFirst ) {
+                            outWaterY = waterY;
+                            return true;
+                        }
+                        if ( waterY < bestWaterY ) {
+                            bestWaterY = waterY;
+                            found = true;
+                        }
                     }
                 }
                 return false;
@@ -8824,7 +8823,7 @@ void GothicAPI::UpdateWaterDisplacement() {
                         const auto& bMin = mesh->BoundingBox.Min;
                         const auto& bMax = mesh->BoundingBox.Max;
                         if ( pos.x < bMin.x || pos.x > bMax.x || pos.z < bMin.z || pos.z > bMax.z
-                            || bMax.y < minWaterY || bMin.y > headY ) {
+                            || bMax.y < minWaterY || bMin.y > maxWaterY ) {
                             continue;
                         }
                     }
@@ -8833,7 +8832,7 @@ void GothicAPI::UpdateWaterDisplacement() {
                             const auto& cMin = cluster.Bounds.Min;
                             const auto& cMax = cluster.Bounds.Max;
                             if ( pos.x < cMin.x || pos.x > cMax.x || pos.z < cMin.z || pos.z > cMax.z
-                                || cMax.y < minWaterY || cMin.y > headY ) {
+                                || cMax.y < minWaterY || cMin.y > maxWaterY ) {
                                 continue;
                             }
                             if ( testTriangleRange( mesh, cluster.IndexOffset, cluster.IndexCount ) ) {
@@ -8845,7 +8844,26 @@ void GothicAPI::UpdateWaterDisplacement() {
                     }
                 }
             }
-            return false;
+            if ( found ) {
+                outWaterY = bestWaterY;
+            }
+            return found;
+        };
+
+        auto isActorWadingInWaterMesh = [&]( oCNPC* actor, const XMFLOAT3& pos ) -> bool {
+            const zTBBox3D npcBox = actor->GetBBox();
+            float feetY = npcBox.Min.y;
+            float headY = npcBox.Max.y;
+            if ( !std::isfinite( feetY ) || !std::isfinite( headY ) || headY <= feetY ) {
+                feetY = pos.y - 85.0f;
+                headY = pos.y + 85.0f;
+            }
+            const float minWaterY = feetY + 6.0f;
+            if ( minWaterY > headY ) {
+                return false;
+            }
+            float hitY = 0.0f;
+            return findWaterSurfaceInColumn( pos, minWaterY, headY, true, hitY );
         };
 
         if ( !swimming && !waterGroundContact && movingThroughWater ) {
@@ -8863,11 +8881,40 @@ void GothicAPI::UpdateWaterDisplacement() {
             && (waterGroundContact || continuedWaterMovement);
         const bool active = swimming || wading;
         const bool movementWakeActive = active && state.Speed > MinimumWaterMovementSpeed;
+        const bool isDiving = bodyState == NPC_BODY_DIVE;
+        bool hasDiveSurfaceY = false;
+        float diveSurfaceY = position.y + 140.0f;
+        if ( isDiving ) {
+            if ( bubbleShoreField ) {
+                const float shoreH = bubbleShoreField->SampleSurfaceHeight( position.x, position.z );
+                if ( shoreH > -1.0e8f ) {
+                    diveSurfaceY = shoreH;
+                    hasDiveSurfaceY = true;
+                }
+            }
+            if ( !hasDiveSurfaceY ) {
+                constexpr float MaxDiveSurfaceQueryHeight = 2500.0f;
+                hasDiveSurfaceY = findWaterSurfaceInColumn(
+                    position, position.y - 20.0f, position.y + MaxDiveSurfaceQueryHeight, false, diveSurfaceY );
+            }
+        }
+
+        // Smoothly fade surface wakes out as a diving actor descends below the water surface:
+        // full effect within 40 cm, zero past 180 cm so deep dives leave no surface ripples.
+        // If no surface is found above a diving actor, keep surface wakes suppressed (0.0f).
+        float wakeDepthFactor = 1.0f;
+        if ( isDiving ) {
+            if ( hasDiveSurfaceY ) {
+                const float submersion = (std::max)( 0.0f, diveSurfaceY - position.y );
+                const float t = std::clamp( (submersion - 40.0f) / 140.0f, 0.0f, 1.0f );
+                wakeDepthFactor = 1.0f - (t * t * (3.0f - 2.0f * t));
+            } else {
+                wakeDepthFactor = 0.0f;
+            }
+        }
+
         const float targetStrength = swimming
-            ? std::clamp(
-                0.24f + state.Speed * 0.0034f
-                    + (bodyState == NPC_BODY_DIVE ? 0.12f : 0.0f),
-                0.24f, 0.96f )
+            ? std::clamp( 0.24f + state.Speed * 0.0034f, 0.24f, 0.96f ) * wakeDepthFactor
             : (wading
                 ? std::clamp( 0.24f + state.Speed * 0.0034f, 0.24f, 0.82f )
                 : 0.0f);
@@ -8879,14 +8926,16 @@ void GothicAPI::UpdateWaterDisplacement() {
             const float impactSpeed = (std::max)( 0.0f, -state.FallVelocityY );
             const float splashIntensity = std::clamp( (impactSpeed - 70.0f) / 680.0f, 0.12f, 1.0f );
             if ( swimming || impactSpeed > 85.0f ) {
-                const float wakeStrength = swimming
+                const float wakeStrength = (swimming
                     ? (0.85f + 0.90f * splashIntensity)
-                    : (0.62f + 0.45f * splashIntensity);
-                AddWaterDisplacementWake(
-                    npc,
-                    position, XMFLOAT3( 0.0f, 0.0f, 0.0f ),
-                    wakeStrength,
-                    2.0f, 0.0f );
+                    : (0.62f + 0.45f * splashIntensity)) * wakeDepthFactor;
+                if ( wakeStrength > 0.015f ) {
+                    AddWaterDisplacementWake(
+                        npc,
+                        position, XMFLOAT3( 0.0f, 0.0f, 0.0f ),
+                        wakeStrength,
+                        2.0f, 0.0f );
+                }
             } else {
                 state.WakeStrength = (std::max)( state.WakeStrength, targetStrength * 0.75f );
                 AddWaterDisplacementWake(
@@ -8955,11 +9004,16 @@ void GothicAPI::UpdateWaterDisplacement() {
             state.WakeMode = 0.0f;
         }
 
-        // Maintain one live bow/body wake updated every frame at the swimmer's real position.
-        AddWaterDisplacementWake(
-            npc,
-            position, state.Velocity, state.WakeStrength,
-            state.WakeMode, -1.0f );
+        // Maintain one live bow/body wake updated every frame at the swimmer's real position;
+        // erase it once depth-fade or inactivity brings WakeStrength down to zero.
+        if ( state.WakeStrength > 0.01f ) {
+            AddWaterDisplacementWake(
+                npc,
+                position, state.Velocity, state.WakeStrength,
+                state.WakeMode, -1.0f );
+        } else {
+            eraseLiveBowWakeForOwner( npc );
+        }
 
         if ( movementWakeActive && state.WakeStrength > 0.015f ) {
             if ( state.WakeEmitTimer >= emissionInterval ) {
@@ -8971,21 +9025,24 @@ void GothicAPI::UpdateWaterDisplacement() {
             }
         } else if ( swimming && state.TreadEmitTimer >= 1.35f ) {
             state.TreadEmitTimer -= 1.35f;
-            AddWaterDisplacementWake(
-                npc,
-                position, XMFLOAT3( 0.0f, 0.0f, 0.0f ),
-                std::clamp( state.WakeStrength * 0.48f, 0.14f, 0.28f ),
-                0.0f, 0.0f );
+            if ( wakeDepthFactor > 0.05f && state.WakeStrength > 0.015f ) {
+                AddWaterDisplacementWake(
+                    npc,
+                    position, XMFLOAT3( 0.0f, 0.0f, 0.0f ),
+                    std::clamp( state.WakeStrength * 0.48f, 0.14f, 0.28f ) * wakeDepthFactor,
+                    0.0f, 0.0f );
+            }
         }
 
         // Spawn physical 3D underwater air bubbles on dive/swim movement and water entry
         if ( swimming ) {
-            const bool isDiving = bodyState == NPC_BODY_DIVE;
-            float actorSurfaceY = position.y + (isDiving ? 140.0f : 18.0f);
-            if ( bubbleShoreField ) {
+            float actorSurfaceY = isDiving && hasDiveSurfaceY
+                ? (diveSurfaceY + 2.0f)
+                : (position.y + (isDiving ? 140.0f : 18.0f));
+            if ( !isDiving && bubbleShoreField ) {
                 const float shoreH = bubbleShoreField->SampleSurfaceHeight( position.x, position.z );
                 if ( shoreH > -1.0e8f ) {
-                    actorSurfaceY = shoreH + 10.0f;
+                    actorSurfaceY = shoreH + 2.0f;
                 }
             }
             // Dedicated bubble threshold (cm/s) so tiny dive-idle drift and smoothed speed
@@ -10674,7 +10731,9 @@ bool GothicAPI::GetWaterSurfaceHeightAtCamera( float& outWaterY ) {
                             bool foundSurface = false;
                             float minHitY = FLT_MAX;
                             for ( const auto& meshPair : itY->second.WorldMeshes ) {
-                                if ( !meshPair.first.Info || meshPair.first.Info->MaterialType != MaterialInfo::MT_Water ) {
+                                if ( !meshPair.first.Info
+                                    || ( meshPair.first.Info->MaterialType != MaterialInfo::MT_Water
+                                        && meshPair.first.Info->MaterialType != MaterialInfo::MT_Ocean ) ) {
                                     continue;
                                 }
                                 const WorldMeshInfo* mesh = meshPair.second;

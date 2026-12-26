@@ -6696,8 +6696,15 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
                 auto normalsTexture = graph.GetPhysicalTexture( normalsResource );
                 auto npcMaskTexture = graph.GetPhysicalTexture( npcMaskResource );
                 auto backBuffer = graph.GetPhysicalTexture( backBufferHandle );
+                auto* depthBuf = GetDepthBuffer();
+                if ( !PfxRenderer || !depthBuf || !depthBuf->GetShaderResView()
+                    || !normalsTexture || !normalsTexture->GetShaderResView()
+                    || !npcMaskTexture || !npcMaskTexture->GetShaderResView()
+                    || !backBuffer || !backBuffer->GetRenderTargetView() ) {
+                    return;
+                }
                 PfxRenderer->RenderXeGTAO(
-                    GetDepthBuffer()->GetShaderResView().Get(),
+                    depthBuf->GetShaderResView().Get(),
                     normalsTexture->GetShaderResView().Get(),
                     npcMaskTexture->GetShaderResView().Get(),
                     backBuffer->GetRenderTargetView().Get() );
@@ -7697,11 +7704,9 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
         }
 
         bool willSharpen = !isUpscaling
-            && rendererState.RendererSettings.SharpeningMode
-            && rendererState.RendererSettings.SharpenFactor > 0.0f
-            && ( rendererState.RendererSettings.SharpeningMode == GothicRendererSettings::SHARPEN_SIMPLE
-                || ( rendererState.RendererSettings.SharpeningMode == GothicRendererSettings::SHARPEN_CAS
-                    && !FeatureLevel10Compatibility ) );
+            && !FeatureLevel10Compatibility
+            && rendererState.RendererSettings.SharpeningMode == GothicRendererSettings::SHARPEN_CAS
+            && rendererState.RendererSettings.SharpenFactor > 0.0f;
         auto sharpenSrc = std::make_shared<TextureHandle>(
             willSharpen ? GetPfxRenderer()->GetBackbufferTempBuffer() : TextureHandle{} );
         if ( willSharpen && !*sharpenSrc ) {
@@ -7768,25 +7773,12 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
                 builder.Read( backBufferHandle );
                 builder.Write( backBufferHandle );
 
-                pass.m_executeCallback = [this, &rendererState, ldrTarget, sharpenSrc](const RenderGraph&) {
+                pass.m_executeCallback = [this, ldrTarget, sharpenSrc](const RenderGraph&) {
                     TracyD3D11ZoneCGX( "D3D11GraphicsEngine::Sharpen" );
                     GetContext()->PSSetSamplers( 0, 1, LinearSamplerState.GetAddressOf() );
 
-                    switch ( rendererState.RendererSettings.SharpeningMode ) {
-                    case GothicRendererSettings::SHARPEN_SIMPLE:
-                        {
-                            auto _ = RecordGraphicsEvent( GE_NAME( "ApplySimpleSharpen" ) );
-                            PfxRenderer->RenderSimpleSharpen( ldrTarget->GetShaderResView(), GetBackbufferResolution(), Backbuffer.get(), GetBackbufferResolution() );
-                        }
-                        break;
-
-                    case GothicRendererSettings::SHARPEN_CAS:
-                        {
-                            auto _ = RecordGraphicsEvent( GE_NAME( "ApplyCAS" ) );
-                            PfxRenderer->RenderCAS( ldrTarget->GetShaderResView(), GetBackbufferResolution(), Backbuffer->GetRenderTargetView(), GetBackbufferResolution() );
-                        }
-                        break;
-                    }
+                    auto _ = RecordGraphicsEvent( GE_NAME( "ApplyCAS" ) );
+                    PfxRenderer->RenderCAS( ldrTarget->GetShaderResView(), GetBackbufferResolution(), Backbuffer->GetRenderTargetView(), GetBackbufferResolution() );
                 };
             } );
         }
@@ -9012,7 +9004,6 @@ void D3D11GraphicsEngine::DrawWaterSurfaces(
         ricb.RI_ViewportSize = float2( Resolution.x, Resolution.y );
         ricb.RI_Time = Engine::GAPI->GetTimeSeconds();
         ricb.RI_CameraPosition = float3( Engine::GAPI->GetCameraPosition() );
-        ricb.RI_Pad2 = Engine::GAPI->GetRendererState().RendererSettings.FogHeight;
         UpdateRefractionViewProjection( ricb );
 
         ActivePS->GetBuffer( "RefractionInfo" ).Update( &ricb ).Bind();

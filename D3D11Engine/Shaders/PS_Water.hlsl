@@ -18,7 +18,7 @@ cbuffer RefractionInfo : register(b2)
     float RI_Time;
     float RI_Pad1;
     float3 RI_CameraPosition;
-    float RI_Pad2; // World LowCloud base height (FogHeight) matching RenderLowCloudLayer
+    float RI_Pad2;
     float4x4 RI_ViewProj;
     float4x4 RI_InvViewProj;
 };
@@ -1068,6 +1068,10 @@ float3 ApplyUnderwaterSnellWindow(
     float3 viewDir,
     float3 waveNormal)
 {
+    if (WM_CameraUnderwater <= 0.5f)
+    {
+        return surfaceColor;
+    }
     float underwaterView = smoothstep(0.0f, 0.08f, viewDir.y);
     if (underwaterView <= 0.001f)
     {
@@ -1384,11 +1388,10 @@ PS_OUTPUT PSMain(PS_INPUT Input)
             }
         }
 
-        // Project onto the same world-anchored cloud base height as the main LowCloud pass
-        // (RI_Pad2 == settings.FogHeight == ResolveWorldLowCloudBase; never rises with camera!).
-        float cloudPlaneY = max(Input.vWorldPosition.y + 800.0f, RI_Pad2);
-        float cloudRayDist = clamp((cloudPlaneY - Input.vWorldPosition.y) / max(skyDir.y, 0.025f), 22000.0f, 120000.0f);
-        float3 farSkyPos = Input.vWorldPosition + skyDir * cloudRayDist;
+        // Project the reflected sky/cloud direction from the camera so cloud reflections keep exact
+        // vertical proportions at any camera altitude without downward parallax stretch (foreground
+        // terrain/island occlusion is already tested from Input.vWorldPosition directly above).
+        float3 farSkyPos = RI_CameraPosition + skyDir * 100000.0f;
         float4 qFar = mul(float4(farSkyPos, 1.0f), RI_ViewProj);
         if (qFar.w > 0.001f)
         {

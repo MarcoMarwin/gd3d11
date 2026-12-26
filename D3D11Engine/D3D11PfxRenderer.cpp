@@ -17,7 +17,6 @@
 #include "D3D11PFX_SMAA.h"
 #include "D3D11PFX_GodRays.h"
 #include "D3D11PFX_DepthOfField.h"
-#include "D3D11PFX_SimpleSharpen.h"
 #include "D3D11PFX_CAS.h"
 #include "D3D11PFX_FSR3.h"
 #include "D3D11PFX_XeGTAO.h"
@@ -55,7 +54,6 @@ D3D11PfxRenderer::D3D11PfxRenderer() {
     }
 
     PFX_CAS = std::make_unique<D3D11PFX_CAS>( this );
-    PFX_SimpleSharpen = std::make_unique<D3D11PFX_SimpleSharpen>( this );
 }
 
 D3D11PfxRenderer::~D3D11PfxRenderer()
@@ -70,7 +68,6 @@ D3D11PfxRenderer::~D3D11PfxRenderer()
     FX_DepthOfField.reset();
     FX_SMAA.reset();
     PFX_CAS.reset();
-    PFX_SimpleSharpen.reset();
     PFX_FSR3.reset();
     PFX_XeGTAO.reset();
 
@@ -479,11 +476,6 @@ XRESULT D3D11PfxRenderer::RenderCAS( const Microsoft::WRL::ComPtr<ID3D11ShaderRe
     return XR_SUCCESS;
 }
 
-XRESULT D3D11PfxRenderer::RenderSimpleSharpen( const Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& source, INT2 sourceSize, RenderToTextureBuffer* dest, INT2 destSize ) {
-    PFX_SimpleSharpen->Apply( source, sourceSize, dest, destSize );
-    return XR_SUCCESS;
-}
-
 /** Draws a fullscreenquad */
 XRESULT D3D11PfxRenderer::DrawFullScreenQuad() {
     D3D11GraphicsEngine* engine = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
@@ -589,6 +581,7 @@ XRESULT D3D11PfxRenderer::OnResize( const INT2& newResolution ) {
     m_texturePool->Clear(); // textures will be created on demand
     if ( !FeatureLevel10Compatibility ) {
         FX_SMAA->OnResize( newResolution );
+        if ( PFX_XeGTAO ) PFX_XeGTAO->ResetHistory();
     }
 
     return XR_SUCCESS;
@@ -1211,11 +1204,22 @@ TextureHandle D3D11PfxRenderer::GetTempBufferDS4()
     return m_texturePool->Acquire( TexturePool::Description{ res.x / 4, res.y / 4, bbufferFormat } );
 }
 
+void D3D11PfxRenderer::ResetXeGTAOHistory()
+{
+    if ( PFX_XeGTAO ) {
+        PFX_XeGTAO->ResetHistory();
+    }
+}
+
 void D3D11PfxRenderer::FreeResources()
 {
     auto& settings = Engine::GAPI->GetRendererState().RendererSettings;
     if ( this->FX_SMAA
         && settings.AntiAliasingMode != GothicRendererSettings::AA_SMAA ) {
         this->FX_SMAA->ReleaseResources();
+    }
+    if ( this->PFX_XeGTAO
+        && settings.AoMode != AOMode::AO_XEGTAO ) {
+        this->PFX_XeGTAO->ResetHistory();
     }
 }

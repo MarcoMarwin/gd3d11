@@ -260,7 +260,10 @@ XRESULT D3D11PFX_XeGTAO::Render( ID3D11ShaderResourceView* depthSRV,
     auto temporalPass = useTemporal
         ? engine->GetShaderManager().GetCShader( CShaderID::CS_PFX_XeGTAO_Temporal )
         : nullptr;
-    constants.NoiseIndex = useTemporal ? static_cast<int>(m_frameIndex % 64) : 0;
+    const bool temporalReady = useTemporal && temporalPass && m_temporalCB &&
+        m_historyA.aoSRV && m_historyA.aoUAV && m_historyA.depthSRV && m_historyA.depthUAV &&
+        m_historyB.aoSRV && m_historyB.aoUAV && m_historyB.depthSRV && m_historyB.depthUAV;
+    constants.NoiseIndex = temporalReady ? static_cast<int>(m_frameIndex % 64) : 0;
     ++m_frameIndex;
 
     ID3D11RenderTargetView* nullRTVs[8] = {};
@@ -292,9 +295,7 @@ XRESULT D3D11PFX_XeGTAO::Render( ID3D11ShaderResourceView* depthSRV,
 
     AOTermTexture* source = &m_aoTermA;
     AOTermTexture* destination = &m_aoTermB;
-    if ( useTemporal && temporalPass && m_temporalCB &&
-         m_historyA.aoSRV && m_historyA.aoUAV && m_historyA.depthSRV && m_historyA.depthUAV &&
-         m_historyB.aoSRV && m_historyB.aoUAV && m_historyB.depthSRV && m_historyB.depthUAV ) {
+    if ( temporalReady ) {
         XMFLOAT3 camPosXM;
         XMFLOAT3 camFwdXM;
         XMStoreFloat3( &camPosXM, Engine::GAPI->GetCameraPositionXM() );
@@ -328,10 +329,15 @@ XRESULT D3D11PFX_XeGTAO::Render( ID3D11ShaderResourceView* depthSRV,
             projF._23 = 0.0f;
             XMStoreFloat4x4( &currVPData, XMMatrixMultiply( XMLoadFloat4x4( &projF ), Engine::GAPI->GetViewMatrixXM() ) );
         }
+        // Use XeGTAO's own previous-frame ViewProj (independent of StoreVobPreviousTransforms timing
+        // during RenderGraph execution, which otherwise overwrites engine->GetPrevViewProjMatrix() earlier).
         const XMMATRIX currInvVP = XMMatrixInverse( nullptr, XMLoadFloat4x4( &currVPData ) );
-        const XMMATRIX prevVP = XMLoadFloat4x4( &engine->GetPrevViewProjMatrix() );
+        const XMMATRIX prevVP = resetHistory
+            ? XMLoadFloat4x4( &currVPData )
+            : XMLoadFloat4x4( &m_prevViewProj );
         // Row-vector HLSL mul(v, Reprojection) expects prevVP * currInvVP stored row-major on CPU.
         const XMMATRIX reprojection = XMMatrixMultiply( prevVP, currInvVP );
+        m_prevViewProj = currVPData;
 
         GTAOTemporalCB tcb = {};
         XMStoreFloat4x4( &tcb.Reprojection, reprojection );

@@ -267,7 +267,7 @@ float EvaluateUnderwaterParticles( float3 camPos, float3 rayDir, float viewDist,
 
 		float perpDist = length( rot2D );
 		float radius = lerp( 0.44f, 0.94f, h.y ) * ( 1.0f + t * 0.0009f );
-		float spot = pow( smoothstep( radius, radius * 0.14f, perpDist ), 1.6f );
+		float spot = pow( 1.0f - smoothstep( radius * 0.14f, radius, perpDist ), 1.6f );
 		float distFade = smoothstep( 42.0f, 85.0f, t ) * ( 1.0f - smoothstep( 260.0f, 375.0f, t ) );
 		accum += spot * distFade * lerp( 0.45f, 1.0f, h.z );
 	}
@@ -476,7 +476,7 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 
 			if ( surfaceShadowVis > 0.01f )
 			{
-				float2 sunProjXZ = wsPos.xz - activeLightDir.xz * ( wsPos.y * 0.35f );
+				float2 sunProjXZ = wsPos.xz - activeLightDir.xz * ( max( effectiveWaterY - wsPos.y, 0.0f ) * 0.35f );
 				float causticWeb = EvaluateCausticWeb( sunProjXZ, RI_Time );
 
 				float causticUpMask = lerp( 0.45f, 1.0f, smoothstep( 0.25f, 0.80f, surfUp ) );
@@ -519,7 +519,7 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 			float shallowVolumeScale = lerp( 0.35f, 1.0f, smoothstep( 10.0f, 140.0f, camDepth + max( -rayDir.y, 0.0f ) * 200.0f ) );
 			depthVisibility *= shallowVolumeScale;
 
-			float sunsetTint = smoothstep( 0.28f, -0.02f, AC_LightPos.y ) * ( 1.0f - nightAmount );
+			float sunsetTint = ( 1.0f - smoothstep( -0.02f, 0.28f, AC_LightPos.y ) ) * ( 1.0f - nightAmount );
 			float3 dayBeamTint = isLegacyWater
 				? float3( 0.62f, 0.90f, 0.82f )
 				: lerp( float3( 0.58f, 0.94f, 0.98f ), float3( 0.70f, 1.00f, 0.94f ), climate );

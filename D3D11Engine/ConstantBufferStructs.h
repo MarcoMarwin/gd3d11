@@ -105,12 +105,6 @@ struct GammaCorrectConstantBuffer {
     float G_Pad;
 };
 
-struct PfxSharpenConstantBuffer {
-    float2 G_TextureSize;
-    float G_SharpenStrength;
-    float G_pad;
-};
-
 struct BlurConstantBuffer {
     float2 B_PixelSize;
     float B_BlurSize;
@@ -124,6 +118,16 @@ struct BloomCombineConstantBuffer {
     float BC_WideWeight;
     float2 BC_Pad;
 };
+
+struct BloomConstantBuffer {
+    float2 B_TexelSize;
+    float B_Threshold;
+    float B_Knee;
+    float B_Intensity;
+    float B_FilterRadius;
+    float2 B_Pad;
+};
+static_assert( sizeof( BloomConstantBuffer ) == 32 );
 
 struct DepthOfFieldConstantBuffer {
     float DoF_FocusDistance;
