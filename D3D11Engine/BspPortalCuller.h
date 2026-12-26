@@ -83,7 +83,6 @@ public:
 private:
     struct Portal {
         std::vector<DirectX::XMFLOAT3> Verts;
-        DirectX::XMFLOAT3 Center{};
         DirectX::XMFLOAT3 PlaneNormal{};
         float PlaneDistance = 0.0f;
         uint16_t TargetSector = SECTOR_OUTDOOR;

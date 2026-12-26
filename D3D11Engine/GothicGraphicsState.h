@@ -905,7 +905,7 @@ struct GothicRendererSettings {
         EnableWaterAnimation = true;
         PausedFpsLimit = 30;
         EnablePortalCulling = true;
-        PortalCullingNearRadius = 600.0f;
+        PortalCullingNearRadius = 1800.0f;
         EnablePortalShadowSkip = false;
         ThreadedShadowCulling = false;
 

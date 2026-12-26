@@ -121,15 +121,6 @@ void BspPortalCuller::BuildFromWorld( zCBspTree* tree ) {
             portal.PlaneNormal = plane.Normal;
             portal.PlaneDistance = plane.Distance;
 
-            XMFLOAT3 centerSum{ 0.0f, 0.0f, 0.0f };
-            for ( const XMFLOAT3& v : portal.Verts ) {
-                centerSum.x += v.x;
-                centerSum.y += v.y;
-                centerSum.z += v.z;
-            }
-            const float invVerts = 1.0f / static_cast<float>(portal.Verts.size());
-            portal.Center = { centerSum.x * invVerts, centerSum.y * invVerts, centerSum.z * invVerts };
-
             zCBspSector* front = mat->GetBspSectorFront();
             zCBspSector* back = mat->GetBspSectorBack();
 
@@ -464,8 +455,6 @@ void BspPortalCuller::Solve( FXMMATRIX worldToClip, const XMFLOAT3& cameraPositi
         for ( uint16_t s : camSectors )
             ActivateSector( s, fullScreen, SECTOR_OUTDOOR, 0 );
     } else {
-        constexpr float kVisibleDoorFullRadiusSq = 1600.0f * 1600.0f;
-        constexpr float kDoorPortalPadNdc = 0.15f;
         for ( uint32_t portalIdx : OutdoorEntryPortals ) {
             const Portal& portal = Portals[portalIdx];
 
@@ -480,18 +469,7 @@ void BspPortalCuller::Solve( FXMMATRIX worldToClip, const XMFLOAT3& cameraPositi
             if ( portalBox.IsEmpty() )
                 continue;
 
-            const float dx = portal.Center.x - cameraPosition.x;
-            const float dy = portal.Center.y - cameraPosition.y;
-            const float dz = portal.Center.z - cameraPosition.z;
-            if ( dx * dx + dy * dy + dz * dz < kVisibleDoorFullRadiusSq ) {
-                ActivateSector( portal.TargetSector, fullScreen, SECTOR_OUTDOOR, 0 );
-            } else {
-                portalBox.MinX = std::max( -1.0f, portalBox.MinX - kDoorPortalPadNdc );
-                portalBox.MinY = std::max( -1.0f, portalBox.MinY - kDoorPortalPadNdc );
-                portalBox.MaxX = std::min( 1.0f, portalBox.MaxX + kDoorPortalPadNdc );
-                portalBox.MaxY = std::min( 1.0f, portalBox.MaxY + kDoorPortalPadNdc );
-                ActivateSector( portal.TargetSector, portalBox, SECTOR_OUTDOOR, 0 );
-            }
+            ActivateSector( portal.TargetSector, portalBox, SECTOR_OUTDOOR, 0 );
         }
     }
 

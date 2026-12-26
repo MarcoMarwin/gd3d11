@@ -431,8 +431,8 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 		float particleMask = EvaluateUnderwaterParticles( RI_CameraPosition, rayDir, viewDist, maxParticleY, RI_Time );
 		if ( particleMask > 0.001f )
 		{
-			float particleLight = lerp( 0.035f, 0.18f, dayLight * ( 1.0f - overcast * 0.65f ) );
-			float3 particleTint = lerp( waterScatter * 2.2f + 0.03f, float3( 0.45f, 0.76f, 0.86f ), dayLight * 0.55f );
+			float particleLight = lerp( 0.105f, 0.185f, dayLight * ( 1.0f - overcast * 0.55f ) );
+			float3 particleTint = lerp( waterScatter * 2.4f + float3( 0.065f, 0.095f, 0.125f ), float3( 0.45f, 0.76f, 0.86f ), dayLight * 0.55f );
 			finalColor += particleTint * ( particleMask * particleLight * ( 1.0f - upwardSkyExit ) );
 		}
 	}

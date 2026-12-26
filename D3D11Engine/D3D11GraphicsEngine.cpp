@@ -14603,7 +14603,7 @@ void D3D11GraphicsEngine::DrawUnderwaterBubbles() {
     }
 
     auto& rs = Engine::GAPI->GetRendererState();
-    rs.BlendState.SetAdditiveBlending();
+    rs.BlendState.SetAlphaBlending();
     rs.BlendState.SetDirty();
     rs.DepthState.DepthBufferEnabled = true;
     rs.DepthState.DepthWriteEnabled = false;

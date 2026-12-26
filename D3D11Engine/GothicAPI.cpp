@@ -8978,13 +8978,26 @@ void GothicAPI::UpdateWaterDisplacement() {
             if ( justEnteredWater ) {
                 spawnActorBubbles( XMFLOAT3( position.x, position.y - 12.0f, position.z ), state.Velocity, actorSurfaceY, 22, 34.0f, 0.85f, 2.35f );
                 state.BubbleEmitTimer = 0.0f;
-            } else if ( isDiving || movementWakeActive ) {
-                const float emitInterval = isDiving ? 0.055f : 0.085f;
+            } else if ( isDiving && movementWakeActive ) {
                 state.BubbleEmitTimer += deltaTime;
-                if ( state.BubbleEmitTimer >= emitInterval ) {
+                if ( state.BubbleEmitTimer >= 0.055f ) {
                     state.BubbleEmitTimer = 0.0f;
-                    const XMFLOAT3 emitPos( position.x, position.y + (isDiving ? 6.0f : -18.0f), position.z );
-                    spawnActorBubbles( emitPos, state.Velocity, actorSurfaceY, isDiving ? 5 : 3, 30.0f, 0.70f, 2.05f );
+                    const XMFLOAT3 emitPos( position.x, position.y + 6.0f, position.z );
+                    spawnActorBubbles( emitPos, state.Velocity, actorSurfaceY, 5, 30.0f, 0.70f, 2.05f );
+                }
+            } else if ( isDiving ) {
+                state.BubbleEmitTimer += deltaTime;
+                if ( state.BubbleEmitTimer >= 0.48f ) {
+                    state.BubbleEmitTimer = 0.0f;
+                    const XMFLOAT3 emitPos( position.x, position.y + 10.0f, position.z );
+                    spawnActorBubbles( emitPos, state.Velocity, actorSurfaceY, 1, 18.0f, 0.55f, 1.45f );
+                }
+            } else if ( movementWakeActive ) {
+                state.BubbleEmitTimer += deltaTime;
+                if ( state.BubbleEmitTimer >= 0.085f ) {
+                    state.BubbleEmitTimer = 0.0f;
+                    const XMFLOAT3 emitPos( position.x, position.y - 18.0f, position.z );
+                    spawnActorBubbles( emitPos, state.Velocity, actorSurfaceY, 3, 30.0f, 0.70f, 2.05f );
                 }
             } else {
                 state.BubbleEmitTimer = 0.0f;

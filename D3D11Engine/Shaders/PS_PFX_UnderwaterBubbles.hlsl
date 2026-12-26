@@ -63,10 +63,11 @@ float4 PSMain( VS_OUTPUT Input ) : SV_TARGET
 	float3 lightDir = normalize( float3( 0.42f, 0.74f, 0.52f ) );
 	float spec = pow( saturate( dot( sphereN, lightDir ) ), 12.0f ) * edgeSoft;
 
-	float lightScale = lerp( 0.38f, 1.05f, saturate( UB_DayLight ) );
+	float lightScale = lerp( 0.14f, 1.15f, saturate( UB_DayLight ) );
 	float specMix = saturate( spec * 1.4f );
-	float3 color = lerp( float3( 0.68f, 0.88f, 0.96f ), float3( 0.96f, 0.99f, 1.00f ), specMix ) * ( 0.85f * lightScale );
+	float3 color = lerp( float3( 0.68f, 0.88f, 0.96f ), float3( 0.98f, 1.00f, 1.00f ), specMix ) * lightScale;
 
-	float alpha = saturate( ( 0.03f * edgeSoft + 0.55f * fresnel + 0.75f * spec ) * Input.vAlpha );
+	float alphaScale = lerp( 0.72f, 1.00f, saturate( UB_DayLight ) );
+	float alpha = saturate( ( 0.06f * edgeSoft + 0.58f * fresnel + 0.78f * spec ) * Input.vAlpha * alphaScale );
 	return float4( color, alpha );
 }
